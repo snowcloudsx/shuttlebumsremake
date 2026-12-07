@@ -47,7 +47,8 @@ func _process(delta: float) -> void:
 	p.x = lerpf(p.x, want.x, kxz)
 	p.z = lerpf(p.z, want.z, kxz)
 	p.y = lerpf(p.y, want.y, ky)
-	if terrain:
+	# keep above the ground, but only when the bike is on the terrain (tests ride a pad far below it)
+	if terrain and t.y > terrain.get_height(t.x, t.z) - 5.0:
 		p.y = maxf(p.y, terrain.get_height(p.x, p.z) + 0.5)
 	global_position = p
 	if p.distance_to(t) > 0.1:

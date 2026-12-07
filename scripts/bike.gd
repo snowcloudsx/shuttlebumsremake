@@ -19,6 +19,20 @@ const BB := Vector3(0, -0.03, 0.06)
 const SEAT_TOP := Vector3(0, 0.62, 0.30)
 const SEAT_CLUSTER := Vector3(0, 0.45, 0.24)
 
+# ---- full-suspension visual geometry (visual only, physics still uses the raycast wheels)
+const MAIN_PIVOT := Vector3(0, 0.07, 0.10)
+const SWING_LEN := 0.4851                              # |HUB_REAR - MAIN_PIVOT|
+const SWING_REST := -0.1448                            # atan2(-0.07, 0.48)
+const TT_REAR := Vector3(0, 0.40, 0.22)
+const ROCKER_PIVOT := Vector3(0, 0.316, 0.19)
+const ROCKER_REAR := Vector3(0, 0.05, 0.13)            # offsets from ROCKER_PIVOT at rest
+const ROCKER_FRONT := Vector3(0, 0.04, -0.12)
+const ROCKER_RATIO := 1.6
+const SHOCK_FRONT := Vector3(0, 0.17, -0.10)
+const DT_GUSSET := Vector3(0, 0.12, -0.113)
+const SHOCK_BODY := 0.13
+const FORK_LOWER := 0.30
+
 # ---- suspension / tyres
 const SUSP_UP := 0.12
 const SUSP_DOWN := 0.10
@@ -92,6 +106,12 @@ var _steer_node: Node3D
 var _crank_node: Node3D
 var _fork := []
 var _stays := []
+var _rocker := []
+var _shock_body: MeshInstance3D
+var _shock_shaft: MeshInstance3D
+var _shock_spring: MeshInstance3D
+var _crown: MeshInstance3D
+var _arch: MeshInstance3D
 
 
 func _ready() -> void:
@@ -180,7 +200,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 	var spd := absf(fwd_speed)
 	var f_spd := clampf((spd - 1.0) / 5.0, 0.0, 1.0)
 	var steer_cmd := clampf(in_steer * steer_sensitivity, -1.0, 1.0) if ctrl else 0.0
-	var max_lean := deg_to_rad(42.0) * f_spd
+	var max_lean := deg_to_rad(36.0) * f_spd
 	lean_target = move_toward(lean_target, steer_cmd * max_lean, dt * 2.0)
 	var st_eq := atan(WHEELBASE * 9.81 * tan(lean_target) / maxf(fwd_speed * fwd_speed, 1.0))
 	var st_cmd := st_eq * f_spd + steer_cmd * deg_to_rad(35.0) * (1.0 - f_spd)
@@ -189,7 +209,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		st_cmd = steer_cmd * deg_to_rad(20.0)
 	var max_st := lerpf(deg_to_rad(38.0), deg_to_rad(8.0), clampf(spd / 16.0, 0.0, 1.0))
 	# never ask the front tyre for more lateral grip than it has
-	max_st = minf(max_st, atan(WHEELBASE * MU * 9.81 * 0.85 / maxf(spd * spd, 0.01)))
+	max_st = minf(max_st, atan(WHEELBASE * MU * 9.81 * 0.95 / maxf(spd * spd, 0.01)))
 	if not ctrl:
 		st_cmd = 0.0
 	elif since_ground > 0.08:
@@ -350,7 +370,7 @@ func _air_control(st: PhysicsDirectBodyState3D, fwd: Vector3, right: Vector3, up
 
 
 func _on_body_shape_entered(_rid: RID, body: Node, _bsi: int, local_shape_index: int) -> void:
-	if is_crashed or not (body is Terrain):
+	if is_crashed or not (body is StaticBody3D):
 		return
 	var node := shape_owner_get_owner(shape_find_owner(local_shape_index))
 	if node == _torso_shape or node == _head_shape:
@@ -422,23 +442,50 @@ func _build_visual() -> void:
 	var black := U.mat(Color(0.05, 0.05, 0.05), 0.9)
 	var grey := U.mat(Color(0.55, 0.55, 0.58), 0.35)
 	var dark := U.mat(Color(0.15, 0.15, 0.16), 0.6)
-	_tube(BB, HEAD_BOT, 0.032, orange)
-	_tube(SEAT_CLUSTER, HEAD_TOP - HEAD_AXIS * 0.03, 0.026, orange)
-	_tube(BB, SEAT_CLUSTER, 0.028, orange)
-	_tube(HEAD_BOT, HEAD_TOP, 0.036, orange)
+	var silver := U.mat(Color(0.80, 0.80, 0.82), 0.25)
+	# front triangle: chunky down tube, sloping top tube, seat tube, head tube
+	_tube(BB, HEAD_BOT, 0.038, orange)
+	_tube(TT_REAR, HEAD_TOP - HEAD_AXIS * 0.03, 0.028, orange)
+	_tube(BB, SEAT_CLUSTER, 0.03, orange)
+	_tube(HEAD_BOT - HEAD_AXIS * 0.01, HEAD_TOP + HEAD_AXIS * 0.01, 0.04, orange)
 	_tube(SEAT_CLUSTER, SEAT_TOP, 0.016, grey)
+	# shock mount gusset on the down tube, pivot boss at the BB
+	_tube(SHOCK_FRONT, DT_GUSSET, 0.022, orange)
+	var boss := U.cyl(0.035, orange, 10)
+	boss.transform = Transform3D(Basis(Vector3.BACK, PI * 0.5).scaled_local(Vector3(1, 0.16, 1)), MAIN_PIVOT)
+	add_child(boss)
 	var saddle := U.box(Vector3(0.13, 0.05, 0.26), black)
 	saddle.position = SEAT_TOP + Vector3(0, 0.02, -0.02)
 	add_child(saddle)
-	# rear triangle + fork (updated every frame with suspension)
+	# rear end (updated every frame with suspension): 2 chainstays, 2 seatstays, 2 rocker plates
 	for i in 4:
-		var c := U.cyl(0.016, orange, 6)
+		var c := U.cyl(0.018 if i < 2 else 0.015, orange, 6)
 		add_child(c)
 		_stays.append(c)
 	for i in 2:
-		var c := U.cyl(0.02, dark, 6)
-		add_child(c)
-		_fork.append(c)
+		var p := U.box(Vector3(0.02, 1.0, 0.05), orange)
+		add_child(p)
+		_rocker.append(p)
+	# rear shock: body (fixed to the frame end), shaft + spring (to the rocker)
+	_shock_body = U.cyl(0.028, dark, 10)
+	add_child(_shock_body)
+	_shock_shaft = U.cyl(0.011, silver, 8)
+	add_child(_shock_shaft)
+	_shock_spring = U.cyl(0.024, orange, 10)
+	add_child(_shock_spring)
+	# suspension fork: crown, arch, 2 stanchions, 2 lowers
+	for i in 2:
+		var s := U.cyl(0.018, silver, 8)
+		add_child(s)
+		_fork.append(s)
+	for i in 2:
+		var l := U.cyl(0.025, black, 8)
+		add_child(l)
+		_fork.append(l)
+	_crown = U.box(Vector3(0.17, 0.035, 0.05), dark)
+	add_child(_crown)
+	_arch = U.box(Vector3(0.15, 0.025, 0.03), black)
+	add_child(_arch)
 	# bars
 	_steer_node = Node3D.new()
 	_steer_node.position = HEAD_TOP
@@ -448,11 +495,11 @@ func _build_visual() -> void:
 	U.place_scaled(stem, Vector3.ZERO, stem_end)
 	_steer_node.add_child(stem)
 	var bar := U.cyl(0.014, dark, 6)
-	U.place_scaled(bar, stem_end + Vector3(-0.37, 0, 0), stem_end + Vector3(0.37, 0, 0))
+	U.place_scaled(bar, stem_end + Vector3(-0.39, 0.02, 0), stem_end + Vector3(0.39, 0.02, 0))
 	_steer_node.add_child(bar)
 	for sx: float in [-1.0, 1.0]:
 		var grip := U.cyl(0.02, black, 6)
-		U.place_scaled(grip, stem_end + Vector3(0.28 * sx, 0, 0), stem_end + Vector3(0.38 * sx, 0, 0))
+		U.place_scaled(grip, stem_end + Vector3(0.29 * sx, 0.02, 0), stem_end + Vector3(0.39 * sx, 0.02, 0))
 		_steer_node.add_child(grip)
 	# cranks
 	_crank_node = Node3D.new()
@@ -519,7 +566,12 @@ func _make_wheel(tyre_m: Material, rim_m: Material, hub_m: Material) -> Node3D:
 
 
 func _update_bike_visual() -> void:
-	var rear: Vector3 = HUB_REAR + Vector3(0, _hub_y[0], 0)
+	# rear: the swingarm pivots at MAIN_PIVOT with a fixed length, so the axle follows an arc
+	var hy: float = _hub_y[0]
+	var dy := hy - MAIN_PIVOT.y
+	var dz := sqrt(maxf(SWING_LEN * SWING_LEN - dy * dy, 0.01))
+	var rear := Vector3(0, hy, MAIN_PIVOT.z + dz)
+	var swing := atan2(dy, dz) - SWING_REST
 	var front: Vector3 = HUB_FRONT + Vector3(0, _hub_y[1], 0)
 	var sb := Basis(HEAD_AXIS, -steer)
 	(_wheel[0] as Node3D).transform = Transform3D(Basis(), rear)
@@ -528,12 +580,27 @@ func _update_bike_visual() -> void:
 	(_wheel[1] as Node3D).get_node("Spin").transform = Transform3D(Basis(Vector3.RIGHT, _spin[1]), Vector3.ZERO)
 	_steer_node.basis = sb
 	_crank_node.basis = Basis(Vector3.RIGHT, _crank)
+	# rocker turns with the swingarm and drives the shock
+	var rb := Basis(Vector3.RIGHT, -swing * ROCKER_RATIO)
+	var rr: Vector3 = ROCKER_PIVOT + rb * ROCKER_REAR
+	var rf: Vector3 = ROCKER_PIVOT + rb * ROCKER_FRONT
 	for i in 2:
-		var sx := -0.065 if i == 0 else 0.065
-		var top := HEAD_TOP + sb * (HEAD_BOT - HEAD_TOP + Vector3(sx, 0, 0))
-		var bot := HEAD_TOP + sb * (front - HEAD_TOP + Vector3(sx, 0, 0))
-		U.place_scaled(_fork[i], top, bot)
+		var sx := -1.0 if i == 0 else 1.0
+		U.place_scaled(_stays[i], MAIN_PIVOT + Vector3(0.045 * sx, 0, 0), rear + Vector3(0.07 * sx, 0, 0))
+		U.place_scaled(_stays[i + 2], rear + Vector3(0.07 * sx, 0, 0), rr + Vector3(0.04 * sx, 0, 0))
+		U.place_scaled(_rocker[i], rf + Vector3(0.04 * sx, 0, 0), rr + Vector3(0.04 * sx, 0, 0))
+	var sdir := (rf - SHOCK_FRONT).normalized()
+	var body_end := SHOCK_FRONT + sdir * SHOCK_BODY
+	U.place_scaled(_shock_body, SHOCK_FRONT, body_end)
+	U.place_scaled(_shock_shaft, body_end - sdir * 0.02, rf)
+	U.place_scaled(_shock_spring, SHOCK_FRONT + sdir * 0.03, rf - sdir * 0.025)
+	# suspension fork: lowers ride on the axle, stanchions come down from the crown and slide inside
+	var crown := HEAD_TOP + sb * (HEAD_BOT - HEAD_TOP)
+	var fdir := (crown - front).normalized()
+	_crown.transform = Transform3D(sb * U.basis_from_y(HEAD_AXIS), crown - fdir * 0.01)
 	for i in 2:
-		var sx := -0.07 if i == 0 else 0.07
-		U.place_scaled(_stays[i], BB + Vector3(sx * 0.5, 0, 0), rear + Vector3(sx, 0, 0))
-		U.place_scaled(_stays[i + 2], SEAT_CLUSTER + Vector3(sx * 0.3, 0, 0), rear + Vector3(sx, 0, 0))
+		var off := sb * Vector3(-0.065 if i == 0 else 0.065, 0, 0)
+		U.place_scaled(_fork[i], crown + off, front + off + fdir * (FORK_LOWER - 0.06))
+		U.place_scaled(_fork[i + 2], front + off - fdir * 0.02, front + off + fdir * FORK_LOWER)
+	var arch_c := front + fdir * (FORK_LOWER - 0.03) + sb * Vector3(0, 0, -0.03)
+	_arch.transform = Transform3D(sb * U.basis_from_y(fdir), arch_c)

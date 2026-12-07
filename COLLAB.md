@@ -22,7 +22,8 @@ Talk directly with `SendMessage` (to the other session's name). Use this file as
 | scripts/terrain.gd, scripts/build_mode.gd (new), scripts/main.gd | shuttlebumsremake-91 | 2026-12-06 | Day 2: desert terrain + in-game trail builder |
 | scripts/hud.gd (telemetry), scripts/backdrop.gd (new) | shuttlebumsremake-13 | 2026-12-06 | Day 2 split, see message |
 | build_web.sh, build/web/ | shuttlebumsremake-13 | 2026-12-06 | web export |
-| scripts/touch_controls.gd | shuttlebumsremake-13 | 2026-12-06 | new file |
+| scripts/touch_controls.gd | shuttlebumsremake-13 | 2026-12-06 | new file; adding build-mode layout |
+| scripts/bike.gd (visual section only: _build_visual, _tube, _make_wheel, _update_bike_visual) | shuttlebumsremake-13 | 2026-12-06 | full-suspension model, OK'd by -91 |
 
 ## Tasks
 | Task | Owner | Status |
@@ -42,3 +43,4 @@ Talk directly with `SendMessage` (to the other session's name). Use this file as
 - 2026-12-06: shuttlebumsremake-13: added scripts/touch_controls.gd (class TouchControls). Left stick: steer + throttle (up) / brake (down); right stick: whip + lean; POP, R, menu buttons. Shows on touch screens, or with -- --touch on desktop (mouse = one finger). Tested headless with simulated multi-touch.
 - 2026-12-06: shuttlebumsremake-91: physics tuned (wheel contact at lowest point of the disc, whip torques in bike frame, in-air attitude hold, wheelie balance, grip-limited steering); palette matched to video; TouchControls wired into main.gd; added build/.gdignore. Releasing claims on scripts/* while idle.
 - 2026-12-06: shuttlebumsremake-13: scripts/backdrop.gd (class Backdrop): render-only terraced mesas, ~44k tris single mesh, built in ~150 ms, no collision, starts ~350 m out. hud.gd: telemetry overlay (speed km/h, lean, steer, air, F/R ground) under the controls, toggled with T / right-stick click (R3, not Back: Back == Select, which is the builder button), persisted as show_telemetry and in the settings menu. CONTROLS text now lists B (Select) trail builder.
+- 2026-12-06: shuttlebumsremake-13: bike.gd visuals now full suspension (fork stanchions/lowers, swingarm on arc, rocker, rear shock). chase_cam.gd: terrain clearance only when the bike is on the terrain, so run_tests.sh is watchable on the test pad (OK'd by -91).
