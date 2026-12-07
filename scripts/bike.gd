@@ -165,7 +165,7 @@ func _ready() -> void:
 	physics_material_override = pm
 	_build_shapes()
 	_build_visual()
-	if OS.has_feature("web") and terrain:
+	if terrain:   # contact-shadow quad; used whenever sun shadows are off (Graphics settings)
 		_shadow = RideShadow.new()
 		add_child(_shadow)
 	_dust = TireDust.new()
@@ -677,6 +677,14 @@ func _update_shadow() -> void:
 	_shadow.place_shadow(position, ground, normal, -pose.basis.z)
 
 
+## Graphics settings: show the cheap contact shadow only when sun shadows are off.
+func set_contact_shadow(on: bool) -> void:
+	if _shadow:
+		_shadow.enabled = on
+		if not on:
+			_shadow.visible = false
+
+
 func _build_visual() -> void:
 	_v10 = (load(V10_SCENE) as PackedScene).instantiate()
 	add_child(_v10)
@@ -692,6 +700,70 @@ func _build_visual() -> void:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	if OS.has_feature("web"):
 		_batch_static_rig_parts()
+	GarageLook.apply_all(self)
+
+
+# ------------------------------------------------------------------ Garage paint
+
+const PAINT_SHADER := preload("res://scripts/garage_paint.gdshader")
+## V10 material -> stock hue of its paint (frame red; fork/shock orange accents)
+const PAINTABLE := {"M_Frame": 0.0, "M_Fox40_1": 0.08, "M_FoxDHX2": 0.08}
+var _paint := {}          # material name -> ShaderMaterial
+
+
+## Garage bike look: frame paint / dark accents / decals / fork accents and finish.
+## Works on the imported parts and on the web build's batched meshes alike.
+func apply_paint(look: Dictionary) -> void:
+	if _v10 == null:
+		return
+	var finish: float = GarageLook.FINISH_ROUGH[clampi(int(look.get("finish", 0)), 0, 3)]
+	for mi: MeshInstance3D in _v10.find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh == null:
+			continue
+		for i in mi.mesh.get_surface_count():
+			var base := mi.mesh.surface_get_material(i)
+			if base == null and mi.get_surface_override_material(i) == null:
+				continue
+			var name_key := base.resource_name if base else ""
+			if not PAINTABLE.has(name_key):
+				continue
+			var sm := _paint_material(name_key, base as StandardMaterial3D)
+			var frame := name_key == "M_Frame"
+			var custom := false
+			if frame:
+				sm.set_shader_parameter("swap_paint", bool(look["frame_on"]))
+				sm.set_shader_parameter("paint", GarageLook.col(look, "frame"))
+				sm.set_shader_parameter("swap_dark", bool(look["accent_on"]))
+				sm.set_shader_parameter("dark", GarageLook.col(look, "accent"))
+				sm.set_shader_parameter("swap_light", bool(look["decal_on"]))
+				sm.set_shader_parameter("light", GarageLook.col(look, "decal"))
+				sm.set_shader_parameter("finish", finish)
+				custom = bool(look["frame_on"]) or bool(look["accent_on"]) or bool(look["decal_on"]) or finish >= 0.0
+			else:
+				sm.set_shader_parameter("swap_paint", bool(look["fork_on"]))
+				sm.set_shader_parameter("paint", GarageLook.col(look, "fork"))
+				custom = bool(look["fork_on"])
+			mi.set_surface_override_material(i, sm if custom else null)
+
+
+func _paint_material(key: String, base: StandardMaterial3D) -> ShaderMaterial:
+	if _paint.has(key):
+		return _paint[key]
+	var sm := ShaderMaterial.new()
+	sm.shader = PAINT_SHADER
+	if base:
+		sm.set_shader_parameter("albedo_tex", base.albedo_texture)
+		sm.set_shader_parameter("albedo_color", base.albedo_color)
+		sm.set_shader_parameter("has_mr", base.roughness_texture != null)
+		sm.set_shader_parameter("mr_tex", base.roughness_texture)
+		sm.set_shader_parameter("metallic_value", base.metallic)
+		sm.set_shader_parameter("roughness_value", base.roughness)
+		sm.set_shader_parameter("has_normal", base.normal_enabled and base.normal_texture != null)
+		sm.set_shader_parameter("normal_tex", base.normal_texture)
+		sm.set_shader_parameter("normal_depth", base.normal_scale)
+	sm.set_shader_parameter("ref_hue", PAINTABLE[key])
+	_paint[key] = sm
+	return sm
 
 
 ## Submit one surface per material and moving rig part instead of submitting

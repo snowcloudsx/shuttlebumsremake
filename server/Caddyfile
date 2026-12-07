@@ -1,0 +1,22 @@
+# dirt.schoolcalender.org: the web build at / and the community share API at /api/*.
+dirt.schoolcalender.org {
+	encode zstd gzip
+
+	handle /api/* {
+		request_body {
+			max_size 7MB
+		}
+		reverse_proxy 127.0.0.1:8787
+	}
+
+	handle {
+		root * /srv/mtb/web
+		# the export is index.html + .js/.wasm/.pck; wasm needs its MIME type
+		@wasm path *.wasm
+		header @wasm Content-Type application/wasm
+		# new builds must reach players: html revalidates, the big files cache by name
+		@html path / *.html
+		header @html Cache-Control "no-cache"
+		file_server
+	}
+}

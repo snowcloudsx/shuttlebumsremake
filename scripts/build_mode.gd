@@ -6,12 +6,13 @@ signal exited
 signal test_requested(spawn: Transform3D, speed: float)
 
 const Lines := preload("res://scripts/editor_lines.gd")
+const Prediction := preload("res://scripts/editor_prediction.gd")
 const WorkshopPanel := preload("res://scripts/editor_panel.gd")
 const Features := preload("res://scripts/editor_features.gd")
 const TOOL_NAMES := ["Raise", "Lower", "Smooth", "Flatten", "Grade brush", "Erase paint",
 	"Roughen", "Paint", "Clear area", "Restore", "Draw trail", "Shape lip", "Build gap",
-	"Place object", "Timber deck", "Save start"]
-const TOOL_CATEGORIES := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 2]
+	"Place object", "Timber deck", "Save start", "Berm"]
+const TOOL_CATEGORIES := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 1]
 
 var terrain: Terrain
 var features: Features
@@ -20,6 +21,12 @@ var tool := Terrain.Tool.RAISE
 var radius := 6.0
 var strength := 3.0
 var fly := false
+## Editor camera settings (Settings > Editor camera), set by main via apply_camera_settings.
+var fly_speed := 14.0
+var look_sensitivity := 1.0
+var invert_look := false
+var start_in_fly := false
+var _fly_pos := Vector3.ZERO
 var points := PackedVector3Array()
 var selected_point := -1
 var last_start := {}
@@ -64,8 +71,9 @@ var _field := {
 	"berm": 0.8, "rise": 1.4, "top": 0.75, "cut": 2.0, "lift": 0.8, "bank": 0.0,
 	"gap": 1.8, "scale": 1.0, "rotation": 0.0, "surface": 0, "kicker": 0,
 	"wood_style": 0, "prop_type": 0, "supports": true, "blend_ends": true, "run_in": 28.0,
-	"show_profile": true, "show_grade": true,
+	"show_profile": true, "show_grade": true, "lip_angle": 30.0, "wall": 2.0,
 }
+var _ghost: Node3D          # see-through preview of dirt kickers / landings while drafting
 var _brush: MeshInstance3D
 var _overlay_material := StandardMaterial3D.new()
 var _brush_im := ImmediateMesh.new()
@@ -159,14 +167,21 @@ func _setup_input() -> void:
 	_add_action("build_pan_back", [_key(KEY_S), _ja(JOY_AXIS_LEFT_Y, 1.0)])
 	_add_action("build_rot_left", [_key(KEY_Q), _ja(JOY_AXIS_RIGHT_X, -1.0)])
 	_add_action("build_rot_right", [_key(KEY_E), _ja(JOY_AXIS_RIGHT_X, 1.0)])
-	_add_action("build_zoom_in", [_key(KEY_R), _ja(JOY_AXIS_RIGHT_Y, -1.0)])
-	_add_action("build_zoom_out", [_key(KEY_F), _ja(JOY_AXIS_RIGHT_Y, 1.0)])
+	_add_action("build_zoom_in", [_key(KEY_Z), _ja(JOY_AXIS_RIGHT_Y, -1.0)])
+	_add_action("build_zoom_out", [_key(KEY_X), _ja(JOY_AXIS_RIGHT_Y, 1.0)])
 
 
 func enter(at: Vector3, heading: Vector3, guide := PackedVector3Array()) -> void:
 	focus = at
 	yaw = atan2(-heading.x, -heading.z)
 	dist = 38.0
+	fly = false
+	pitch = deg_to_rad(52.0)
+	if start_in_fly:
+		var look := Vector3(-sin(yaw), 0, -cos(yaw))
+		_fly_pos = at + Vector3.UP * sin(pitch) * 14.0 - look * cos(pitch) * 14.0
+		pitch = deg_to_rad(35.0)
+		fly = true
 	_rewind = guide
 	_hit = terrain.raycast(at + Vector3.UP * 4.0, Vector3.DOWN, 150.0)
 	_dirty_preview = true
@@ -193,6 +208,8 @@ func _set_active(on: bool) -> void:
 	active = on
 	_brush.visible = on
 	_route.visible = on
+	if _ghost:
+		_ghost.visible = on
 	_ui.visible = on
 	features.show_spawns(on)
 	set_process(on)
@@ -246,14 +263,18 @@ func _unhandled_input(event: InputEvent) -> void:
 					var direction := 1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0
 					if event.ctrl_pressed:
 						set_field("radius", clampf(radius * pow(1.12, direction), 1.5, 40.0))
+					elif fly:
+						_fly_pos += _look_dir() * direction * fly_speed * 0.12
 					else:
 						dist = clampf(dist * pow(0.90, direction), 4.0, 260.0)
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion:
 		_use_center = false
 		if _rotating:
-			yaw -= event.relative.x * 0.006
-			pitch = clampf(pitch + event.relative.y * 0.005, deg_to_rad(-18.0 if fly else 15.0), deg_to_rad(88.0))
+			var invert := -1.0 if invert_look else 1.0
+			yaw -= event.relative.x * 0.006 * look_sensitivity
+			pitch = clampf(pitch + event.relative.y * 0.005 * look_sensitivity * invert,
+				deg_to_rad(-85.0 if fly else 15.0), deg_to_rad(88.0))
 	elif event is InputEventKey and event.is_pressed() and not event.is_echo():
 		var code: Key = event.physical_keycode
 		if (event.ctrl_pressed or event.meta_pressed) and code == KEY_Z:
@@ -263,8 +284,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				undo_edit()
 		elif (event.ctrl_pressed or event.meta_pressed) and code == KEY_Y:
 			redo_edit()
-		elif code >= KEY_1 and code <= KEY_9:
-			select_tool(code - KEY_1)
+		elif not (event.ctrl_pressed or event.meta_pressed) and _ui.hotkey(code):
+			pass  # tool hotkeys use the video's numbering (editor_panel.gd ITEM_KEYS)
 		else:
 			match code:
 				KEY_ENTER, KEY_KP_ENTER: commit_draft()
@@ -299,14 +320,15 @@ func category() -> int:
 
 
 func is_drafting() -> bool:
-	return tool in [Terrain.Tool.PATH, Terrain.Tool.LIP, Terrain.Tool.JUMP, Terrain.Tool.WOOD]
+	return tool in [Terrain.Tool.PATH, Terrain.Tool.LIP, Terrain.Tool.JUMP, Terrain.Tool.WOOD, Terrain.Tool.BERM]
 
 
 func tool_help() -> String:
 	match tool:
 		Terrain.Tool.PATH: return "Place waypoints with LMB or RT. Drag to adjust a point, then build the route."
-		Terrain.Tool.LIP: return "Choose the ramp start and lip, then adjust the rise and material."
-		Terrain.Tool.JUMP: return "Choose the run-in, lip, and landing. Check the predicted flight before building."
+		Terrain.Tool.LIP: return "Click where you ride in from, then where the lip goes. Set height and lip angle; the transition is sized for you."
+		Terrain.Tool.JUMP: return "Click the run-in, the lip, then the landing knuckle. Check the predicted flight (orange) before building."
+		Terrain.Tool.BERM: return "Click the turn's entry, its apex, then the exit. The wall builds on the outside of the turn."
 		Terrain.Tool.WOOD: return "Place deck points. Adjust point height or bank. Ctrl-drag or L3 + RT moves the whole draft."
 		Terrain.Tool.OBJECT: return "Click or press RT to place. Shift or LT removes a nearby object."
 		Terrain.Tool.SPAWN: return "Place a test start facing the camera. Shift or LT removes a nearby start."
@@ -319,8 +341,9 @@ func tool_help() -> String:
 func visible_fields() -> Array:
 	match tool:
 		Terrain.Tool.PATH: return ["width", "depth", "smoothing", "max_grade", "berm", "surface"]
-		Terrain.Tool.LIP: return ["width", "rise", "top", "surface", "kicker"]
-		Terrain.Tool.JUMP: return ["width", "rise", "top", "cut", "surface"]
+		Terrain.Tool.LIP: return ["width", "rise", "lip_angle", "top", "surface", "kicker"]
+		Terrain.Tool.JUMP: return ["width", "rise", "lip_angle", "top", "surface"]
+		Terrain.Tool.BERM: return ["width", "wall", "surface"]
 		Terrain.Tool.WOOD: return ["width", "lift", "bank", "gap", "wood_style", "supports", "blend_ends", "point_lift", "point_bank"]
 		Terrain.Tool.OBJECT: return ["prop_type", "scale", "rotation"]
 		Terrain.Tool.SPAWN: return []
@@ -510,11 +533,11 @@ func remove_point() -> void:
 
 
 func can_build() -> bool:
-	var needed := 3 if tool == Terrain.Tool.JUMP else 2
+	var needed := 3 if tool in [Terrain.Tool.JUMP, Terrain.Tool.BERM] else 2
 	if not is_drafting() or points.size() < needed:
 		return false
 	for i in range(1, points.size()):
-		if _flat(points[i]).distance_to(_flat(points[i - 1])) < (3.0 if tool in [Terrain.Tool.JUMP, Terrain.Tool.LIP] else 1.0):
+		if _flat(points[i]).distance_to(_flat(points[i - 1])) < (3.0 if tool in [Terrain.Tool.JUMP, Terrain.Tool.LIP, Terrain.Tool.BERM] else 1.0):
 			return false
 	return true
 
@@ -524,10 +547,118 @@ func _make_sketch() -> PackedVector3Array:
 		Terrain.Tool.PATH:
 			return Lines.trail(terrain, points, _field["depth"], int(_field["smoothing"]), _field["max_grade"] / 100.0)
 		Terrain.Tool.JUMP, Terrain.Tool.LIP:
-			return Lines.feature(terrain, points, _draft_tool == Terrain.Tool.JUMP, _field["rise"], _field["top"], _field["cut"])
+			if _draft_tool == Terrain.Tool.LIP and int(_field["kicker"]) == 1 and points.size() >= 2:
+				return Lines.spline(_kicker_anchors())
+			return _dirt_line()
+		Terrain.Tool.BERM:
+			return _berm_line()
 		Terrain.Tool.WOOD:
 			return Lines.spline(points)
 	return PackedVector3Array()
+
+
+## Dirt kicker (and, for a gap, its landing) the current draft would build.
+func _dirt_items() -> Array:
+	if points.size() < 2:
+		return []
+	var forward := (_flat(points[1]) - _flat(points[0])).normalized()
+	var angle: float = _field["lip_angle"]
+	var items := [{"kind": "dirt", "role": "kicker", "point": points[1], "forward": forward,
+		"height": float(_field["rise"]), "angle": angle, "width": float(_field["width"]), "deck": float(_field["top"])}]
+	if _draft_tool == Terrain.Tool.JUMP and points.size() >= 3:
+		var land_dir := (_flat(points[2]) - _flat(points[1])).normalized()
+		items.append({"kind": "dirt", "role": "landing", "point": points[2], "forward": land_dir,
+			"height": float(_field["rise"]) * 0.85, "angle": minf(angle + 4.0, 50.0),
+			"width": float(_field["width"]) + 0.8, "deck": 1.5})
+	return items
+
+
+## Ride line over the draft's dirt shapes: run-in on the ground, the kicker profile, the gap on
+## the ground and the landing, then a short run-out.
+func _dirt_line() -> PackedVector3Array:
+	var items := _dirt_items()
+	if items.is_empty():
+		return points.duplicate()
+	var line := PackedVector3Array()
+	var first := DirtShapes.item_line(terrain, items[0])
+	var forward: Vector3 = items[0]["forward"]
+	for i in range(8, 0, -1):
+		var p := first[0] - forward * float(i)
+		line.append(Vector3(p.x, terrain.get_height(p.x, p.z), p.z))
+	line.append_array(first)
+	var tail_dir := forward
+	if items.size() > 1:
+		var landing := DirtShapes.item_line(terrain, items[1])
+		var a := line[-1]
+		var b := landing[0]
+		var steps := maxi(1, ceili(_flat(b).distance_to(_flat(a))))
+		for i in range(1, steps):
+			var p := a.lerp(b, float(i) / steps)
+			line.append(Vector3(p.x, terrain.get_height(p.x, p.z), p.z))
+		line.append_array(landing)
+		tail_dir = items[1]["forward"]
+	var end := line[-1]
+	for i in range(1, 7):
+		var p := end + tail_dir * float(i)
+		line.append(Vector3(p.x, terrain.get_height(p.x, p.z), p.z))
+	return line
+
+
+func _berm_line() -> PackedVector3Array:
+	var line := Lines.spline(points, 0.5)
+	for i in line.size():
+		var p := line[i]
+		line[i] = Vector3(p.x, terrain.get_height(p.x, p.z), p.z)
+	return line
+
+
+## +1 left-hand turn, -1 right-hand (sign used by Terrain.build_berm for the outside).
+func _berm_turn() -> float:
+	if points.size() < 3:
+		return 1.0
+	var a := Vector2(points[1].x - points[0].x, points[1].z - points[0].z)
+	var b := Vector2(points[2].x - points[1].x, points[2].z - points[1].z)
+	return -signf(a.cross(b)) if absf(a.cross(b)) > 0.001 else 1.0
+
+
+func _update_ghost() -> void:
+	if _ghost == null:
+		_ghost = Node3D.new()
+		add_child(_ghost)
+	for c in _ghost.get_children():
+		c.queue_free()
+	if not active or not (_draft_tool in [Terrain.Tool.LIP, Terrain.Tool.JUMP]) or (_draft_tool == Terrain.Tool.LIP and int(_field["kicker"]) == 1):
+		return
+	var ghost_mat := StandardMaterial3D.new()
+	ghost_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ghost_mat.albedo_color = Color(0.95, 0.62, 0.32, 0.55)
+	ghost_mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	for item: Dictionary in _dirt_items():
+		var body := DirtShapes.from_item(terrain, item)
+		body.collision_layer = 0
+		for c in body.get_children():
+			if c is CollisionShape3D:
+				c.disabled = true
+			elif c is MeshInstance3D:
+				(c as MeshInstance3D).material_override = ghost_mat
+		_ghost.add_child(body)
+
+
+func _kicker_anchors() -> PackedVector3Array:
+	var rise: float = _field["rise"]
+	var lip := points[1] + Vector3.UP * rise
+	var middle := points[0].lerp(lip, 0.53) - Vector3.UP * (rise * 0.23)
+	var anchors := PackedVector3Array([points[0] + Vector3.UP * 0.07, middle, lip])
+	if float(_field["top"]) > 0.08:
+		var direction := (_flat(lip) - _flat(points[0])).normalized()
+		anchors.append(lip + direction * float(_field["top"]))
+	return anchors
+
+
+func _draft_start() -> Dictionary:
+	var direction := (_flat(points[1]) - _flat(points[0])).normalized()
+	var approach := 7.0 if _draft_tool in [Terrain.Tool.LIP, Terrain.Tool.JUMP] else 2.0
+	return {"point": points[0] - direction * approach, "heading": direction}
 
 
 func commit_draft() -> void:
@@ -539,7 +670,25 @@ func commit_draft() -> void:
 	_begin_edit()
 	var line := _make_sketch()
 	var kicker := tool == Terrain.Tool.LIP and int(_field["kicker"]) == 1
-	if tool == Terrain.Tool.WOOD or kicker:
+	var dirt := tool == Terrain.Tool.JUMP or (tool == Terrain.Tool.LIP and not kicker)
+	if dirt:
+		var objects: Array = terrain.editor_data.get("objects", [])
+		if objects.size() >= 149:
+			_finish_edit()
+			_message = "Placement limit reached."
+			return
+		# pack and paint the ground under the run-in, kicker and landing, then add the shapes
+		var ground := line.duplicate()
+		for i in ground.size():
+			ground[i].y = terrain.get_height(ground[i].x, ground[i].z)
+		terrain.build_corridor(ground, float(_field["width"]) + 1.0, _surface(), 0.0)
+		for item: Dictionary in _dirt_items():
+			objects.append(item)
+		terrain.editor_data["objects"] = objects
+		features.rebuild()
+	elif tool == Terrain.Tool.BERM:
+		terrain.build_berm(line, _field["width"], _field["wall"], _berm_turn(), _surface())
+	elif tool == Terrain.Tool.WOOD or kicker:
 		var objects: Array = terrain.editor_data.get("objects", [])
 		if objects.size() >= 150:
 			_finish_edit()
@@ -549,15 +698,9 @@ func commit_draft() -> void:
 		var bank: float = _field["bank"]
 		var style: int = _field["wood_style"]
 		if kicker:
-			var lip := points[1] + Vector3.UP * float(_field["rise"])
-			var direction := (_flat(lip) - _flat(points[0])).normalized()
-			var middle := points[0].lerp(lip, 0.53) - Vector3.UP * (float(_field["rise"]) * 0.23)
-			anchors = PackedVector3Array([points[0] + Vector3.UP * 0.07, middle, lip])
-			if float(_field["top"]) > 0.08:
-				anchors.append(lip + direction * float(_field["top"]))
+			anchors = _kicker_anchors()
 			bank = 0.0
 			style = 0
-			line = Lines.spline(anchors)
 		elif bool(_field["blend_ends"]):
 			_build_deck_approach(anchors[0], _flat(anchors[0] - anchors[1]).normalized())
 			_build_deck_approach(anchors[-1], _flat(anchors[-1] - anchors[-2]).normalized())
@@ -568,12 +711,11 @@ func commit_draft() -> void:
 		features.rebuild()
 	else:
 		terrain.build_corridor(line, _field["width"], _surface(), _field["berm"] if tool == Terrain.Tool.PATH else 0.0)
-	var direction := (_flat(points[1]) - _flat(points[0])).normalized()
-	var start := points[0] - direction * (7.0 if tool in [Terrain.Tool.LIP, Terrain.Tool.JUMP] else 2.0)
-	last_start = {"point": start, "heading": direction}
+	last_start = _draft_start()
 	terrain.editor_data["last_start"] = last_start
 	terrain.editor_data["last_line"] = line
-	terrain.editor_data["last_line_is_deck"] = tool == Terrain.Tool.WOOD or kicker
+	terrain.editor_data["last_line_is_deck"] = tool == Terrain.Tool.WOOD or kicker or dirt
+	terrain.editor_data["last_line_width"] = _field["width"]
 	points.clear()
 	_deck_banks.clear()
 	selected_point = -1
@@ -604,7 +746,7 @@ func _set_point(hit: Vector3) -> void:
 		_grab_point = points[nearest]
 		_ui.sync()
 		return
-	var maximum := 3 if tool == Terrain.Tool.JUMP else (2 if tool == Terrain.Tool.LIP else (16 if tool == Terrain.Tool.WOOD else 40))
+	var maximum := 3 if tool in [Terrain.Tool.JUMP, Terrain.Tool.BERM] else (2 if tool == Terrain.Tool.LIP else (16 if tool == Terrain.Tool.WOOD else 40))
 	if points.size() >= maximum:
 		_message = "Draft is full. Drag a point or build this feature."
 		return
@@ -675,10 +817,40 @@ func _flat(p: Vector3) -> Vector3:
 
 
 func switch_camera() -> void:
-	fly = not fly
-	if not fly:
-		pitch = maxf(pitch, deg_to_rad(20.0))
+	_set_fly(not fly)
 	_ui.sync()
+
+
+## Fly keeps the view where it is: the camera position becomes the fly position, and
+## going back to orbit pivots around whatever the camera is looking at.
+func _set_fly(on: bool) -> void:
+	if on == fly:
+		return
+	if on:
+		_fly_pos = cam.global_position
+	else:
+		var look := _look_dir()
+		var hit: Variant = terrain.raycast(_fly_pos, look, 300.0)
+		var target: Vector3 = hit if hit != null else _fly_pos + look * 30.0
+		target.y = terrain.get_height(target.x, target.z)
+		dist = clampf(_fly_pos.distance_to(target), 4.0, 260.0)
+		focus = target
+		pitch = clampf(pitch, deg_to_rad(15.0), deg_to_rad(88.0))
+	fly = on
+
+
+func _look_dir() -> Vector3:
+	var heading := Vector3(-sin(yaw), 0, -cos(yaw))
+	return (heading * cos(pitch) + Vector3.DOWN * sin(pitch)).normalized()
+
+
+func apply_camera_settings(settings: Dictionary) -> void:
+	fly_speed = float(settings.get("ed_fly_speed", fly_speed))
+	look_sensitivity = float(settings.get("ed_look_sens", look_sensitivity))
+	invert_look = bool(settings.get("ed_invert", invert_look))
+	start_in_fly = bool(settings.get("ed_start_fly", start_in_fly))
+	if cam:
+		cam.fov = float(settings.get("ed_fov", cam.fov))
 
 
 func slope_angle(point: Vector3) -> float:
@@ -815,6 +987,9 @@ func _paint(hit: Vector3, reverse: bool, delta: float) -> void:
 
 
 func _move_camera(delta: float) -> void:
+	if fly:
+		_move_fly(delta)
+		return
 	if not _panel_focus:
 		var pan := Input.get_vector("build_pan_left", "build_pan_right", "build_pan_fwd", "build_pan_back")
 		var right := Vector3(cos(yaw), 0, -sin(yaw))
@@ -841,6 +1016,42 @@ func _move_camera(delta: float) -> void:
 	eye.y = maxf(eye.y, terrain.get_height(eye.x, eye.z) + 0.8)
 	cam.global_position = eye
 	cam.look_at(focus)
+
+
+## Free-fly camera: WASD / left stick move where you look, Space / X rise, C / Z sink,
+## RMB drag or the right stick look, Q / E turn, the wheel dollies, Shift is fast.
+func _move_fly(delta: float) -> void:
+	if not _panel_focus:
+		var look := _look_dir()
+		var right := Vector3(cos(yaw), 0, -sin(yaw))
+		var pan := Input.get_vector("build_pan_left", "build_pan_right", "build_pan_fwd", "build_pan_back")
+		var up := float(Input.is_physical_key_pressed(KEY_SPACE)) - float(Input.is_physical_key_pressed(KEY_C))
+		up += Input.get_axis("build_zoom_in", "build_zoom_out") * float(not _joy_look())
+		var boost := 3.0 if Input.is_physical_key_pressed(KEY_SHIFT) and not _painting else 1.0
+		var speed := fly_speed * boost
+		_fly_pos += (look * -pan.y + right * pan.x + Vector3.UP * up) * speed * delta
+		var invert := -1.0 if invert_look else 1.0
+		yaw -= Input.get_axis("build_rot_left", "build_rot_right") * 1.8 * look_sensitivity * delta
+		var stick_y := Input.get_joy_axis(0, JOY_AXIS_RIGHT_Y)
+		if absf(stick_y) > 0.2:
+			pitch = clampf(pitch + stick_y * 1.4 * look_sensitivity * invert * delta, deg_to_rad(-85.0), deg_to_rad(88.0))
+		var size := Input.get_axis("build_smaller", "build_bigger")
+		var power := Input.get_axis("build_weaker", "build_stronger")
+		if absf(size) > 0.0 or absf(power) > 0.0:
+			radius = clampf(radius * exp(size * 1.2 * delta), 1.5, 40.0)
+			strength = clampf(strength * exp(power * 1.2 * delta), 0.3, 20.0)
+			_ui.sync()
+	_fly_pos.x = clampf(_fly_pos.x, -Terrain.HALF, Terrain.HALF)
+	_fly_pos.z = clampf(_fly_pos.z, -Terrain.HALF, Terrain.HALF)
+	_fly_pos.y = clampf(_fly_pos.y, terrain.get_height(_fly_pos.x, _fly_pos.z) + 0.6, 400.0)
+	cam.global_position = _fly_pos
+	cam.look_at(_fly_pos + _look_dir())
+
+
+## True while the right stick is held vertically (it looks up / down in fly mode rather
+## than driving the zoom action).
+func _joy_look() -> bool:
+	return absf(Input.get_joy_axis(0, JOY_AXIS_RIGHT_Y)) > 0.2
 
 
 func _draw_cursor(visible_cursor: bool) -> void:
@@ -872,31 +1083,47 @@ func _draw_cursor(visible_cursor: bool) -> void:
 func _update_preview() -> void:
 	_dirty_preview = false
 	var sketch := _make_sketch()
-	if sketch.size() < 2:
+	var draft := sketch.size() >= 2
+	var deck := false
+	var start := last_start
+	var width: float = _field["width"]
+	if draft:
+		start = _draft_start()
+		deck = _draft_tool in [Terrain.Tool.WOOD, Terrain.Tool.LIP, Terrain.Tool.JUMP]
+	else:
 		var built: PackedVector3Array = terrain.editor_data.get("last_line", PackedVector3Array())
 		sketch = built.duplicate()
-		if not terrain.editor_data.get("last_line_is_deck", false):
+		deck = terrain.editor_data.get("last_line_is_deck", false)
+		width = terrain.editor_data.get("last_line_width", width)
+		if not deck:
 			for i in sketch.size():
 				var p := sketch[i]
 				p.y = terrain.get_height(p.x, p.z)
 				sketch[i] = p
-	_analysis = Lines.analyze(sketch, _field["run_in"])
+	_analysis = Prediction.predict(terrain, sketch, _field["run_in"], start, width, draft, deck)
 	_ui.update_profile(_analysis)
+	_update_ghost()
 	_route_im.clear_surfaces()
 	if sketch.size() < 2 and points.is_empty() and _rewind.size() < 2:
 		return
 	_route_im.surface_begin(Mesh.PRIMITIVE_LINES)
 	var grades: PackedFloat32Array = _analysis.get("grades", PackedFloat32Array())
 	for i in range(1, sketch.size()):
-		var color := Lines.grade_color(grades[i]) if _field["show_grade"] else Color("#67e1c9")
+		var color := Lines.grade_color(grades[i]) if _field["show_grade"] else Color.WHITE
 		_segment(sketch[i - 1], sketch[i], color, 0.18)
-	var arc: PackedVector3Array = _analysis.get("arc", PackedVector3Array())
-	for i in range(1, arc.size()):
-		_segment(arc[i - 1], arc[i], Color("#f9b46a"), 0.42)
+	for flight: Dictionary in _analysis.get("flights", []):
+		var arc: PackedVector3Array = flight["arc"]
+		var color := Color("#f08a3c")
+		for i in range(1, arc.size()):
+			_segment(arc[i - 1], arc[i], color, 0.42)
+		if flight["landed"]:
+			var touchdown: Vector3 = flight["point"]
+			_segment(touchdown - Vector3.RIGHT * 0.45, touchdown + Vector3.RIGHT * 0.45, color, 0.42)
+			_segment(touchdown - Vector3.FORWARD * 0.45, touchdown + Vector3.FORWARD * 0.45, color, 0.42)
 	for i in range(1, _rewind.size()):
 		var p := _rewind[i]
 		var above_ground := p.y - terrain.get_height(p.x, p.z)
-		_segment(_rewind[i - 1], p, Color("#b3a6ff") if above_ground > 0.85 else Color("#b3bbc2"), 0.12)
+		_segment(_rewind[i - 1], p, Color("#f08a3c") if above_ground > 0.85 else Color("#9a9ea3"), 0.12)
 	for i in points.size():
 		var point := points[i]
 		var color := Color.WHITE if i == selected_point else Color("#67e1c9")

@@ -171,15 +171,33 @@ func _process(delta: float) -> void:
 	_crash_pending = false
 
 
+## 0 = heard from a chase camera, 1 = heard from a camera on the rider (helmet / chin).
+## Onboard, the sources are under a metre from the listener: without this their level
+## jumps by the distance law and hard-pans left / right as the bike leans or the head turns.
+var _onboard := 0.0
+
+
+func _update_onboard(delta: float) -> void:
+	var cam := get_viewport().get_camera_3d()
+	var want := float(cam.get_meta("onboard", 0.0)) if cam else 0.0
+	if absf(want - _onboard) < 0.001:
+		return
+	_onboard = move_toward(_onboard, want, delta * 4.0)
+	for v in _voices:
+		if v is AudioStreamPlayer3D:
+			var p := v as AudioStreamPlayer3D
+			p.panning_strength = lerpf(1.0, 0.25, _onboard)
+			# a flatter distance law, so 0.4 m and 1.2 m away sound alike
+			p.unit_size = lerpf(5.0, 1.0, _onboard)
+			p.max_db = lerpf(3.0, -3.0, _onboard)
+
+
 func mix_frame(frame: Frame, delta: float, rate: float) -> void:
+	_update_onboard(delta)
 	if volume <= 0.0:
 		return
-	if _web:
-		_web_mix_elapsed += delta
-		if _web_mix_elapsed < (1.0 / 30.0 - 0.001):
-			return
-		delta = _web_mix_elapsed
-		_web_mix_elapsed = 0.0
+	# (the Web build used to update voices at 30 Hz for the browser's sample playback; it now
+	# uses Godot's own mixer like desktop, so every frame is cheap and gain changes stay smooth)
 	var playback_pitch := pow(rate, 0.4)
 	var drive := smoothstep(0.025, 0.38, frame.drive)
 	var speed_mix := smoothstep(1.0, 18.0, frame.hub_rate)
@@ -196,7 +214,8 @@ func mix_frame(frame: Frame, delta: float, rate: float) -> void:
 	_mix(_drive, 0.34 * drive * speed_mix, lerpf(0.75, 1.4, speed_mix) * playback_pitch, delta)
 	var wind_gain := smoothstep(3.3, 27.0, frame.speed)
 	var wind_duck := 1.0 - _landing_duck * 0.58
-	_mix(_wind, 0.21 * wind_gain * wind_duck, lerpf(0.78, 1.14, wind_gain) * playback_pitch, delta)
+	# a camera on the helmet catches a lot more wind than one filming from behind
+	_mix(_wind, 0.21 * wind_gain * wind_duck * (1.0 + 0.9 * _onboard), lerpf(0.78, 1.14, wind_gain) * playback_pitch, delta)
 	_landing_duck *= exp(-5.5 * delta)
 
 	for i in 2:

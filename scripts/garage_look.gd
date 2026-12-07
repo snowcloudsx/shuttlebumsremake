@@ -1,0 +1,287 @@
+class_name GarageLook
+extends RefCounted
+## What the rider wears and how the bike is painted: stock kits, the player's own design,
+## saving to user://garage.cfg and pushing it onto the rider materials and the V10.
+
+const SAVE_PATH := "user://garage.cfg"
+
+## Hand-painted artwork layers drawn over the clothing pattern. Each texture has the front
+## of the body in its left half and the back in its right half, projected straight on in
+## rest pose: x in [-xr, xr], y from y1 (top row) down to y0. See garage_cloth.gdshader.
+const ART := {
+	"shirt": {"size": Vector2i(512, 256), "xr": 0.34, "y0": 0.84, "y1": 1.56, "path": "user://garage_art_shirt.png"},
+	"pants": {"size": Vector2i(512, 512), "xr": 0.25, "y0": 0.06, "y1": 1.10, "path": "user://garage_art_pants.png"},
+	# full-face lid: wrapped round the head instead (RiderSkin.helmet_art_uv)
+	"helmet": {"size": Vector2i(512, 256), "wrap": true, "path": "user://garage_art_helmet.png"},
+}
+## Full-face helmet paint keys (reset to stock by every stock kit unless the kit sets them).
+const FH_KEYS := ["fh_shell_on", "fh_shell", "fh_accent_on", "fh_accent", "fh_clean", "fh_stickers", "fh_finish"]
+
+const TOP_STYLES := ["Tee", "Long-sleeve jersey"]
+const TOP_PATTERNS := ["Solid", "Chest band", "Hoops", "Contrast sleeves", "Shoulder yoke",
+	"Side panels", "Sash", "Pinstripes", "Split", "Camo", "Fade"]
+const BOTTOM_PATTERNS := ["Solid", "Side stripe", "Knee panels", "Two-tone", "Camo"]
+const HELMETS := ["Full face", "Half shell"]
+const FINISHES := ["Stock", "Gloss", "Satin", "Matte"]
+const FINISH_ROUGH := [-1.0, 0.18, 0.45, 0.85]
+
+## Colour swatches offered in the Garage (plus a free picker).
+const SWATCHES := ["#f2f2ef", "#b9bcbf", "#5d6166", "#151618", "#d52a1e", "#f06a1d", "#f3c227",
+	"#c6e43a", "#3fa34d", "#2f6b4f", "#24b5b0", "#2a7de1", "#1d2f6b", "#7a3fc4", "#e0559b",
+	"#8a5a3b", "#c9a26b", "#556b2f"]
+const SKIN_TONES := ["#f1d0b8", "#dba98a", "#c98d6a", "#a26a4a", "#7a4b32", "#4e2f20"]
+
+## Everything with a default (the look from the videos: white tee, black trousers, full face).
+const DEFAULT := {
+	"kit": 0, "name": "My outfit",
+	"top_style": 0, "top_pattern": 0, "top_a": "#f0f0ee", "top_b": "#151618", "top_c": "#f06a1d",
+	"bottom_pattern": 0, "bottom_a": "#121214", "bottom_b": "#3a3d42", "bottom_c": "#f06a1d",
+	"gloves": "#101010", "shoes": "#101010", "soles": "#404143",
+	"helmet": 0, "helmet_a": "#f2f2f3", "helmet_b": "#0b0b0d",
+	"lens": "#08080a", "goggle": "#0b0b0d",
+	"fh_shell_on": false, "fh_shell": "#151618", "fh_accent_on": false, "fh_accent": "#c6e43a",
+	"fh_clean": false, "fh_stickers": true, "fh_finish": 0,
+	"skin": "#dba98a", "hair": "#2a1c14",
+	"bike_kit": 0, "frame_on": false, "frame": "#d52a1e", "accent_on": false, "accent": "#151618",
+	"decal_on": false, "decal": "#f2f2ef", "fork_on": false, "fork": "#f06a1d", "finish": 0,
+}
+
+## Stock rider kits: name + the keys they set (everything else keeps its value).
+const KITS := [
+	["Shuttle Bum", {"top_style": 0, "top_pattern": 0, "top_a": "#f0f0ee", "bottom_pattern": 0,
+		"bottom_a": "#121214", "gloves": "#101010", "shoes": "#101010", "soles": "#404143", "helmet": 0}],
+	["Race Day", {"top_style": 1, "top_pattern": 1, "top_a": "#1d2f6b", "top_b": "#f2f2ef", "top_c": "#f06a1d",
+		"bottom_pattern": 1, "bottom_a": "#1d2f6b", "bottom_c": "#f06a1d", "gloves": "#f2f2ef",
+		"shoes": "#151618", "soles": "#f06a1d", "helmet": 0, "fh_shell_on": true, "fh_shell": "#1d2f6b",
+		"fh_accent_on": true, "fh_accent": "#f06a1d", "fh_clean": true, "fh_finish": 1}],
+	["Hi-Vis", {"top_style": 1, "top_pattern": 4, "top_a": "#c6e43a", "top_b": "#151618", "top_c": "#f2f2ef",
+		"bottom_pattern": 2, "bottom_a": "#151618", "bottom_b": "#c6e43a", "gloves": "#c6e43a",
+		"shoes": "#151618", "soles": "#c6e43a", "helmet": 0}],
+	["Trail Earth", {"top_style": 0, "top_pattern": 0, "top_a": "#556b2f", "bottom_pattern": 0,
+		"bottom_a": "#c9a26b", "gloves": "#8a5a3b", "shoes": "#8a5a3b", "soles": "#2a1c14", "helmet": 1,
+		"helmet_a": "#c9a26b", "helmet_b": "#2f3a1f"}],
+	["Woodland Camo", {"top_style": 1, "top_pattern": 9, "top_a": "#556b2f", "top_b": "#2f3a1f", "top_c": "#8a7a52",
+		"bottom_pattern": 4, "bottom_a": "#4a4a30", "bottom_b": "#2f3a1f", "bottom_c": "#7a6a46",
+		"gloves": "#2f3a1f", "shoes": "#151618", "soles": "#404143", "helmet": 0}],
+	["Retro '96", {"top_style": 1, "top_pattern": 6, "top_a": "#24b5b0", "top_b": "#7a3fc4", "top_c": "#e0559b",
+		"bottom_pattern": 3, "bottom_a": "#7a3fc4", "bottom_b": "#24b5b0", "bottom_c": "#e0559b",
+		"gloves": "#e0559b", "shoes": "#f2f2ef", "soles": "#24b5b0", "helmet": 1,
+		"helmet_a": "#e0559b", "helmet_b": "#24b5b0"}],
+	["Team Red", {"top_style": 1, "top_pattern": 5, "top_a": "#d52a1e", "top_b": "#151618", "top_c": "#f2f2ef",
+		"bottom_pattern": 1, "bottom_a": "#151618", "bottom_c": "#d52a1e", "gloves": "#d52a1e",
+		"shoes": "#151618", "soles": "#d52a1e", "helmet": 0, "fh_shell_on": true, "fh_shell": "#151618",
+		"fh_accent_on": true, "fh_accent": "#d52a1e", "fh_clean": true, "fh_stickers": false, "fh_finish": 3}],
+	["Pinstripe", {"top_style": 0, "top_pattern": 7, "top_a": "#f2f2ef", "top_b": "#151618",
+		"bottom_pattern": 0, "bottom_a": "#5d6166", "gloves": "#151618", "shoes": "#f2f2ef",
+		"soles": "#151618", "helmet": 1, "helmet_a": "#151618", "helmet_b": "#f2f2ef"}],
+	["Sunset Fade", {"top_style": 1, "top_pattern": 10, "top_a": "#f06a1d", "top_b": "#7a3fc4",
+		"bottom_pattern": 0, "bottom_a": "#1d1530", "gloves": "#f06a1d", "shoes": "#1d1530",
+		"soles": "#f06a1d", "helmet": 0, "fh_shell_on": true, "fh_shell": "#1d1530", "fh_accent_on": true,
+		"fh_accent": "#f06a1d", "fh_finish": 1}],
+	["Ice", {"top_style": 1, "top_pattern": 2, "top_a": "#f2f2ef", "top_b": "#a9d8ea",
+		"bottom_pattern": 1, "bottom_a": "#f2f2ef", "bottom_c": "#2a7de1", "gloves": "#f2f2ef",
+		"shoes": "#f2f2ef", "soles": "#2a7de1", "helmet": 1, "helmet_a": "#f2f2ef", "helmet_b": "#2a7de1"}],
+]
+
+## Stock bike paints.
+const BIKE_KITS := [
+	["Stock red", {"frame_on": false, "accent_on": false, "decal_on": false, "fork_on": false, "finish": 0}],
+	["Stealth", {"frame_on": true, "frame": "#1a1b1d", "accent_on": true, "accent": "#0c0c0d",
+		"decal_on": true, "decal": "#5d6166", "fork_on": true, "fork": "#151618", "finish": 3}],
+	["Ice", {"frame_on": true, "frame": "#eef0f2", "accent_on": true, "accent": "#151618",
+		"decal_on": true, "decal": "#2a7de1", "fork_on": false, "finish": 1}],
+	["Electric", {"frame_on": true, "frame": "#2a7de1", "accent_on": false,
+		"decal_on": true, "decal": "#c6e43a", "fork_on": true, "fork": "#151618", "finish": 1}],
+	["Lime", {"frame_on": true, "frame": "#9fcf2a", "accent_on": false,
+		"decal_on": true, "decal": "#151618", "fork_on": true, "fork": "#151618", "finish": 2}],
+	["Gold Rush", {"frame_on": true, "frame": "#c9973a", "accent_on": false,
+		"decal_on": true, "decal": "#151618", "fork_on": false, "finish": 1}],
+	["Purple Haze", {"frame_on": true, "frame": "#6a35b8", "accent_on": true, "accent": "#1d1530",
+		"decal_on": true, "decal": "#e0559b", "fork_on": true, "fork": "#f2f2ef", "finish": 2}],
+	["Orange Crush", {"frame_on": true, "frame": "#f06a1d", "accent_on": false,
+		"decal_on": true, "decal": "#f2f2ef", "fork_on": true, "fork": "#151618", "finish": 1}],
+]
+
+const RIDER_KEYS := ["name", "top_style", "top_pattern", "top_a", "top_b", "top_c", "bottom_pattern", "bottom_a",
+	"bottom_b", "bottom_c", "gloves", "shoes", "soles", "helmet", "helmet_a", "helmet_b", "lens", "goggle",
+	"skin", "hair", "fh_shell_on", "fh_shell", "fh_accent_on", "fh_accent", "fh_clean", "fh_stickers", "fh_finish"]
+const BIKE_KEYS := ["frame_on", "frame", "accent_on", "accent", "decal_on", "decal", "fork_on", "fork", "finish"]
+
+static var current := {}
+static var art := {}        # layer -> Image (RGBA8)
+static var art_tex := {}    # layer -> ImageTexture
+
+
+## The saved look (loaded once), with defaults for anything missing.
+static func get_look() -> Dictionary:
+	if current.is_empty():
+		current = DEFAULT.duplicate()
+		var cf := ConfigFile.new()
+		if cf.load(SAVE_PATH) == OK:
+			for k: String in DEFAULT:
+				current[k] = cf.get_value("look", k, DEFAULT[k])
+		for layer: String in ART:
+			var img := Image.load_from_file(ART[layer]["path"]) if FileAccess.file_exists(ART[layer]["path"]) else null
+			set_art(layer, img)
+		RiderSkin.style = {"top_style": current["top_style"], "helmet": current["helmet"]}
+	return current
+
+
+static func save() -> void:
+	var cf := ConfigFile.new()
+	for k: String in current:
+		cf.set_value("look", k, current[k])
+	cf.save(SAVE_PATH)
+	for layer: String in art:
+		var img: Image = art[layer]
+		if art_blank(layer):
+			if FileAccess.file_exists(ART[layer]["path"]):
+				DirAccess.remove_absolute(ART[layer]["path"])
+		else:
+			img.save_png(ART[layer]["path"])
+
+
+## Replace an artwork layer (null = blank). Resized to the layer's size if needed.
+static func set_art(layer: String, img: Image) -> void:
+	var size: Vector2i = ART[layer]["size"]
+	if img == null or img.is_empty():
+		img = Image.create_empty(size.x, size.y, false, Image.FORMAT_RGBA8)
+	else:
+		img = img.duplicate()
+		img.convert(Image.FORMAT_RGBA8)
+		if img.get_size() != size:
+			img.resize(size.x, size.y, Image.INTERPOLATE_BILINEAR)
+	art[layer] = img
+	if art_tex.has(layer):
+		(art_tex[layer] as ImageTexture).update(img)
+	else:
+		art_tex[layer] = ImageTexture.create_from_image(img)
+
+
+static func art_blank(layer: String) -> bool:
+	return not art.has(layer) or (art[layer] as Image).is_invisible()
+
+
+## Push an edited layer to the GPU (call after painting into art[layer]).
+static func art_changed(layer: String) -> void:
+	(art_tex[layer] as ImageTexture).update(art[layer])
+	art_material(layer).set_shader_parameter("has_art", not art_blank(layer))
+
+
+static func art_material(layer: String) -> ShaderMaterial:
+	return RiderSkin.helmet_material() if layer == "helmet" else RiderSkin.mat(layer) as ShaderMaterial
+
+
+## One shareable outfit: {"name", "look": rider keys, "textures": {layer: PNG bytes}}
+## (blank layers are left out).
+static func export_outfit() -> Dictionary:
+	var look := get_look()
+	var rider := {}
+	for k: String in RIDER_KEYS:
+		rider[k] = look[k]
+	var tex := {}
+	for layer: String in ART:
+		if not art_blank(layer):
+			tex[layer] = (art[layer] as Image).save_png_to_buffer()
+	return {"name": str(look.get("name", "My outfit")), "look": rider, "textures": tex}
+
+
+## Wear an outfit from export_outfit() (e.g. downloaded): applies live and saves.
+## Unknown keys are ignored; missing ones keep their current value.
+static func import_outfit(d: Dictionary) -> void:
+	var look := get_look()
+	var src: Dictionary = d.get("look", {})
+	for k: String in RIDER_KEYS:
+		if not src.has(k):
+			continue
+		var v = src[k]
+		if DEFAULT[k] is bool and v is bool:
+			look[k] = v
+		elif DEFAULT[k] is int and (v is int or v is float):
+			look[k] = int(v)
+		elif DEFAULT[k] is String and v is String and (k == "name" or Color.html_is_valid(v)):
+			look[k] = (v as String).left(40)
+	if d.has("name"):
+		look["name"] = str(d["name"]).left(40)
+	look["kit"] = -1
+	var tex: Dictionary = d.get("textures", {})
+	for layer: String in ART:
+		var img: Image = null
+		var bytes = tex.get(layer)
+		if bytes is PackedByteArray and not (bytes as PackedByteArray).is_empty():
+			img = Image.new()
+			if img.load_png_from_buffer(bytes) != OK:
+				img = null
+		set_art(layer, img)
+	apply_rider(look)
+	save()
+
+
+static func use_kit(look: Dictionary, index: int) -> void:
+	look["kit"] = index
+	for k: String in FH_KEYS:
+		look[k] = DEFAULT[k]
+	for k: String in KITS[index][1]:
+		look[k] = KITS[index][1][k]
+
+
+static func use_bike_kit(look: Dictionary, index: int) -> void:
+	look["bike_kit"] = index
+	for k: String in BIKE_KITS[index][1]:
+		look[k] = BIKE_KITS[index][1][k]
+
+
+static func col(look: Dictionary, key: String) -> Color:
+	return Color.html(str(look.get(key, DEFAULT[key])))
+
+
+## Push the look onto the shared rider materials (every rider updates), rebuilding the
+## mesh only when the sleeves or helmet type changed.
+static func apply_rider(look: Dictionary) -> void:
+	var want := {"top_style": int(look["top_style"]), "helmet": int(look["helmet"])}
+	if want != RiderSkin.style:
+		RiderSkin.style = want
+		RiderSkin.rebuild_all()
+	var shirt := RiderSkin.mat("shirt") as ShaderMaterial
+	shirt.set_shader_parameter("pattern", int(look["top_pattern"]))
+	shirt.set_shader_parameter("color_a", col(look, "top_a"))
+	shirt.set_shader_parameter("color_b", col(look, "top_b"))
+	shirt.set_shader_parameter("color_c", col(look, "top_c"))
+	shirt.set_shader_parameter("cuff_y", RiderSkin.WR_Y + 0.085 if want["top_style"] == 1 else RiderSkin.SH_Y - 0.145)
+	shirt.set_shader_parameter("roughness_value", 0.6 if want["top_style"] == 1 else 0.92)
+	for layer: String in ART:
+		var m := art_material(layer)
+		var a: Dictionary = ART[layer]
+		if not art_tex.has(layer):
+			set_art(layer, null)
+		m.set_shader_parameter("art_tex", art_tex[layer])
+		m.set_shader_parameter("has_art", not art_blank(layer))
+		if not a.has("wrap"):
+			m.set_shader_parameter("art_rect", Vector3(a["xr"], a["y0"], a["y1"]))
+	var hm := RiderSkin.helmet_material()
+	hm.set_shader_parameter("swap_shell", bool(look["fh_shell_on"]))
+	hm.set_shader_parameter("shell", col(look, "fh_shell"))
+	hm.set_shader_parameter("swap_accent", bool(look["fh_accent_on"]))
+	hm.set_shader_parameter("accent", col(look, "fh_accent"))
+	hm.set_shader_parameter("clean_mud", bool(look["fh_clean"]))
+	hm.set_shader_parameter("hide_stickers", not bool(look["fh_stickers"]))
+	hm.set_shader_parameter("finish", FINISH_ROUGH[clampi(int(look["fh_finish"]), 0, 3)])
+	var pants := RiderSkin.mat("pants") as ShaderMaterial
+	pants.set_shader_parameter("pattern", int(look["bottom_pattern"]))
+	pants.set_shader_parameter("color_a", col(look, "bottom_a"))
+	pants.set_shader_parameter("color_b", col(look, "bottom_b"))
+	pants.set_shader_parameter("color_c", col(look, "bottom_c"))
+	for pair: Array in [["glove", "gloves"], ["shoe", "shoes"], ["sole", "soles"], ["skin", "skin"],
+			["hair", "hair"], ["helmet", "helmet_a"], ["hstripe", "helmet_b"], ["stripe", "goggle"], ["lens", "lens"]]:
+		(RiderSkin.mat(pair[0]) as StandardMaterial3D).albedo_color = col(look, pair[1])
+
+
+static func apply_bike(bike: Node, look: Dictionary) -> void:
+	if bike and bike.has_method("apply_paint"):
+		bike.apply_paint(look)
+
+
+static func apply_all(bike: Node) -> void:
+	var look := get_look()
+	apply_rider(look)
+	apply_bike(bike, look)

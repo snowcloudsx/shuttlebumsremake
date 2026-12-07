@@ -6,6 +6,7 @@ const RideAudio := preload("res://scripts/ride_audio.gd")
 const RideReplay := preload("res://scripts/ride_replay.gd")
 const EditorFeatures := preload("res://scripts/editor_features.gd")
 
+var weather: Weather
 var terrain: Terrain
 var bike: Bike
 var cam: ChaseCam
@@ -14,6 +15,7 @@ var ragdoll: Ragdoll
 var build: BuildMode
 var ride_audio: RideAudio
 var replay: RideReplay
+var community: Community
 var touch: TouchControls
 var _touch_was_visible := false
 var _test_pad := Transform3D()
@@ -28,13 +30,13 @@ var _auto_dir := ""
 var _auto_t := 0.0
 
 var map_name := "Green Hills"
+var features: Node3D
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	if _web:
-		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
-		get_viewport().mesh_lod_threshold = 2.5
+		# MSAA, LOD, shadows and view distance come from the Graphics settings (Graphics.apply)
 		Engine.max_physics_steps_per_frame = 4
 	var args := OS.get_cmdline_user_args()
 	var ai := args.find("--autotest")
@@ -56,7 +58,7 @@ func _ready() -> void:
 	terrain.generate(1337)
 	print("terrain generated in %d ms" % (Time.get_ticks_msec() - t0))
 	add_child(terrain)
-	var features := EditorFeatures.new()
+	features = EditorFeatures.new()
 	features.terrain = terrain
 	add_child(features)
 	bike = Bike.new()
@@ -64,6 +66,7 @@ func _ready() -> void:
 	bike.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(bike)
 	bike.crashed.connect(_on_crash)
+	weather.attach_flashlight(bike)
 	cam = ChaseCam.new()
 	cam.process_mode = Node.PROCESS_MODE_PAUSABLE
 	cam.bike = bike
@@ -89,6 +92,23 @@ func _ready() -> void:
 	replay.bike = bike
 	replay.terrain = terrain
 	replay.audio = ride_audio
+	replay.map_name = map_name
+	community = Community.new()
+	community.terrain = terrain
+	add_child(community)
+	community.map_loading.connect(func() -> void:
+		get_tree().paused = false
+		get_tree().reload_current_scene())
+	community.closed.connect(func() -> void:
+		hud.show()
+		touch.visible = _touch_was_visible)
+	hud.community_requested.connect(func() -> void:
+		if build.active or community.visible:
+			return
+		_touch_was_visible = touch.visible
+		touch.hide()
+		hud.hide()
+		community.open())
 	add_child(replay)
 	replay.closed.connect(_return_from_replay)
 	replay.edit_requested.connect(_edit_replay_location)
@@ -103,6 +123,19 @@ func _ready() -> void:
 	if _auto and not args.has("--terrain"):
 		_make_test_pad()
 	hud.settings_changed.connect(_apply_settings)
+	# -- --weather <preset name, e.g. storm> --time <hour>: for screenshots / quick checks
+	var wa := args.find("--weather")
+	if wa >= 0 and args.size() > wa + 1:
+		var names := Weather.PRESETS.map(func(n: String) -> String: return n.to_lower().replace(" ", "_"))
+		var wi: int = names.find(args[wa + 1].to_lower())
+		if wi >= 0:
+			Weather.use_preset(hud.settings, wi)
+	var ca := args.find("--cam")
+	if ca >= 0 and args.size() > ca + 1:
+		hud.settings["cam_mode"] = int(args[ca + 1])
+	var ta := args.find("--time")
+	if ta >= 0 and args.size() > ta + 1:
+		hud.settings["w_time"] = float(args[ta + 1])
 	if _web:
 		get_viewport().size_changed.connect(_apply_web_resolution)
 	_apply_settings()
@@ -137,10 +170,13 @@ func _setup_env() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-52, 35, 0)
 	sun.light_energy = 0.85
-	sun.shadow_enabled = not _web
+	sun.shadow_enabled = false   # set by Graphics.apply from the Shadows setting
 	sun.directional_shadow_max_distance = 70.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	add_child(sun)
+	weather = Weather.new()
+	add_child(weather)
+	weather.setup(env, sun)
 
 
 # ------------------------------------------------------------------ input
@@ -184,11 +220,14 @@ func _setup_input() -> void:
 	_add_action("whip_e", [_key(KEY_E)])
 	_add_action("pop", [_key(KEY_SPACE), _joy_btn(JOY_BUTTON_A)])
 	_add_action("reset", [_key(KEY_R), _joy_btn(JOY_BUTTON_Y)])
+	_add_action("camera_cycle", [_key(KEY_V), _joy_btn(JOY_BUTTON_DPAD_UP)])
 	_add_action("menu", [_key(KEY_ESCAPE), _joy_btn(JOY_BUTTON_START)])
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if _auto:
+		return
+	if community.visible:
 		return
 	if hud.is_main_menu_open():
 		if event.is_action_pressed("menu"):
@@ -197,6 +236,14 @@ func _unhandled_input(event: InputEvent) -> void:
 	if replay.active:
 		if event.is_action_pressed("menu"):
 			replay.close()
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("camera_cycle") and not build.active and not hud.is_menu_open():
+		var next := (cam.mode + 1) % ChaseCam.Mode.size()
+		hud.settings["cam_mode"] = next
+		cam.set_mode(next)
+		cam.show_mode_name()
+		hud.sync_camera_view()
 		get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed("build_toggle") and not hud.is_menu_open():
@@ -223,11 +270,23 @@ func _apply_settings() -> void:
 	cam.height = s["cam_height"]
 	cam.base_fov = s["fov"]
 	cam.ride_motion = s["ride_motion"]
+	if int(s.get("cam_mode", 0)) != cam.mode:
+		cam.set_mode(int(s.get("cam_mode", 0)))
 	ride_audio.volume = s["ride_volume"]
 	bike.steer_sensitivity = s["steer_sens"]
 	bike.whip_strength = s["whip_strength"]
 	bike.pop_strength = s["pop_strength"]
 	bike.beta_whip = bool(s["beta_whip"]) and not _auto
+	build.apply_camera_settings(s)
+	_apply_graphics()
+
+
+func _apply_graphics() -> void:
+	var cull: Array[Node] = [features]
+	Graphics.apply(self, hud.settings, cam, terrain, cull, _web)
+	weather.apply(hud.settings)
+	# the cheap contact-shadow quad only stands in when real sun shadows are off
+	bike.set_contact_shadow(not Graphics.shadows_on(hud.settings))
 
 
 func _apply_web_resolution() -> void:
@@ -390,6 +449,7 @@ func _start_editor_test(spawn: Transform3D, speed: float) -> void:
 
 
 func _on_build_exited() -> void:
+	_apply_graphics()   # distance-cull anything placed in the workshop
 	_leave_editor()
 	if bike.is_crashed:
 		reset_bike()
@@ -537,6 +597,9 @@ func _tour(delta: float) -> void:
 	_auto_t += delta
 	var t := _auto_t
 	var shots := [0.6, 2.5, 5.0, 8.0]
+	if OS.get_cmdline_user_args().has("--replay-tour"):
+		_replay_tour(t, delta)
+		return
 	if not build.active:
 		bike.in_throttle = 1.0 if t > 0.3 and t < 9.0 else 0.0
 		bike.in_steer = 0.0
@@ -558,11 +621,66 @@ func _tour(delta: float) -> void:
 		Input.action_press("build_apply")
 	else:
 		Input.action_release("build_apply")
-	for s: float in [10.5, 12.6]:
+	if t >= 12.7 and t - delta < 12.7:
+		# draft a gap jump (run-in, lip, landing) ahead of the camera to show the flight preview
+		build.select_tool(Terrain.Tool.JUMP)
+		build.clear_draft()
+		build.set_field("run_in", 60.0)
+		var f := -build.cam.global_basis.z
+		f.y = 0.0
+		f = f.normalized()
+		for k: float in [-14.0, 0.0, 9.0]:
+			var p := build.focus + f * k
+			p.y = terrain.get_height(p.x, p.z)
+			build._set_point(p)
+		build._moving_point = false
+	for s: float in [10.5, 12.6, 13.6]:
 		if t >= s and t - delta < s:
 			_save_shot.call_deferred("%s/tour_build_%04.1f.png" % [_auto_dir, s])
-	if t > 13.0:
+	if t > 14.0:
 		Terrain.clear_saved_edits()
+		get_tree().quit()
+
+
+## Opens the community panel against the live server: shares an outfit and the map, lists
+## them, fetches the outfit back by code. Prints the codes so they can be removed after.
+## Rides two short runs, then opens the replay and drives its controls for screenshots.
+func _replay_tour(t: float, delta: float) -> void:
+	if not replay.active:
+		bike.in_throttle = 1.0 if t > 0.3 else 0.0
+		bike.in_steer = sin(t * 0.8) * 0.12
+		replay.record(delta, ragdoll)
+	if t >= 4.0 and t - delta < 4.0:
+		reset_bike()
+	var steps := {
+		8.0: func() -> void:
+			hud.hide()
+			replay.open(ragdoll),
+		9.0: func() -> void: replay._seek(1.0),
+		9.5: func() -> void: replay._add_cut(),
+		10.5: func() -> void: replay._rate_i = 1,
+		11.5: func() -> void: replay._set_camera(3),
+		12.5: func() -> void: replay._set_camera(4),
+		13.5: func() -> void: replay._set_camera(5),
+		15.0: func() -> void: replay._set_camera(6),
+		16.0: func() -> void:
+			replay._mark_slow(),
+		16.6: func() -> void:
+			replay._mark_slow()
+			replay._set_trim_in(),
+		17.0: func() -> void:
+			replay._save_clip()
+			replay._open_menu(),
+		17.6: func() -> void: replay._show_saved(),
+		18.2: func() -> void: replay.open_saved(RideReplay.list_saved()[0], ragdoll),
+	}
+	for k: float in steps:
+		if t >= k and t - delta < k:
+			steps[k].call()
+	for s: float in [8.6, 10.0, 11.0, 12.0, 13.0, 14.8, 15.6, 16.8, 17.3, 17.9, 19.0]:
+		if t >= s and t - delta < s:
+			_save_shot.call_deferred("%s/rp_%04.1f.png" % [_auto_dir, s])
+	if t > 19.3:
 		get_tree().quit()
 
 

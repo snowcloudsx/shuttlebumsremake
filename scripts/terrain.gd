@@ -42,7 +42,7 @@ const GRASS_DARK := Color(0.22, 0.40, 0.05)
 const DIRT := Color(0.66, 0.50, 0.38)
 const DIRT_DARK := Color(0.50, 0.37, 0.25)
 
-enum Tool { RAISE, LOWER, SMOOTH, FLATTEN, TRAIL, ERASE, ROUGHEN, PAINT, CLEAR, RESTORE, PATH, LIP, JUMP, OBJECT, WOOD, SPAWN }
+enum Tool { RAISE, LOWER, SMOOTH, FLATTEN, TRAIL, ERASE, ROUGHEN, PAINT, CLEAR, RESTORE, PATH, LIP, JUMP, OBJECT, WOOD, SPAWN, BERM }
 
 ## Trail control points (x, z), run through a Catmull-Rom spline.
 const TRAIL_CTRL := [
@@ -599,6 +599,67 @@ func build_corridor(line: PackedVector3Array, width: float, surface: float, bank
 		_set_vertex(index, Vector2(lerpf(heights[index], sample.y, blend), paint))
 
 
+## Banked turn along `line` (ground-level spline through entry, apex, exit). `turn` is +1 for a
+## left-hand turn, -1 for right; the wall rises on the outside to `wall` metres, curving up from a
+## flat inside line (a real berm's concave face), with a packed back slope behind it. Wall height
+## ramps in and out over the first and last quarter so the entry and exit stay smooth.
+func build_berm(line: PackedVector3Array, width: float, wall: float, turn: float, surface: float) -> void:
+	if line.size() < 2:
+		return
+	var hw := width * 0.5
+	var back := wall / tan(deg_to_rad(38.0)) + 1.0
+	var reach := hw + back + 1.5
+	var total := 0.0
+	var along := PackedFloat32Array([0.0])
+	for k in range(1, line.size()):
+		total += Vector2(line[k].x - line[k - 1].x, line[k].z - line[k - 1].z).length()
+		along.append(total)
+	var best := {}
+	for k in range(1, line.size()):
+		var a := line[k - 1]
+		var b := line[k]
+		var start := Vector2(a.x, a.z)
+		var run := Vector2(b.x - a.x, b.z - a.z)
+		var length := run.length()
+		if length < 0.001:
+			continue
+		var tangent := run / length
+		for z in range(maxi(1, floori(minf(a.z, b.z) - reach + HALF)), mini(N - 2, ceili(maxf(a.z, b.z) + reach + HALF)) + 1):
+			for x in range(maxi(1, floori(minf(a.x, b.x) - reach + HALF)), mini(N - 2, ceili(maxf(a.x, b.x) + reach + HALF)) + 1):
+				var offset := Vector2(x - HALF, z - HALF) - start
+				var u := clampf(offset.dot(tangent) / length, 0.0, 1.0)
+				var distance := (offset - run * u).length()
+				var index := z * N + x
+				var limit: float = (best[index] as Vector4).x if best.has(index) else reach
+				if distance < limit:
+					# lateral offset, positive toward the outside of the turn
+					var side := tangent.cross(offset) * turn
+					best[index] = Vector4(distance, side, (along[k - 1] + length * u) / maxf(total, 0.01), lerpf(a.y, b.y, u))
+	for index: int in best:
+		var v: Vector4 = best[index]
+		var t := v.z
+		var ramp := smoothstep(0.0, 0.28, t) * (1.0 - smoothstep(0.72, 1.0, t))
+		var h := wall * ramp
+		var lateral := clampf(v.y, -reach, reach)
+		var target: float
+		var blend := 1.0
+		if lateral <= -hw:
+			target = v.w
+			blend = 1.0 - smoothstep(hw, hw + 1.5, -lateral)
+		elif lateral <= hw:
+			target = v.w + h * pow((lateral + hw) / (2.0 * hw), 1.8)
+		else:
+			target = v.w + h * (1.0 - smoothstep(0.0, back, lateral - hw))
+			blend = 1.0 - smoothstep(back * 0.8, back + 1.5, lateral - hw)
+		# fade the whole stamp in at the very ends of the line
+		blend *= 1.0 - smoothstep(0.0, 1.0, maxf(0.0, (absf(t - 0.5) - 0.47) / 0.03))
+		if t <= 0.001 or t >= 0.999:
+			blend *= 0.5
+		var paint_blend := (1.0 - smoothstep(hw + 0.4, hw + back * 0.6, absf(lateral))) * blend
+		var paint := lerpf(dirt[index], surface, paint_blend) if surface >= 0.0 else dirt[index]
+		_set_vertex(index, Vector2(lerpf(heights[index], target, blend), paint))
+
+
 func has_dirty() -> bool:
 	return not _dirty.is_empty()
 
@@ -777,7 +838,7 @@ func _chunk_mesh(ci: int, cj: int) -> ArrayMesh:
 
 func _build_mesh() -> void:
 	_grid = _grid_indices(_chunk_size, 1)
-	if web_rendering:
+	if true:   # all platforms; Graphics' "Level of detail" sets viewport.mesh_lod_threshold
 		_lods = {0.07: _grid_indices(_chunk_size, 2), 0.22: _grid_indices(_chunk_size, 4),
 			0.52: _grid_indices(_chunk_size, 8)}
 	_mat = StandardMaterial3D.new()

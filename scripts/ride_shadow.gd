@@ -3,6 +3,7 @@ extends MeshInstance3D
 
 const SHADER := preload("res://scripts/ride_shadow.gdshader")
 var _material := ShaderMaterial.new()
+var enabled := true     # off when real sun shadows are on (Graphics settings)
 
 
 func _ready() -> void:
@@ -17,7 +18,7 @@ func _ready() -> void:
 
 func place_shadow(center: Vector3, ground_y: float, normal: Vector3, heading: Vector3) -> void:
 	var gap := maxf(0.0, center.y - ground_y - 0.38)
-	visible = gap < 3.7
+	visible = enabled and gap < 3.7
 	if not visible:
 		return
 	var tangent := heading - normal * heading.dot(normal)

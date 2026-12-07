@@ -38,6 +38,8 @@ func rebuild() -> void:
 				_prop(item)
 			"wood":
 				_wood_path(item)
+			"dirt":
+				_objects.add_child(DirtShapes.from_item(terrain, item))
 	for spawn: Dictionary in terrain.editor_data.get("spawns", []):
 		_marker(_markers, spawn["point"])
 

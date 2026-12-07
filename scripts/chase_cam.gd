@@ -9,6 +9,20 @@ var height := 1.6
 var base_fov := 70.0
 var ride_motion := 0.8
 var _heading := Vector3.FORWARD
+
+## Views: the classic chase cam, a GoPro on top of the helmet, one on the chin bar
+## view, and a cinematic drone that films the rider from the side and cuts to a new
+## spot when the rider gets away from it. V / D-pad up cycles (main.gd).
+enum Mode { CHASE, HELMET, CHIN, DRONE }
+const MODE_NAMES := ["Chase", "Helmet cam", "Chin cam", "Drone"]
+var mode := Mode.CHASE
+var _pov_basis := Basis()
+var _drone_pos := Vector3.ZERO
+var _drone_look := Vector3.ZERO
+var _drone_side := 1.0
+var _drone_t := 0.0
+var _drone_ready := false
+var _toast: Label
 var _speed_effect := 0.0
 var _brake_effect := 0.0
 var _roughness := 0.0
@@ -31,6 +45,9 @@ func _kick(strength: float) -> void:
 
 
 func snap() -> void:
+	_drone_ready = false
+	if bike:
+		_pov_basis = bike.get_global_transform_interpolated().basis.orthonormalized()
 	_speed_effect = 0.0
 	_brake_effect = 0.0
 	_roughness = 0.0
@@ -57,8 +74,51 @@ func _bike_fwd() -> Vector3:
 	return f.normalized() if f.length() > 0.1 else _heading
 
 
+## Shows the view name for a moment after switching.
+func show_mode_name() -> void:
+	if _toast == null:
+		var layer := CanvasLayer.new()
+		layer.layer = 5
+		add_child(layer)
+		_toast = Label.new()
+		_toast.add_theme_font_size_override("font_size", 20)
+		_toast.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
+		_toast.add_theme_constant_override("shadow_offset_x", 1)
+		_toast.add_theme_constant_override("shadow_offset_y", 1)
+		_toast.anchor_left = 0.5
+		_toast.anchor_right = 0.5
+		_toast.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_toast.offset_top = 46
+		layer.add_child(_toast)
+	_toast.text = "CAMERA · " + String(MODE_NAMES[mode]).to_upper()
+	_toast.modulate.a = 1.0
+	var tw := create_tween()
+	tw.tween_interval(1.4)
+	tw.tween_property(_toast, "modulate:a", 0.0, 0.5)
+
+
+func set_mode(m: int) -> void:
+	mode = clampi(m, 0, Mode.size() - 1) as Mode
+	_drone_ready = false
+	_pov_basis = bike.get_global_transform_interpolated().basis.orthonormalized() if bike else Basis()
+	h_offset = 0.0
+	v_offset = 0.0
+	near = 0.05
+	if mode == Mode.CHASE or mode == Mode.DRONE:
+		snap()
+
+
 func _process(delta: float) -> void:
 	if bike == null:
+		return
+	# riding views need the rider on the bike; after a crash they fall back to the chase cam
+	set_meta("onboard", 1.0 if mode in [Mode.HELMET, Mode.CHIN] and not bike.is_crashed else 0.0)
+	if mode == Mode.DRONE:
+		_drone(delta)
+		return
+	if mode != Mode.CHASE and not bike.is_crashed:
+		_point_of_view(delta, mode == Mode.HELMET)
 		return
 	var t := _target()
 	var lv := bike.linear_velocity
@@ -104,3 +164,98 @@ func _process(delta: float) -> void:
 	fov = base_fov + (9.0 * _speed_effect - 2.5 * _brake_effect - 2.3 * thump) * ride_motion
 	h_offset = sin(_motion_time * 41.0) * _roughness * 0.022 * ride_motion
 	v_offset = (sin(_motion_time * 59.0) * _roughness * 0.035 - dip * 0.22) * ride_motion
+
+
+# ------------------------------------------------------------------ first-person views
+
+func _point_of_view(delta: float, helmet: bool) -> void:
+	var xf := bike.get_global_transform_interpolated()
+	var rider: Rider = bike.rider
+	var seg: Dictionary = rider.seg
+	var b := xf.basis.orthonormalized()
+	var head: Vector3 = seg["head"][0]
+	# the head turns and rolls with the upper body (whips) and pitches with lean back / forward
+	var head_basis := Basis(Vector3.UP, rider.counter_yaw) * Basis(Vector3.BACK, rider.counter_roll) 		* Basis(Vector3.RIGHT, -rider.lean_fb * 0.12)
+	var local: Vector3
+	var look: Basis
+	if helmet:
+		# GoPro on top of the helmet, tipped down a little
+		local = head + head_basis * Vector3(0, 0.17, -0.06)
+		look = head_basis * Basis(Vector3.RIGHT, deg_to_rad(-10.0))
+		fov = minf(base_fov + 28.0, 110.0)
+	else:
+		# on the chin bar of the full-face: low and forward of the face, so the bars, the
+		# fork crowns and the front wheel sit in the bottom of the frame
+		local = head + head_basis * Vector3(0, -0.09, -0.155)
+		look = head_basis * Basis(Vector3.RIGHT, deg_to_rad(-29.0))
+		fov = minf(base_fov + 24.0, 108.0)
+	var want := (b * look).orthonormalized()
+	# a light rotational smoothing takes out tick-rate jitter but keeps the mount's motion
+	_pov_basis = _pov_basis.slerp(want, 1.0 - exp(-28.0 * delta)).orthonormalized()
+	global_transform = Transform3D(_pov_basis, xf * local)
+	# the chin mount sits right over the jersey: a deeper near plane trims the cloth that
+	# would otherwise fill the bottom of the frame in a tuck
+	near = 0.05 if helmet else 0.16
+	h_offset = 0.0
+	v_offset = 0.0
+
+
+# ------------------------------------------------------------------ drone
+
+func _drone(delta: float) -> void:
+	var xf := bike.get_global_transform_interpolated()
+	var target := xf.origin + Vector3.UP * (0.9 if not bike.is_crashed else 0.3)
+	var vel := bike.linear_velocity
+	var hv := Vector3(vel.x, 0, vel.z)
+	var dir := hv.normalized() if hv.length() > 1.0 else _bike_fwd()
+	var side := dir.cross(Vector3.UP).normalized() * _drone_side
+	_drone_t += delta
+	if not _drone_ready:
+		_drone_cut(target, dir, side, hv)
+	# hold a slowly drifting framing beside the rider: the drone glides toward its mark
+	# with a soft lag, so the rider moves through the frame like a filmed shot
+	var drift := sin(_drone_t * 0.17) * 0.5
+	var mark := target + (side * cos(drift) + dir * sin(drift)) * 9.0 + Vector3.UP * 3.2
+	if terrain:
+		mark.y = maxf(mark.y, terrain.get_height(mark.x, mark.z) + 2.5)
+	_drone_pos = _drone_pos.lerp(mark, 1.0 - exp(-0.9 * delta))
+	if terrain:
+		_drone_pos.y = maxf(_drone_pos.y, terrain.get_height(_drone_pos.x, _drone_pos.z) + 1.5)
+	_drone_look = _drone_look.lerp(target, 1.0 - exp(-5.0 * delta))
+	var dist := _drone_pos.distance_to(target)
+	# cut to a fresh angle when the rider has outrun the drone or the ground blocks the view
+	if dist > 24.0 or _drone_t > 9.0 and _blocked(_drone_pos, target):
+		_drone_side = -_drone_side
+		_drone_cut(target, dir, -side, hv)
+		dist = _drone_pos.distance_to(target)
+	global_position = _drone_pos
+	if _drone_pos.distance_to(_drone_look) > 0.1:
+		look_at(_drone_look)
+	# keep the rider a similar size in frame: narrow lens far away, wider up close
+	fov = clampf(rad_to_deg(2.0 * atan(3.2 / maxf(dist, 1.0))), 22.0, base_fov)
+	h_offset = 0.0
+	v_offset = 0.0
+
+
+func _drone_cut(target: Vector3, dir: Vector3, side: Vector3, hv: Vector3) -> void:
+	# place the drone ahead of the rider on one side, so they ride into and past the shot
+	var lead := hv * 1.6
+	_drone_pos = target + lead + side * 8.0 + dir * 4.0 + Vector3.UP * 3.0
+	if terrain:
+		_drone_pos.y = maxf(_drone_pos.y, terrain.get_height(_drone_pos.x, _drone_pos.z) + 2.5)
+	_drone_look = target
+	_drone_t = 0.0
+	_drone_ready = true
+	global_position = _drone_pos
+	look_at(target)
+	reset_physics_interpolation()
+
+
+func _blocked(from: Vector3, to: Vector3) -> bool:
+	if terrain == null:
+		return false
+	for i in range(1, 8):
+		var p := from.lerp(to, i / 8.0)
+		if p.y < terrain.get_height(p.x, p.z) + 0.2:
+			return true
+	return false

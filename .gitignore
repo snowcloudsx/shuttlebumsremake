@@ -5,3 +5,9 @@
 build/
 # Reference video, kept local only
 inspiration/
+# VPS credentials: never commit
+vpsdetails.txt
+# local server test data
+*.db
+*.db-wal
+*.db-shm

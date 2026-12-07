@@ -8,6 +8,7 @@ extends Control
 signal ride_pressed
 signal rollers_pressed
 signal workshop_pressed
+signal garage_pressed
 signal settings_pressed
 signal quit_pressed
 
@@ -57,6 +58,7 @@ func _ready() -> void:
 	col.add_child(_list)
 	_row("RIDE", "ridge start", func() -> void: ride_pressed.emit())
 	_rollers = _row("ROLLER LINE", "five-crest practice", func() -> void: rollers_pressed.emit())
+	_row("GARAGE", "rider kit, bike paint", func() -> void: garage_pressed.emit())
 	_row("TRAIL WORKSHOP", "sculpt, paint, build trails", func() -> void: workshop_pressed.emit())
 	_row("SETTINGS", "", func() -> void: settings_pressed.emit())
 	if OS.get_name() != "Web":
@@ -73,6 +75,12 @@ func open(rollers_available: bool) -> void:
 	set_interactive(true)
 	show()
 	_rows[0].grab_focus()
+
+
+func focus_row(label: String) -> void:
+	for b in _rows:
+		if b.text.strip_edges() == label:
+			b.grab_focus()
 
 
 ## Turned off while the settings panel is open on top, so focus can't wander into the rows.
