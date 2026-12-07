@@ -9,6 +9,7 @@ const MASSES := {
 }
 
 var bodies := {}
+var skin: RiderSkin
 
 
 func build(rider: Rider, lin_vel: Vector3, ang_vel: Vector3, com: Vector3) -> void:
@@ -60,6 +61,10 @@ func build(rider: Rider, lin_vel: Vector3, ang_vel: Vector3, com: Vector3) -> vo
 		_joint("ua_" + s, "fa_" + s, t * (rider.seg["fa_" + s][0] as Vector3), 70.0, 10.0)
 		_joint("torso", "th_" + s, t * (rider.seg["th_" + s][0] as Vector3), 70.0, 20.0)
 		_joint("th_" + s, "sh_" + s, t * (rider.seg["sh_" + s][0] as Vector3), 65.0, 5.0)
+	# skinned character that follows the bodies (the per-body meshes are empty placeholders)
+	if rider.has_method("make_ragdoll_skin"):
+		skin = rider.make_ragdoll_skin(bodies)
+		add_child(skin)
 
 
 func _joint(a: String, b: String, pos: Vector3, swing: float, twist: float) -> void:

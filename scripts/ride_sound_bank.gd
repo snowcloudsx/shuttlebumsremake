@@ -1,0 +1,101 @@
+extends RefCounted
+## Original procedural samples. Loops blend across their seam before being encoded.
+
+const RATE := 32000
+const SEAM := 960
+
+
+static func make(kind: String, duration: float, loop := false, cadence := 0) -> AudioStreamWAV:
+	var random := RandomNumberGenerator.new()
+	random.seed = hash(kind) + cadence
+	var count := roundi(duration * RATE)
+	var seam := SEAM if loop else 0
+	var stereo := kind == "wind"
+	var samples := PackedVector2Array()
+	samples.resize(count + seam)
+	var bass := 0.0
+	var mid := 0.0
+	var treble := 0.0
+	var gust := 0.0
+	var stereo_air := 0.0
+	var pebble := 0.0
+	var stroke := 0.0
+	for i in samples.size():
+		var t := float(i) / RATE
+		var raw := random.randf_range(-1.0, 1.0)
+		bass = lerpf(bass, raw, 0.016)
+		mid = lerpf(mid, raw, 0.126)
+		treble = lerpf(treble, raw, 0.42)
+		gust = lerpf(gust, raw, 0.0011)
+		stereo_air = lerpf(stereo_air, random.randf_range(-1.0, 1.0), 0.065) if stereo else 0.0
+		pebble *= 0.983
+		if absf(raw) > 0.994:
+			pebble += raw * 0.46
+		stroke *= 0.997
+		if raw > 0.998:
+			stroke = random.randf_range(0.18, 0.95)
+		var value := 0.0
+		match kind:
+			"ratchet":
+				var tooth := floorf(t * cadence)
+				var offset := 0.00038 * sin(tooth * 2.399963)
+				var hit := fposmod(t, 1.0 / cadence) - offset
+				if hit >= 0.0:
+					var pawl := 0.64 + 0.32 * sin(tooth * 1.72 + 0.5)
+					var ring := sin(TAU * 2270.0 * hit) + 0.48 * sin(TAU * 3494.0 * hit)
+					value = pawl * (ring * exp(-hit * 1400.0) * 0.43
+						+ (raw - treble) * exp(-hit * 2700.0) * 0.73)
+			"drive":
+				var link := fposmod(t, 1.0 / cadence)
+				var stride := 0.55 + 0.45 * sin(TAU * 1.7 * t)
+				value = (0.7 * (treble - mid) + 0.3 * sin(TAU * 920.0 * link)) * exp(-link * 360.0)
+				value *= 0.52 + stride * 0.48
+				value += bass * 0.48 + pebble * 0.095
+			"dirt":
+				value = bass * 0.68 + (mid - bass) * (0.72 + stroke * 0.55)
+				value += (treble - mid) * pebble * 1.2 + pebble * 0.26
+			"grass":
+				value = bass * 0.43 + (treble - mid) * (0.28 + stroke * 1.14) + bass * pebble * 0.7
+			"scrub":
+				var ripple := 0.65 + 0.35 * sin(TAU * (11.0 * t + gust * 0.44))
+				value = (bass * 0.72 + (treble - bass) * 0.88 + pebble * 0.42) * ripple
+			"rotor":
+				var grit := maxf(0.0, sin(TAU * 8.0 * t)) * (0.45 + stroke * 0.44)
+				var rub := sin(TAU * (1240.0 * t + gust * 0.022))
+				value = grit * (rub * 0.25 + (treble - mid) * 0.82)
+			"wind":
+				var buffet := 0.72 + 0.24 * sin(TAU * 0.63 * t)
+				value = (bass * 1.25 + mid * 0.31 + gust * 3.7) * buffet
+			"bottom_out":
+				var body := sin(TAU * (62.0 * t - 34.0 * t * t)) * exp(-17.0 * t)
+				var click := sin(TAU * 620.0 * t) * exp(-78.0 * t)
+				value = body * 0.66 + click * 0.23 + (mid * 0.73 + pebble * 0.4) * exp(-13.0 * t)
+			"crash":
+				var second := maxf(t - 0.093, 0.0)
+				var third := maxf(t - 0.21, 0.0)
+				value = (bass * 2.1 + (treble - bass) * 0.62) * exp(-6.3 * t)
+				value += sin(TAU * 82.0 * t) * exp(-31.0 * t) * 0.53
+				value += sin(TAU * 192.0 * second) * exp(-23.0 * second) * 0.37
+				value += sin(TAU * 136.0 * third) * exp(-39.0 * third) * 0.27
+		if not loop:
+			value *= smoothstep(0.0, 0.0025, t) * (1.0 - smoothstep(duration - 0.055, duration, t))
+		samples[i] = Vector2(value + stereo_air * 0.42, value - stereo_air * 0.42)
+
+	var channels := 2 if stereo else 1
+	var pcm := PackedByteArray()
+	pcm.resize(count * 2 * channels)
+	for i in count:
+		var sample := samples[i]
+		if i < seam:
+			sample = samples[count + i].lerp(sample, smoothstep(0.0, seam, i))
+		for channel in channels:
+			pcm.encode_s16((i * channels + channel) * 2, roundi(tanh(sample[channel] * 1.5) * 32500.0))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.stereo = stereo
+	wav.mix_rate = RATE
+	wav.data = pcm
+	if loop:
+		wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		wav.loop_end = count
+	return wav

@@ -1,32 +1,77 @@
 class_name Hud
 extends CanvasLayer
-## Controls hint (top-left), telemetry (under it), crash message (top-centre) and the settings menu.
+## Ride gauges, telemetry, crash message and pause menu.
 
 signal reset_requested
 signal settings_changed
+signal replay_requested
+signal route_requested
+signal editor_requested
+signal ride_requested(rollers: bool)
+signal main_menu_requested
 
-const CONTROLS := "W / S (RT / LT) - pedal / brake\nA / D (left stick) - steer / lean, spin in air\nArrows (right stick) - lean back / forward, whip\nSpace (A) - hold to load, release to pop\nR (Y) - reset\nB (Select) - trail builder\nT (R3) - telemetry\nMenu (Start / Esc) settings"
+const LANDING_EDGE := preload("res://scripts/landing_edge.gdshader")
+
+const RIDE_CONTROLS := "W / S (RT / LT) - pedal / brake\nA / D (left stick) - steer / lean\n"
+const CLASSIC_AIR := "A / D - spin in air\nArrows (right stick) - lean and whip\n"
+const BETA_AIR := "In air: A / D aims the fork, W / S dips / lifts the nose\nLeft / Right swings the rear, Up / Down tucks / drops it\n"
+const OTHER_CONTROLS := "Space (A) - hold to load, release to pop\nR (Y) - reset\nB (Select) - trail builder\nT (R3) - telemetry\nMenu (Start / Esc) settings"
 
 var settings := {
 	"cam_distance": 4.3, "cam_height": 1.6, "fov": 70.0,
+	"ride_motion": 0.8, "ride_volume": 0.8,
 	"steer_sens": 1.0, "whip_strength": 1.0, "pop_strength": 1.0,
-	"invert_lean": false, "show_controls": true, "show_telemetry": true,
+	"invert_lean": false, "show_controls": true, "show_telemetry": not OS.has_feature("web"),
+	"qe_whips": true, "beta_whip": false,
+	"web_quality": 0,
 }
 
 ## Set by main; telemetry reads speed / lean / steer / air time / grounded from it.
 var bike: Bike
+var map_name := ""
 
 var _controls: Label
 var _crash: Label
 var _telemetry: Label
+var _gauges: Gauges
 var _menu: PanelContainer
+var _pause_page: VBoxContainer
+var _settings_page: VBoxContainer
+var _run_summary: Label
 var _first_button: Button
+var _settings_button: Button
+var _settings_back: Button
+var _watch_replay: Button
+var _route_button: Button
+var _main: MainMenu
+var _settings_from_main := false
+var _rollers_available := false
+var _impact_screen: ColorRect
+var _impact_material: ShaderMaterial
+var _impact := 0.0
+var _impact_warmup := 0
+var _run_time := 0.0
+var _top_speed := 0.0
+var _distance := 0.0
+var _longest_air := 0.0
+var _telemetry_delay := 0.0
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_load()
-	_controls = _label(CONTROLS, 11)
+	_impact_screen = ColorRect.new()
+	_impact_screen.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_impact_screen.hide()
+	_impact_material = ShaderMaterial.new()
+	_impact_material.shader = LANDING_EDGE
+	_impact_screen.material = _impact_material
+	add_child(_impact_screen)
+	_impact_screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if OS.has_feature("web"):
+		_impact_warmup = 3
+		_impact_screen.show()
+	_controls = _label("", 11)
 	_controls.position = Vector2(8, 6)
 	_controls.modulate = Color(1, 1, 1, 0.85)
 	add_child(_controls)
@@ -34,6 +79,15 @@ func _ready() -> void:
 	_telemetry.position = Vector2(8, 6)
 	_telemetry.add_theme_color_override("font_color", Color(0.85, 1.0, 0.85))
 	add_child(_telemetry)
+	_gauges = Gauges.new()
+	add_child(_gauges)
+	var touch := DisplayServer.is_touchscreen_available() or OS.get_cmdline_user_args().has("--touch")
+	_gauges.set_anchors_preset(
+		Control.PRESET_CENTER_BOTTOM if touch else Control.PRESET_BOTTOM_LEFT)
+	_gauges.offset_left = -_gauges.size.x * 0.5 if touch else 16.0
+	_gauges.offset_right = _gauges.offset_left + _gauges.size.x
+	_gauges.offset_top = -_gauges.size.y - 12.0
+	_gauges.offset_bottom = -12.0
 	if not InputMap.has_action("telemetry"):
 		InputMap.add_action("telemetry")
 		var k := InputEventKey.new()
@@ -51,6 +105,7 @@ func _ready() -> void:
 	_crash.visible = false
 	add_child(_crash)
 	_build_menu()
+	_build_main_menu()
 	_apply_visibility()
 
 
@@ -73,15 +128,34 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
-func _process(_delta: float) -> void:
-	if not _telemetry.visible:
+func _process(delta: float) -> void:
+	if not visible:
 		return
+	if _impact_warmup > 0:
+		_impact_warmup -= 1
+	elif _impact_screen.visible:
+		_impact *= exp(-9.5 * delta)
+		_impact_material.set_shader_parameter("impact", _impact * float(settings["ride_motion"]))
+		if _impact < 0.008 or float(settings["ride_motion"]) <= 0.0:
+			_impact_screen.hide()
+	if is_instance_valid(bike):
+		var travel := bike.suspension_travel()
+		var beta_air := bike.beta_whip and bike.since_ground > 0.08 and not bike.is_crashed
+		_gauges.front_label = "FRONT" if beta_air else "STEER"
+		_gauges.rear_label = "REAR" if beta_air else "BODY"
+		_gauges.show_state(bike.speed * 3.6, bike.in_steer, bike.in_rear_whip if beta_air else bike.in_whip,
+			travel.x, travel.y, bike.is_crashed, bike.in_brake - bike.in_throttle, bike.in_pitch)
+	_telemetry_delay -= delta
+	if not _telemetry.visible or _telemetry_delay > 0.0:
+		return
+	_telemetry_delay = 0.1
 	_telemetry.position.y = 6.0 + (_controls.size.y + 8.0 if _controls.visible else 0.0)
 	if bike == null or not is_instance_valid(bike):
 		_telemetry.text = "telemetry: no bike"
 		return
 	var g: Array = bike.grounded
-	_telemetry.text = "speed  %5.1f km/h\nlean   %+6.1f deg\nsteer  %+6.1f deg\nair    %5.2f s\nground F:%s R:%s%s" % [
+	_telemetry.text = "fps    %5d\nspeed  %5.1f km/h\nlean   %+6.1f deg\nsteer  %+6.1f deg\nair    %5.2f s\nground F:%s R:%s%s" % [
+		Engine.get_frames_per_second(),
 		bike.speed * 3.6, rad_to_deg(bike.lean), rad_to_deg(bike.steer), bike.air_time,
 		"Y" if g[0] else "-", "Y" if g[1] else "-", "\nCRASHED" if bike.is_crashed else ""]
 
@@ -91,64 +165,240 @@ func show_crash(msg: String) -> void:
 	_crash.visible = msg != ""
 
 
+## True while the pause menu, its settings page or the main menu is up.
 func is_menu_open() -> bool:
-	return _menu.visible
+	return _menu.visible or is_main_menu_open()
+
+
+func is_main_menu_open() -> bool:
+	return _main != null and _main.visible
+
+
+## Title screen: pauses the world behind it and hides the ride HUD.
+func show_main_menu(rollers_available := _rollers_available) -> void:
+	_rollers_available = rollers_available
+	_menu.hide()
+	get_tree().paused = true
+	_main.map_name = map_name
+	_main.open(rollers_available)
+	_set_ride_hud(false)
+
+
+## Esc / B on the main menu: closes settings if open over it, otherwise does nothing.
+func main_menu_back() -> void:
+	if _settings_from_main:
+		_show_settings(false)
+
+
+func _leave_main_menu() -> void:
+	_main.hide()
+	_menu.hide()
+	get_tree().paused = false
+	_set_ride_hud(true)
+	_save()
+
+
+func _set_ride_hud(on: bool) -> void:
+	_gauges.visible = on
+	_crash.modulate.a = 1.0 if on else 0.0
+	_apply_visibility()
+	if not on:
+		_controls.hide()
+		_telemetry.hide()
+
+
+func _build_main_menu() -> void:
+	_main = MainMenu.new()
+	_main.map_name = map_name
+	_main.hide()
+	add_child(_main)
+	move_child(_main, _menu.get_parent().get_index())   # under the settings panel
+	_main.ride_pressed.connect(func() -> void:
+		_leave_main_menu()
+		ride_requested.emit(false))
+	_main.rollers_pressed.connect(func() -> void:
+		_leave_main_menu()
+		ride_requested.emit(true))
+	_main.workshop_pressed.connect(func() -> void:
+		# main.gd's editor hook expects a menu to be open; it closes it via toggle_menu()
+		editor_requested.emit())
+	_main.settings_pressed.connect(func() -> void:
+		_settings_from_main = true
+		_main.set_interactive(false)
+		_menu.show()
+		_show_settings(true))
+	_main.quit_pressed.connect(func() -> void: get_tree().quit())
+
+
+func show_landing(load: float) -> void:
+	_impact = maxf(_impact, smoothstep(1.6, 10.0, load))
+	if _impact > 0.008 and float(settings["ride_motion"]) > 0.0:
+		_impact_material.set_shader_parameter("impact", _impact * float(settings["ride_motion"]))
+		_impact_screen.show()
+
+
+func set_replay_available(available: bool) -> void:
+	_watch_replay.disabled = not available
+
+
+func set_roller_route(available: bool, selected: bool) -> void:
+	_rollers_available = available
+	_route_button.visible = available
+	_route_button.text = "Start main line" if selected else "Start roller line"
+
+
+func focus_replay() -> void:
+	_watch_replay.grab_focus()
+
+
+func update_run(delta: float) -> void:
+	if bike.is_crashed:
+		return
+	_run_time += delta
+	_top_speed = maxf(_top_speed, bike.speed * 3.6)
+	_distance += bike.speed * delta
+	_longest_air = maxf(_longest_air, bike.air_time)
+
+
+func reset_run() -> void:
+	_impact = 0.0
+	_impact_screen.visible = _impact_warmup > 0
+	_run_time = 0.0
+	_top_speed = 0.0
+	_distance = 0.0
+	_longest_air = 0.0
 
 
 func toggle_menu() -> void:
+	if is_main_menu_open():
+		_leave_main_menu()
+		return
 	_menu.visible = not _menu.visible
 	get_tree().paused = _menu.visible
 	if _menu.visible:
+		_run_summary.text = "Time  %02d:%02d     Top speed  %.0f km/h\nDistance  %.0f m     Longest air  %.2f s" % [
+			floori(_run_time / 60.0), int(_run_time) % 60, _top_speed, _distance, _longest_air]
+		_show_settings(false)
 		_first_button.grab_focus()
 	else:
 		_save()
 
 
+func _show_settings(open: bool) -> void:
+	if not open and _settings_from_main:
+		_settings_from_main = false
+		_menu.hide()
+		_save()
+		_main.open(_rollers_available)
+		return
+	_pause_page.visible = not open
+	_settings_page.visible = open
+	_menu.reset_size()
+	if open:
+		_settings_back.grab_focus()
+	else:
+		_settings_button.grab_focus()
+
+
 func _build_menu() -> void:
 	_menu = PanelContainer.new()
-	_menu.set_anchors_preset(Control.PRESET_CENTER)
 	_menu.custom_minimum_size = Vector2(380, 0)
-	_menu.offset_left = -190
-	_menu.offset_right = 190
-	_menu.offset_top = -230
-	_menu.visible = false
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(center)
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.08, 0.09, 0.12, 0.92)
 	sb.set_corner_radius_all(8)
 	sb.set_content_margin_all(16)
 	_menu.add_theme_stylebox_override("panel", sb)
-	add_child(_menu)
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 8)
-	_menu.add_child(v)
-	var title := _label("Settings", 22)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(title)
-	_slider(v, "Camera distance", "cam_distance", 2.5, 9.0, 0.1)
-	_slider(v, "Camera height", "cam_height", 0.5, 4.0, 0.1)
-	_slider(v, "Field of view", "fov", 50.0, 100.0, 1.0)
-	_slider(v, "Steering sensitivity", "steer_sens", 0.4, 1.6, 0.05)
-	_slider(v, "Whip strength", "whip_strength", 0.4, 1.6, 0.05)
-	_slider(v, "Pop strength", "pop_strength", 0.5, 1.6, 0.05)
-	_check(v, "Invert lean (back / forward)", "invert_lean")
-	_check(v, "Show controls", "show_controls")
-	_check(v, "Show telemetry (T)", "show_telemetry")
+	center.add_child(_menu)
+	_pause_page = VBoxContainer.new()
+	_pause_page.add_theme_constant_override("separation", 8)
+	_menu.add_child(_pause_page)
+	_pause_page.add_child(_label("Ride paused", 24))
+	_pause_page.add_child(_label(map_name, 16))
+	_run_summary = _label("", 15)
+	_pause_page.add_child(_run_summary)
 	var resume := Button.new()
 	resume.text = "Resume"
 	resume.pressed.connect(toggle_menu)
-	v.add_child(resume)
+	_pause_page.add_child(resume)
 	_first_button = resume
 	var reset := Button.new()
-	reset.text = "Reset bike"
+	reset.text = "Restart run"
 	reset.pressed.connect(func() -> void:
 		toggle_menu()
 		reset_requested.emit())
-	v.add_child(reset)
+	_pause_page.add_child(reset)
+	_watch_replay = Button.new()
+	_watch_replay.text = "Watch replay"
+	_watch_replay.disabled = true
+	_watch_replay.pressed.connect(func() -> void: replay_requested.emit())
+	_pause_page.add_child(_watch_replay)
+	_route_button = Button.new()
+	_route_button.hide()
+	_route_button.pressed.connect(func() -> void: route_requested.emit())
+	_pause_page.add_child(_route_button)
+	var edit := Button.new()
+	edit.text = "Trail Workshop"
+	edit.pressed.connect(func() -> void: editor_requested.emit())
+	_pause_page.add_child(edit)
+	_settings_button = Button.new()
+	_settings_button.text = "Settings"
+	_settings_button.pressed.connect(_show_settings.bind(true))
+	_pause_page.add_child(_settings_button)
+	var to_main := Button.new()
+	to_main.text = "Main menu"
+	to_main.pressed.connect(func() -> void: main_menu_requested.emit())
+	_pause_page.add_child(to_main)
 	if OS.get_name() != "Web":
 		var quit := Button.new()
 		quit.text = "Quit"
 		quit.pressed.connect(func() -> void: get_tree().quit())
-		v.add_child(quit)
+		_pause_page.add_child(quit)
+
+	_settings_page = VBoxContainer.new()
+	_settings_page.add_theme_constant_override("separation", 8)
+	_menu.add_child(_settings_page)
+	_settings_page.add_child(_label("Settings", 22))
+	# (the back button below returns to whichever menu opened settings)
+	_slider(_settings_page, "Camera distance", "cam_distance", 2.5, 9.0, 0.1)
+	_slider(_settings_page, "Camera height", "cam_height", 0.5, 4.0, 0.1)
+	_slider(_settings_page, "Field of view", "fov", 50.0, 100.0, 1.0)
+	if OS.has_feature("web"):
+		_add_web_quality(_settings_page)
+	_slider(_settings_page, "Camera motion", "ride_motion", 0.0, 1.0, 0.05)
+	_slider(_settings_page, "Ride volume", "ride_volume", 0.0, 1.0, 0.05)
+	_slider(_settings_page, "Steering sensitivity", "steer_sens", 0.4, 1.6, 0.05)
+	_slider(_settings_page, "Whip strength", "whip_strength", 0.4, 1.6, 0.05)
+	_slider(_settings_page, "Pop strength", "pop_strength", 0.5, 1.6, 0.05)
+	_check(_settings_page, "Invert lean (back / forward)", "invert_lean")
+	_check(_settings_page, "Q / E whips", "qe_whips")
+	_check(_settings_page, "Beta front / rear air controls", "beta_whip")
+	_check(_settings_page, "Show controls", "show_controls")
+	_check(_settings_page, "Show telemetry (T)", "show_telemetry")
+	_settings_back = Button.new()
+	_settings_back.text = "Back"
+	_settings_back.pressed.connect(_show_settings.bind(false))
+	_settings_page.add_child(_settings_back)
+	_settings_page.hide()
+	_menu.hide()
+
+
+func _add_web_quality(parent: Control) -> void:
+	var row := HBoxContainer.new()
+	row.add_child(_label("Web rendering", 14))
+	var options := OptionButton.new()
+	for label in ["Performance", "Balanced", "Native resolution"]:
+		options.add_item(label)
+	options.select(clampi(int(settings["web_quality"]), 0, 2))
+	options.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(options)
+	parent.add_child(row)
+	options.item_selected.connect(func(index: int) -> void:
+		settings["web_quality"] = index
+		settings_changed.emit())
 
 
 func _slider(parent: Control, text: String, key: String, lo: float, hi: float, step: float) -> void:
@@ -187,6 +437,11 @@ func _check(parent: Control, text: String, key: String) -> void:
 
 func _apply_visibility() -> void:
 	if _controls:
+		var air: String = BETA_AIR if settings["beta_whip"] else CLASSIC_AIR
+		var extra := "Q / E - classic whip\n" if bool(settings["qe_whips"]) else ""
+		_controls.text = RIDE_CONTROLS + air + extra + OTHER_CONTROLS
+		if OS.has_feature("web"):
+			_controls.text = "W/S pedal & brake  ·  A/D steer  ·  Space pop\n" + air + extra + "R reset  ·  B workshop  ·  Esc menu"
 		_controls.visible = settings["show_controls"]
 	if _telemetry:
 		_telemetry.visible = settings["show_telemetry"]

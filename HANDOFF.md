@@ -1,0 +1,108 @@
+# Handoff: physics and riding vs. the reference videos
+
+## Codex continuation
+
+- Fresh Green Hills runs start on a new gravity-fed ridge with a gap and downhill landing. The original loop is still on the map. Version 3 sculpted saves continue to load with their original terrain and starting point.
+- The ride HUD shows speed, steering and body inputs, and front/rear suspension travel. The pause menu shows run time, top speed, distance, and longest air, with settings on a separate panel. Braking and lateral tyre slip emit dust.
+- A headless coast from the default spawn reached 83.3 km/h and landed 1.81 s of air without crashing. Headless checks also covered pause, settings navigation, run restart, touch gauge position, and brake dust. The shell test suite was skipped per the handoff.
+- Remaining work includes high-speed carving, rider weight shifts, camera tuning, replay, and V10 attribution.
+- Airborne controls now use torque-limited angular-speed targets. Releasing input damps rotation, and upright assistance fades through inversion. Timed frontflips and backflips landed on the Green Hills gap in headless runs.
+- Landings use slope alignment and impact speed to tune absorption, rider crouch, sound, and screen impact. Pause → Watch replay plays back up to three minutes of the current run with scrubbing, slow motion, sound, and three camera angles.
+- Settings can toggle classic Q/E whips separately from the beta air controls. Beta uses WASD for fork and nose placement and the arrow keys for rear swing and pitch trim.
+- Pause → Start roller line opens a five-crest practice route. Old terrain saves gain the line when the area is untouched. The rider counter-rotates against whips, and both live riding and replay show dust from loaded turns and touchdowns.
+- Trail Workshop opens with B/Select or from Pause. It supports sculpting, route and gap drafts, profile estimates, timber structures, scenery and starts, autosave and undo/redo, test rides, and opening an editor location from replay.
+- The Web export defaults to Performance rendering. In desktop Chrome at 1366×768 with 4× CPU throttling, the ridge and workshop were near 60 FPS and their worst measured frames dropped from roughly 233 ms to 50 ms and 33 ms respectively. Chromebook hardware still needs a direct test. The performance pass kept the 120 Hz physics and did not change the Workshop prediction model.
+
+## Original handoff
+
+Written 2026-12-06 by shuttlebumsremake-13 for the next agent (Astra).
+References: `inspiration/Download(4|6|7).mp4`. Most of the riding is in Download(7). The
+game shown is "MTB Sim" by @tumble.block.puzz, and the map is "Rampage 2017".
+Our current state: green rolling hills, Santa Cruz V10, a skinned rider and raycast-wheel physics
+(`scripts/bike.gd`).
+
+## What the video shows (riding)
+
+| | Video | Ours now |
+|---|---|---|
+| Typical speed | 55-80 km/h (HUD: 56, 58, 67; "TOP 79 KM/H" in a 14 s run) | 15-25 km/h, mostly from pedalling |
+| Where speed comes from | gravity on very steep ridgelines and chutes | pedal power on gentle hills |
+| Air | big drops and gaps; "LONGEST AIR 1.9 s" in a 14 s run | small hops off trail kickers, < 0.5 s |
+| Turning | hard carves with ~40-50 deg lean in berms and on ridge sides; small bar angle at speed | ~10 deg lean with 17-18 deg of bar steer at 15 km/h |
+| Rider | low attack crouch that moves around on the bike (BODY dial): weight back on steep faces, extended in the air | fixed stance with small offsets |
+| Suspension | F/R bars visibly compress; the R bar goes red at bottom-out on landings | works in physics (sag ~0.06 of 0.22 travel), not shown on the HUD yet |
+| Effects | dust roost off the rear wheel in carves and skids | none |
+| Crashes | ragdoll off steep faces | ragdoll works (skinned body follows it) |
+
+## Biggest areas to improve (in priority order)
+
+1. **Terrain doesn't support the riding.** The video's riding is high-speed freeride down very
+   steep, narrow ridgelines (Rampage), and every other gap comes from that. The green hills are too
+   gentle to build 60+ km/h by gravity or launch long air. The user asked for the green map, so
+   keep it, but it needs long steep descent lines, drops and big jumps (a start hill or a ridge
+   line course), or the user needs to decide whether to bring back a steep map. **Ask the user.**
+2. **High-speed stability and carving.** Turning at speed should be lean-driven: the bike leans
+   hard (40-50 deg) with a small bar angle, and holds the carve in a berm without washing out or
+   wobbling. Check that steering authority falls off with speed, that lean comes from steer input
+   plus speed, and that tyre grip (MU 1.05) is enough to hold a 45 deg carve. Ours currently
+   turns by bar angle at low speed and leans little.
+3. **Air: big drops and landings.** The video lands 2 s airs onto steep transitions and only
+   crashes on flat or bad angles. Tune landing absorption: suspension damping, the bottom-out
+   spring (x > 0.18) and the rider's legs soaking the impact, so steep-to-steep landings at
+   60 km/h survive while casing or flat landings punish. Also in-air control: pitch with BODY and
+   whips that look like the video.
+4. **Rider body movement.** The BODY dial is a 2D input in the video. The rider shifts fore/aft
+   and side-to-side a lot: compresses into landings, extends in the air, weight back on steep
+   faces. Ours is a fixed stance plus small offsets. This is both feel and look.
+5. **Speed feel and the camera.** At 60+ km/h the chase camera, FOV and motion need to sell the
+   speed. The video uses a lower, tighter follow camera and dust; ours sits higher and slower.
+6. **Missing systems seen in the video** (not physics, but part of the 1:1 target):
+   - a replay system (scrub, x0.25/x0.5 playback, camera modes "LOW FILMER" and "SIDE TRACK");
+   - the pause menu (PAUSED, map name, RESUME / RESTART RUN / WATCH REPLAY / MAP EDITOR /
+     SETTINGS / CHOOSE BIKE / CHOOSE MAP / SAVED REPLAYS / MAIN MENU, plus a THIS RUN card with
+     TIME, TOP KM/H, DISTANCE and LONGEST AIR);
+   - the HUD gauge cluster (big KM/H, STEER and BODY dials, F/R suspension bars);
+   - wheel dust.
+
+## Main issues / known bugs
+
+- `scripts/gauges.gd` (the gauge cluster) is written but not wired into `hud.gd`. The video
+  shows it bottom-left: speed = bike.speed*3.6, steer dial = in_steer, body dial = in_whip /
+  in_pitch, F/R = (_hub_y + SUSP_DOWN)/(SUSP_UP + SUSP_DOWN).
+- The pause menu is still the old settings panel (`hud.gd`).
+- No wheel dust (planned as CPUParticles3D at each contact patch in bike.gd's visual section).
+- The V10 rear shock is static (part of the Frame mesh), so it doesn't compress visually.
+- Rider model: procedural skinned mesh (`scripts/rider_skin.gd`); it's simpler than the video's
+  model. If the user has the original rider model file, swap it onto the same skeleton.
+- `CREDITS.md`: the V10 author name and Sketchfab link are still TODO (CC-BY needs them; ask the user).
+- Not pushed to GitHub yet. The user still needs to run `gh auth login`, and they chose a public repo.
+- The user said **don't run `./run_tests.sh`** in this session. The peer session ran the 7 core tests.
+
+## Ownership and files
+
+See `COLLAB.md` for who owns which file. Physics is `bike.gd` (physics section), `rider.gd` pose/IK
+and `ragdoll.gd`, from shuttlebumsremake-91. Visuals are the V10 visual section of `bike.gd`,
+`rider_skin.gd`, `hud.gd`, `gauges.gd` and `assets/v10/`, from shuttlebumsremake-13.
+
+## Physics notes (bike.gd physics section, tests): from the physics session
+
+### Model in one paragraph
+Bike and rider are one Jolt RigidBody3D (102 kg, COM (0, 0.60, 0.08), inertia (16, 11, 13)); after a crash it switches to bike-only values (14 kg, low COM) and the rider becomes a ragdoll. Everything that touches the ground is in `_integrate_forces`. Each wheel is a raycast spring/damper: the ray runs from hub+SUSP_UP along the last ground normal projected into the wheel plane, with stiffness K_SPRING plus a hard bump stop above 0.18 m. The tyres use a friction circle (MU 1.05). The longitudinal and lateral slip caps use the **effective mass at the contact patch** (`_eff_mass`), not body mass; don't revert that, because it was the cause of a self-sustaining sideways wobble. Physics runs at 120 Hz; the code assumes the dt from `st.step`.
+
+### What is tuned and why (change these knowingly)
+- **Balance/steering:** lean-to-steer. lean_target follows the stick (slew 2 rad/s, **capped at 36°**). Bar angle = the steady-state turn angle for that lean, plus a correction toward lean_target. Bar angle is limited by available front grip (`atan(WB*MU*g*0.95/v²)`), and a roll PD assist (1500/380) keeps the bike up. Gap #2 (lean-driven carving to about 45°) is mostly the **36° cap** plus the low-speed blend `(1-f_spd)` that adds direct bar steer below about 6 m/s. A 45° lean needs MU ≥ tan45 = 1.0, so raising the cap also means re-checking washout (the `carve` and `descent_carve` tests).
+- **Pop:** hold to preload (pushes the bike into the ground), then release for an impulse of mass*4.6*k along (normal+UP) plus a small nose-up torque. **Air:** torques act about the bike's own axes: roll PD toward in_whip*72° (whip), yaw PD toward -in_whip*42° relative to the velocity heading or a spin, pitch from input or a hold that keeps the nose along the flight path. In the air the bars centre.
+- **Wheelie:** a PD controller toward a 32° balance point, used while lean-back is held with only the rear wheel down.
+- **Crash:** the torso or head shape touching any StaticBody3D, or lying upside-down and slow for 1.2 s. The wheel and frame shapes are frictionless backstops while riding (friction 0.1, 0.7 once crashed; see `_set_rider_physics`). Full friction on them snagged the wheels on hard compressions and threw the rider over the bars.
+
+### Fragile spots
+- **Big landings (gap #3):** suspension travel is short (0.18 m before the bump stop) and there are no rider "legs". A 3 m drop to flat is survived with 2 bottom-outs at about 10 m/s compression. Making steep-to-steep landings feel smooth at 60 km/h mainly needs longer, progressive travel (DH bikes have about 0.2 m, plus about 0.3 m of rider absorption). A punish rule for flat or cased landings (e.g. crash when compression speed exceeds a threshold while bottomed) doesn't exist yet. `peak_impact` and `bottom_outs` are already measured per run for exactly this.
+- **Speed (gap #1):** drag is CDA 0.32 and the top pedalling speed is about 30 km/h on flat. The descent test reaches 80+ km/h on a 20° slope, so the speed problem is the terrain, not the bike physics.
+- **Rider body (gap #4):** `in_pitch` (fore/aft) is the only body input; side to side is coupled to steer. A real 2D BODY input would mean moving RIDER_COM per tick. Inertia and COM can be changed live (see `_set_rider_physics`), but every change shifts wheelie and whip behaviour, so re-run the tests.
+- After a crash the ragdoll and bike are not deterministic, so after-crash test stats vary run to run; everything before the crash comes out the same every run.
+
+### Tests
+- `./run_tests.sh <shot_dir> [--all] [--only a,b] [--verbose] [--realtime]`. By default it runs **7 core scenarios in about 10 s**: cruise, carve, whip_return, whip_held_landing (must crash), wheelie, descent_carve, drop_to_slope. `--all` adds standstill, pop, whip_left_return, backflip_attempt (must crash), brake, descent, descent_brake, rough, drop_3_flat and drop_7_flat (INFO only, no pass/fail).
+- Fast-forward: physics_ticks 960 with time_scale 8, so every step is still exactly 1/120 s and the results are identical to the real-time game (checked). `--tour` (screenshots) always runs in real time.
+- The geometry is in `scripts/test_world.gd`, far below the map at y = -400: a flat pad, a 20° descent, 3 m and 7 m drops to flat, a 9 m drop onto a 30° landing, and a log-strewn rough lane. Add a spawn to `spawns` and a scenario with `"spawn": name` in `main.gd _scenarios()`.
+- Each result line reports max speed (km/h), air time, max lean, pitch and yaw, `impact` (peak suspension compression speed, m/s) and `bottom_outs`.

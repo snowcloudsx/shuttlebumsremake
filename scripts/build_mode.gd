@@ -1,63 +1,119 @@
 class_name BuildMode
 extends Node3D
-## In-game trail builder: overhead orbit camera, a glowing brush that follows the
-## terrain, and sculpt / paint tools. Edits update the terrain mesh live; collision
-## and the save file are updated when you leave build mode.
+## Editing state and input for the in-game trail workshop.
 
 signal exited
+signal test_requested(spawn: Transform3D, speed: float)
 
-const TOOL_NAMES := ["Raise", "Lower", "Smooth", "Flatten", "Trail", "Erase trail"]
-const TOOL_ICONS := ["▲", "▼", "≈", "▬", "◍", "✕"]
-const BRUSH_COL := Color(0.42, 0.42, 1.0)
+const Lines := preload("res://scripts/editor_lines.gd")
+const WorkshopPanel := preload("res://scripts/editor_panel.gd")
+const Features := preload("res://scripts/editor_features.gd")
+const TOOL_NAMES := ["Raise", "Lower", "Smooth", "Flatten", "Grade brush", "Erase paint",
+	"Roughen", "Paint", "Clear area", "Restore", "Draw trail", "Shape lip", "Build gap",
+	"Place object", "Timber deck", "Save start"]
+const TOOL_CATEGORIES := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 2]
 
 var terrain: Terrain
+var features: Features
 var active := false
 var tool := Terrain.Tool.RAISE
 var radius := 6.0
 var strength := 3.0
-
+var fly := false
+var points := PackedVector3Array()
+var selected_point := -1
+var last_start := {}
 var cam: Camera3D
 var focus := Vector3.ZERO
 var yaw := 0.0
 var pitch := deg_to_rad(52.0)
-var dist := 45.0
+var dist := 38.0
 
 var _hit: Variant = null
 var _flat_h := 0.0
 var _painting := false
 var _was_painting := false
-var _rebuild_t := 0.0
-var _edited := false
 var _rotating := false
 var _use_center := false
-
+var _panel_focus := false
+var _moving_point := false
+var _moving_all := false
+var _grab_aim := Vector3.ZERO
+var _grab_point := Vector3.ZERO
+var _grab_route := PackedVector3Array()
+var _deck_banks := PackedFloat32Array()
+var _last_brush := Vector3.ZERO
+var _rebuild_t := 0.0
+var _analysis_t := 0.0
+var _readout_t := 0.0
+var _cursor_point := Vector3.INF
+var _cursor_radius := 0.0
+var _cursor_mode := -1
+var _save_t := -1.0
+var _message := ""
+var _draft_tool := Terrain.Tool.PATH
+var _rewind := PackedVector3Array()
+var _analysis := {}
+var _dirty_preview := true
+var _metadata_before := {}
+var _editing := false
+var _undo: Array[Dictionary] = []
+var _redo: Array[Dictionary] = []
+var _field := {
+	"edge": 0.95, "width": 4.0, "depth": 0.0, "smoothing": 4.0, "max_grade": 0.0,
+	"berm": 0.8, "rise": 1.4, "top": 0.75, "cut": 2.0, "lift": 0.8, "bank": 0.0,
+	"gap": 1.8, "scale": 1.0, "rotation": 0.0, "surface": 0, "kicker": 0,
+	"wood_style": 0, "prop_type": 0, "supports": true, "blend_ends": true, "run_in": 28.0,
+	"show_profile": true, "show_grade": true,
+}
 var _brush: MeshInstance3D
-var _brush_im: ImmediateMesh
-var _ui: CanvasLayer
-var _buttons: Array[Button] = []
-var _info: Label
+var _overlay_material := StandardMaterial3D.new()
+var _brush_im := ImmediateMesh.new()
+var _route: MeshInstance3D
+var _route_im := ImmediateMesh.new()
+var _ui: WorkshopPanel
 
 
 func _ready() -> void:
 	_setup_input()
+	_overlay_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_overlay_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_overlay_material.vertex_color_use_as_albedo = true
+	_overlay_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	cam = Camera3D.new()
 	cam.fov = 60.0
 	cam.far = 4000.0
+	cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(cam)
-	_brush_im = ImmediateMesh.new()
-	_brush = MeshInstance3D.new()
-	_brush.mesh = _brush_im
-	_brush.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.vertex_color_use_as_albedo = true
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	m.render_priority = 10
-	_brush.material_override = m
-	add_child(_brush)
-	_build_ui()
+	_brush = _overlay_mesh(_brush_im)
+	_route = _overlay_mesh(_route_im)
+	_load_draft()
+	_ui = WorkshopPanel.new()
+	_ui.editor = self
+	add_child(_ui)
 	_set_active(false)
+
+
+func _overlay_mesh(mesh: ImmediateMesh) -> MeshInstance3D:
+	var overlay := MeshInstance3D.new()
+	overlay.mesh = mesh
+	overlay.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	overlay.material_override = _overlay_material
+	add_child(overlay)
+	return overlay
+
+
+func warmup_cursor(at: Vector3) -> void:
+	# The first brush should not be the first WebGL draw of its transparent line shader.
+	var mesh := ImmediateMesh.new()
+	mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+	for axis in [Vector3.LEFT, Vector3.FORWARD, Vector3.RIGHT]:
+		mesh.surface_set_color(Color(1.0, 1.0, 1.0, 0.0))
+		mesh.surface_add_vertex(at + axis * 0.5)
+	mesh.surface_end()
+	var overlay := _overlay_mesh(mesh)
+	await get_tree().create_timer(0.18).timeout
+	overlay.queue_free()
 
 
 func _add_action(action: String, events: Array) -> void:
@@ -89,6 +145,7 @@ func _ja(a: JoyAxis, v: float) -> InputEventJoypadMotion:
 func _setup_input() -> void:
 	_add_action("build_toggle", [_key(KEY_B), _jb(JOY_BUTTON_BACK)])
 	_add_action("build_apply", [_ja(JOY_AXIS_TRIGGER_RIGHT, 1.0)])
+	_add_action("build_move_all", [_key(KEY_CTRL), _jb(JOY_BUTTON_LEFT_STICK)])
 	_add_action("build_invert", [_key(KEY_SHIFT), _ja(JOY_AXIS_TRIGGER_LEFT, 1.0)])
 	_add_action("build_tool_next", [_jb(JOY_BUTTON_RIGHT_SHOULDER)])
 	_add_action("build_tool_prev", [_jb(JOY_BUTTON_LEFT_SHOULDER)])
@@ -106,238 +163,751 @@ func _setup_input() -> void:
 	_add_action("build_zoom_out", [_key(KEY_F), _ja(JOY_AXIS_RIGHT_Y, 1.0)])
 
 
-# ------------------------------------------------------------------ enter / exit
-
-func enter(at: Vector3, heading: Vector3) -> void:
+func enter(at: Vector3, heading: Vector3, guide := PackedVector3Array()) -> void:
 	focus = at
 	yaw = atan2(-heading.x, -heading.z)
-	dist = 45.0
+	dist = 38.0
+	_rewind = guide
+	_hit = terrain.raycast(at + Vector3.UP * 4.0, Vector3.DOWN, 150.0)
+	_dirty_preview = true
+	_message = "Edits autosave after each stroke."
 	_set_active(true)
 	cam.make_current()
 
 
 func exit() -> void:
-	if not active:
-		return
-	if terrain.has_dirty():
-		terrain.rebuild_dirty()
-	if _edited:
-		terrain.commit_collision()
-		terrain.save_edits()
-		_edited = false
+	if active:
+		_close()
+		exited.emit()
+
+
+func _close() -> void:
+	_finish_edit()
+	_flush_geometry()
+	if _save_t >= 0.0:
+		save_now()
 	_set_active(false)
-	exited.emit()
 
 
 func _set_active(on: bool) -> void:
 	active = on
 	_brush.visible = on
+	_route.visible = on
 	_ui.visible = on
+	features.show_spawns(on)
 	set_process(on)
+	set_process_input(on)
 	set_process_unhandled_input(on)
 	_painting = false
+	_was_painting = false
 	_rotating = false
+	_panel_focus = false
+	if on:
+		_ui.sync()
+	else:
+		_ui.leave_focus()
 
 
-# ------------------------------------------------------------------ input
+func _input(event: InputEvent) -> void:
+	if event is InputEventJoypadMotion:
+		if absf(event.axis_value) > 0.25:
+			_use_center = true
+		return
+	if event is not InputEventJoypadButton or not event.is_pressed():
+		return
+	_use_center = true
+	match event.button_index:
+		JOY_BUTTON_Y, JOY_BUTTON_START: _panel_focus = _ui.toggle_focus()
+		JOY_BUTTON_LEFT_SHOULDER: select_tool((tool + TOOL_NAMES.size() - 1) % TOOL_NAMES.size())
+		JOY_BUTTON_RIGHT_SHOULDER: select_tool((tool + 1) % TOOL_NAMES.size())
+		_:
+			if _panel_focus:
+				if event.button_index in [JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT]:
+					if _ui.adjust_focused(-1 if event.button_index == JOY_BUTTON_DPAD_LEFT else 1):
+						get_viewport().set_input_as_handled()
+				return
+			match event.button_index:
+				JOY_BUTTON_A: commit_draft()
+				JOY_BUTTON_B: undo_edit()
+				JOY_BUTTON_X: test_cursor()
+				_: return
+	get_viewport().set_input_as_handled()
+
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
-		var mb := event as InputEventMouseButton
-		match mb.button_index:
+		match event.button_index:
 			MOUSE_BUTTON_LEFT:
-				_painting = mb.pressed
+				_painting = event.pressed
 				_use_center = false
-			MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE:
-				_rotating = mb.pressed
-			MOUSE_BUTTON_WHEEL_UP:
-				if mb.pressed:
-					if mb.ctrl_pressed:
-						radius = clampf(radius * 1.12, 1.5, 40.0)
+			MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE: _rotating = event.pressed
+			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
+				if event.pressed:
+					var direction := 1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0
+					if event.ctrl_pressed:
+						set_field("radius", clampf(radius * pow(1.12, direction), 1.5, 40.0))
 					else:
-						dist = clampf(dist * 0.9, 8.0, 260.0)
-			MOUSE_BUTTON_WHEEL_DOWN:
-				if mb.pressed:
-					if mb.ctrl_pressed:
-						radius = clampf(radius / 1.12, 1.5, 40.0)
-					else:
-						dist = clampf(dist / 0.9, 8.0, 260.0)
+						dist = clampf(dist * pow(0.90, direction), 4.0, 260.0)
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion:
 		_use_center = false
 		if _rotating:
-			var mm := event as InputEventMouseMotion
-			yaw -= mm.relative.x * 0.006
-			pitch = clampf(pitch + mm.relative.y * 0.005, deg_to_rad(15.0), deg_to_rad(88.0))
+			yaw -= event.relative.x * 0.006
+			pitch = clampf(pitch + event.relative.y * 0.005, deg_to_rad(-18.0 if fly else 15.0), deg_to_rad(88.0))
 	elif event is InputEventKey and event.is_pressed() and not event.is_echo():
-		var k := (event as InputEventKey).physical_keycode
-		if k >= KEY_1 and k <= KEY_6:
-			select_tool(k - KEY_1)
-			get_viewport().set_input_as_handled()
-	if event.is_action_pressed("build_tool_next"):
-		select_tool((tool + 1) % TOOL_NAMES.size())
-	elif event.is_action_pressed("build_tool_prev"):
-		select_tool((tool + TOOL_NAMES.size() - 1) % TOOL_NAMES.size())
-	elif event is InputEventJoypadMotion or event is InputEventJoypadButton:
-		_use_center = true
+		var code: Key = event.physical_keycode
+		if (event.ctrl_pressed or event.meta_pressed) and code == KEY_Z:
+			if event.shift_pressed:
+				redo_edit()
+			else:
+				undo_edit()
+		elif (event.ctrl_pressed or event.meta_pressed) and code == KEY_Y:
+			redo_edit()
+		elif code >= KEY_1 and code <= KEY_9:
+			select_tool(code - KEY_1)
+		else:
+			match code:
+				KEY_ENTER, KEY_KP_ENTER: commit_draft()
+				KEY_BACKSPACE: remove_point()
+				KEY_F5: test_cursor()
+				KEY_F6: test_last()
+				KEY_TAB: switch_camera()
+				KEY_ESCAPE: exit()
+				_: return
+		get_viewport().set_input_as_handled()
 
 
-func select_tool(t: int) -> void:
-	tool = t as Terrain.Tool
-	for k in _buttons.size():
-		_buttons[k].button_pressed = k == t
+func select_tool(index: int) -> void:
+	if index < 0 or index >= TOOL_NAMES.size():
+		return
+	_finish_edit()
+	tool = index as Terrain.Tool
+	if is_drafting() and _draft_tool != tool:
+		_draft_tool = tool
+		_load_draft()
+	_dirty_preview = true
+	_ui.sync()
 
 
-# ------------------------------------------------------------------ frame
+func select_category(index: int) -> void:
+	if category() != index:
+		select_tool(TOOL_CATEGORIES.find(index))
+
+
+func category() -> int:
+	return TOOL_CATEGORIES[tool]
+
+
+func is_drafting() -> bool:
+	return tool in [Terrain.Tool.PATH, Terrain.Tool.LIP, Terrain.Tool.JUMP, Terrain.Tool.WOOD]
+
+
+func tool_help() -> String:
+	match tool:
+		Terrain.Tool.PATH: return "Place waypoints with LMB or RT. Drag to adjust a point, then build the route."
+		Terrain.Tool.LIP: return "Choose the ramp start and lip, then adjust the rise and material."
+		Terrain.Tool.JUMP: return "Choose the run-in, lip, and landing. Check the predicted flight before building."
+		Terrain.Tool.WOOD: return "Place deck points. Adjust point height or bank. Ctrl-drag or L3 + RT moves the whole draft."
+		Terrain.Tool.OBJECT: return "Click or press RT to place. Shift or LT removes a nearby object."
+		Terrain.Tool.SPAWN: return "Place a test start facing the camera. Shift or LT removes a nearby start."
+		Terrain.Tool.CLEAR: return "Remove paint and scenery from an area."
+		Terrain.Tool.RESTORE: return "Restore the original ground shape and surface under the brush."
+		Terrain.Tool.ROUGHEN: return "Add texture to the ground. Shift or LT smooths it."
+	return "Hold LMB or RT to brush. Shift or LT reverses height and paint tools."
+
+
+func visible_fields() -> Array:
+	match tool:
+		Terrain.Tool.PATH: return ["width", "depth", "smoothing", "max_grade", "berm", "surface"]
+		Terrain.Tool.LIP: return ["width", "rise", "top", "surface", "kicker"]
+		Terrain.Tool.JUMP: return ["width", "rise", "top", "cut", "surface"]
+		Terrain.Tool.WOOD: return ["width", "lift", "bank", "gap", "wood_style", "supports", "blend_ends", "point_lift", "point_bank"]
+		Terrain.Tool.OBJECT: return ["prop_type", "scale", "rotation"]
+		Terrain.Tool.SPAWN: return []
+		Terrain.Tool.PAINT: return ["radius", "strength", "edge", "surface"]
+	return ["radius", "strength", "edge"]
+
+
+func field_value(key: String) -> Variant:
+	match key:
+		"radius": return radius
+		"strength": return strength
+		"point_lift":
+			if selected_point >= 0 and selected_point < points.size():
+				var p := points[selected_point]
+				return p.y - terrain.get_height(p.x, p.z)
+			return _field["lift"]
+		"point_bank":
+			return _deck_banks[selected_point] if selected_point >= 0 and selected_point < _deck_banks.size() else 0.0
+	return _field[key]
+
+
+func set_field(key: String, value: Variant) -> void:
+	match key:
+		"radius": radius = value
+		"strength": strength = value
+		"point_lift":
+			if selected_point >= 0 and selected_point < points.size() and tool == Terrain.Tool.WOOD:
+				_begin_edit()
+				var p := points[selected_point]
+				p.y = terrain.get_height(p.x, p.z) + float(value)
+				points[selected_point] = p
+				_finish_edit()
+		"point_bank":
+			if tool == Terrain.Tool.WOOD and selected_point >= 0 and selected_point < _deck_banks.size():
+				_begin_edit()
+				_deck_banks[selected_point] = value
+				_finish_edit()
+		"lift":
+			_begin_edit()
+			var change := float(value) - float(_field[key])
+			for i in points.size():
+				points[i] += Vector3.UP * change
+			_field[key] = value
+			_finish_edit()
+		"wood_style":
+			_field[key] = value
+			if int(value) == 2 and absf(float(_field["bank"])) < 12.0:
+				_field["bank"] = 40.0
+		_: _field[key] = value
+	_dirty_preview = true
+	_ui.sync()
+
+
+func _surface() -> float:
+	return [1.0, 0.58, 0.0, -1.0][int(_field["surface"])]
+
+
+func _load_draft() -> void:
+	var drafts: Dictionary = terrain.editor_data.get("drafts", {})
+	var saved: PackedVector3Array = drafts.get(str(_draft_tool), PackedVector3Array())
+	points = saved.duplicate()
+	_deck_banks.clear()
+	if _draft_tool == Terrain.Tool.WOOD:
+		var banks: PackedFloat32Array = terrain.editor_data.get("draft_banks", PackedFloat32Array())
+		_deck_banks = banks.duplicate()
+		_deck_banks.resize(points.size())
+	selected_point = points.size() - 1
+	last_start = terrain.editor_data.get("last_start", {}).duplicate()
+
+
+func _store_draft() -> void:
+	var drafts: Dictionary = terrain.editor_data.get("drafts", {})
+	var key := str(_draft_tool)
+	if points.is_empty():
+		drafts.erase(key)
+	else:
+		drafts[key] = points.duplicate()
+	if not drafts.is_empty() or terrain.editor_data.has("drafts"):
+		terrain.editor_data["drafts"] = drafts
+	if _draft_tool == Terrain.Tool.WOOD:
+		if _deck_banks.is_empty():
+			terrain.editor_data.erase("draft_banks")
+		else:
+			terrain.editor_data["draft_banks"] = _deck_banks.duplicate()
+
+
+func _begin_edit() -> void:
+	if not _editing:
+		_editing = true
+		_metadata_before = terrain.editor_data.duplicate(true)
+		terrain.begin_edit()
+
+
+func _finish_edit() -> void:
+	if not _editing:
+		return
+	_editing = false
+	_store_draft()
+	var patch := terrain.end_edit()
+	if patch.is_empty() and _metadata_before == terrain.editor_data:
+		return
+	_undo.append({"patch": patch, "before": _metadata_before, "after": terrain.editor_data.duplicate(true)})
+	if _undo.size() > 20:
+		_undo.pop_front()
+	_redo.clear()
+	_dirty_preview = true
+	_save_t = 0.75
+	_message = "Changes pending save."
+	_ui.sync()
+
+
+func can_undo() -> bool: return not _undo.is_empty()
+func can_redo() -> bool: return not _redo.is_empty()
+
+
+func undo_edit() -> void:
+	_finish_edit()
+	if can_undo():
+		_redo.append(_undo.pop_back())
+		_restore_history(_redo[-1], false)
+
+
+func redo_edit() -> void:
+	_finish_edit()
+	if can_redo():
+		_undo.append(_redo.pop_back())
+		_restore_history(_undo[-1], true)
+
+
+func _restore_history(edit: Dictionary, redo: bool) -> void:
+	terrain.restore_patch(edit.patch, redo)
+	var data: Dictionary = edit.after if redo else edit.before
+	var changed: bool = terrain.editor_data.get("objects", []) != data.get("objects", []) or terrain.editor_data.get("spawns", []) != data.get("spawns", [])
+	terrain.editor_data = data.duplicate(true)
+	if changed:
+		features.rebuild()
+	_load_draft()
+	_dirty_preview = true
+	_save_t = 0.75
+	_message = "Redid edit." if redo else "Undid edit."
+	_ui.sync()
+
+
+func _flush_geometry() -> void:
+	if terrain.has_dirty():
+		terrain.rebuild_dirty()
+	terrain.commit_collision()
+
+
+func save_now() -> void:
+	_finish_edit()
+	var saved := terrain.save_edits()
+	_save_t = -1.0 if saved else 4.0
+	_message = "Terrain and features saved." if saved else "Save failed. The editor will retry."
+
+
+func reset_map() -> void:
+	Terrain.clear_saved_edits()
+	get_tree().reload_current_scene()
+
+
+func clear_draft() -> void:
+	if not points.is_empty():
+		_begin_edit()
+		points.clear()
+		_deck_banks.clear()
+		selected_point = -1
+		_finish_edit()
+
+
+func next_point() -> void:
+	if not points.is_empty():
+		selected_point = (selected_point + 1) % points.size()
+		_dirty_preview = true
+		_ui.sync()
+
+
+func remove_point() -> void:
+	if not points.is_empty():
+		_begin_edit()
+		var index := clampi(selected_point, 0, points.size() - 1)
+		points.remove_at(index)
+		if _draft_tool == Terrain.Tool.WOOD:
+			_deck_banks.remove_at(index)
+		selected_point = mini(selected_point, points.size() - 1)
+		_finish_edit()
+
+
+func can_build() -> bool:
+	var needed := 3 if tool == Terrain.Tool.JUMP else 2
+	if not is_drafting() or points.size() < needed:
+		return false
+	for i in range(1, points.size()):
+		if _flat(points[i]).distance_to(_flat(points[i - 1])) < (3.0 if tool in [Terrain.Tool.JUMP, Terrain.Tool.LIP] else 1.0):
+			return false
+	return true
+
+
+func _make_sketch() -> PackedVector3Array:
+	match _draft_tool:
+		Terrain.Tool.PATH:
+			return Lines.trail(terrain, points, _field["depth"], int(_field["smoothing"]), _field["max_grade"] / 100.0)
+		Terrain.Tool.JUMP, Terrain.Tool.LIP:
+			return Lines.feature(terrain, points, _draft_tool == Terrain.Tool.JUMP, _field["rise"], _field["top"], _field["cut"])
+		Terrain.Tool.WOOD:
+			return Lines.spline(points)
+	return PackedVector3Array()
+
+
+func commit_draft() -> void:
+	if not can_build():
+		if is_drafting():
+			_message = "Add more points with room between them."
+		return
+	_finish_edit()
+	_begin_edit()
+	var line := _make_sketch()
+	var kicker := tool == Terrain.Tool.LIP and int(_field["kicker"]) == 1
+	if tool == Terrain.Tool.WOOD or kicker:
+		var objects: Array = terrain.editor_data.get("objects", [])
+		if objects.size() >= 150:
+			_finish_edit()
+			_message = "Placement limit reached."
+			return
+		var anchors := points.duplicate()
+		var bank: float = _field["bank"]
+		var style: int = _field["wood_style"]
+		if kicker:
+			var lip := points[1] + Vector3.UP * float(_field["rise"])
+			var direction := (_flat(lip) - _flat(points[0])).normalized()
+			var middle := points[0].lerp(lip, 0.53) - Vector3.UP * (float(_field["rise"]) * 0.23)
+			anchors = PackedVector3Array([points[0] + Vector3.UP * 0.07, middle, lip])
+			if float(_field["top"]) > 0.08:
+				anchors.append(lip + direction * float(_field["top"]))
+			bank = 0.0
+			style = 0
+			line = Lines.spline(anchors)
+		elif bool(_field["blend_ends"]):
+			_build_deck_approach(anchors[0], _flat(anchors[0] - anchors[1]).normalized())
+			_build_deck_approach(anchors[-1], _flat(anchors[-1] - anchors[-2]).normalized())
+		var point_banks := _deck_banks.duplicate() if not kicker else PackedFloat32Array()
+		objects.append({"kind": "wood", "points": anchors, "width": _field["width"], "bank": bank, "point_banks": point_banks,
+			"style": style, "gap": float(_field["gap"]) * 0.01, "supports": _field["supports"]})
+		terrain.editor_data["objects"] = objects
+		features.rebuild()
+	else:
+		terrain.build_corridor(line, _field["width"], _surface(), _field["berm"] if tool == Terrain.Tool.PATH else 0.0)
+	var direction := (_flat(points[1]) - _flat(points[0])).normalized()
+	var start := points[0] - direction * (7.0 if tool in [Terrain.Tool.LIP, Terrain.Tool.JUMP] else 2.0)
+	last_start = {"point": start, "heading": direction}
+	terrain.editor_data["last_start"] = last_start
+	terrain.editor_data["last_line"] = line
+	terrain.editor_data["last_line_is_deck"] = tool == Terrain.Tool.WOOD or kicker
+	points.clear()
+	_deck_banks.clear()
+	selected_point = -1
+	_finish_edit()
+	_message = "Feature built. F6 tests the run-in."
+
+
+func _build_deck_approach(anchor: Vector3, outward: Vector3) -> void:
+	var rise := anchor.y - terrain.get_height(anchor.x, anchor.z)
+	if rise < 0.15:
+		return
+	var length := clampf(rise * 4.5, 3.5, 27.0)
+	var path := PackedVector3Array()
+	for i in range(ceili(length) + 1):
+		var t := minf(i / length, 1.0)
+		var p := anchor + outward * (length * t)
+		p.y = lerpf(anchor.y - 0.12, terrain.get_height(p.x, p.z), smoothstep(0.0, 1.0, t))
+		path.append(p)
+	terrain.build_corridor(path, _field["width"], 1.0, 0.0)
+
+
+func _set_point(hit: Vector3) -> void:
+	var nearest := _nearest_point(hit, points)
+	if nearest >= 0 and _flat(points[nearest]).distance_to(_flat(hit)) < 1.8:
+		selected_point = nearest
+		_moving_point = true
+		_grab_aim = hit
+		_grab_point = points[nearest]
+		_ui.sync()
+		return
+	var maximum := 3 if tool == Terrain.Tool.JUMP else (2 if tool == Terrain.Tool.LIP else (16 if tool == Terrain.Tool.WOOD else 40))
+	if points.size() >= maximum:
+		_message = "Draft is full. Drag a point or build this feature."
+		return
+	if not points.is_empty() and _flat(points[-1]).distance_to(_flat(hit)) > 110.0:
+		_message = "Place an intermediate point to span this distance."
+		return
+	if tool == Terrain.Tool.WOOD:
+		hit.y += float(_field["lift"])
+		_deck_banks.append(0.0)
+	points.append(hit)
+	selected_point = points.size() - 1
+	_dirty_preview = true
+	_ui.sync()
+
+
+func _nearest_point(at: Vector3, candidates: PackedVector3Array) -> int:
+	var best := INF
+	var index := -1
+	for i in candidates.size():
+		var distance := _flat(at).distance_squared_to(_flat(candidates[i]))
+		if distance < best:
+			best = distance
+			index = i
+	return index
+
+
+func _place_object(hit: Vector3, reverse: bool) -> void:
+	var key := "spawns" if tool == Terrain.Tool.SPAWN else "objects"
+	var items: Array = terrain.editor_data.get(key, [])
+	if reverse:
+		var index := -1
+		var best := 7.0
+		for i in items.size():
+			var item: Dictionary = items[i]
+			var candidates: PackedVector3Array = item["points"] if item.has("points") else PackedVector3Array([item["point"]])
+			var nearest := _nearest_point(hit, candidates)
+			if nearest >= 0:
+				var distance := _flat(hit).distance_to(_flat(candidates[nearest]))
+				if distance < best:
+					best = distance
+					index = i
+		if index < 0:
+			return
+		items.remove_at(index)
+	elif items.size() >= (24 if tool == Terrain.Tool.SPAWN else 150):
+		_message = "Placement limit reached."
+		return
+	elif tool == Terrain.Tool.SPAWN:
+		items.append({"point": hit, "heading": Vector3(-sin(yaw), 0.0, -cos(yaw))})
+	else:
+		items.append({"kind": "prop", "type": _field["prop_type"], "point": hit,
+			"size": _field["scale"], "yaw": yaw + deg_to_rad(_field["rotation"])})
+	terrain.editor_data[key] = items
+	features.rebuild()
+
+
+func _clear_props(hit: Vector3) -> void:
+	var items: Array = terrain.editor_data.get("objects", [])
+	var remaining := items.filter(func(item: Dictionary) -> bool:
+		return item.kind != "prop" or _flat(item.point).distance_to(_flat(hit)) > radius)
+	if remaining.size() != items.size():
+		terrain.editor_data["objects"] = remaining
+		features.rebuild()
+
+
+func _flat(p: Vector3) -> Vector3:
+	return Vector3(p.x, 0.0, p.z)
+
+
+func switch_camera() -> void:
+	fly = not fly
+	if not fly:
+		pitch = maxf(pitch, deg_to_rad(20.0))
+	_ui.sync()
+
+
+func slope_angle(point: Vector3) -> float:
+	var gx := terrain.get_height(point.x + 1.0, point.z) - terrain.get_height(point.x - 1.0, point.z)
+	var gz := terrain.get_height(point.x, point.z + 1.0) - terrain.get_height(point.x, point.z - 1.0)
+	return rad_to_deg(atan(Vector2(gx, gz).length() * 0.5))
+
+
+func test_cursor() -> void:
+	if _hit != null:
+		_test_ride({"point": _hit, "heading": Vector3(-sin(yaw), 0.0, -cos(yaw))})
+
+
+func test_last() -> void:
+	if not last_start.is_empty():
+		_test_ride(last_start)
+
+
+func test_spawn() -> void:
+	var spawn := features.get_nearest_spawn(_hit if _hit != null else focus)
+	if not spawn.is_empty():
+		_test_ride(spawn)
+
+
+func _test_ride(start: Dictionary) -> void:
+	if not active:
+		return
+	var p: Vector3 = start.point
+	p.x = clampf(p.x, -Terrain.HALF + 1.0, Terrain.HALF - 1.0)
+	p.z = clampf(p.z, -Terrain.HALF + 1.0, Terrain.HALF - 1.0)
+	p.y = terrain.get_height(p.x, p.z)
+	var heading: Vector3 = start.heading
+	var a := p - heading * 0.7
+	var b := p + heading * 0.7
+	heading.y = (terrain.get_height(b.x, b.z) - terrain.get_height(a.x, a.z)) / 1.4
+	var spawn := Transform3D(Basis.looking_at(heading.normalized(), Vector3.UP), p)
+	_close()
+	test_requested.emit(spawn, float(_field["run_in"]) / 3.6)
+
 
 func _process(delta: float) -> void:
-	# camera
-	var pan := Input.get_vector("build_pan_left", "build_pan_right", "build_pan_fwd", "build_pan_back")
-	var right := Vector3(cos(yaw), 0, -sin(yaw))
-	var fwd := Vector3(-sin(yaw), 0, -cos(yaw))
-	focus += (right * pan.x - fwd * pan.y) * dist * 0.9 * delta
-	focus.x = clampf(focus.x, -Terrain.HALF, Terrain.HALF)
-	focus.z = clampf(focus.z, -Terrain.HALF, Terrain.HALF)
-	focus.y = lerpf(focus.y, terrain.get_height(focus.x, focus.z), 1.0 - exp(-4.0 * delta))
-	yaw -= Input.get_axis("build_rot_left", "build_rot_right") * 1.8 * delta
-	var z := Input.get_axis("build_zoom_in", "build_zoom_out")
-	dist = clampf(dist * exp(z * 1.4 * delta), 8.0, 260.0)
-	if Input.is_action_pressed("build_bigger"):
-		radius = clampf(radius * exp(1.2 * delta), 1.5, 40.0)
-	if Input.is_action_pressed("build_smaller"):
-		radius = clampf(radius * exp(-1.2 * delta), 1.5, 40.0)
-	if Input.is_action_pressed("build_stronger"):
-		strength = clampf(strength * exp(1.2 * delta), 0.3, 20.0)
-	if Input.is_action_pressed("build_weaker"):
-		strength = clampf(strength * exp(-1.2 * delta), 0.3, 20.0)
-	var off := Vector3(0, sin(pitch), 0) * dist - fwd * cos(pitch) * dist
-	cam.global_position = focus + off
-	cam.look_at(focus)
-	# brush position
+	_move_camera(delta)
 	var vp := get_viewport()
-	var sp := vp.get_visible_rect().size * 0.5 if _use_center else vp.get_mouse_position()
-	_hit = terrain.raycast(cam.project_ray_origin(sp), cam.project_ray_normal(sp))
-	# painting
-	var painting := (_painting or Input.is_action_pressed("build_apply")) and _hit != null
+	var pointer := vp.get_visible_rect().size * 0.5 if _use_center else vp.get_mouse_position()
+	var over_panel := not _use_center and vp.gui_get_hovered_control() != null
+	if not over_panel:
+		_hit = terrain.raycast(cam.project_ray_origin(pointer), cam.project_ray_normal(pointer))
+	if _painting and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		_painting = false
+	if _rotating and not (Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE)):
+		_rotating = false
+	var controller := _use_center and Input.is_action_pressed("build_apply")
+	var painting := not _panel_focus and (_painting or controller) and not over_panel and _hit != null
 	if painting:
-		var h: Vector3 = _hit
+		var hit: Vector3 = _hit
+		var reverse := Input.is_action_pressed("build_invert")
 		if not _was_painting:
-			_flat_h = h.y
-		var t := tool
-		if Input.is_action_pressed("build_invert"):
-			if t == Terrain.Tool.RAISE:
-				t = Terrain.Tool.LOWER
-			elif t == Terrain.Tool.LOWER:
-				t = Terrain.Tool.RAISE
-			elif t == Terrain.Tool.TRAIL:
-				t = Terrain.Tool.ERASE
-		terrain.apply_brush(h, radius, strength, t, delta, _flat_h)
-		_edited = true
+			_begin_edit()
+			_flat_h = hit.y
+			_last_brush = hit
+			_moving_point = false
+			_moving_all = false
+			if is_drafting():
+				if tool == Terrain.Tool.WOOD and Input.is_action_pressed("build_move_all") and not points.is_empty():
+					_moving_all = true
+					_grab_aim = hit
+					_grab_route = points.duplicate()
+				elif reverse:
+					remove_point()
+				else:
+					_set_point(hit)
+			elif tool in [Terrain.Tool.OBJECT, Terrain.Tool.SPAWN]:
+				_place_object(hit, reverse)
+		if is_drafting():
+			if _moving_all:
+				for i in _grab_route.size():
+					points[i] = _dragged_point(_grab_route[i], hit)
+				_dirty_preview = true
+			elif _moving_point and selected_point >= 0:
+				points[selected_point] = _dragged_point(_grab_point, hit)
+				_dirty_preview = true
+		elif tool not in [Terrain.Tool.OBJECT, Terrain.Tool.SPAWN]:
+			_paint(hit, reverse, delta)
+	elif _was_painting:
+		_finish_edit()
 	_was_painting = painting
 	_rebuild_t -= delta
 	if terrain.has_dirty() and _rebuild_t <= 0.0:
-		terrain.rebuild_dirty()
-		_rebuild_t = 0.06
-	_draw_brush()
-	_info.text = "%s   size %.1f m   strength %.1f\nLMB / RT paint  (Shift / LT invert)   RMB-drag rotate   wheel zoom   Ctrl+wheel or [ ] size   - = strength\nWASD pan   Q/E rotate   1-6 / LB RB tools   B (Select) ride" % [TOOL_NAMES[tool], radius, strength]
+		terrain.rebuild_dirty(1 if terrain.web_rendering else 0)
+		_rebuild_t = 0.030 if terrain.web_rendering else 0.065
+	_analysis_t -= delta
+	if _dirty_preview and _analysis_t <= 0.0:
+		_update_preview()
+		_analysis_t = 0.09
+	if not painting and not terrain.has_dirty() and _save_t >= 0.0:
+		_save_t = maxf(0.0, _save_t - delta)
+		if _save_t == 0.0:
+			save_now()
+	_draw_cursor(not over_panel and not _panel_focus)
+	_readout_t -= delta
+	if _readout_t <= 0.0:
+		_ui.update_readout(_hit, _message, _use_center, not _rewind.is_empty())
+		_readout_t = 0.083
 
 
-func _draw_brush() -> void:
-	_brush_im.clear_surfaces()
-	if _hit == null:
+func _dragged_point(original: Vector3, hit: Vector3) -> Vector3:
+	var point := original + _flat(hit - _grab_aim)
+	var lift := original.y - terrain.get_height(original.x, original.z)
+	point.x = clampf(point.x, -Terrain.HALF + 1.0, Terrain.HALF - 1.0)
+	point.z = clampf(point.z, -Terrain.HALF + 1.0, Terrain.HALF - 1.0)
+	point.y = terrain.get_height(point.x, point.z) + lift
+	return point
+
+
+func _paint(hit: Vector3, reverse: bool, delta: float) -> void:
+	var paint_tool := tool
+	if reverse:
+		match tool:
+			Terrain.Tool.RAISE: paint_tool = Terrain.Tool.LOWER
+			Terrain.Tool.LOWER: paint_tool = Terrain.Tool.RAISE
+			Terrain.Tool.TRAIL, Terrain.Tool.PAINT: paint_tool = Terrain.Tool.ERASE
+			Terrain.Tool.ERASE: paint_tool = Terrain.Tool.PAINT
+	if tool == Terrain.Tool.CLEAR:
+		_clear_props(hit)
+	if paint_tool == Terrain.Tool.PAINT and _surface() < 0.0:
 		return
-	var c: Vector3 = _hit
-	const SEG := 40
-	const RINGS := 7
-	var lift := 0.12 + dist * 0.002
-	var pts := []
-	for r in RINGS + 1:
-		var ring: Array[Vector3] = []
-		var rr := radius * float(r) / RINGS
-		for s in SEG:
-			var a := TAU * s / SEG
-			var x := c.x + cos(a) * rr
-			var z := c.z + sin(a) * rr
-			ring.append(Vector3(x, terrain.get_height(x, z) + lift, z))
-		pts.append(ring)
-	_brush_im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
-	for r in RINGS:
-		var a0 := 0.62 - 0.38 * float(r) / RINGS
-		var a1 := 0.62 - 0.38 * float(r + 1) / RINGS
-		var r0: Array[Vector3] = pts[r]
-		var r1: Array[Vector3] = pts[r + 1]
-		for s in SEG:
-			var s2 := (s + 1) % SEG
-			var c0 := Color(BRUSH_COL, a0)
-			var c1 := Color(BRUSH_COL, a1)
-			_brush_im.surface_set_color(c0)
-			_brush_im.surface_add_vertex(r0[s])
-			_brush_im.surface_set_color(c1)
-			_brush_im.surface_add_vertex(r1[s])
-			_brush_im.surface_set_color(c1)
-			_brush_im.surface_add_vertex(r1[s2])
-			_brush_im.surface_set_color(c0)
-			_brush_im.surface_add_vertex(r0[s])
-			_brush_im.surface_set_color(c1)
-			_brush_im.surface_add_vertex(r1[s2])
-			_brush_im.surface_set_color(c0)
-			_brush_im.surface_add_vertex(r0[s2])
+	var steps := clampi(ceili(_flat(hit - _last_brush).length() / (radius * 0.55)), 1, 10)
+	for i in range(1, steps + 1):
+		var position := _last_brush.lerp(hit, float(i) / steps)
+		terrain.apply_brush(position, radius, strength, paint_tool, minf(delta, 0.05) / steps,
+			_flat_h, _field["edge"], maxf(_surface(), 0.0), reverse)
+	_last_brush = hit
+	_dirty_preview = true
+
+
+func _move_camera(delta: float) -> void:
+	if not _panel_focus:
+		var pan := Input.get_vector("build_pan_left", "build_pan_right", "build_pan_fwd", "build_pan_back")
+		var right := Vector3(cos(yaw), 0, -sin(yaw))
+		var forward := Vector3(-sin(yaw), 0, -cos(yaw))
+		focus += (right * pan.x - forward * pan.y) * dist * 0.8 * delta
+		yaw -= Input.get_axis("build_rot_left", "build_rot_right") * 1.8 * delta
+		var zoom := Input.get_axis("build_zoom_in", "build_zoom_out")
+		if fly:
+			focus.y -= zoom * dist * 0.6 * delta
+			focus.y = maxf(focus.y, terrain.get_height(focus.x, focus.z))
+		else:
+			dist = clampf(dist * exp(zoom * 1.4 * delta), 4.0, 260.0)
+			focus.y = lerpf(focus.y, terrain.get_height(focus.x, focus.z), 1.0 - exp(-4.0 * delta))
+		var size := Input.get_axis("build_smaller", "build_bigger")
+		var power := Input.get_axis("build_weaker", "build_stronger")
+		if absf(size) > 0.0 or absf(power) > 0.0:
+			radius = clampf(radius * exp(size * 1.2 * delta), 1.5, 40.0)
+			strength = clampf(strength * exp(power * 1.2 * delta), 0.3, 20.0)
+			_ui.sync()
+	focus.x = clampf(focus.x, -Terrain.HALF, Terrain.HALF)
+	focus.z = clampf(focus.z, -Terrain.HALF, Terrain.HALF)
+	var heading := Vector3(-sin(yaw), 0, -cos(yaw))
+	var eye := focus + Vector3.UP * sin(pitch) * dist - heading * cos(pitch) * dist
+	eye.y = maxf(eye.y, terrain.get_height(eye.x, eye.z) + 0.8)
+	cam.global_position = eye
+	cam.look_at(focus)
+
+
+func _draw_cursor(visible_cursor: bool) -> void:
+	if not visible_cursor or _hit == null:
+		if _brush_im.get_surface_count() > 0:
+			_brush_im.clear_surfaces()
+			_cursor_point = Vector3.INF
+		return
+	var center: Vector3 = _hit
+	var extent := radius if tool < Terrain.Tool.PATH else (float(_field["width"]) * 0.5 if is_drafting() else 1.2)
+	if (not _was_painting and _cursor_point.distance_squared_to(center) < 0.0025
+			and is_equal_approx(extent, _cursor_radius) and _cursor_mode == tool):
+		return
+	_cursor_point = center
+	_cursor_radius = extent
+	_cursor_mode = tool
+	_brush_im.clear_surfaces()
+	var color := Color("#8fffe0") if is_drafting() else Color("#e1a4ff")
+	_brush_im.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+	for segment in 65:
+		var angle := TAU * segment / 64.0
+		var p := center + Vector3(cos(angle), 0.0, sin(angle)) * extent
+		p.y = terrain.get_height(p.x, p.z) + 0.15
+		_brush_im.surface_set_color(color)
+		_brush_im.surface_add_vertex(p)
 	_brush_im.surface_end()
-	# thin white outline, slightly outside the glow
-	_brush_im.surface_begin(Mesh.PRIMITIVE_LINES)
-	for s in SEG * 2:
-		var a := TAU * s / (SEG * 2)
-		var b := TAU * (s + 1) / (SEG * 2)
-		for ang: float in [a, b]:
-			var x := c.x + cos(ang) * radius * 1.06
-			var z := c.z + sin(ang) * radius * 1.06
-			_brush_im.surface_set_color(Color(1, 1, 1, 0.85))
-			_brush_im.surface_add_vertex(Vector3(x, terrain.get_height(x, z) + lift + 0.02, z))
-	_brush_im.surface_end()
 
 
-# ------------------------------------------------------------------ UI
+func _update_preview() -> void:
+	_dirty_preview = false
+	var sketch := _make_sketch()
+	if sketch.size() < 2:
+		var built: PackedVector3Array = terrain.editor_data.get("last_line", PackedVector3Array())
+		sketch = built.duplicate()
+		if not terrain.editor_data.get("last_line_is_deck", false):
+			for i in sketch.size():
+				var p := sketch[i]
+				p.y = terrain.get_height(p.x, p.z)
+				sketch[i] = p
+	_analysis = Lines.analyze(sketch, _field["run_in"])
+	_ui.update_profile(_analysis)
+	_route_im.clear_surfaces()
+	if sketch.size() < 2 and points.is_empty() and _rewind.size() < 2:
+		return
+	_route_im.surface_begin(Mesh.PRIMITIVE_LINES)
+	var grades: PackedFloat32Array = _analysis.get("grades", PackedFloat32Array())
+	for i in range(1, sketch.size()):
+		var color := Lines.grade_color(grades[i]) if _field["show_grade"] else Color("#67e1c9")
+		_segment(sketch[i - 1], sketch[i], color, 0.18)
+	var arc: PackedVector3Array = _analysis.get("arc", PackedVector3Array())
+	for i in range(1, arc.size()):
+		_segment(arc[i - 1], arc[i], Color("#f9b46a"), 0.42)
+	for i in range(1, _rewind.size()):
+		var p := _rewind[i]
+		var above_ground := p.y - terrain.get_height(p.x, p.z)
+		_segment(_rewind[i - 1], p, Color("#b3a6ff") if above_ground > 0.85 else Color("#b3bbc2"), 0.12)
+	for i in points.size():
+		var point := points[i]
+		var color := Color.WHITE if i == selected_point else Color("#67e1c9")
+		_segment(point, point + Vector3.UP * 1.4, color, 0.16)
+		_segment(point + Vector3.UP * 1.37 - Vector3.RIGHT * 0.28,
+			point + Vector3.UP * 1.37 + Vector3.RIGHT * 0.28, color, 0.16)
+	_route_im.surface_end()
 
-func _build_ui() -> void:
-	_ui = CanvasLayer.new()
-	_ui.layer = 4
-	add_child(_ui)
-	var root := VBoxContainer.new()
-	root.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	root.offset_left = 6
-	root.offset_bottom = -6
-	root.offset_top = -96
-	root.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_ui.add_child(root)
-	_info = Label.new()
-	_info.add_theme_font_size_override("font_size", 11)
-	_info.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.7))
-	_info.add_theme_constant_override("shadow_offset_x", 1)
-	_info.add_theme_constant_override("shadow_offset_y", 1)
-	root.add_child(_info)
-	var bar := HBoxContainer.new()
-	bar.add_theme_constant_override("separation", 2)
-	root.add_child(bar)
-	var group := ButtonGroup.new()
-	for k in TOOL_NAMES.size():
-		var b := Button.new()
-		b.text = TOOL_ICONS[k]
-		b.tooltip_text = "%d  %s" % [k + 1, TOOL_NAMES[k]]
-		b.toggle_mode = true
-		b.button_group = group
-		b.focus_mode = Control.FOCUS_NONE
-		b.custom_minimum_size = Vector2(26, 22)
-		b.add_theme_font_size_override("font_size", 12)
-		var idx := k
-		b.pressed.connect(func() -> void: select_tool(idx))
-		bar.add_child(b)
-		_buttons.append(b)
-	var reset := Button.new()
-	reset.text = "Reset terrain"
-	reset.focus_mode = Control.FOCUS_NONE
-	reset.add_theme_font_size_override("font_size", 11)
-	reset.pressed.connect(func() -> void:
-		Terrain.clear_saved_edits()
-		get_tree().reload_current_scene())
-	bar.add_child(reset)
-	select_tool(tool)
+
+func _segment(a: Vector3, b: Vector3, color: Color, lift: float) -> void:
+	_route_im.surface_set_color(color)
+	_route_im.surface_add_vertex(a + Vector3.UP * lift)
+	_route_im.surface_set_color(color)
+	_route_im.surface_add_vertex(b + Vector3.UP * lift)

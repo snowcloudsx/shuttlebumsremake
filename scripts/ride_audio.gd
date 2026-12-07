@@ -1,0 +1,265 @@
+extends Node3D
+## Spatial drivetrain and tire voices with a camera-relative stereo wind bed.
+
+const SoundBank := preload("res://scripts/ride_sound_bank.gd")
+const TOUCHDOWN := preload("res://assets/audio/bike_touchdown.wav")
+const QUIET := -72.0
+
+class Frame:
+	var speed := 0.0
+	var hub_rate := 0.0
+	var drive := 0.0
+	var brake := 0.0
+	var roll := Vector2.ZERO
+	var slip := Vector2.ZERO
+	var dirt := Vector2.ONE
+	var roughness := 0.0
+	var rear := Vector3.ZERO
+	var front := Vector3.ZERO
+	var crank := Vector3.ZERO
+	var landing := 0.0
+	var bottomed := false
+	var crashed := false
+
+var bike: Bike
+var terrain: Terrain
+var volume := 0.8:
+	set(value):
+		volume = clampf(value, 0.0, 1.0)
+		if volume == 0.0 and is_node_ready():
+			_stop_voices()
+
+var _hub: Array[AudioStreamPlayer3D] = []
+var _drive: AudioStreamPlayer3D
+var _rotor: AudioStreamPlayer3D
+var _touchdown: AudioStreamPlayer3D
+var _bottom_out: AudioStreamPlayer3D
+var _crash: AudioStreamPlayer3D
+var _wind: AudioStreamPlayer
+var _dirt: Array[AudioStreamPlayer3D] = []
+var _grass: Array[AudioStreamPlayer3D] = []
+var _scrub: Array[AudioStreamPlayer3D] = []
+var _voices: Array[Node] = []
+var _live := Frame.new()
+var _impact := 0.0
+var _bottomed := false
+var _crash_pending := false
+var _recorded_impact := 0.0
+var _recorded_bottom := false
+var _recorded_crash := false
+var _replaying := false
+var _was_paused := false
+var _landing_duck := 0.0
+var _web_mix_elapsed := 0.0
+var _web := OS.has_feature("web")
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	for rate in [27, 102, 234]:
+		_hub.append(_source(SoundBank.make("ratchet", 1.0, true, rate)))
+	_drive = _source(SoundBank.make("drive", 1.2, true, 55))
+	_rotor = _source(SoundBank.make("rotor", 1.5, true))
+	_touchdown = _source(TOUCHDOWN)
+	_touchdown.unit_size = 8.5
+	_bottom_out = _source(SoundBank.make("bottom_out", 0.37))
+	_crash = _source(SoundBank.make("crash", 0.83))
+	_wind = AudioStreamPlayer.new()
+	_wind.stream = SoundBank.make("wind", 3.2, true)
+	_wind.volume_db = QUIET
+	add_child(_wind)
+	_voices.append(_wind)
+	var dirt := SoundBank.make("dirt", 2.1, true)
+	var grass := SoundBank.make("grass", 2.3, true)
+	var scrub := SoundBank.make("scrub", 2.4, true)
+	for i in 2:
+		_dirt.append(_source(dirt))
+		_grass.append(_source(grass))
+		_scrub.append(_source(scrub))
+	bike.landed.connect(func(load: float) -> void:
+		_impact = maxf(_impact, load)
+		_bottomed = _bottomed or bike.landing_bottomed
+		_recorded_bottom = _recorded_bottom or bike.landing_bottomed
+		_recorded_impact = maxf(_recorded_impact, load))
+	bike.crashed.connect(func(_reason: String) -> void:
+		_crash_pending = true
+		_recorded_crash = true)
+
+
+func reset() -> void:
+	_impact = 0.0
+	_bottomed = false
+	_crash_pending = false
+	_recorded_impact = 0.0
+	_recorded_bottom = false
+	_recorded_crash = false
+	_stop_voices()
+
+
+func set_replaying(enabled: bool) -> void:
+	_replaying = enabled
+	_stop_voices()
+
+
+func silence_replay() -> void:
+	_stop_voices()
+
+
+func _stop_voices() -> void:
+	_landing_duck = 0.0
+	_web_mix_elapsed = 0.0
+	for source in _voices:
+		source.stop()
+		source.volume_db = QUIET
+
+
+func capture_frame() -> Frame:
+	var frame := Frame.new()
+	_read_bike(frame)
+	frame.landing = _recorded_impact
+	frame.bottomed = _recorded_bottom
+	frame.crashed = _recorded_crash
+	_recorded_impact = 0.0
+	_recorded_bottom = false
+	_recorded_crash = false
+	return frame
+
+
+func _read_bike(frame: Frame) -> void:
+	frame.speed = bike.speed
+	frame.hub_rate = maxf(bike.rear_wheel_rate(), 0.0)
+	frame.drive = bike.in_throttle if bike.grounded[0] and not bike.is_crashed else 0.0
+	frame.brake = bike.in_brake if not bike.is_crashed else 0.0
+	frame.roll = bike.contact_speed
+	frame.slip = bike.contact_skid
+	frame.roughness = bike.contact_roughness
+	var pose := bike.global_transform
+	frame.rear = pose * Bike.HUB_REAR
+	frame.front = pose * Bike.HUB_FRONT
+	frame.crank = pose * Bike.V10_BB
+	frame.dirt = Vector2.ONE
+	for i in 2:
+		if frame.roll[i] <= 0.0:
+			continue
+		var p: Vector3 = bike.contact_position[i]
+		if absf(p.y - terrain.get_height(p.x, p.z)) < 2.0:
+			frame.dirt[i] = terrain.trail_surface(p)
+
+
+func _process(delta: float) -> void:
+	if _replaying:
+		return
+	if get_tree().paused:
+		if not _was_paused:
+			_stop_voices()
+		_was_paused = true
+		return
+	_was_paused = false
+	if bike.freeze or volume <= 0.0:
+		_impact = 0.0
+		_bottomed = false
+		_crash_pending = false
+		return
+	_read_bike(_live)
+	_live.landing = _impact
+	_live.bottomed = _bottomed
+	_live.crashed = _crash_pending
+	play_events(_live, 1.0)
+	mix_frame(_live, delta, 1.0)
+	_impact = 0.0
+	_bottomed = false
+	_crash_pending = false
+
+
+func mix_frame(frame: Frame, delta: float, rate: float) -> void:
+	if volume <= 0.0:
+		return
+	if _web:
+		_web_mix_elapsed += delta
+		if _web_mix_elapsed < (1.0 / 30.0 - 0.001):
+			return
+		delta = _web_mix_elapsed
+		_web_mix_elapsed = 0.0
+	var playback_pitch := pow(rate, 0.4)
+	var drive := smoothstep(0.025, 0.38, frame.drive)
+	var speed_mix := smoothstep(1.0, 18.0, frame.hub_rate)
+	var slow_to_mid := smoothstep(6.0, 16.0, frame.hub_rate)
+	var mid_to_fast := smoothstep(22.0, 50.0, frame.hub_rate)
+	var bands := Vector3(1.0 - slow_to_mid, slow_to_mid * (1.0 - mid_to_fast), mid_to_fast)
+	var ratchet := 0.46 * speed_mix * (1.0 - drive)
+	for i in 3:
+		_hub[i].global_position = frame.rear
+		var reference: float = [4.0, 15.0, 35.0][i]
+		var tuning := lerpf(1.0, clampf(frame.hub_rate / reference, 0.58, 1.55), 0.7)
+		_mix(_hub[i], bands[i] * ratchet, tuning * playback_pitch, delta)
+	_drive.global_position = frame.crank
+	_mix(_drive, 0.34 * drive * speed_mix, lerpf(0.75, 1.4, speed_mix) * playback_pitch, delta)
+	var wind_gain := smoothstep(3.3, 27.0, frame.speed)
+	var wind_duck := 1.0 - _landing_duck * 0.58
+	_mix(_wind, 0.21 * wind_gain * wind_duck, lerpf(0.78, 1.14, wind_gain) * playback_pitch, delta)
+	_landing_duck *= exp(-5.5 * delta)
+
+	for i in 2:
+		var pos := frame.rear if i == 0 else frame.front
+		_dirt[i].global_position = pos
+		_grass[i].global_position = pos
+		_scrub[i].global_position = pos
+		var roll_level := smoothstep(0.75, 17.5, frame.roll[i])
+		var tire_pitch := (lerpf(0.56, 1.35, roll_level) + 0.09 * i) * playback_pitch
+		var tire_load := 0.73 + 0.27 * frame.roughness
+		_mix(_dirt[i], 0.51 * roll_level * frame.dirt[i] * tire_load, tire_pitch, delta)
+		_mix(_grass[i], 0.42 * roll_level * (1.0 - frame.dirt[i]), tire_pitch, delta)
+		var braking := frame.brake * smoothstep(2.0, 17.0, frame.roll[i])
+		_mix(_scrub[i], 0.52 * maxf(frame.slip[i], 0.38 * braking), tire_pitch, delta)
+	_rotor.global_position = frame.front
+	var front_brake := frame.brake * smoothstep(3.0, 16.0, frame.roll.y)
+	_mix(_rotor, 0.19 * front_brake * front_brake, (0.72 + 0.28 * front_brake) * playback_pitch, delta)
+
+
+func play_events(frame: Frame, rate: float) -> void:
+	if volume <= 0.0:
+		return
+	var playback_pitch := pow(rate, 0.4)
+	if frame.landing > 0.0:
+		var strength := smoothstep(0.8, 9.0, frame.landing)
+		_landing_duck = maxf(_landing_duck, lerpf(0.32, 1.0, strength))
+		var contact := (frame.rear + frame.front) * 0.5
+		var gain := lerpf(0.37, 1.04, strength)
+		_play_hit(_touchdown, contact, gain, playback_pitch)
+		if frame.bottomed and frame.landing > 8.0:
+			_play_hit(_bottom_out, contact, lerpf(0.16, 0.42, strength), playback_pitch)
+	if frame.crashed:
+		_play_hit(_crash, frame.crank, 0.80, playback_pitch)
+
+
+func _source(stream: AudioStreamWAV) -> AudioStreamPlayer3D:
+	var player := AudioStreamPlayer3D.new()
+	player.stream = stream
+	player.unit_size = 5.0
+	player.max_distance = 32.0
+	player.volume_db = QUIET
+	add_child(player)
+	_voices.append(player)
+	return player
+
+
+func _mix(player: Node, gain: float, pitch: float, delta: float) -> void:
+	var target := linear_to_db(maxf(gain * volume, db_to_linear(QUIET)))
+	if not player.playing:
+		if target <= QUIET:
+			return
+		player.pitch_scale = pitch
+		player.play()
+	var response := 20.0 if target > player.volume_db else 16.0
+	var blend := 1.0 - exp(-response * delta)
+	player.volume_db = lerpf(player.volume_db, target, blend)
+	player.pitch_scale = lerpf(player.pitch_scale, pitch, blend)
+	if target <= QUIET and player.volume_db < QUIET + 1.0:
+		player.stop()
+
+
+func _play_hit(player: AudioStreamPlayer3D, pos: Vector3, gain: float, pitch: float) -> void:
+	player.global_position = pos
+	player.pitch_scale = pitch
+	player.volume_db = linear_to_db(gain * volume)
+	player.play()

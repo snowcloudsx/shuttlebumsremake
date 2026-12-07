@@ -1,36 +1,55 @@
 class_name Terrain
 extends StaticBody3D
-## Procedural desert ridgeline heightfield (513x513 vertices, 1 m spacing, centred on
-## the origin) with a ridge-top trail, a valley trail, strata-banded rock colouring and
-## boulders. Supports live sculpting by the trail builder (see build_mode.gd).
+## Procedural rolling grassy hills (513x513 vertices, 1 m spacing, centred on the origin) with
+## one looping dirt trail: berms on the turns, gap jumps and tabletops on the straights.
+## Supports live sculpting by the trail builder (see build_mode.gd).
 
 const N := 513
 const HALF := 256.0
 const CHUNK := 64
+const WEB_CHUNK := 32
 const DS := 0.5                      # trail sample spacing (m)
 const SAVE_PATH := "user://terrain_edits.bin"
-const SAVE_VERSION := 2
+const SAVE_VERSION := 7
+const WORKSHOP_SAVE := 6
+const DENSE_SAVE := 4
+const PATCH_LIMIT := 12000
+const ROLLER_SAVE := 5
+const LEGACY_GREEN_SAVE := 3
+const RIDGE_SAVE := 4
+const TRAIL_W := 9.0
 
-# palette (sRGB vertex colours, measured from the reference video)
-const ROCK_LIT := Color(0.68, 0.62, 0.55)
-const ROCK_BAND := Color(0.58, 0.50, 0.43)
-const ROCK_DARK := Color(0.27, 0.25, 0.24)
-const GROUND := Color(0.57, 0.46, 0.40)
-const DIRT := Color(0.70, 0.49, 0.36)
-const DIRT_DARK := Color(0.55, 0.38, 0.28)
+const SPAWN := Vector2(0.0, 80.0)
+const HILL := Vector2(-18.0, -55.0)
+const RIDGE_START := Vector2(-175.0, 135.0)
+const ROLLER_START := Vector2(172.0, 122.0)
+const ROLLER_LENGTH := 108
+const ROLLER_RADIUS := 20
+# Distance down the lane, crest height, and half width in metres.
+const ROLLERS := [
+	Vector3(25, 0.78, 4.8), Vector3(39, 1.00, 4.8), Vector3(54, 1.17, 5.4),
+	Vector3(70, 1.06, 5.4), Vector3(87, 1.17, 5.8),
+]
+# Distance along the ridge, height above the runout, and grade at each point.
+const RIDGE_PROFILE := [
+	Vector3(0, 51, -0.16), Vector3(10, 49, -0.24), Vector3(95, 23, -0.34),
+	Vector3(109, 19, 0.08), Vector3(112, 19.25, 0.08), Vector3(116, 13, -0.12),
+	Vector3(145, 8, -0.46), Vector3(169, 1, -0.12), Vector3(185, 0, 0),
+]
 
-enum Tool { RAISE, LOWER, SMOOTH, FLATTEN, TRAIL, ERASE }
+const GRASS := Color(0.31, 0.50, 0.08)
+const GRASS_DARK := Color(0.22, 0.40, 0.05)
+const DIRT := Color(0.66, 0.50, 0.38)
+const DIRT_DARK := Color(0.50, 0.37, 0.25)
 
-## Trails: control points (x, z); "spine" trails ride on a ridge that is built under them.
-const TRAILS := [
-	{"spine": true, "top": 50.0, "grade": 0.035, "w": 4.2, "pts": [
-		Vector2(-178, -196), Vector2(-150, -160), Vector2(-112, -132), Vector2(-100, -92),
-		Vector2(-70, -58), Vector2(-34, -46), Vector2(-4, -16), Vector2(8, 26),
-		Vector2(42, 52), Vector2(82, 58), Vector2(104, 94), Vector2(132, 128),
-		Vector2(164, 168), Vector2(196, 204)]},
-	{"spine": false, "w": 5.0, "pts": [
-		Vector2(-214, 110), Vector2(-170, 84), Vector2(-128, 112), Vector2(-90, 150),
-		Vector2(-44, 166), Vector2(-6, 200), Vector2(40, 214)]},
+enum Tool { RAISE, LOWER, SMOOTH, FLATTEN, TRAIL, ERASE, ROUGHEN, PAINT, CLEAR, RESTORE, PATH, LIP, JUMP, OBJECT, WOOD, SPAWN }
+
+## Trail control points (x, z), run through a Catmull-Rom spline.
+const TRAIL_CTRL := [
+	Vector2(24, 104), Vector2(28, 70), Vector2(40, 38), Vector2(36, 6), Vector2(52, -26),
+	Vector2(84, -44), Vector2(116, -30), Vector2(128, 6), Vector2(112, 42), Vector2(122, 82),
+	Vector2(100, 118), Vector2(60, 130), Vector2(22, 146), Vector2(-22, 140), Vector2(-62, 122),
+	Vector2(-96, 96), Vector2(-122, 60), Vector2(-132, 18), Vector2(-118, -22), Vector2(-84, -40),
 ]
 
 var heights := PackedFloat32Array()
@@ -46,30 +65,37 @@ var _chunks := {}                        # Vector2i -> MeshInstance3D
 var _dirty := {}
 var _mat: StandardMaterial3D
 var _shape: HeightMapShape3D
-var _spawn := Transform3D()
-var _has_spawn := false
+var _collision_dirty := false
+var _grid := PackedInt32Array()
+var _lods := {}
+var web_rendering := OS.has_feature("web")
+var _chunk_size := CHUNK
 
-# trail samples (all trails stored back to back)
-var _px := PackedFloat32Array()
-var _pz := PackedFloat32Array()
-var _nx := PackedFloat32Array()
-var _nz := PackedFloat32Array()
-var _ht := PackedFloat32Array()
-var _curv := PackedFloat32Array()
-var _s := PackedFloat32Array()
-var _tstart := PackedInt32Array()
-var _spine := PackedByteArray()
-var _width := PackedFloat32Array()
-var _jumps: Array = []                   # [trail_start_index, s0, type]
+var _spawn_h := 0.0
+var _has_ridge := true
+var has_roller_line := false
+var editor_data: Dictionary = {}
+var _original_heights := PackedFloat32Array()
+var _original_dirt := PackedFloat32Array()
+var _patch: Dictionary = {}
+var _modified: Dictionary = {}
+var _sparse_save := true
+var _loaded_dense := false
+var _editing := false
+var _trail := PackedVector2Array()
+var _jumps: Array = []                   # [s0, type]
 
 
 func generate(sd: int) -> void:
+	_chunk_size = WEB_CHUNK if web_rendering else CHUNK
 	collision_layer = 1
 	collision_mask = 0
 	var pm := PhysicsMaterial.new()
 	pm.friction = 0.9
+	pm.bounce = 0.0
 	physics_material_override = pm
 	_init_noise(sd)
+	_spawn_h = _raw_height(SPAWN.x, SPAWN.y)
 	heights.resize(N * N)
 	dirt.resize(N * N)
 	dirt.fill(0.0)
@@ -80,50 +106,79 @@ func generate(sd: int) -> void:
 			var x := float(i) - HALF
 			heights[j * N + i] = _base_height(x, z)
 			_coln[j * N + i] = _n_col.get_noise_2d(x, z)
-	_build_trails()
-	_carve()
-	if load_edits():
+	_carve_trail()
+	var green_heights := heights.duplicate()
+	var green_dirt := dirt.duplicate()
+	_carve_ridge()
+	_original_heights = heights.duplicate()
+	_original_dirt = dirt.duplicate()
+	_has_ridge = true
+	has_roller_line = false
+	editor_data = {}
+	_modified.clear()
+	_sparse_save = true
+	_loaded_dense = false
+	if _load_edits(green_heights, green_dirt):
 		print("terrain: loaded saved trail edits")
+	else:
+		_carve_rollers()
+	if not _has_ridge:
+		_original_heights = green_heights
+		_original_dirt = green_dirt
+	if has_roller_line:
+		var live_heights := heights
+		var live_dirt := dirt
+		heights = _original_heights
+		dirt = _original_dirt
+		_carve_rollers()
+		_original_heights = heights
+		_original_dirt = dirt
+		heights = live_heights
+		dirt = live_dirt
+	if _loaded_dense:
+		_index_saved_changes()
 	_build_mesh()
 	_build_collision()
-	_scatter_rocks(sd)
 
+
+# ---------------------------------------------------------------- generation
 
 func _init_noise(sd: int) -> void:
 	for nz: FastNoiseLite in [_n_big, _n_mid, _n_small, _n_col]:
 		nz.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 		nz.fractal_type = FastNoiseLite.FRACTAL_FBM
 	_n_big.seed = sd
-	_n_big.frequency = 0.0045
-	_n_big.fractal_type = FastNoiseLite.FRACTAL_RIDGED
-	_n_big.fractal_octaves = 3
+	_n_big.frequency = 0.0055
+	_n_big.fractal_octaves = 4
 	_n_mid.seed = sd + 1
-	_n_mid.frequency = 0.022
-	_n_mid.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	_n_mid.frequency = 0.03
 	_n_mid.fractal_octaves = 3
 	_n_small.seed = sd + 2
-	_n_small.frequency = 0.16
-	_n_small.fractal_octaves = 2
+	_n_small.frequency = 0.14
+	_n_small.fractal_octaves = 1
 	_n_col.seed = sd + 3
-	_n_col.frequency = 0.045
-	_n_col.fractal_octaves = 3
+	_n_col.frequency = 0.06
+	_n_col.fractal_octaves = 2
 
 
-func _base_height(x: float, z: float) -> float:
-	var r := (_n_big.get_noise_2d(x, z) + 1.0) * 0.5
-	var h := pow(clampf(r, 0.0, 1.0), 1.7) * 52.0
-	var m := (_n_mid.get_noise_2d(x, z) + 1.0) * 0.5
-	h += m * m * 1.8 * clampf(h / 12.0, 0.2, 1.0)
-	h += _n_small.get_noise_2d(x, z) * 0.35
+func _raw_height(x: float, z: float) -> float:
+	var h := _n_big.get_noise_2d(x, z) * 22.0
+	h += _n_mid.get_noise_2d(x, z) * 1.8
+	h += _n_small.get_noise_2d(x, z) * 0.25
+	var dx := x - HILL.x
+	var dz := z - HILL.y
+	h += 30.0 * exp(-(dx * dx + dz * dz) / (2.0 * 48.0 * 48.0))
+	h += absf(_n_mid.get_noise_2d(x * 2.0 + 300.0, z * 2.0)) * 3.0 * exp(-(dx * dx + dz * dz) / (2.0 * 60.0 * 60.0))
 	return h
 
 
-static func _smax(a: float, b: float, k: float) -> float:
-	var t := clampf(0.5 + 0.5 * (b - a) / k, 0.0, 1.0)
-	return lerpf(a, b, t) + k * t * (1.0 - t)
+func _base_height(x: float, z: float) -> float:
+	var h := _raw_height(x, z)
+	var dx := x - SPAWN.x
+	var dz := z - SPAWN.y
+	var w := 1.0 - smoothstep(8.0, 30.0, sqrt(dx * dx + dz * dz))
+	return lerpf(h, _spawn_h + _n_small.get_noise_2d(x, z) * 0.2, w * 0.9)
 
-
-# ---------------------------------------------------------------- trails
 
 static func _cr(p0: Vector2, p1: Vector2, p2: Vector2, p3: Vector2, t: float) -> Vector2:
 	var t2 := t * t
@@ -131,8 +186,9 @@ static func _cr(p0: Vector2, p1: Vector2, p2: Vector2, p3: Vector2, t: float) ->
 	return 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
 
 
-static func _sample_path(c: Array) -> PackedVector2Array:
+func _sample_trail() -> void:
 	var dense := PackedVector2Array()
+	var c: Array = TRAIL_CTRL
 	for k in c.size() - 1:
 		var p0: Vector2 = c[maxi(k - 1, 0)]
 		var p1: Vector2 = c[k]
@@ -141,7 +197,7 @@ static func _sample_path(c: Array) -> PackedVector2Array:
 		for s in 120:
 			dense.append(_cr(p0, p1, p2, p3, float(s) / 120.0))
 	dense.append(c[c.size() - 1])
-	var out := PackedVector2Array([dense[0]])
+	_trail = PackedVector2Array([dense[0]])
 	var need := DS
 	for k in range(1, dense.size()):
 		var a := dense[k - 1]
@@ -152,10 +208,117 @@ static func _sample_path(c: Array) -> PackedVector2Array:
 		var pos := 0.0
 		while seg - pos >= need:
 			pos += need
-			out.append(a.lerp(b, pos / seg))
+			_trail.append(a.lerp(b, pos / seg))
 			need = DS
 		need -= seg - pos
-	return out
+
+
+func _jump_h(s: float) -> float:
+	for jd: Array in _jumps:
+		var u: float = s - jd[0]
+		if u < 0.0 or u > 22.0:
+			continue
+		if jd[1] == 0:
+			# gap jump: kicker, dug gap, landing
+			if u < 5.0:
+				return 1.7 * pow(u / 5.0, 1.7)
+			if u < 10.0:
+				return lerpf(1.7, -0.5, smoothstep(5.0, 6.0, u)) + 1.9 * smoothstep(9.0, 10.0, u)
+			return 1.4 * (1.0 - smoothstep(10.5, 21.0, u))
+		else:
+			# tabletop
+			if u < 5.0:
+				return 1.4 * pow(u / 5.0, 1.6)
+			if u < 12.0:
+				return 1.4
+			return 1.4 * (1.0 - smoothstep(12.0, 21.0, u))
+	return 0.0
+
+
+func _carve_trail() -> void:
+	_sample_trail()
+	var m := _trail.size()
+	var tang := PackedVector2Array()
+	tang.resize(m)
+	for k in m:
+		tang[k] = (_trail[mini(k + 1, m - 1)] - _trail[maxi(k - 1, 0)]).normalized()
+	var curv := PackedFloat32Array()
+	curv.resize(m)
+	for k in m:
+		var n := Vector2(-tang[k].y, tang[k].x)
+		var kv := (tang[mini(k + 1, m - 1)] - tang[maxi(k - 1, 0)]) / (2.0 * DS)
+		curv[k] = kv.dot(n)
+	curv = _smooth(curv, 12, 2)
+	var ht := PackedFloat32Array()
+	ht.resize(m)
+	for k in m:
+		ht[k] = get_height(_trail[k].x, _trail[k].y)
+	ht = _smooth(ht, 24, 3)
+	_jumps.clear()
+	var s := 45.0
+	var jt := 0
+	while s < m * DS - 40.0:
+		var straight := true
+		for k in range(int(s / DS), mini(int((s + 24.0) / DS), m)):
+			if absf(curv[k]) > 0.025:
+				straight = false
+				break
+		if straight:
+			_jumps.append([s, jt % 2])
+			jt += 1
+			s += 55.0
+		else:
+			s += 6.0
+	var best_d := PackedFloat32Array()
+	best_d.resize(N * N)
+	best_d.fill(1e9)
+	var best_k := PackedInt32Array()
+	best_k.resize(N * N)
+	best_k.fill(-1)
+	var best_lat := PackedFloat32Array()
+	best_lat.resize(N * N)
+	const RAD := 10
+	for k in m:
+		var p := _trail[k]
+		var nrm := Vector2(-tang[k].y, tang[k].x)
+		var ci := int(round(p.x + HALF))
+		var cj := int(round(p.y + HALF))
+		for dj in range(-RAD, RAD + 1):
+			var j := cj + dj
+			if j < 0 or j >= N:
+				continue
+			var dz := float(j) - HALF - p.y
+			for di in range(-RAD, RAD + 1):
+				var i := ci + di
+				if i < 0 or i >= N:
+					continue
+				var dx := float(i) - HALF - p.x
+				var d2 := dx * dx + dz * dz
+				var idx := j * N + i
+				if d2 < best_d[idx]:
+					best_d[idx] = d2
+					best_k[idx] = k
+					best_lat[idx] = dx * nrm.x + dz * nrm.y
+	var core := TRAIL_W * 0.5
+	var ri := core + 7.0
+	for idx in N * N:
+		var k := best_k[idx]
+		if k < 0:
+			continue
+		var lat := best_lat[idx]
+		var al := absf(lat)
+		if al > ri:
+			continue
+		var kc := curv[k]
+		var berm := 0.0
+		if absf(kc) > 0.004:
+			var u := -lat * signf(kc)   # positive on the outside of the turn
+			var bh := clampf(absf(kc) * 26.0, 0.0, 1.8)
+			berm = bh * smoothstep(-0.5, core + 1.0, u) * (1.0 - smoothstep(core + 2.0, core + 6.0, u))
+		var target := ht[k] + _jump_h(k * DS) + berm
+		var blend := 1.0 - smoothstep(core + 0.5, ri, al)
+		heights[idx] = lerpf(heights[idx], target, blend)
+		dirt[idx] = 1.0 - smoothstep(core + 0.3, core + 2.2, al)
 
 
 static func _smooth(a: PackedFloat32Array, r: int, passes: int) -> PackedFloat32Array:
@@ -174,179 +337,13 @@ static func _smooth(a: PackedFloat32Array, r: int, passes: int) -> PackedFloat32
 	return cur
 
 
-func _build_trails() -> void:
-	for td: Dictionary in TRAILS:
-		var pts := _sample_path(td["pts"])
-		var m := pts.size()
-		var start := _px.size()
-		var spine: bool = td["spine"]
-		var tang := PackedVector2Array()
-		tang.resize(m)
-		for k in m:
-			tang[k] = (pts[mini(k + 1, m - 1)] - pts[maxi(k - 1, 0)]).normalized()
-		var curv := PackedFloat32Array()
-		curv.resize(m)
-		for k in m:
-			var n := Vector2(-tang[k].y, tang[k].x)
-			curv[k] = ((tang[mini(k + 1, m - 1)] - tang[maxi(k - 1, 0)]) / (2.0 * DS)).dot(n)
-		curv = _smooth(curv, 12, 2)
-		var ht := PackedFloat32Array()
-		ht.resize(m)
-		for k in m:
-			var s := k * DS
-			if spine:
-				# descending ridge with rolling undulations
-				ht[k] = float(td["top"]) - s * float(td["grade"]) + sin(s * 0.045) * 3.0 + sin(s * 0.13 + 1.0) * 0.8
-			else:
-				ht[k] = _base_height(pts[k].x, pts[k].y)
-		ht = _smooth(ht, 6 if spine else 24, 3)
-		for k in m:
-			_px.append(pts[k].x)
-			_pz.append(pts[k].y)
-			_nx.append(-tang[k].y)
-			_nz.append(tang[k].x)
-			_ht.append(ht[k])
-			_curv.append(curv[k])
-			_s.append(k * DS)
-			_tstart.append(start)
-			_spine.append(1 if spine else 0)
-			_width.append(float(td["w"]))
-		# jumps on straight-ish sections
-		var s0 := 50.0
-		var jt := 0
-		while s0 < m * DS - 40.0:
-			var straight := true
-			for k in range(int(s0 / DS), mini(int((s0 + 24.0) / DS), m)):
-				if absf(curv[k]) > 0.025:
-					straight = false
-					break
-			if straight:
-				_jumps.append([start, s0, jt % 2])
-				jt += 1
-				s0 += 70.0
-			else:
-				s0 += 6.0
-		if spine and not _has_spawn:
-			_has_spawn = true
-			var p := Vector3(pts[8].x, 0, pts[8].y)
-			var f := Vector3(tang[8].x, 0, tang[8].y)
-			_spawn = Transform3D(Basis.looking_at(f, Vector3.UP), p)
-
-
-func _feature_h(k: int) -> float:
-	var s := _s[k]
-	for jd: Array in _jumps:
-		if jd[0] != _tstart[k]:
-			continue
-		var u: float = s - jd[1]
-		if u < 0.0 or u > 22.0:
-			continue
-		if jd[2] == 0:
-			if u < 5.0:
-				return 1.6 * pow(u / 5.0, 1.7)
-			if u < 10.0:
-				return lerpf(1.6, -0.4, smoothstep(5.0, 6.0, u)) + 1.8 * smoothstep(9.0, 10.0, u)
-			return 1.4 * (1.0 - smoothstep(10.5, 21.0, u))
-		if u < 5.0:
-			return 1.3 * pow(u / 5.0, 1.6)
-		if u < 12.0:
-			return 1.3
-		return 1.3 * (1.0 - smoothstep(12.0, 21.0, u))
-	return 0.0
-
-
-func _carve() -> void:
-	# nearest trail sample per vertex via two-pass nearest-seed propagation
-	var seed_k := PackedInt32Array()
-	seed_k.resize(N * N)
-	seed_k.fill(-1)
-	var d2 := PackedFloat32Array()
-	d2.resize(N * N)
-	d2.fill(1e12)
-	for k in _px.size():
-		var i := int(round(_px[k] + HALF))
-		var j := int(round(_pz[k] + HALF))
-		if i < 0 or j < 0 or i >= N or j >= N:
-			continue
-		var idx := j * N + i
-		var dx := float(i) - HALF - _px[k]
-		var dz := float(j) - HALF - _pz[k]
-		var dd := dx * dx + dz * dz
-		if dd < d2[idx]:
-			d2[idx] = dd
-			seed_k[idx] = k
-	for pass_i in 2:
-		var dirn := 1 if pass_i == 0 else -1
-		var jj := 0 if pass_i == 0 else N - 1
-		for _jn in N:
-			var z := float(jj) - HALF
-			var ii := 0 if pass_i == 0 else N - 1
-			for _in in N:
-				var idx := jj * N + ii
-				var best := d2[idx]
-				var bk := seed_k[idx]
-				var x := float(ii) - HALF
-				for o in 4:
-					var ni := ii
-					var nj := jj
-					if o == 0:
-						ni -= dirn
-					elif o == 1:
-						nj -= dirn
-					elif o == 2:
-						ni -= dirn
-						nj -= dirn
-					else:
-						ni += dirn
-						nj -= dirn
-					if ni < 0 or nj < 0 or ni >= N or nj >= N:
-						continue
-					var k := seed_k[nj * N + ni]
-					if k < 0 or k == bk:
-						continue
-					var dx := x - _px[k]
-					var dz := z - _pz[k]
-					var dd := dx * dx + dz * dz
-					if dd < best:
-						best = dd
-						bk = k
-				d2[idx] = best
-				seed_k[idx] = bk
-				ii += dirn
-			jj += dirn
-	for j in N:
-		var z := float(j) - HALF
-		for i in N:
-			var idx := j * N + i
-			var k := seed_k[idx]
-			if k < 0:
-				continue
-			var x := float(i) - HALF
-			var d := sqrt(d2[idx])
-			var lat := (x - _px[k]) * _nx[k] + (z - _pz[k]) * _nz[k]
-			var al := absf(lat)
-			var core := _width[k] * 0.5
-			var h := heights[idx]
-			if _spine[k] == 1:
-				var e := maxf(d - core - 0.8, 0.0)
-				# rocky ridge shoulders: steep, broken up by the ridged detail noise
-				var rough := (_n_mid.get_noise_2d(x * 2.3, z * 2.3) + 0.3) * minf(e, 10.0) * 0.55
-				h = _smax(h, _ht[k] - (0.85 * e + 0.016 * e * e) + rough, 2.0)
-			var reach := core + (2.5 if _spine[k] == 1 else 6.0)
-			if al < reach + 0.5 and d < reach + 4.0:
-				var kc := _curv[k]
-				var berm := 0.0
-				if absf(kc) > 0.004:
-					var u := -lat * signf(kc)
-					berm = clampf(absf(kc) * 22.0, 0.0, 1.4) * smoothstep(-0.5, core + 0.8, u) * (1.0 - smoothstep(core + 1.2, core + 3.5, u))
-				var target := _ht[k] + _feature_h(k) + berm
-				var blend := 1.0 - smoothstep(core + 0.3, reach, al)
-				h = lerpf(h, target, blend)
-				dirt[idx] = maxf(dirt[idx], 1.0 - smoothstep(core - 0.2, core + 1.4, al))
-			heights[idx] = h
-
-
 # ---------------------------------------------------------------- queries
+
+func trail_surface(point: Vector3) -> float:
+	var i := clampi(roundi(point.x + HALF), 0, N - 1)
+	var j := clampi(roundi(point.z + HALF), 0, N - 1)
+	return dirt[j * N + i]
+
 
 func get_height(x: float, z: float) -> float:
 	var fx := clampf(x + HALF, 0.0, N - 1.001)
@@ -398,23 +395,90 @@ func _normal_at(i: int, j: int) -> Vector3:
 	return Vector3(hl - hr, 2.0, hd - hu).normalized()
 
 
+func _carve_ridge() -> void:
+	var runout := get_height(RIDGE_START.x, RIDGE_START.y - 185.0)
+	for s in range(-24, 186):
+		var j := roundi(RIDGE_START.y + HALF) - s
+		var height := runout + _ridge_height(maxf(s, 0.0))
+		var blend := smoothstep(-24.0, -4.0, s) * (1.0 - smoothstep(168.0, 185.0, s))
+		var width := lerpf(4.0, 8.0, smoothstep(111.0, 145.0, s))
+		for dx in range(-65, 66):
+			var idx := j * N + roundi(RIDGE_START.x + HALF) + dx
+			var side := absf(dx)
+			var shoulder := maxf(side - width, 0.0)
+			var elevation := height - shoulder * smoothstep(0.0, 7.0, shoulder)
+			var ridge_weight := blend * (1.0 - smoothstep(width + 34.0, 65.0, side))
+			var target := lerpf(elevation, maxf(heights[idx], elevation), smoothstep(width, width + 6.0, side))
+			heights[idx] = lerpf(heights[idx], target, ridge_weight)
+			dirt[idx] = maxf(dirt[idx], blend * (1.0 - smoothstep(width - 1.0, width + 1.0, side)))
+
+
+static func _ridge_height(s: float) -> float:
+	for i in range(1, RIDGE_PROFILE.size()):
+		var a: Vector3 = RIDGE_PROFILE[i - 1]
+		var b: Vector3 = RIDGE_PROFILE[i]
+		if s <= b.x:
+			var length := b.x - a.x
+			var t := (s - a.x) / length
+			var t2 := t * t
+			var t3 := t2 * t
+			return lerpf(a.y, b.y, smoothstep(0.0, 1.0, t)) + length * (
+				a.z * (t3 - 2.0 * t2 + t) + b.z * (t3 - t2))
+	return 0.0
+
+
 func spawn_transform() -> Transform3D:
-	var t := _spawn
-	t.origin.y = get_height(t.origin.x, t.origin.z)
-	return t
+	var p := RIDGE_START - Vector2(0.0, 2.0) if _has_ridge else SPAWN
+	return Transform3D(Basis(), Vector3(p.x, get_height(p.x, p.y), p.y))
+
+
+func roller_spawn_transform() -> Transform3D:
+	var p := ROLLER_START - Vector2(0.0, 2.0)
+	return Transform3D(Basis(), Vector3(p.x, get_height(p.x, p.y), p.y))
+
+
+func _carve_rollers() -> void:
+	var end_z := ROLLER_START.y - ROLLER_LENGTH
+	var runout := get_height(ROLLER_START.x, end_z)
+	for s in range(-14, ROLLER_LENGTH + 1):
+		var height := runout + 0.09 * (ROLLER_LENGTH - s) + 7.0 * (1.0 - smoothstep(-20.0, 65.0, s))
+		for roller: Vector3 in ROLLERS:
+			var offset := absf(s - roller.x) / roller.z
+			if offset < 1.0:
+				height += roller.y * 0.5 * (1.0 + cos(PI * offset))
+		var fade := smoothstep(-14.0, -3.0, s) * (1.0 - smoothstep(96.0, ROLLER_LENGTH, s))
+		var row := (roundi(ROLLER_START.y + HALF) - s) * N + roundi(ROLLER_START.x + HALF)
+		for dx in range(-ROLLER_RADIUS, ROLLER_RADIUS + 1):
+			var side := absf(dx)
+			var shoulder := maxf(side - 4.5, 0.0)
+			var target := height - shoulder * smoothstep(0.0, 4.5, shoulder)
+			heights[row + dx] = lerpf(heights[row + dx], target, fade * (1.0 - smoothstep(5.0, ROLLER_RADIUS, side)))
+			dirt[row + dx] = maxf(dirt[row + dx], fade * (1.0 - smoothstep(4.0, 5.8, side)))
+	has_roller_line = true
+
+
+func _roller_area_clear(saved_heights: PackedFloat32Array, saved_dirt: PackedFloat32Array) -> bool:
+	for s in range(-13, ROLLER_LENGTH):
+		var row := (roundi(ROLLER_START.y + HALF) - s) * N + roundi(ROLLER_START.x + HALF)
+		for dx in range(1 - ROLLER_RADIUS, ROLLER_RADIUS):
+			var i := row + dx
+			if absf(saved_heights[i] - heights[i]) > 0.0001 or absf(saved_dirt[i] - dirt[i]) > 0.0001:
+				return false
+	return true
 
 
 # ---------------------------------------------------------------- editing
 
 ## Apply one brush step. strength is metres per second at the brush centre.
-func apply_brush(center: Vector3, radius: float, strength: float, tool: int, dt: float, flat_h := 0.0) -> void:
+func apply_brush(center: Vector3, radius: float, strength: float, tool: int, dt: float, flat_h := 0.0,
+		edge := 1.0, paint := 1.0, reverse := false) -> void:
 	var i0 := maxi(int(floor(center.x - radius + HALF)), 1)
 	var i1 := mini(int(ceil(center.x + radius + HALF)), N - 2)
 	var j0 := maxi(int(floor(center.z - radius + HALF)), 1)
 	var j1 := mini(int(ceil(center.z + radius + HALF)), N - 2)
 	if i0 > i1 or j0 > j1:
 		return
-	var src := heights.duplicate() if tool == Tool.SMOOTH or tool == Tool.TRAIL else heights
+	var src := heights.duplicate() if tool in [Tool.SMOOTH, Tool.TRAIL, Tool.ROUGHEN] else heights
 	for j in range(j0, j1 + 1):
 		var z := float(j) - HALF
 		for i in range(i0, i1 + 1):
@@ -422,68 +486,245 @@ func apply_brush(center: Vector3, radius: float, strength: float, tool: int, dt:
 			var r := sqrt((x - center.x) * (x - center.x) + (z - center.z) * (z - center.z)) / radius
 			if r >= 1.0:
 				continue
-			var w := 0.5 + 0.5 * cos(r * PI)          # smooth falloff
+			var w := 1.0 - smoothstep(1.0 - maxf(0.05, edge), 1.0, r)
 			var idx := j * N + i
+			var h := heights[idx]
+			var d := dirt[idx]
 			match tool:
 				Tool.RAISE:
-					heights[idx] += strength * w * dt
+					h += strength * w * dt
 				Tool.LOWER:
-					heights[idx] -= strength * w * dt
+					h -= strength * w * dt
 				Tool.SMOOTH:
 					var avg := (src[idx - 1] + src[idx + 1] + src[idx - N] + src[idx + N] + src[idx] * 4.0) / 8.0
-					heights[idx] = lerpf(src[idx], avg, clampf(w * strength * dt * 2.0, 0.0, 1.0))
+					h = lerpf(src[idx], avg, clampf(w * strength * dt * 2.0, 0.0, 1.0))
 				Tool.FLATTEN:
-					heights[idx] = move_toward(heights[idx], flat_h, strength * w * dt * 1.5)
+					h = move_toward(h, flat_h, strength * w * dt * 1.5)
 				Tool.TRAIL:
-					dirt[idx] = minf(1.0, dirt[idx] + w * dt * 4.0)
+					d = minf(1.0, d + w * dt * 4.0)
 					var avg2 := (src[idx - 1] + src[idx + 1] + src[idx - N] + src[idx + N]) * 0.25
-					heights[idx] = lerpf(src[idx], avg2, clampf(w * dt * 1.5, 0.0, 1.0))
-				Tool.ERASE:
-					dirt[idx] = maxf(0.0, dirt[idx] - w * dt * 4.0)
-	for cj in range(maxi(j0 - 1, 0) / CHUNK, mini(j1 + 1, N - 2) / CHUNK + 1):
-		for ci in range(maxi(i0 - 1, 0) / CHUNK, mini(i1 + 1, N - 2) / CHUNK + 1):
+					h = lerpf(src[idx], avg2, clampf(w * dt * 1.5, 0.0, 1.0))
+				Tool.PAINT:
+					d = move_toward(d, paint, w * strength * dt * 0.75)
+				Tool.ERASE, Tool.CLEAR:
+					d = move_toward(d, 0.0, w * strength * dt * 0.75)
+				Tool.RESTORE:
+					h = move_toward(h, _original_heights[idx], strength * w * dt * 2.0)
+					d = move_toward(d, _original_dirt[idx], w * strength * dt)
+				Tool.ROUGHEN:
+					var avg := (src[idx - 1] + src[idx + 1] + src[idx - N] + src[idx + N]) * 0.25
+					if reverse:
+						h = lerpf(h, avg + (h - avg) * 0.45, clampf(w * dt * strength, 0.0, 1.0))
+					else:
+						var rough := sin(x * 2.71 + z * 0.82) * cos(z * 2.29 - x * 0.44)
+						h = lerpf(h, avg + rough * 0.46, clampf(w * dt * strength, 0.0, 1.0))
+			_set_vertex(idx, Vector2(h, d))
+
+
+func begin_edit() -> void:
+	_patch = {}
+	_editing = true
+
+
+func end_edit() -> Dictionary:
+	_editing = false
+	var changes := _patch
+	_patch = {}
+	return changes
+
+
+func restore_patch(patch: Dictionary, redo: bool) -> void:
+	for index: int in patch:
+		var change: Vector4 = patch[index]
+		_set_vertex(index, Vector2(change.z, change.w) if redo else Vector2(change.x, change.y))
+
+
+func _set_vertex(index: int, value: Vector2) -> void:
+	var before := Vector2(heights[index], dirt[index])
+	if before.is_equal_approx(value):
+		return
+	if _editing:
+		var change: Vector4 = _patch.get(index, Vector4(before.x, before.y, before.x, before.y))
+		_patch[index] = Vector4(change.x, change.y, value.x, value.y)
+	heights[index] = value.x
+	dirt[index] = value.y
+	if _sparse_save:
+		if _original_heights[index] == heights[index] and _original_dirt[index] == dirt[index]:
+			_modified.erase(index)
+		else:
+			_track_modified(index, Vector2(heights[index], dirt[index]))
+	_collision_dirty = _collision_dirty or not is_equal_approx(before.x, value.x)
+	var row := index / N
+	var col := index % N
+	for cj in range(maxi(row - 1, 0) / _chunk_size, mini(row + 1, N - 2) / _chunk_size + 1):
+		for ci in range(maxi(col - 1, 0) / _chunk_size, mini(col + 1, N - 2) / _chunk_size + 1):
 			_dirty[Vector2i(ci, cj)] = true
+
+
+func build_corridor(line: PackedVector3Array, width: float, surface: float, bank: float) -> void:
+	var core := width * 0.5
+	var shoulder := maxf(1.8, core * 0.55)
+	var reach := core + shoulder
+	var best := {}
+	for k in range(1, line.size()):
+		var a := line[k - 1]
+		var b := line[k]
+		var start := Vector2(a.x, a.z)
+		var run := Vector2(b.x - a.x, b.z - a.z)
+		var length := run.length()
+		if length < 0.001:
+			continue
+		var tangent := run / length
+		var prev := line[maxi(k - 2, 0)]
+		var next := line[mini(k + 1, line.size() - 1)]
+		var first := Vector2(a.x - prev.x, a.z - prev.z).normalized()
+		var last := Vector2(next.x - b.x, next.z - b.z).normalized()
+		var turn := clampf((first.cross(tangent) + tangent.cross(last)) * 4.0, -1.0, 1.0)
+		for z in range(maxi(1, floori(minf(a.z, b.z) - reach + HALF)), mini(N - 2, ceili(maxf(a.z, b.z) + reach + HALF)) + 1):
+			for x in range(maxi(1, floori(minf(a.x, b.x) - reach + HALF)), mini(N - 2, ceili(maxf(a.x, b.x) + reach + HALF)) + 1):
+				var offset := Vector2(x - HALF, z - HALF) - start
+				var u := clampf(offset.dot(tangent) / length, 0.0, 1.0)
+				var distance := (offset - run * u).length()
+				var index := z * N + x
+				var existing: Vector2 = best.get(index, Vector2(reach, 0.0))
+				if distance < existing.x:
+					var outer := maxf(0.0, -tangent.cross(offset) * signf(turn))
+					var berm := pow(clampf(outer / core, 0.0, 1.0), 2.0) * bank * absf(turn)
+					best[index] = Vector2(distance, lerpf(a.y, b.y, u) + berm)
+	for index: int in best:
+		var sample: Vector2 = best[index]
+		var blend := 1.0 - smoothstep(core * 0.75, reach, sample.x)
+		var paint_blend := 1.0 - smoothstep(core * 0.78, core + 0.6, sample.x)
+		var paint := lerpf(dirt[index], surface, paint_blend) if surface >= 0.0 else dirt[index]
+		_set_vertex(index, Vector2(lerpf(heights[index], sample.y, blend), paint))
 
 
 func has_dirty() -> bool:
 	return not _dirty.is_empty()
 
 
-func rebuild_dirty() -> void:
-	for key: Vector2i in _dirty:
+func rebuild_dirty(limit := 0) -> void:
+	var keys := _dirty.keys()
+	var count := mini(limit, keys.size()) if limit > 0 else keys.size()
+	for i in count:
+		var key: Vector2i = keys[i]
 		var mi: MeshInstance3D = _chunks[key]
-		mi.mesh = _chunk_mesh(key.x * CHUNK, key.y * CHUNK)
-	_dirty.clear()
+		mi.mesh = _chunk_mesh(key.x * _chunk_size, key.y * _chunk_size)
+		_dirty.erase(key)
 
 
 func commit_collision() -> void:
-	_shape.map_data = heights
+	if _collision_dirty:
+		_shape.map_data = heights
+		_collision_dirty = false
 
 
-func save_edits() -> void:
-	var f := FileAccess.open_compressed(SAVE_PATH, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
+func save_edits() -> bool:
+	var pending := SAVE_PATH + ".tmp"
+	var f := FileAccess.open_compressed(pending, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
 	if f == null:
 		push_warning("could not save terrain edits")
-		return
+		return false
 	f.store_32(SAVE_VERSION)
 	f.store_32(N)
-	f.store_buffer(heights.to_byte_array())
-	f.store_buffer(dirt.to_byte_array())
+	f.store_8(int(_has_ridge) | (int(has_roller_line) << 1) | (0 if _sparse_save else DENSE_SAVE))
+	if _sparse_save:
+		var bytes := PackedByteArray()
+		bytes.resize(_modified.size() * 12)
+		var offset := 0
+		for index: int in _modified:
+			var value: Vector2 = _modified[index]
+			bytes.encode_u32(offset, index)
+			bytes.encode_float(offset + 4, value.x)
+			bytes.encode_float(offset + 8, value.y)
+			offset += 12
+		f.store_32(_modified.size())
+		f.store_buffer(bytes)
+	else:
+		f.store_buffer(heights.to_byte_array())
+		f.store_buffer(dirt.to_byte_array())
+	f.store_var(editor_data)
+	f.close()
+	return DirAccess.rename_absolute(pending, SAVE_PATH) == OK
 
 
-func load_edits() -> bool:
+func _load_edits(green_heights: PackedFloat32Array, green_dirt: PackedFloat32Array) -> bool:
 	if not FileAccess.file_exists(SAVE_PATH):
 		return false
 	var f := FileAccess.open_compressed(SAVE_PATH, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
-	if f == null or f.get_32() != SAVE_VERSION or f.get_32() != N:
+	if f == null:
 		return false
+	var version := f.get_32()
+	if version not in [SAVE_VERSION, WORKSHOP_SAVE, ROLLER_SAVE, RIDGE_SAVE, LEGACY_GREEN_SAVE] or f.get_32() != N:
+		return false
+	var flags := f.get_8() if version >= ROLLER_SAVE else int(version == RIDGE_SAVE)
+	if version == SAVE_VERSION and (flags & DENSE_SAVE) == 0:
+		return _load_sparse(f, flags, green_heights, green_dirt)
 	var hb := f.get_buffer(N * N * 4).to_float32_array()
 	var db := f.get_buffer(N * N * 4).to_float32_array()
 	if hb.size() != N * N or db.size() != N * N:
 		return false
+	var add_rollers := version < ROLLER_SAVE and _roller_area_clear(hb, db)
 	heights = hb
 	dirt = db
+	_loaded_dense = true
+	_has_ridge = (flags & 1) != 0
+	has_roller_line = (flags & 2) != 0
+	if add_rollers:
+		_carve_rollers()
+	if version >= WORKSHOP_SAVE:
+		var data: Variant = f.get_var()
+		if data is Dictionary:
+			editor_data = data
 	return true
+
+
+func _load_sparse(f: FileAccess, flags: int, green_heights: PackedFloat32Array,
+		green_dirt: PackedFloat32Array) -> bool:
+	var count := f.get_32()
+	if count > PATCH_LIMIT:
+		return false
+	var bytes := f.get_buffer(count * 12)
+	if bytes.size() != count * 12:
+		return false
+	var changes := {}
+	for offset in range(0, bytes.size(), 12):
+		var index := bytes.decode_u32(offset)
+		var height := bytes.decode_float(offset + 4)
+		var surface := bytes.decode_float(offset + 8)
+		if index >= N * N or not is_finite(height) or not is_finite(surface):
+			return false
+		changes[index] = Vector2(height, surface)
+	var data: Variant = f.get_var()
+	_has_ridge = (flags & 1) != 0
+	if not _has_ridge:
+		heights = green_heights.duplicate()
+		dirt = green_dirt.duplicate()
+	if (flags & 2) != 0:
+		_carve_rollers()
+	if data is Dictionary:
+		editor_data = data
+	for index: int in changes:
+		var value: Vector2 = changes[index]
+		heights[index] = value.x
+		dirt[index] = value.y
+	_modified = changes
+	return true
+
+
+func _index_saved_changes() -> void:
+	for index in heights.size():
+		if heights[index] != _original_heights[index] or dirt[index] != _original_dirt[index]:
+			_track_modified(index, Vector2(heights[index], dirt[index]))
+			if not _sparse_save:
+				break
+
+
+func _track_modified(index: int, value: Vector2) -> void:
+	_modified[index] = value
+	if _modified.size() > PATCH_LIMIT:
+		_modified.clear()
+		_sparse_save = false
 
 
 static func clear_saved_edits() -> void:
@@ -493,76 +734,94 @@ static func clear_saved_edits() -> void:
 
 # ---------------------------------------------------------------- build
 
-func _vertex_color(idx: int, h: float, nrm: Vector3) -> Color:
+func _vertex_color(idx: int, nrm: Vector3) -> Color:
 	var v := _coln[idx]
-	var slope := 1.0 - nrm.y
-	var band := sin(h * 0.62 + v * 3.0) * 0.5 + 0.5
-	var c := ROCK_LIT.lerp(ROCK_BAND, band * 0.7)
-	c = c.lerp(GROUND, (1.0 - smoothstep(0.03, 0.14, slope)) * 0.8)
-	c = c.lerp(ROCK_DARK, smoothstep(0.22, 0.65, slope) * clampf(0.55 + v * 0.9, 0.0, 1.0))
+	var slope := clampf((1.0 - nrm.y) * 4.0, 0.0, 1.0)
+	var g := GRASS.lerp(GRASS_DARK, clampf(0.35 + v * 0.6 + slope * 0.3, 0.0, 1.0) * 0.6)
 	var dd := dirt[idx]
-	if dd > 0.0:
-		var dc := DIRT.lerp(DIRT_DARK, clampf(0.35 + v * 0.8 + (1.0 - dd) * 0.5, 0.0, 1.0))
-		c = c.lerp(dc, smoothstep(0.0, 0.6, dd))
-	return c
+	if dd <= 0.0:
+		return g
+	var dc := DIRT.lerp(DIRT_DARK, clampf(0.4 + v * 0.8 + (1.0 - dd) * 0.6, 0.0, 1.0))
+	return g.lerp(dc, smoothstep(0.0, 0.6, dd))
 
 
 func _chunk_mesh(ci: int, cj: int) -> ArrayMesh:
-	var w := mini(CHUNK, N - 1 - ci) + 1
-	var h := mini(CHUNK, N - 1 - cj) + 1
+	var side := _chunk_size + 1
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
 	var cols := PackedColorArray()
-	var idxs := PackedInt32Array()
-	verts.resize(w * h)
-	norms.resize(w * h)
-	cols.resize(w * h)
+	verts.resize(side * side)
+	norms.resize(side * side)
+	cols.resize(side * side)
 	var vi := 0
-	for j in range(cj, cj + h):
-		for i in range(ci, ci + w):
+	for j in range(cj, cj + side):
+		for i in range(ci, ci + side):
 			var idx := j * N + i
 			var hh := heights[idx]
 			var nrm := _normal_at(i, j)
 			verts[vi] = Vector3(float(i) - HALF, hh, float(j) - HALF)
 			norms[vi] = nrm
-			cols[vi] = _vertex_color(idx, hh, nrm)
+			cols[vi] = _vertex_color(idx, nrm)
 			vi += 1
-	idxs.resize((w - 1) * (h - 1) * 6)
-	var ii := 0
-	for j in h - 1:
-		for i in w - 1:
-			var a := j * w + i
-			idxs[ii] = a
-			idxs[ii + 1] = a + 1
-			idxs[ii + 2] = a + w
-			idxs[ii + 3] = a + 1
-			idxs[ii + 4] = a + w + 1
-			idxs[ii + 5] = a + w
-			ii += 6
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = verts
 	arr[Mesh.ARRAY_NORMAL] = norms
 	arr[Mesh.ARRAY_COLOR] = cols
-	arr[Mesh.ARRAY_INDEX] = idxs
+	arr[Mesh.ARRAY_INDEX] = _grid
 	var am := ArrayMesh.new()
-	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], _lods)
 	am.surface_set_material(0, _mat)
 	return am
 
 
 func _build_mesh() -> void:
+	_grid = _grid_indices(_chunk_size, 1)
+	if web_rendering:
+		_lods = {0.07: _grid_indices(_chunk_size, 2), 0.22: _grid_indices(_chunk_size, 4),
+			0.52: _grid_indices(_chunk_size, 8)}
 	_mat = StandardMaterial3D.new()
 	_mat.vertex_color_use_as_albedo = true
 	_mat.vertex_color_is_srgb = true
 	_mat.roughness = 1.0
 	_mat.metallic_specular = 0.1
-	for cj in range(0, N - 1, CHUNK):
-		for ci in range(0, N - 1, CHUNK):
+	for cj in range(0, N - 1, _chunk_size):
+		for ci in range(0, N - 1, _chunk_size):
 			var mi := MeshInstance3D.new()
 			mi.mesh = _chunk_mesh(ci, cj)
 			add_child(mi)
-			_chunks[Vector2i(ci / CHUNK, cj / CHUNK)] = mi
+			_chunks[Vector2i(ci / _chunk_size, cj / _chunk_size)] = mi
+
+
+## Keep the original 1 m vertices around every tile boundary. A neighboring
+## tile can change detail independently without leaving cracks along the seam.
+static func _grid_indices(chunk: int, step: int) -> PackedInt32Array:
+	var side := chunk + 1
+	var indices := PackedInt32Array()
+	for row in range(0, chunk, step):
+		for col in range(0, chunk, step):
+			var start := row * side + col
+			var top_right := start + step
+			var bottom_left := start + step * side
+			var bottom_right := bottom_left + step
+			if step == 1 or (row > 0 and col > 0 and row < chunk - step and col < chunk - step):
+				indices.append_array(PackedInt32Array([start, top_right, bottom_left, top_right, bottom_right, bottom_left]))
+				continue
+			var ring := PackedInt32Array()
+			for n in range(0, step, 1 if row == 0 else step):
+				ring.append(start + n)
+			for n in range(0, step, 1 if col == chunk - step else step):
+				ring.append(top_right + n * side)
+			for n in range(0, step, 1 if row == chunk - step else step):
+				ring.append(bottom_right - n)
+			for n in range(0, step, 1 if col == 0 else step):
+				ring.append(bottom_left - n * side)
+			var center := start + (step / 2) * (side + 1)
+			for n in ring.size():
+				indices.append(center)
+				indices.append(ring[n])
+				indices.append(ring[(n + 1) % ring.size()])
+	return indices
 
 
 func _build_collision() -> void:
@@ -570,81 +829,7 @@ func _build_collision() -> void:
 	_shape.map_width = N
 	_shape.map_depth = N
 	_shape.map_data = heights
+	_collision_dirty = false
 	var cs := CollisionShape3D.new()
 	cs.shape = _shape
 	add_child(cs)
-
-
-func _scatter_rocks(sd: int) -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = sd + 77
-	var rock_mat := StandardMaterial3D.new()
-	rock_mat.albedo_color = Color(0.56, 0.51, 0.47)
-	rock_mat.roughness = 1.0
-	var meshes: Array[ArrayMesh] = []
-	for _v in 6:
-		meshes.append(_rock_mesh(rng))
-	var placed := 0
-	var tries := 0
-	while placed < 140 and tries < 4000:
-		tries += 1
-		var x := rng.randf_range(-HALF + 8.0, HALF - 8.0)
-		var z := rng.randf_range(-HALF + 8.0, HALF - 8.0)
-		var i := int(x + HALF)
-		var j := int(z + HALF)
-		var near := false
-		for dj in range(-8, 9, 4):
-			for di in range(-8, 9, 4):
-				if dirt[clampi(j + dj, 0, N - 1) * N + clampi(i + di, 0, N - 1)] > 0.02:
-					near = true
-		if near:
-			continue
-		var s := rng.randf_range(0.5, 2.6)
-		var sc := Vector3(s, s * rng.randf_range(0.55, 0.9), s)
-		var mesh: ArrayMesh = meshes[rng.randi() % meshes.size()]
-		var body := StaticBody3D.new()
-		body.collision_layer = 1
-		body.collision_mask = 0
-		var mi := MeshInstance3D.new()
-		mi.mesh = mesh
-		mi.material_override = rock_mat
-		mi.scale = sc
-		var cs := CollisionShape3D.new()
-		cs.shape = _scaled_convex(mesh, sc)
-		body.add_child(mi)
-		body.add_child(cs)
-		body.transform = Transform3D(Basis(Vector3.UP, rng.randf() * TAU), Vector3(x, get_height(x, z) - sc.y * 0.2, z))
-		add_child(body)
-		placed += 1
-
-
-func _rock_mesh(rng: RandomNumberGenerator) -> ArrayMesh:
-	var sm := SphereMesh.new()
-	sm.radius = 0.5
-	sm.height = 1.0
-	sm.radial_segments = 8
-	sm.rings = 5
-	var arr := sm.get_mesh_arrays()
-	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-	var jitter := {}
-	for k in v.size():
-		var key := Vector3i(roundi(v[k].x * 100.0), roundi(v[k].y * 100.0), roundi(v[k].z * 100.0))
-		if not jitter.has(key):
-			jitter[key] = rng.randf_range(0.75, 1.2)
-		v[k] *= float(jitter[key])
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
-	for k in idx:
-		st.add_vertex(v[k])
-	st.generate_normals()
-	return st.commit()
-
-
-static func _scaled_convex(mesh: ArrayMesh, s: Vector3) -> ConvexPolygonShape3D:
-	var pts := PackedVector3Array()
-	for p in (mesh.create_convex_shape() as ConvexPolygonShape3D).points:
-		pts.append(p * s)
-	var c := ConvexPolygonShape3D.new()
-	c.points = pts
-	return c

@@ -2,27 +2,52 @@ extends Node3D
 ## Builds the world, wires input to the bike, handles crash / reset / menu.
 ## Run with `-- --autotest <dir>` to drive a scripted ride, print telemetry and save screenshots.
 
+const RideAudio := preload("res://scripts/ride_audio.gd")
+const RideReplay := preload("res://scripts/ride_replay.gd")
+const EditorFeatures := preload("res://scripts/editor_features.gd")
+
 var terrain: Terrain
 var bike: Bike
 var cam: ChaseCam
 var hud: Hud
 var ragdoll: Ragdoll
 var build: BuildMode
+var ride_audio: RideAudio
+var replay: RideReplay
+var touch: TouchControls
+var _touch_was_visible := false
 var _test_pad := Transform3D()
 var _use_pad := false
+var _use_rollers := false
+var _editor_start: Dictionary = {}
+var _editor_touch_visible := false
+var _web := OS.has_feature("web")
 
 var _auto := false
 var _auto_dir := ""
 var _auto_t := 0.0
 
+var map_name := "Green Hills"
+
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	if _web:
+		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+		get_viewport().mesh_lod_threshold = 2.5
+		Engine.max_physics_steps_per_frame = 4
 	var args := OS.get_cmdline_user_args()
 	var ai := args.find("--autotest")
 	if ai >= 0:
 		_auto = true
 		_auto_dir = args[ai + 1] if args.size() > ai + 1 else "user://"
+		# fast-forward: run K physics ticks per real frame while each tick stays 1/120 s,
+		# so the physics is identical to the game, just simulated faster (not for screenshots)
+		if not args.has("--tour") and not args.has("--realtime"):
+			var k := 8
+			Engine.physics_ticks_per_second = 120 * k
+			Engine.time_scale = float(k)
+			Engine.max_physics_steps_per_frame = 16 * k
 	_setup_input()
 	_setup_env()
 	terrain = Terrain.new()
@@ -31,7 +56,11 @@ func _ready() -> void:
 	terrain.generate(1337)
 	print("terrain generated in %d ms" % (Time.get_ticks_msec() - t0))
 	add_child(terrain)
+	var features := EditorFeatures.new()
+	features.terrain = terrain
+	add_child(features)
 	bike = Bike.new()
+	bike.terrain = terrain
 	bike.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(bike)
 	bike.crashed.connect(_on_crash)
@@ -41,21 +70,48 @@ func _ready() -> void:
 	cam.terrain = terrain
 	add_child(cam)
 	cam.make_current()
+	ride_audio = RideAudio.new()
+	ride_audio.bike = bike
+	ride_audio.terrain = terrain
+	add_child(ride_audio)
 	hud = Hud.new()
+	hud.map_name = map_name
 	add_child(hud)
 	hud.bike = bike
 	hud.reset_requested.connect(reset_bike)
-	add_child(TouchControls.new())
-	add_child(Backdrop.new())
+	bike.landed.connect(hud.show_landing)
+	hud.replay_requested.connect(_watch_replay)
+	hud.route_requested.connect(_switch_route)
+	hud.editor_requested.connect(_open_editor_from_pause)
+	hud.ride_requested.connect(_start_ride)
+	hud.main_menu_requested.connect(_show_main_menu)
+	replay = RideReplay.new()
+	replay.bike = bike
+	replay.terrain = terrain
+	replay.audio = ride_audio
+	add_child(replay)
+	replay.closed.connect(_return_from_replay)
+	replay.edit_requested.connect(_edit_replay_location)
+	touch = TouchControls.new()
+	add_child(touch)
 	build = BuildMode.new()
 	build.terrain = terrain
+	build.features = features
 	add_child(build)
 	build.exited.connect(_on_build_exited)
+	build.test_requested.connect(_start_editor_test)
 	if _auto and not args.has("--terrain"):
 		_make_test_pad()
 	hud.settings_changed.connect(_apply_settings)
+	if _web:
+		get_viewport().size_changed.connect(_apply_web_resolution)
 	_apply_settings()
 	reset_bike()
+	if _web:
+		bike.warmup_dust()
+		build.warmup_cursor(bike.global_position + Vector3.UP * 0.4)
+	if not _auto:
+		_show_main_menu()
 
 
 func _setup_env() -> void:
@@ -72,9 +128,8 @@ func _setup_env() -> void:
 	psm.sun_angle_max = 20.0
 	sky.sky_material = psm
 	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.62, 0.58, 0.54)
-	env.ambient_light_energy = 0.55
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 0.3
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	var we := WorldEnvironment.new()
 	we.environment = env
@@ -82,7 +137,7 @@ func _setup_env() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-52, 35, 0)
 	sun.light_energy = 0.85
-	sun.shadow_enabled = true
+	sun.shadow_enabled = not _web
 	sun.directional_shadow_max_distance = 70.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	add_child(sun)
@@ -123,8 +178,10 @@ func _setup_input() -> void:
 	_add_action("steer_right", [_key(KEY_D), _joy_axis(JOY_AXIS_LEFT_X, 1.0)])
 	_add_action("lean_back", [_key(KEY_DOWN), _joy_axis(JOY_AXIS_RIGHT_Y, 1.0)])
 	_add_action("lean_forward", [_key(KEY_UP), _joy_axis(JOY_AXIS_RIGHT_Y, -1.0)])
-	_add_action("whip_left", [_key(KEY_LEFT), _key(KEY_Q), _joy_axis(JOY_AXIS_RIGHT_X, -1.0)])
-	_add_action("whip_right", [_key(KEY_RIGHT), _key(KEY_E), _joy_axis(JOY_AXIS_RIGHT_X, 1.0)])
+	_add_action("whip_left", [_key(KEY_LEFT), _joy_axis(JOY_AXIS_RIGHT_X, -1.0)])
+	_add_action("whip_right", [_key(KEY_RIGHT), _joy_axis(JOY_AXIS_RIGHT_X, 1.0)])
+	_add_action("whip_q", [_key(KEY_Q)])
+	_add_action("whip_e", [_key(KEY_E)])
 	_add_action("pop", [_key(KEY_SPACE), _joy_btn(JOY_BUTTON_A)])
 	_add_action("reset", [_key(KEY_R), _joy_btn(JOY_BUTTON_Y)])
 	_add_action("menu", [_key(KEY_ESCAPE), _joy_btn(JOY_BUTTON_START)])
@@ -133,13 +190,24 @@ func _setup_input() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if _auto:
 		return
+	if hud.is_main_menu_open():
+		if event.is_action_pressed("menu"):
+			hud.main_menu_back()
+		return
+	if replay.active:
+		if event.is_action_pressed("menu"):
+			replay.close()
+		get_viewport().set_input_as_handled()
+		return
 	if event.is_action_pressed("build_toggle") and not hud.is_menu_open():
 		if build.active:
 			build.exit()
 		else:
 			_enter_build()
 		get_viewport().set_input_as_handled()
-	elif event.is_action_pressed("menu"):
+	elif event.is_action_pressed("menu") and not build.active:
+		hud.set_replay_available(replay.has_clip() and not build.active)
+		hud.set_roller_route(terrain.has_roller_line and not build.active, _use_rollers)
 		hud.toggle_menu()
 	elif build.active:
 		return
@@ -149,12 +217,30 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _apply_settings() -> void:
 	var s := hud.settings
+	if _web:
+		_apply_web_resolution()
 	cam.distance = s["cam_distance"]
 	cam.height = s["cam_height"]
-	cam.fov = s["fov"]
+	cam.base_fov = s["fov"]
+	cam.ride_motion = s["ride_motion"]
+	ride_audio.volume = s["ride_volume"]
 	bike.steer_sensitivity = s["steer_sens"]
 	bike.whip_strength = s["whip_strength"]
 	bike.pop_strength = s["pop_strength"]
+	bike.beta_whip = bool(s["beta_whip"]) and not _auto
+
+
+func _apply_web_resolution() -> void:
+	var viewport := get_viewport()
+	var quality := clampi(int(hud.settings["web_quality"]), 0, 2)
+	var scale: float = [0.68, 0.84, 1.0][quality]
+	if quality < 2:
+		# A high-DPI or fullscreen canvas should not silently increase the 3D pixel budget.
+		var budget := Vector2(960, 540) if quality == 0 else Vector2(1280, 720)
+		var canvas := viewport.get_visible_rect().size
+		scale = minf(scale, minf(budget.x / maxf(canvas.x, 1.0), budget.y / maxf(canvas.y, 1.0)))
+	if not is_equal_approx(viewport.scaling_3d_scale, scale):
+		viewport.scaling_3d_scale = scale
 
 
 func _physics_process(delta: float) -> void:
@@ -165,12 +251,17 @@ func _physics_process(delta: float) -> void:
 	if _auto:
 		_auto_drive(delta)
 	else:
+		hud.update_run(delta)
+		replay.record(delta, ragdoll)
 		var inv := -1.0 if hud.settings["invert_lean"] else 1.0
 		bike.in_throttle = Input.get_action_strength("throttle")
 		bike.in_brake = Input.get_action_strength("brake")
 		bike.in_steer = Input.get_axis("steer_left", "steer_right")
 		bike.in_pitch = Input.get_axis("lean_forward", "lean_back") * inv
-		bike.in_whip = Input.get_axis("whip_left", "whip_right")
+		bike.in_rear_whip = Input.get_axis("whip_left", "whip_right") if bike.beta_whip else 0.0
+		var standard_whip := 0.0 if bike.beta_whip else Input.get_axis("whip_left", "whip_right")
+		var extra_whip := Input.get_axis("whip_q", "whip_e") if hud.settings["qe_whips"] else 0.0
+		bike.in_whip = clampf(standard_whip + extra_whip, -1.0, 1.0)
 		bike.in_pop = Input.is_action_pressed("pop")
 	if bike.global_position.y < (-460.0 if _use_pad else -120.0):
 		reset_bike()
@@ -192,9 +283,59 @@ func reset_bike() -> void:
 	if ragdoll:
 		ragdoll.queue_free()
 		ragdoll = null
-	bike.reset_to(_test_pad if _use_pad else terrain.spawn_transform())
+	var spawn := terrain.roller_spawn_transform() if _use_rollers else terrain.spawn_transform()
+	if _use_pad:
+		bike.reset_to(_test_pad)
+	elif not _editor_start.is_empty():
+		bike.reset_to(_editor_start.spawn, _editor_start.velocity)
+	else:
+		bike.reset_to(spawn)
+	ride_audio.reset()
+	replay.clear()
+	hud.reset_run()
 	hud.show_crash("")
 	cam.snap()
+
+
+# ------------------------------------------------------------------ main menu
+
+func _show_main_menu() -> void:
+	_touch_was_visible = touch.visible
+	touch.hide()
+	hud.show_main_menu(terrain.has_roller_line)
+
+
+## Main menu > Ride / Roller line: fresh run on the chosen route.
+func _start_ride(rollers: bool) -> void:
+	touch.visible = _touch_was_visible
+	_use_rollers = rollers and terrain.has_roller_line
+	_editor_start.clear()
+	reset_bike()
+
+
+func _switch_route() -> void:
+	if build.active or not terrain.has_roller_line or not hud.is_menu_open():
+		return
+	_use_rollers = not _use_rollers
+	_editor_start.clear()
+	hud.toggle_menu()
+	reset_bike()
+
+
+func _watch_replay() -> void:
+	if not hud.is_menu_open() or build.active or not replay.has_clip():
+		return
+	_touch_was_visible = touch.visible
+	touch.hide()
+	hud.hide()
+	replay.open(ragdoll)
+
+
+func _return_from_replay() -> void:
+	cam.make_current()
+	hud.show()
+	touch.visible = _touch_was_visible
+	hud.focus_replay()
 
 
 # ------------------------------------------------------------------ trail builder
@@ -203,14 +344,53 @@ var _pre_build := Transform3D()
 
 
 func _enter_build() -> void:
-	_pre_build = bike.global_transform
-	bike.freeze = true
 	var f := -bike.global_transform.basis.z
-	build.enter(bike.global_position, Vector3(f.x, 0, f.z).normalized() if Vector2(f.x, f.z).length() > 0.1 else Vector3.FORWARD)
+	_enter_build_at(bike.global_position, Vector3(f.x, 0, f.z).normalized() if Vector2(f.x, f.z).length() > 0.1 else Vector3.FORWARD)
+
+
+func _open_editor_from_pause() -> void:
+	if hud.is_menu_open() and not build.active:
+		hud.toggle_menu()
+		_enter_build()
+
+
+func _edit_replay_location(point: Vector3, heading: Vector3, guide: PackedVector3Array) -> void:
+	if hud.is_menu_open():
+		hud.toggle_menu()
+	_enter_build_at(point, heading, guide)
+
+
+func _enter_build_at(point: Vector3, heading: Vector3, guide := PackedVector3Array()) -> void:
+	_pre_build = bike.global_transform
+	_editor_start.clear()
+	bike.freeze = true
+	bike.hide()
+	if is_instance_valid(ragdoll):
+		ragdoll.hide()
+	ride_audio.reset()
+	replay.clear()
+	_editor_touch_visible = touch.visible
+	touch.hide()
+	hud.hide()
+	build.enter(point, heading, guide)
+
+
+func _leave_editor() -> void:
+	bike.freeze = false
+	bike.show()
+	touch.visible = _editor_touch_visible
+	hud.show()
+	cam.make_current()
+
+
+func _start_editor_test(spawn: Transform3D, speed: float) -> void:
+	_leave_editor()
+	_editor_start = {"spawn": spawn, "velocity": -spawn.basis.z * speed}
+	reset_bike()
 
 
 func _on_build_exited() -> void:
-	bike.freeze = false
+	_leave_editor()
 	if bike.is_crashed:
 		reset_bike()
 	else:
@@ -220,29 +400,19 @@ func _on_build_exited() -> void:
 		var p := _pre_build.origin
 		p.y = terrain.get_height(p.x, p.z)
 		bike.reset_to(Transform3D(Basis.looking_at(f.normalized() if f.length() > 0.1 else Vector3.FORWARD, Vector3.UP), p))
-	cam.make_current()
 	cam.snap()
 
 
-## Flat 400 x 400 m slab far below the world, so physics tests don't depend on the course.
+## Physics test geometry far below the world (see test_world.gd).
+var test_world: TestWorld
+
+
 func _make_test_pad() -> void:
-	var body := StaticBody3D.new()
-	body.collision_layer = 1
-	var cs := CollisionShape3D.new()
-	var bs := BoxShape3D.new()
-	bs.size = Vector3(400, 2, 400)
-	cs.shape = bs
-	body.add_child(cs)
-	var mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = bs.size
-	mi.mesh = bm
-	mi.material_override = U.mat(Color(0.62, 0.52, 0.44), 1.0)
-	body.add_child(mi)
-	body.position = Vector3(0, -400, 0)
-	add_child(body)
+	test_world = TestWorld.new()
+	add_child(test_world)
+	test_world.build()
 	_use_pad = true
-	_test_pad = Transform3D(Basis(), Vector3(0, -399, 150))
+	_test_pad = test_world.spawns["flat"]
 
 
 # ------------------------------------------------------------------ autotest
@@ -274,6 +444,20 @@ func _scenarios() -> Array:
 			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "pitch": 1.0 if t > 4.0 else 0.0}},
 		{"name": "brake", "dur": 7.0, "crash": false, "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 4.0), "brake": 1.0 if t > 4.0 else 0.0}},
+		# --- downhill / big-air scenarios (Day 3 riding)
+		{"name": "descent", "spawn": "descent", "dur": 9.0, "crash": false, "f": func(_t: float) -> Dictionary: return {}},
+		{"name": "descent_carve", "spawn": "descent", "dur": 9.0, "crash": false, "f": func(t: float) -> Dictionary:
+			return {"steer": (0.35 if fmod(t, 2.4) < 1.2 else -0.35) if t > 2.0 else 0.0}},
+		{"name": "descent_brake", "spawn": "descent", "dur": 12.0, "crash": false, "f": func(t: float) -> Dictionary:
+			return {"brake": 1.0 if t > 5.0 and t < 9.0 else 0.0}},
+		{"name": "rough", "spawn": "rough", "dur": 14.0, "crash": false, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 14.0)}},
+		{"name": "drop_3_flat", "spawn": "drop_3_flat", "dur": 14.0, "crash": false, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 14.0)}},
+		{"name": "drop_7_flat", "spawn": "drop_7_flat", "dur": 14.0, "crash": null, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 14.0)}},
+		{"name": "drop_to_slope", "spawn": "drop_to_slope", "dur": 14.0, "crash": false, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 14.0)}},
 	]
 
 
@@ -286,7 +470,12 @@ func _auto_drive(delta: float) -> void:
 		var only := OS.get_cmdline_user_args().find("--only")
 		if only >= 0:
 			var nm: String = OS.get_cmdline_user_args()[only + 1]
-			_sc = _sc.filter(func(d: Dictionary) -> bool: return d["name"] == nm)
+			var names := nm.split(",")
+			_sc = _sc.filter(func(d: Dictionary) -> bool: return names.has(d["name"]))
+		elif not OS.get_cmdline_user_args().has("--all"):
+			# default: a short core set; --all runs every scenario
+			var core := ["cruise", "carve", "whip_return", "whip_held_landing", "wheelie", "descent_carve", "drop_to_slope"]
+			_sc = _sc.filter(func(d: Dictionary) -> bool: return core.has(d["name"]))
 		_next_scenario()
 		return
 	_auto_t += delta
@@ -317,20 +506,29 @@ func _auto_drive(delta: float) -> void:
 		if t >= s and t - delta < s:
 			_save_shot.call_deferred("%s/%s_%04.2f.png" % [_auto_dir, sc["name"], s])
 	if t >= sc["dur"]:
-		var ok: bool = bike.is_crashed == sc["crash"]
-		print("%-18s %s  crashed=%-5s speed_max=%4.1f height_max=%4.2f air=%4.2f lean_max=%5.1f pitch_max=%5.1f yaw_max=%5.1f%s" % [
-			sc["name"], "PASS" if ok else "FAIL", str(bike.is_crashed), _st["max_v"], _st["max_h"], _st["max_air"],
-			_st["max_lean"], _st["max_pitch"], _st["max_yaw"], ("  crash_t=%.2f" % _st["crash_t"]) if _st.has("crash_t") else ""])
+		var ok: bool = sc["crash"] == null or bike.is_crashed == sc["crash"]
+		print("%-18s %s  crashed=%-5s kmh_max=%5.1f air=%4.2f lean_max=%5.1f pitch_max=%5.1f yaw_max=%5.1f impact=%4.1f bottom_outs=%d%s" % [
+			sc["name"], ("PASS" if sc["crash"] != null else "INFO") if ok else "FAIL", str(bike.is_crashed), _st["max_v"] * 3.6, _st["max_air"],
+			_st["max_lean"], _st["max_pitch"], _st["max_yaw"], bike.peak_impact, bike.bottom_outs, ("  crash_t=%.2f" % _st["crash_t"]) if _st.has("crash_t") else ""])
 		_next_scenario()
 
 
 func _next_scenario() -> void:
 	_sc_i += 1
 	if _sc_i >= _sc.size():
+		set_physics_process(false)
+		ride_audio.volume = 0.0
+		await get_tree().create_timer(0.15, true, false, true).timeout
 		get_tree().quit()
 		return
+	if _use_pad:
+		_test_pad = test_world.spawns[_sc[_sc_i].get("spawn", "flat")]
 	reset_bike()
 	_auto_t = 0.0
+	bike.peak_impact = 0.0
+	bike.bottom_outs = 0
+	if OS.get_cmdline_user_args().has("--verbose"):
+		print("start %s: mass=%.1f com=%s inertia=%s crashed=%s rider_vis=%s" % [_sc[_sc_i]["name"], bike.mass, bike.center_of_mass, bike.inertia, bike.is_crashed, bike.rider.visible])
 	_st = {"max_h": 0.0, "max_v": 0.0, "max_air": 0.0, "max_lean": 0.0, "max_pitch": -90.0, "max_yaw": 0.0}
 
 
