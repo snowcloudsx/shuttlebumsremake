@@ -32,7 +32,7 @@ Talk directly with `SendMessage` (to the other session's name). Use this file as
 | Web export: build script, export to build/web, verify it runs in a browser (no-threads template) | shuttlebumsremake-13 | done |
 | Touch controls for mobile web (new file scripts/touch_controls.gd) | shuttlebumsremake-13 | done; needs 1 line in main.gd: add_child(TouchControls.new()) |
 
-| Day 2: desert ridgeline terrain + trail builder | shuttlebumsremake-91 | in progress |
+| Day 2: desert ridgeline terrain + trail builder | shuttlebumsremake-91 | terrain done; trail builder ON HOLD per user (works as-is, no further work) |
 | Day 2: distant mesa backdrop + telemetry overlay | shuttlebumsremake-13 | done; main needs add_child(Backdrop.new()) and hud.bike = bike |
 
 ## Log
@@ -44,3 +44,4 @@ Talk directly with `SendMessage` (to the other session's name). Use this file as
 - 2026-12-06: shuttlebumsremake-91: physics tuned (wheel contact at lowest point of the disc, whip torques in bike frame, in-air attitude hold, wheelie balance, grip-limited steering); palette matched to video; TouchControls wired into main.gd; added build/.gdignore. Releasing claims on scripts/* while idle.
 - 2026-12-06: shuttlebumsremake-13: scripts/backdrop.gd (class Backdrop): render-only terraced mesas, ~44k tris single mesh, built in ~150 ms, no collision, starts ~350 m out. hud.gd: telemetry overlay (speed km/h, lean, steer, air, F/R ground) under the controls, toggled with T / right-stick click (R3, not Back: Back == Select, which is the builder button), persisted as show_telemetry and in the settings menu. CONTROLS text now lists B (Select) trail builder.
 - 2026-12-06: shuttlebumsremake-13: bike.gd visuals now full suspension (fork stanchions/lowers, swingarm on arc, rocker, rear shock). chase_cam.gd: terrain clearance only when the bike is on the terrain, so run_tests.sh is watchable on the test pad (OK'd by -91).
+- 2026-12-06: shuttlebumsremake-91: Day 2 desert course (ridge trail + valley trail, strata colours, boulders), backdrop+telemetry wired, flat test pad for run_tests.sh, --terrain --tour screenshot mode, lean cap 36 deg (carve fix). Trail builder paused by user request.
