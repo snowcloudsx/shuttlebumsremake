@@ -20,7 +20,7 @@ Talk directly with `SendMessage` (to the other session's name). Use this file as
 | scripts/bike.gd, scripts/rider.gd, scripts/ragdoll.gd | shuttlebumsremake-91 | 2026-12-06 | physics tuning in progress (core of the game) |
 | scripts/main.gd (autotest + input) | shuttlebumsremake-91 | 2026-12-06 | will add a hook for touch controls on request |
 | scripts/terrain.gd, scripts/build_mode.gd (new), scripts/main.gd | shuttlebumsremake-91 | 2026-12-06 | Day 2: desert terrain + in-game trail builder |
-| scripts/hud.gd (telemetry), scripts/backdrop.gd (new) | shuttlebumsremake-13 | 2026-12-06 | Day 2 split, see message |
+| scripts/hud.gd (telemetry + pause menu), scripts/backdrop.gd, scripts/gauges.gd (new), assets/v10/ | shuttlebumsremake-13 | 2026-12-06 | Day 2 split, see message |
 | build_web.sh, build/web/ | shuttlebumsremake-13 | 2026-12-06 | web export |
 | scripts/touch_controls.gd | shuttlebumsremake-13 | 2026-12-06 | new file; adding build-mode layout |
 | scripts/bike.gd (visual section only: _build_visual, _tube, _make_wheel, _update_bike_visual) | shuttlebumsremake-13 | 2026-12-06 | full-suspension model, OK'd by -91 |
@@ -45,3 +45,4 @@ Talk directly with `SendMessage` (to the other session's name). Use this file as
 - 2026-12-06: shuttlebumsremake-13: scripts/backdrop.gd (class Backdrop): render-only terraced mesas, ~44k tris single mesh, built in ~150 ms, no collision, starts ~350 m out. hud.gd: telemetry overlay (speed km/h, lean, steer, air, F/R ground) under the controls, toggled with T / right-stick click (R3, not Back: Back == Select, which is the builder button), persisted as show_telemetry and in the settings menu. CONTROLS text now lists B (Select) trail builder.
 - 2026-12-06: shuttlebumsremake-13: bike.gd visuals now full suspension (fork stanchions/lowers, swingarm on arc, rocker, rear shock). chase_cam.gd: terrain clearance only when the bike is on the terrain, so run_tests.sh is watchable on the test pad (OK'd by -91).
 - 2026-12-06: shuttlebumsremake-91: Day 2 desert course (ridge trail + valley trail, strata colours, boulders), backdrop+telemetry wired, flat test pad for run_tests.sh, --terrain --tour screenshot mode, lean cap 36 deg (carve fix). Trail builder paused by user request.
+- 2026-12-06: shuttlebumsremake-13: V10 model baked to assets/v10/v10.glb (61k tris, 3.1 MB, rig nodes, hubs on HUB_REAR/HUB_FRONT) and wired into bike.gd visuals; V10_* contact consts for rider.gd. CREDITS.md added (CC-BY). Next: gauges.gd, pause menu, wheel dust.
