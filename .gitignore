@@ -1,0 +1,7 @@
+# Godot cache / imports
+.godot/
+*.tmp
+# Build output (regenerate with ./build_web.sh)
+build/
+# Reference video, kept local only
+inspiration/
