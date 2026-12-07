@@ -1,20 +1,24 @@
 class_name Hud
 extends CanvasLayer
-## Controls hint (top-left), crash message (top-centre) and the settings menu.
+## Controls hint (top-left), telemetry (under it), crash message (top-centre) and the settings menu.
 
 signal reset_requested
 signal settings_changed
 
-const CONTROLS := "W / S (RT / LT) - pedal / brake\nA / D (left stick) - steer / lean, spin in air\nArrows (right stick) - lean back / forward, whip\nSpace (A) - hold to load, release to pop\nR (Y) - reset\nMenu (Start / Esc) settings"
+const CONTROLS := "W / S (RT / LT) - pedal / brake\nA / D (left stick) - steer / lean, spin in air\nArrows (right stick) - lean back / forward, whip\nSpace (A) - hold to load, release to pop\nR (Y) - reset\nB (Select) - trail builder\nT (R3) - telemetry\nMenu (Start / Esc) settings"
 
 var settings := {
 	"cam_distance": 4.3, "cam_height": 1.6, "fov": 70.0,
 	"steer_sens": 1.0, "whip_strength": 1.0, "pop_strength": 1.0,
-	"invert_lean": false, "show_controls": true,
+	"invert_lean": false, "show_controls": true, "show_telemetry": true,
 }
+
+## Set by main; telemetry reads speed / lean / steer / air time / grounded from it.
+var bike: Bike
 
 var _controls: Label
 var _crash: Label
+var _telemetry: Label
 var _menu: PanelContainer
 var _first_button: Button
 
@@ -26,6 +30,18 @@ func _ready() -> void:
 	_controls.position = Vector2(8, 6)
 	_controls.modulate = Color(1, 1, 1, 0.85)
 	add_child(_controls)
+	_telemetry = _label("", 12)
+	_telemetry.position = Vector2(8, 6)
+	_telemetry.add_theme_color_override("font_color", Color(0.85, 1.0, 0.85))
+	add_child(_telemetry)
+	if not InputMap.has_action("telemetry"):
+		InputMap.add_action("telemetry")
+		var k := InputEventKey.new()
+		k.physical_keycode = KEY_T
+		InputMap.action_add_event("telemetry", k)
+		var j := InputEventJoypadButton.new()
+		j.button_index = JOY_BUTTON_RIGHT_STICK
+		InputMap.action_add_event("telemetry", j)
 	_crash = _label("", 20)
 	_crash.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_crash.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -47,6 +63,27 @@ func _label(t: String, size: int) -> Label:
 	l.add_theme_constant_override("shadow_offset_x", 1)
 	l.add_theme_constant_override("shadow_offset_y", 1)
 	return l
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("telemetry") and not is_menu_open():
+		settings["show_telemetry"] = not settings["show_telemetry"]
+		_apply_visibility()
+		_save()
+		get_viewport().set_input_as_handled()
+
+
+func _process(_delta: float) -> void:
+	if not _telemetry.visible:
+		return
+	_telemetry.position.y = 6.0 + (_controls.size.y + 8.0 if _controls.visible else 0.0)
+	if bike == null or not is_instance_valid(bike):
+		_telemetry.text = "telemetry: no bike"
+		return
+	var g: Array = bike.grounded
+	_telemetry.text = "speed  %5.1f km/h\nlean   %+6.1f deg\nsteer  %+6.1f deg\nair    %5.2f s\nground F:%s R:%s%s" % [
+		bike.speed * 3.6, rad_to_deg(bike.lean), rad_to_deg(bike.steer), bike.air_time,
+		"Y" if g[0] else "-", "Y" if g[1] else "-", "\nCRASHED" if bike.is_crashed else ""]
 
 
 func show_crash(msg: String) -> void:
@@ -95,6 +132,7 @@ func _build_menu() -> void:
 	_slider(v, "Pop strength", "pop_strength", 0.5, 1.6, 0.05)
 	_check(v, "Invert lean (back / forward)", "invert_lean")
 	_check(v, "Show controls", "show_controls")
+	_check(v, "Show telemetry (T)", "show_telemetry")
 	var resume := Button.new()
 	resume.text = "Resume"
 	resume.pressed.connect(toggle_menu)
@@ -150,6 +188,8 @@ func _check(parent: Control, text: String, key: String) -> void:
 func _apply_visibility() -> void:
 	if _controls:
 		_controls.visible = settings["show_controls"]
+	if _telemetry:
+		_telemetry.visible = settings["show_telemetry"]
 
 
 func _save() -> void:

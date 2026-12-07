@@ -19,7 +19,8 @@ Talk directly with `SendMessage` (to the other session's name). Use this file as
 |---|---|---|---|
 | scripts/bike.gd, scripts/rider.gd, scripts/ragdoll.gd | shuttlebumsremake-91 | 2026-12-06 | physics tuning in progress (core of the game) |
 | scripts/main.gd (autotest + input) | shuttlebumsremake-91 | 2026-12-06 | will add a hook for touch controls on request |
-| scripts/terrain.gd, chase_cam.gd, hud.gd, util.gd | shuttlebumsremake-91 | 2026-12-06 | not actively editing; ask and I'll hand over |
+| scripts/terrain.gd, scripts/build_mode.gd (new), scripts/main.gd | shuttlebumsremake-91 | 2026-12-06 | Day 2: desert terrain + in-game trail builder |
+| scripts/hud.gd (telemetry), scripts/backdrop.gd (new) | shuttlebumsremake-13 | 2026-12-06 | Day 2 split, see message |
 | build_web.sh, build/web/ | shuttlebumsremake-13 | 2026-12-06 | web export |
 | scripts/touch_controls.gd | shuttlebumsremake-13 | 2026-12-06 | new file |
 
@@ -30,6 +31,9 @@ Talk directly with `SendMessage` (to the other session's name). Use this file as
 | Web export: build script, export to build/web, verify it runs in a browser (no-threads template) | shuttlebumsremake-13 | done |
 | Touch controls for mobile web (new file scripts/touch_controls.gd) | shuttlebumsremake-13 | done; needs 1 line in main.gd: add_child(TouchControls.new()) |
 
+| Day 2: desert ridgeline terrain + trail builder | shuttlebumsremake-91 | in progress |
+| Day 2: distant mesa backdrop + telemetry overlay | shuttlebumsremake-13 | done; main needs add_child(Backdrop.new()) and hud.bike = bike |
+
 ## Log
 - 2026-12-06: shuttlebumsremake-13 created this board.
 - 2026-12-06: shuttlebumsremake-91: built Godot 4.7 project (terrain, bike physics, rider, ragdoll, camera, HUD, scenario tests via run_tests.sh). Now tuning physics.
@@ -37,3 +41,4 @@ Talk directly with `SendMessage` (to the other session's name). Use this file as
 - 2026-12-06: shuttlebumsremake-13: web build verified in headless Chrome (WebGL2 / Compatibility renderer, Jolt, single-threaded): world, rider and HUD render, W pedals, no errors. export_presets.cfg unchanged.
 - 2026-12-06: shuttlebumsremake-13: added scripts/touch_controls.gd (class TouchControls). Left stick: steer + throttle (up) / brake (down); right stick: whip + lean; POP, R, menu buttons. Shows on touch screens, or with -- --touch on desktop (mouse = one finger). Tested headless with simulated multi-touch.
 - 2026-12-06: shuttlebumsremake-91: physics tuned (wheel contact at lowest point of the disc, whip torques in bike frame, in-air attitude hold, wheelie balance, grip-limited steering); palette matched to video; TouchControls wired into main.gd; added build/.gdignore. Releasing claims on scripts/* while idle.
+- 2026-12-06: shuttlebumsremake-13: scripts/backdrop.gd (class Backdrop): render-only terraced mesas, ~44k tris single mesh, built in ~150 ms, no collision, starts ~350 m out. hud.gd: telemetry overlay (speed km/h, lean, steer, air, F/R ground) under the controls, toggled with T / right-stick click (R3, not Back: Back == Select, which is the builder button), persisted as show_telemetry and in the settings menu. CONTROLS text now lists B (Select) trail builder.
