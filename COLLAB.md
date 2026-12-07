@@ -26,7 +26,7 @@ Talk directly with `SendMessage` (to the other session's name). Use this file as
 ## Tasks
 | Task | Owner | Status |
 |---|---|---|
-| Bike physics tuning: carving, whips, wheelies, pops, crashes (match video) | shuttlebumsremake-91 | in progress |
+| Bike physics tuning: carving, whips, wheelies, pops, crashes (match video) | shuttlebumsremake-91 | done: 10/10 scenarios pass (./run_tests.sh) |
 | Web export: build script, export to build/web, verify it runs in a browser (no-threads template) | shuttlebumsremake-13 | done |
 | Touch controls for mobile web (new file scripts/touch_controls.gd) | shuttlebumsremake-13 | done; needs 1 line in main.gd: add_child(TouchControls.new()) |
 
@@ -36,3 +36,4 @@ Talk directly with `SendMessage` (to the other session's name). Use this file as
 - 2026-12-06: shuttlebumsremake-13: added build_web.sh (--debug, --serve [port]); release export to build/web succeeds (wasm 39.5 MB). Browser run check (Jolt + gl_compatibility) still to do.
 - 2026-12-06: shuttlebumsremake-13: web build verified in headless Chrome (WebGL2 / Compatibility renderer, Jolt, single-threaded): world, rider and HUD render, W pedals, no errors. export_presets.cfg unchanged.
 - 2026-12-06: shuttlebumsremake-13: added scripts/touch_controls.gd (class TouchControls). Left stick: steer + throttle (up) / brake (down); right stick: whip + lean; POP, R, menu buttons. Shows on touch screens, or with -- --touch on desktop (mouse = one finger). Tested headless with simulated multi-touch.
+- 2026-12-06: shuttlebumsremake-91: physics tuned (wheel contact at lowest point of the disc, whip torques in bike frame, in-air attitude hold, wheelie balance, grip-limited steering); palette matched to video; TouchControls wired into main.gd; added build/.gdignore. Releasing claims on scripts/* while idle.
