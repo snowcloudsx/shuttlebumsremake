@@ -1027,6 +1027,27 @@ func _delete_jump() -> void:
 	_ui.sync()
 
 
+## Gap jump draft: the take-off speed that lands on the knuckle, from the lip angle, the gap
+## and the height difference (projectile: v² = g·D² / (2·cos²θ·(D·tanθ − Δh))).
+func _gap_speed_text() -> String:
+	var items := _dirt_items()
+	if items.size() < 2:
+		return "Click the landing knuckle."
+	var lip: Vector3 = items[0]["point"]
+	var knuckle: Vector3 = items[1]["point"]
+	var lip_y := terrain.get_height(lip.x, lip.z) + float(items[0]["height"])
+	var knuckle_y := terrain.get_height(knuckle.x, knuckle.z) + float(items[1]["height"])
+	var d := _flat(knuckle - lip).length()
+	var dh := knuckle_y - lip_y
+	var th := deg_to_rad(float(items[0]["angle"]))
+	var den := 2.0 * pow(cos(th), 2.0) * (d * tan(th) - dh)
+	if den <= 0.0:
+		return "Too steep a step up for this lip angle: lower the landing or steepen the lip."
+	var v := sqrt(9.81 * d * d / den) * 3.6
+	var note := "  (flat-ground pedalling tops out near 30 km/h: you'll need a drop-in)" if v > 30.0 else ""
+	return "Needs ~%d km/h at the lip to reach the knuckle (%.1f m gap).%s" % [roundi(v), d, note]
+
+
 ## Lip brush: the kicker the current drag would build (transition from the press point to here).
 func _drag_lip(hit: Vector3) -> void:
 	var run := _flat(hit - _lip_from)
@@ -1429,6 +1450,8 @@ func _update_preview() -> void:
 				p.y = terrain.get_height(p.x, p.z)
 				sketch[i] = p
 	_analysis = Prediction.predict(terrain, sketch, _field["run_in"], start, width, draft, deck)
+	if draft and _draft_tool == Terrain.Tool.JUMP:
+		_message = _gap_speed_text()
 	_ui.update_profile(_analysis)
 	_update_ghost()
 	_route_im.clear_surfaces()

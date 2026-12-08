@@ -33,7 +33,7 @@ const ITEMS := [
 	["", "Gap jump", T.JUMP],
 	["", "Berm", T.BERM],
 	["", "Erase paint", T.ERASE],
-	["", "Test start", T.SPAWN],
+	["", "Place test start", T.SPAWN],
 ]
 const ITEM_KEYS := {KEY_1: 0, KEY_2: 1, KEY_3: 2, KEY_4: 3, KEY_5: 4, KEY_6: 5, KEY_7: 6,
 	KEY_8: 7, KEY_9: 8, KEY_0: 9, KEY_R: 10, KEY_I: 11, KEY_N: 12}
@@ -240,7 +240,7 @@ func _build_tool_panel() -> void:
 	_redo = _small(tools, "Redo", editor.redo_edit)
 	_small(tools, "Test ride", editor.test_cursor)
 	_last = _small(tools, "Test last", editor.test_last)
-	_spawn = _small(tools, "Test start", editor.test_spawn)
+	_spawn = _small(tools, "Ride from start", editor.test_spawn)
 	_camera = _small(tools, "Camera", editor.switch_camera)
 	_small(tools, "Save", editor.save_now)
 	_small(tools, "Reset…", _confirm_reset)
