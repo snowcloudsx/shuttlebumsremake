@@ -611,6 +611,7 @@ func _set_vertex(index: int, value: Vector2) -> void:
 
 
 func build_corridor(line: PackedVector3Array, width: float, surface: float, bank: float) -> void:
+	line = _ease_ends(line)
 	var core := width * 0.5
 	var shoulder := maxf(1.8, core * 0.55)
 	var reach := core + shoulder
@@ -635,18 +636,74 @@ func build_corridor(line: PackedVector3Array, width: float, surface: float, bank
 				var u := clampf(offset.dot(tangent) / length, 0.0, 1.0)
 				var distance := (offset - run * u).length()
 				var index := z * N + x
-				var existing: Vector2 = best.get(index, Vector2(reach, 0.0))
+				var existing: Vector3 = best.get(index, Vector3(reach, 0.0, 0.0))
 				if distance < existing.x:
 					var outer := maxf(0.0, -tangent.cross(offset) * signf(turn))
 					var berm := pow(clampf(outer / core, 0.0, 1.0), 2.0) * bank * absf(turn)
-					best[index] = Vector2(distance, lerpf(a.y, b.y, u) + berm)
+					# how far past the very start / end of the whole line this cell lies
+					var beyond := 0.0
+					if k == 1:
+						beyond = maxf(beyond, -offset.dot(tangent))
+					if k == line.size() - 1:
+						beyond = maxf(beyond, offset.dot(tangent) - length)
+					best[index] = Vector3(distance, lerpf(a.y, b.y, u) + berm, beyond)
 	for index: int in best:
-		var sample: Vector2 = best[index]
+		var sample: Vector3 = best[index]
 		var blend := 1.0 - smoothstep(core * 0.75, reach, sample.x)
+		# no flat round cap past the ends: it cut a wall into rising ground (a ledge to ride off).
+		# The eased end ramp already meets the ground, so just fade out over 1.5 m.
+		blend *= 1.0 - smoothstep(0.0, 1.5, sample.z)
 		# soft ~2.5-3 m ramp: the ground shader cuts a crisp edge at dirt ~0.56 (a steep ramp follows the 1 m triangles)
 		var paint_blend := 1.0 - smoothstep(core - 0.9, core + 1.6, sample.x)
 		var paint := lerpf(dirt[index], surface, paint_blend) if surface >= 0.0 else dirt[index]
 		_set_vertex(index, Vector2(lerpf(heights[index], sample.y, blend), paint))
+
+
+## Where the ground just past either end of a corridor sits well above or below the end point,
+## a plain round cap cuts a short steep wall (a ledge you ride off) or a step. Continue the line
+## straight on and ramp it back to the ground (about 1 in 5, at most 15 m) so it eases in.
+func _ease_ends(line: PackedVector3Array) -> PackedVector3Array:
+	if line.size() < 2:
+		return line
+	var out := line.duplicate()
+	for end in 2:
+		var p: Vector3 = out[0] if end == 0 else out[out.size() - 1]
+		var q: Vector3 = out[1] if end == 0 else out[out.size() - 2]
+		var dir := Vector3(p.x - q.x, 0.0, p.z - q.z)
+		if dir.length_squared() < 0.0001:
+			continue
+		dir = dir.normalized()
+		# how far the ground strays from the end height over the next few metres
+		var probe := p + dir * 4.0
+		var dh := get_height(probe.x, probe.z) - p.y
+		if absf(dh) < 0.3:
+			continue
+		var length := clampf(absf(dh) * 6.0, 4.0, 15.0)
+		var ext := PackedVector3Array()
+		var steps := ceili(length)
+		# Hermite curve: leaves the end with the line's own grade and meets the ground at the far
+		# end with the ground's grade, so there is no kink at either end of the ramp
+		var far := p + dir * length
+		var h_far := get_height(far.x, far.z)
+		var run := Vector2(p.x - q.x, p.z - q.z).length()
+		var m0 := (p.y - q.y) / maxf(run, 0.01)
+		var a1 := far - dir
+		var b1 := far + dir
+		var m1 := (get_height(b1.x, b1.z) - get_height(a1.x, a1.z)) * 0.5
+		for k in range(1, steps + 1):
+			var t := float(k) / steps
+			var c := p + dir * (length * t)
+			var t2 := t * t
+			var t3 := t2 * t
+			c.y = (2.0 * t3 - 3.0 * t2 + 1.0) * p.y + (t3 - 2.0 * t2 + t) * length * m0 				+ (-2.0 * t3 + 3.0 * t2) * h_far + (t3 - t2) * length * m1
+			ext.append(c)
+		if end == 0:
+			ext.reverse()
+			ext.append_array(out)
+			out = ext
+		else:
+			out.append_array(ext)
+	return out
 
 
 ## Scooped berm along `line` (entry, apex, exit, any spacing). The floor follows the ground
