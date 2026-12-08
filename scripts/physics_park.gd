@@ -20,7 +20,7 @@ const G := 9.8
 ## key, title, what to try there
 const STATIONS := [
 	["flat", "Flat pad", "pedal, brake, skids, wheelies, manuals, carving"],
-	["berms", "Berms", "four big berms banked to 60°: carry 45-60 km/h, ride higher the faster you go; then a hairpin"],
+	["berms", "Berms", "four big berms banked to 60°: carry 45-70 km/h, ride higher the faster you go; then a hairpin"],
 	["tables", "Tabletops", "0.8 m, 1.5 m, 2.2 m tables: pop, pump the backside, whips"],
 	["gap_s", "Gap jump 5 m", "1.2 m lip at 30°: clears with no input"],
 	["gap_m", "Gap jump 8 m", "1.6 m lip at 32°: whips and tables"],
@@ -82,7 +82,7 @@ func build() -> void:
 	_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	_geo = TrailRocks.Geo.new()
 	_floor()
-	_lane_berms(-325.0)
+	_lane_berms(-120.0)
 	_lane_flat(-140.0)
 	_lane_tables(-100.0)
 	_lane_gap("gap_s", -75.0, 1.2, 30.0, 5.0)
@@ -265,8 +265,8 @@ func _lane_camber(key: String, x: float, deg: float) -> void:
 	_start(key, x, w * 0.5 * sin(a) + 0.02, 6.0, 168.0)
 
 
-## High-speed berms: four big alternating turns, then a hairpin back. Entry 47 km/h; they hold
-## 45-60 km/h (the faster you go, the higher up the bank you ride).
+## High-speed berms: four big alternating turns, then a hairpin back. Entry 47 km/h; built for
+## 45-70 km/h (the faster you go, the higher up the bank you ride).
 func _lane_berms(x: float) -> void:
 	var pos := Vector2(ORIGIN.x + x, ORIGIN.z + 200.0)
 	var head := Vector2(0.0, -1.0)
@@ -274,16 +274,17 @@ func _lane_berms(x: float) -> void:
 	pos += head * 30.0
 	berm_line.append(pos)
 	# side (+1 right), turn deg, centre radius, max bank deg, width inside / outside the line
-	# radius 26 m: 50 km/h wants ~37° of bank (just above the line), 60 km/h ~48°, top is 58°
-	var plan := [[1, 90.0, 26.0, 58.0, 4.5, 3.5], [-1, 90.0, 26.0, 58.0, 4.5, 3.5],
-			[1, 90.0, 26.0, 58.0, 4.5, 3.5], [-1, 90.0, 26.0, 58.0, 4.5, 3.5],
-			[-1, 180.0, 16.0, 62.0, 4.5, 3.5]]
+	# radius 34 m: 50 km/h wants ~29° of bank (on the line), 60 km/h ~38°, 70 km/h ~47°;
+	# the wall tops out at 60°. Left / right alternating, drifting across the floor to -x.
+	var plan := [[-1, 90.0, 34.0, 60.0, 5.0, 4.0], [1, 90.0, 34.0, 60.0, 5.0, 4.0],
+			[-1, 90.0, 34.0, 60.0, 5.0, 4.0], [1, 90.0, 34.0, 60.0, 5.0, 4.0],
+			[1, 180.0, 16.0, 62.0, 5.0, 4.0]]
 	for step: Array in plan:
 		var res := _berm_turn(pos, head, float(step[2]), int(step[0]), float(step[1]), float(step[3]),
 				float(step[4]), float(step[5]))
 		pos = res[0]
 		head = res[1]
-		pos += head * 30.0          # room to settle back onto the line before the next turn
+		pos += head * 28.0          # room to settle back onto the line before the next turn
 		berm_line.append(pos)
 	_start("berms", x, 0.0, 13.0)
 
@@ -318,8 +319,9 @@ func _berm_turn(pos: Vector2, head: Vector2, rc: float, side: int, turn_deg: flo
 	for i in range(1, line_segs + 1):
 		var ph := phi0 + sgn * span * float(i) / line_segs
 		berm_line.append(centre + Vector2(cos(ph), sin(ph)) * rc)
-	# fade the bank in / out over ~7 m of arc before and after the turn
-	var over := 7.0 / rc
+	# fade the bank in / out over ~15 m of arc before and after the turn: leaving a berm high on
+	# the wall at speed lets you down gently instead of dropping you off a ledge
+	var over := 15.0 / rc
 	var total := span + 2.0 * over
 	var segs := maxi(16, int(rad_to_deg(total) / 2.5))
 	var rows: Array = []

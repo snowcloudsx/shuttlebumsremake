@@ -146,9 +146,11 @@ func _ready() -> void:
 	# Mouse clicks must never leave a panel button holding keyboard focus: Space (fly up),
 	# Enter (build) would press it again (Reset..., Back to ride, a value). Controller
 	# navigation (Y / Start) keeps focus on purpose.
+	# Drop it only once the mouse button is up: a button takes focus on mouse-DOWN, and losing
+	# focus while it is held cancels the press, so releasing it straight away ate every click.
 	get_viewport().gui_focus_changed.connect(func(c: Control) -> void:
 		if not _focus_mode and c is BaseButton and _owns(c):
-			c.release_focus.call_deferred())
+			_release_after_click(c))
 	_flight_root = Control.new()
 	_flight_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_flight_root.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -404,6 +406,8 @@ func sync() -> void:
 	var drafting: bool = editor.is_drafting()
 	if drafting:
 		shown.append_array(["run_in", "show_profile", "show_grade"])
+	elif tool == T.SPAWN:
+		shown.append("run_in")          # a test start is placed with (and keeps) this speed
 	if editor.points.is_empty():
 		shown.erase("point_lift")
 		shown.erase("point_bank")
@@ -458,6 +462,14 @@ func update_profile(analysis: Dictionary) -> void:
 		_summary.text += " · " + analysis.outcome
 	_graph.analysis = analysis
 	_graph.queue_redraw()
+
+
+func _release_after_click(c: Control) -> void:
+	while is_instance_valid(c) and c.has_focus() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		await get_tree().process_frame
+	await get_tree().process_frame          # let the button handle the release first
+	if is_instance_valid(c) and c.has_focus() and not _focus_mode:
+		c.release_focus()
 
 
 func toggle_focus() -> bool:

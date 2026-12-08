@@ -874,7 +874,8 @@ func _place_object(hit: Vector3, reverse: bool) -> void:
 		_message = "Placement limit reached."
 		return
 	elif tool == Terrain.Tool.SPAWN:
-		items.append({"point": hit, "heading": Vector3(-sin(yaw), 0.0, -cos(yaw))})
+		# a start remembers the run-in speed it was placed with (the field resets every session)
+		items.append({"point": hit, "heading": Vector3(-sin(yaw), 0.0, -cos(yaw)), "speed": float(_field["run_in"])})
 	else:
 		items.append({"kind": "prop", "type": _field["prop_type"], "point": hit,
 			"size": _field["scale"], "yaw": yaw + deg_to_rad(_field["rotation"])})
@@ -998,7 +999,7 @@ func _test_ride(start: Dictionary) -> void:
 	heading.y = (terrain.get_height(b.x, b.z) - terrain.get_height(a.x, a.z)) / 1.4
 	var spawn := Transform3D(Basis.looking_at(heading.normalized(), Vector3.UP), p)
 	_close()
-	test_requested.emit(spawn, float(_field["run_in"]) / 3.6)
+	test_requested.emit(spawn, float(start.get("speed", _field["run_in"])) / 3.6)
 
 
 func _process(delta: float) -> void:
