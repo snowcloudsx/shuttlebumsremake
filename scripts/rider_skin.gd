@@ -16,6 +16,8 @@ enum B { SPINE, HEAD, UA_L, FA_L, HAND_L, UA_R, FA_R, HAND_R, TH_L, SH_L, FOOT_L
 const NAMES := ["spine", "head", "ua_l", "fa_l", "hand_l", "ua_r", "fa_r", "hand_r",
 	"th_l", "sh_l", "foot_l", "th_r", "sh_r", "foot_r", "pelvis", "chest"]
 
+## Render layer of the rider's own helmet: first-person cameras leave it out (HeadCam).
+const POV_HIDDEN_LAYER := 1 << 19
 const PEL_Y := 1.0
 const NECK_Y := 1.5
 const SH_Y := 1.44
@@ -135,6 +137,7 @@ func _attach_helmet(head_rest: Transform3D) -> void:
 	var shell_xf := _helmet_shell_xf(model)
 	for mi in model.find_children("*", "MeshInstance3D", true, false):
 		(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		(mi as MeshInstance3D).layers = POV_HIDDEN_LAYER
 		# the outer shell and visor share one mesh frame: they take the Garage paint
 		if not mi.name.contains("cushion") and _xf_to(mi, model).is_equal_approx(shell_xf):
 			for i in (mi as MeshInstance3D).mesh.get_surface_count():
@@ -243,6 +246,10 @@ static func rest_poses() -> Array[Transform3D]:
 # ------------------------------------------------------------------ posing
 
 ## Pose from the Rider's segments (rider-local space; feet stay level with the bike).
+## Head yaw relative to the chest, degrees (body pose look param; + = turn left).
+var head_turn := 0.0
+
+
 func pose_rider(seg: Dictionary) -> void:
 	var ends := func(n: String) -> Array: return [seg[n][0], seg[n][1]]
 	_pose(ends, true)
@@ -297,7 +304,7 @@ func _pose(ends: Callable, level_feet: bool) -> void:
 	_set_bone(B.PELVIS, pelvis, pel)
 	_set_bone(B.SPINE, pelvis.slerp(chest, 0.55), pel)
 	_set_bone(B.CHEST, chest, neck - chest * Vector3(0, NECK_Y - CHEST_Y, 0))
-	_set_bone(B.HEAD, spine * Basis(Vector3.RIGHT, deg_to_rad(HEAD_TILT)), neck)
+	_set_bone(B.HEAD, spine * Basis(Vector3.UP, deg_to_rad(head_turn)) * Basis(Vector3.RIGHT, deg_to_rad(HEAD_TILT)), neck)
 	for s in ["l", "r"]:
 		var o := 0 if s == "l" else 3
 		var ua: Array = ends.call("ua_" + s)

@@ -61,10 +61,13 @@ func _ready() -> void:
 	features = EditorFeatures.new()
 	features.terrain = terrain
 	add_child(features)
+	add_child(TrailRocks.create(terrain))
+	add_child(TrailProps.create(terrain))
 	bike = Bike.new()
 	bike.terrain = terrain
 	bike.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(bike)
+	add_child(TireTracks.new(bike))
 	bike.crashed.connect(_on_crash)
 	weather.attach_flashlight(bike)
 	cam = ChaseCam.new()
@@ -499,7 +502,13 @@ func _scenarios() -> Array:
 		{"name": "whip_held_landing", "dur": 7.0, "crash": true, "shots": [5.2], "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "whip": 1.0 if t > 4.05 else 0.0}},
 		{"name": "wheelie", "dur": 6.0, "crash": false, "shots": [3.5], "f": func(t: float) -> Dictionary:
-			return {"throttle": pedal.call(t, 6.0), "pitch": 1.0 if t > 2.5 and t < 3.6 else 0.0}},
+			return {"throttle": pedal.call(t, 6.0), "pitch": 1.0 if t > 2.5 and t < 3.0 else 0.0}},
+		# manuals: no angle limit. Feathering at the balance point holds it; holding back loops out.
+		{"name": "manual_hold", "dur": 9.0, "crash": false, "shots": [5.0], "f": func(t: float) -> Dictionary:
+			var pg := rad_to_deg(asin(clampf(-bike.global_basis.z.y, -1, 1)))
+			return {"throttle": pedal.call(t, 2.4), "pitch": (1.0 if pg < 24.0 else 0.0) if t > 2.5 else 0.0}},
+		{"name": "loopout", "dur": 8.0, "crash": true, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 2.4), "pitch": 1.0 if t > 2.5 else 0.0}},
 		{"name": "backflip_attempt", "dur": 7.0, "crash": true, "shots": [4.5], "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "pitch": 1.0 if t > 4.0 else 0.0}},
 		{"name": "brake", "dur": 7.0, "crash": false, "f": func(t: float) -> Dictionary:
@@ -534,7 +543,7 @@ func _auto_drive(delta: float) -> void:
 			_sc = _sc.filter(func(d: Dictionary) -> bool: return names.has(d["name"]))
 		elif not OS.get_cmdline_user_args().has("--all"):
 			# default: a short core set; --all runs every scenario
-			var core := ["cruise", "carve", "whip_return", "whip_held_landing", "wheelie", "descent_carve", "drop_to_slope"]
+			var core := ["cruise", "carve", "whip_return", "whip_held_landing", "wheelie", "manual_hold", "loopout", "descent_carve", "drop_to_slope"]
 			_sc = _sc.filter(func(d: Dictionary) -> bool: return core.has(d["name"]))
 		_next_scenario()
 		return

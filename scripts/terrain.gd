@@ -41,6 +41,7 @@ const GRASS := Color(0.31, 0.50, 0.08)
 const GRASS_DARK := Color(0.22, 0.40, 0.05)
 const DIRT := Color(0.66, 0.50, 0.38)
 const DIRT_DARK := Color(0.50, 0.37, 0.25)
+const LOAM := Color(0.27, 0.23, 0.18)       # dark grey-brown loam round the trail (day2video3 #9)
 
 enum Tool { RAISE, LOWER, SMOOTH, FLATTEN, TRAIL, ERASE, ROUGHEN, PAINT, CLEAR, RESTORE, PATH, LIP, JUMP, OBJECT, WOOD, SPAWN, BERM }
 
@@ -802,8 +803,12 @@ func _vertex_color(idx: int, nrm: Vector3) -> Color:
 	var dd := dirt[idx]
 	if dd <= 0.0:
 		return g
-	var dc := DIRT.lerp(DIRT_DARK, clampf(0.4 + v * 0.8 + (1.0 - dd) * 0.6, 0.0, 1.0))
-	return g.lerp(dc, smoothstep(0.0, 0.6, dd))
+	# day2video3 #9: the pale tread stops at a sharp edge onto a band of dark loam, which
+	# fades out into the grass (no soft pale smear across the verge)
+	if dd < 0.5:
+		return g.lerp(LOAM.lerp(DIRT_DARK, v * 0.3), smoothstep(0.0, 0.3, dd))
+	var dc := DIRT.lerp(DIRT_DARK, clampf(0.25 + v * 0.8 + (1.0 - dd) * 0.4, 0.0, 1.0))
+	return LOAM.lerp(dc, smoothstep(0.5, 0.58, dd))
 
 
 func _chunk_mesh(ci: int, cj: int) -> ArrayMesh:

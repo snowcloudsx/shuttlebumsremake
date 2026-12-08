@@ -112,7 +112,7 @@ static func _apply_shadows(sun: DirectionalLight3D, level: int) -> void:
 			sun.directional_shadow_split_2 = 0.15
 			sun.directional_shadow_split_3 = 0.4
 		sun.directional_shadow_blend_splits = level >= 3
-		sun.shadow_blur = 1.5
+		sun.shadow_blur = 0.6      # day2video3 #23: crisp rider / bike shadow
 		RenderingServer.directional_soft_shadow_filter_set_quality(
 			[RenderingServer.SHADOW_QUALITY_HARD, RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW,
 			RenderingServer.SHADOW_QUALITY_SOFT_LOW, RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM][level])

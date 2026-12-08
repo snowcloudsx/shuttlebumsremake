@@ -13,10 +13,12 @@ var _heading := Vector3.FORWARD
 ## Views: the classic chase cam, a GoPro on top of the helmet, one on the chin bar
 ## view, and a cinematic drone that films the rider from the side and cuts to a new
 ## spot when the rider gets away from it. V / D-pad up cycles (main.gd).
-enum Mode { CHASE, HELMET, CHIN, DRONE }
-const MODE_NAMES := ["Chase", "Helmet cam", "Chin cam", "Drone"]
+enum Mode { CHASE, HELMET, CHIN, DRONE, HIGH }
+const MODE_NAMES := ["Chase", "Helmet cam", "Chin cam", "Drone", "High follow"]
 var mode := Mode.CHASE
 var _pov_basis := Basis()
+var _head := HeadCam.new()
+var _fisheye: MeshInstance3D
 var _drone_pos := Vector3.ZERO
 var _drone_look := Vector3.ZERO
 var _drone_side := 1.0
@@ -33,6 +35,10 @@ var _motion_time := 0.0
 
 
 func _ready() -> void:
+	_fisheye = HeadCam.make_fisheye(self)
+	# placed every rendered frame from interpolated transforms: interpolating it again would
+	# make it trail the bike by up to one physics tick (0.3 m at speed, behind the rider's head)
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	bike.landed.connect(func(compression: float) -> void:
 		_kick(smoothstep(0.7, 10.0, compression)))
 	bike.crashed.connect(func(_reason: String) -> void:
@@ -101,11 +107,12 @@ func show_mode_name() -> void:
 func set_mode(m: int) -> void:
 	mode = clampi(m, 0, Mode.size() - 1) as Mode
 	_drone_ready = false
+	_head.reset()
 	_pov_basis = bike.get_global_transform_interpolated().basis.orthonormalized() if bike else Basis()
 	h_offset = 0.0
 	v_offset = 0.0
 	near = 0.05
-	if mode == Mode.CHASE or mode == Mode.DRONE:
+	if mode == Mode.CHASE or mode == Mode.DRONE or mode == Mode.HIGH:
 		snap()
 
 
@@ -113,7 +120,16 @@ func _process(delta: float) -> void:
 	if bike == null:
 		return
 	# riding views need the rider on the bike; after a crash they fall back to the chase cam
-	set_meta("onboard", 1.0 if mode in [Mode.HELMET, Mode.CHIN] and not bike.is_crashed else 0.0)
+	var onboard := mode in [Mode.HELMET, Mode.CHIN] and not bike.is_crashed
+	set_meta("onboard", 1.0 if onboard else 0.0)
+	if _fisheye:
+		_fisheye.visible = onboard
+	set_cull_mask_value(20, not onboard)
+	if not onboard:
+		_head.reset()
+	if mode == Mode.HIGH and not bike.is_crashed:
+		_high(delta)
+		return
 	if mode == Mode.DRONE:
 		_drone(delta)
 		return
@@ -169,38 +185,56 @@ func _process(delta: float) -> void:
 # ------------------------------------------------------------------ first-person views
 
 func _point_of_view(delta: float, helmet: bool) -> void:
+	# day2video1: the head is the camera. It looks down the trail / at the landing rather
+	# than along the bike, stays within ~10° of level and sees ~100° with a slight fisheye;
+	# the bike (bars, fork, arms) yaws and leans underneath it (HeadCam).
 	var xf := bike.get_global_transform_interpolated()
-	var rider: Rider = bike.rider
-	var seg: Dictionary = rider.seg
-	var b := xf.basis.orthonormalized()
-	var head: Vector3 = seg["head"][0]
-	# the head turns and rolls with the upper body (whips) and pitches with lean back / forward
-	var head_basis := Basis(Vector3.UP, rider.counter_yaw) * Basis(Vector3.BACK, rider.counter_roll) 		* Basis(Vector3.RIGHT, -rider.lean_fb * 0.12)
-	var local: Vector3
-	var look: Basis
-	if helmet:
-		# GoPro on top of the helmet, tipped down a little
-		local = head + head_basis * Vector3(0, 0.17, -0.06)
-		look = head_basis * Basis(Vector3.RIGHT, deg_to_rad(-10.0))
-		fov = minf(base_fov + 28.0, 110.0)
+	var eye: Vector3
+	if bike.has_method("head_transform"):
+		var hx: Transform3D = bike.call("head_transform")
+		eye = hx.origin
 	else:
-		# on the chin bar of the full-face: low and forward of the face, so the bars, the
-		# fork crowns and the front wheel sit in the bottom of the frame
-		local = head + head_basis * Vector3(0, -0.09, -0.155)
-		look = head_basis * Basis(Vector3.RIGHT, deg_to_rad(-29.0))
-		fov = minf(base_fov + 24.0, 108.0)
-	var want := (b * look).orthonormalized()
-	# a light rotational smoothing takes out tick-rate jitter but keeps the mount's motion
-	_pov_basis = _pov_basis.slerp(want, 1.0 - exp(-28.0 * delta)).orthonormalized()
-	global_transform = Transform3D(_pov_basis, xf * local)
-	# the chin mount sits right over the jersey: a deeper near plane trims the cloth that
-	# would otherwise fill the bottom of the frame in a tuck
-	near = 0.05 if helmet else 0.16
+		eye = xf * (bike.rider.seg["head"][0] as Vector3)
+	var target: Variant = bike.call("look_target") if bike.has_method("look_target") else null
+	var look := _head.update(delta, eye, xf.basis, bike.linear_velocity, terrain, target)
+	if helmet:
+		# eyes / top of the helmet: the video's view, bars along the bottom edge
+		eye += look * Vector3(0, 0.06, -0.05)
+		near = 0.05
+	else:
+		# chin bar: lower and further forward, tipped down onto the bars and the front wheel
+		eye += look * Vector3(0, -0.09, -0.16)
+		look = look * Basis(Vector3.RIGHT, deg_to_rad(-14.0))
+		near = 0.12
+	_pov_basis = look
+	global_transform = Transform3D(look, eye)
+	fov = HeadCam.vfov(self)
 	h_offset = 0.0
 	v_offset = 0.0
 
 
 # ------------------------------------------------------------------ drone
+
+## High follow (day2video2 10.0-11.5 s): well above and a little behind, looking steeply down
+## the trail ahead of the rider, so the rider sits in the lower middle of the frame.
+func _high(delta: float) -> void:
+	var t := _target()
+	var hv := Vector3(bike.linear_velocity.x, 0, bike.linear_velocity.z)
+	var want_dir := hv.normalized() if hv.length() > 1.5 and hv.normalized().dot(_bike_fwd()) > -0.2 else _bike_fwd()
+	var h := _heading.lerp(want_dir, 1.0 - exp(-2.2 * delta))
+	if h.length() > 0.05:
+		_heading = h.normalized()
+	var want := t - _heading * 3.4 + Vector3.UP * 6.2
+	var p := global_position
+	p = p.lerp(want, 1.0 - exp(-5.0 * delta))
+	if terrain and t.y > terrain.get_height(t.x, t.z) - 5.0:
+		p.y = maxf(p.y, terrain.get_height(p.x, p.z) + 2.0)
+	global_position = p
+	look_at(t + _heading * 2.6 + Vector3.UP * 0.2)
+	fov = base_fov
+	h_offset = 0.0
+	v_offset = 0.0
+
 
 func _drone(delta: float) -> void:
 	var xf := bike.get_global_transform_interpolated()

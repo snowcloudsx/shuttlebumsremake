@@ -56,6 +56,7 @@ const CRR := 0.015
 const AIR_FLIP_RATE := 4.1             # rad/s at full pitch input
 const AIR_SPIN_RATE := 3.4             # rad/s at full steer input
 const AIR_WHIP_RATE := 4.4
+const WHIP_ROLL_PER_LAY := 68.0 / 39.0    # bike roll (world) per degree of pose lay-over
 
 # ---- drive
 const POWER := 700.0
@@ -65,6 +66,12 @@ const CDA := 0.32
 
 # ---- rider
 const RIDER_MASS := 88.0
+# manual / wheelie feel (see the weight-shift block in _physics_process)
+const MANUAL_LIFT_RATE := 1.5       # rad/s nose-up rate asked for low down
+const MANUAL_TOP_RATE := 0.35       # rad/s near and past the balance point (slow, catchable loop-out)
+const MANUAL_RATE_GAIN := 700.0     # N·m per rad/s of rate error
+const MANUAL_SAVE_TQ := 260.0       # most the rider can hold back a nose that rises too fast
+const MANUAL_DAMP := 170.0          # N·m per rad/s, passive, while the front is up
 const RIDER_COM := Vector3(0, 0.60, 0.08)
 const RIDER_INERTIA := Vector3(16, 11, 13)
 const BIKE_MASS := 14.0
@@ -125,6 +132,21 @@ var _vis_pitch := 0.0
 
 var rider: Rider
 var terrain: Terrain
+## The rider's body moves on its own springs, so the bike can pitch, lean and whip under it
+## (RiderBody). Off = the old rigid pose.
+var use_rider_body := true
+var _rider_body := RiderBody.new()
+## Body pose (BodyPoses) the rider is blending toward, smoothed; pose_target is this tick's blend.
+var body_pose := {}
+var _pose_target := {}
+var _pose_rev := -1
+var _pose_stick := Vector2.ZERO
+var _last_pose_off := Vector3.ZERO
+var _pose_state := ""
+## Pose editor preview: the bike hangs still mid-air, the body holds pose _preview_id exactly.
+var _preview_id := ""
+var _preview_xf := Transform3D()
+var _preview_freeze := false
 var _shadow: RideShadow
 var _torso_shape: CollisionShape3D
 var _head_shape: CollisionShape3D
@@ -379,7 +401,10 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			contact_skid[wi] = smoothstep(0.15, 2.5, slip) * smoothstep(0.8, 5.0, absf(v_long))
 		if ctrl and fs > 30.0:
 			var surface := hit.collider as Terrain
-			dust.dirt = surface.trail_surface(p) if surface else 1.0
+			if surface:
+				dust.dirt = surface.trail_surface(p)
+			else:   # rocks (TrailRocks) throw no dust
+				dust.dirt = 0.0 if hit.collider is Object and (hit.collider as Object).get_meta("surface", "") == "rock" else 1.0
 			dust.point = p + n * 0.055
 			dust.direction = (n * 0.33 - f * signf(v_long) + s * clampf(v_lat * 0.34, -0.75, 0.75)).normalized()
 			var side_load := smoothstep(0.22, 0.85, absf(fv.x) / maxf(fmax, 1.0))
@@ -440,12 +465,26 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			var g := 1.0 if n_ground == 2 else 0.55
 			var tq := clampf(1500.0 * (lean_target - lean) - 380.0 * lean_rate, -760.0, 760.0) * g
 			st.apply_torque(fwd * tq)
-			# weight shift fore/aft: lean back pulls the front up towards a balance point
-			# (wheelies / manuals) - go past it and you loop out; lean forward pushes the nose down
+			# weight shift fore/aft (wheelies / manuals). No angle limit: leaning back drives the
+			# nose up at a rate, quick off the ground and slow near the balance point (combined
+			# mass over the rear axle, ~40°), so tapping / feathering can hold it there. Keep
+			# holding past it and gravity takes over: you loop out. Lean forward to save it.
 			var pitch_g := asin(clampf(fwd.dot(avg_normal), -1.0, 1.0))
 			var pitch_rate := av.dot(right)
+			var com_b := center_of_mass - HUB_REAR
+			var balance := atan2(-com_b.z, maxf(com_b.y + R, 0.1))
+			if pitch_g > deg_to_rad(4.0):
+				# the rider's own hips / arms soak up pitch motion while on the back wheel
+				st.apply_torque(right * -MANUAL_DAMP * pitch_rate)
+				if grounded[0] and not grounded[1]:
+					# the wheel ray runs along the bike's down axis, so nose-up it meets the ground
+					# R·sin(pitch) ahead of the real contact patch: put back the moment that loses,
+					# or the balance point never arrives
+					st.apply_torque(right * mass * 9.81 * R * sin(pitch_g))
 			if in_pitch > 0.05:
-				var tp := clampf(1500.0 * (in_pitch * deg_to_rad(32.0) - pitch_g) - 160.0 * pitch_rate, -450.0, 950.0)
+				var near := smoothstep(0.0, balance, pitch_g)
+				var want_rate := in_pitch * lerpf(MANUAL_LIFT_RATE, MANUAL_TOP_RATE, near)
+				var tp := clampf(MANUAL_RATE_GAIN * (want_rate - pitch_rate), -MANUAL_SAVE_TQ, 950.0)
 				st.apply_torque(right * tp)
 			elif in_pitch < -0.05:
 				st.apply_torque(right * in_pitch * 380.0)
@@ -490,6 +529,10 @@ func _air_control(st: PhysicsDirectBodyState3D, fwd: Vector3, right: Vector3, up
 	var spin_input := signf(in_steer) * smoothstep(0.2, 1.0, absf(in_steer))
 	var settle_beta := beta_whip and maxf(absf(in_steer), maxf(absf(in_whip), absf(in_rear_whip))) < 0.10
 	var wanted_roll := in_whip * deg_to_rad(68.0)
+	if BodyPoses.use_whips_in_air and not _pose_target.is_empty() and not _pose_state.begins_with("fp_"):
+		# the pose's lay-over sets how far the whip lays the bike down (39° -> the classic 68°)
+		var lay := clampf(float(_pose_target.get("lay_over", 0.0)) * WHIP_ROLL_PER_LAY, 0.0, 85.0)
+		wanted_roll = signf(in_whip) * deg_to_rad(lay)
 	var wanted_yaw := -in_whip * deg_to_rad(40.0)
 	if beta_whip:
 		# Front and rear can countersteer or work together. Holding them on
@@ -553,6 +596,7 @@ func _do_crash(reason: String) -> void:
 
 func reset_to(xf: Transform3D, initial_velocity := Vector3.ZERO) -> void:
 	is_crashed = false
+	_rider_body = RiderBody.new()
 	_set_rider_physics(true)
 	_torso_shape.disabled = false
 	_head_shape.disabled = false
@@ -594,6 +638,187 @@ func reset_to(xf: Transform3D, initial_velocity := Vector3.ZERO) -> void:
 
 # =====================================================================  visuals
 
+# ------------------------------------------------------------------ rider body
+
+func _physics_process(delta: float) -> void:
+	if not use_rider_body or freeze or is_crashed or rider == null:
+		return
+	# this runs before the physics step: compare the body with where the bike will be after it
+	var com := global_transform * center_of_mass
+	var now := global_transform
+	var spin_angle := angular_velocity.length() * delta
+	var next_basis := (Basis(angular_velocity.normalized(), spin_angle) * now.basis) if spin_angle > 1e-7 else now.basis
+	var next_com := com + linear_velocity * delta
+	var next := Transform3D(next_basis, next_com - next_basis * center_of_mass)
+	var frame := next * rider.transform
+	_update_pose_target(delta)
+	# hang / lower / forward are measured in the body's frame (lower = down along the body)
+	var pose_off := _pose_offset(body_pose, _rider_body.local_basis(frame) if _rider_body.is_primed() else Basis())
+	_last_pose_off = pose_off
+	var rest := rider.rest_pelvis() + pose_off
+	var point := frame * rest
+	var point_vel := linear_velocity + angular_velocity.cross(point - next_com)
+	var travel := Vector3(linear_velocity.x, 0.0, linear_velocity.z)
+	travel = travel.normalized() if travel.length() > 2.0 else Vector3.ZERO
+	var air_pose := _pose_state == "air" or _pose_state == "tuck"
+	var roll_w := smoothstep(0.05, 0.6, absf(_pose_stick.x)) if air_pose and BodyPoses.use_whips_in_air else 0.0
+	_rider_body.step(delta, frame, rest, point_vel, angular_velocity, travel, since_ground > 0.08,
+		_pose_rel(body_pose, signf(lean) if absf(lean) > 0.02 else signf(_pose_stick.x)), roll_w)
+	# the limbs set the limits: hands on the grips, feet on the pedals
+	var cb := _rider_body.local_basis(frame)
+	var pel := rest + _rider_body.local_offset(frame, rest)
+	var reached := rider.reach_pelvis(pel, cb)
+	if reached.distance_squared_to(pel) > 0.000001:
+		_rider_body.apply_reach(frame, reached, point_vel)
+
+
+## Pose rotation relative to the bike (euler YXZ: x chest, y hip twist, z lay-over roll).
+## side: which way the bike is laid over (sign of lean).
+static func _pose_rel(p: Dictionary, side: float) -> Vector3:
+	return Vector3(deg_to_rad(float(p["chest"])), deg_to_rad(float(p["hip_twist"])),
+		side * deg_to_rad(float(p["lay_over"])))
+
+
+## Pelvis offset of a pose in bike space: hang (side), lower (down), fwd (back +) along body_rel
+## (the body's orientation relative to the bike, without the chest bend).
+static func _pose_offset(p: Dictionary, body_rel: Basis) -> Vector3:
+	var e := body_rel.get_euler(EULER_ORDER_YXZ)
+	var upright := Basis(Vector3.BACK, e.z) * Basis(Vector3.UP, e.y)
+	return upright * Vector3(float(p["hang"]), -float(p["lower"]), float(p["fwd"]))
+
+
+## Which pose context the rider is in: ground, preload, landing, air, tuck.
+func _body_pose_state() -> String:
+	var airborne := since_ground > 0.08
+	if not airborne and BodyPoses.start_on_lip and grounded[0] and not grounded[1] and fwd_speed > 4.0 			and absf(in_whip) > 0.2:
+		airborne = true     # "Start on the lip": whip positions begin as the front wheel leaves
+	if airborne:
+		return "tuck" if in_pop else "air"
+	if in_pop:
+		return "preload"
+	if _landing_crouch > 0.3:
+		return "landing"
+	return "ground"
+
+
+func _update_pose_target(delta: float) -> void:
+	var stick := Vector2(in_whip, -in_pitch).limit_length(1.0)
+	var state := _body_pose_state()
+	# first-person views keep the old pose-free body (the view looked wrong with poses on)
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	if cam and bool(cam.get_meta("onboard", false)):
+		state = "fp_" + state
+		stick = Vector2.ZERO
+	if stick.distance_squared_to(_pose_stick) > 0.0004 or state != _pose_state or _pose_rev != BodyPoses.revision 			or _pose_target.is_empty():
+		_pose_stick = stick
+		_pose_state = state
+		_pose_rev = BodyPoses.revision
+		_pose_target = _neutral_pose() if state.begins_with("fp_") else BodyPoses.blend(stick, state)
+	if body_pose.is_empty():
+		body_pose = _pose_target.duplicate()
+		return
+	var k := 1.0 - exp(-9.0 * delta)
+	for key: String in _pose_target:
+		body_pose[key] = lerpf(float(body_pose.get(key, 0.0)), float(_pose_target[key]), k)
+
+
+## All physics params zero, look params at rest: the body moves only as the physics makes it.
+static func _neutral_pose() -> Dictionary:
+	var out := {}
+	for p: String in BodyPoses.PHYSICS:
+		out[p] = 0.0
+	for p: String in BodyPoses.LOOK:
+		out[p] = float(BodyPoses.LOOK[p][2])
+	return out
+
+
+## Pose editor: hang the bike still where it is and hold the rider exactly in pose id, laid over
+## as the pose says, with the body upright. Call again to switch poses; end_preview() resumes.
+func preview_pose(id: String) -> void:
+	if _preview_id == "":
+		var yaw := Vector3(-global_basis.z.x, 0.0, -global_basis.z.z)
+		yaw = yaw.normalized() if yaw.length_squared() > 0.01 else Vector3.FORWARD
+		_preview_xf = Transform3D(Basis.looking_at(yaw, Vector3.UP), global_position + Vector3.UP * 0.4)
+		_preview_freeze = freeze
+		freeze = true
+		linear_velocity = Vector3.ZERO
+		angular_velocity = Vector3.ZERO
+	_preview_id = id
+	_update_preview()
+
+
+func end_preview() -> void:
+	if _preview_id == "":
+		return
+	_preview_id = ""
+	freeze = _preview_freeze
+	_rider_body = RiderBody.new()
+
+
+func is_previewing() -> bool:
+	return _preview_id != ""
+
+
+func _update_preview() -> void:
+	var p := BodyPoses.pose(_preview_id)
+	body_pose = p
+	_pose_target = p
+	var info := BodyPoses.pose_info(_preview_id)
+	var side := signf((info[4] as Vector2).x)
+	if side == 0.0:
+		side = 1.0
+	var pr := _pose_rel(p, side)
+	var rel := RiderBody.pose_relative(Basis(), pr, 1.0)
+	# body upright (View: Body upright): the bike lies over and twists under it; the chest angle
+	# only bends the torso, so it doesn't tip the bike
+	var frame_rel := RiderBody.pose_relative(Basis(), Vector3(0.0, pr.y, pr.z), 1.0)
+	var bike_basis := (_preview_xf.basis * frame_rel.inverse()).orthonormalized()
+	var bike_xf := Transform3D(bike_basis, _preview_xf.origin)
+	global_transform = bike_xf
+	var frame := bike_xf * rider.transform
+	var rest := rider.rest_pelvis() + _pose_offset(p, frame_rel)
+	var reached := rider.reach_pelvis(rest, rel)
+	_rider_body.hold(frame, reached, rel)
+	_crank = deg_to_rad(float(p["cranks"]))
+	_apply_body_to_rider()
+	rider.update_pose()
+	rider._process(0.0)     # push to the skin now: the world is paused while the editor is open
+	_update_bike_visual()
+
+
+func _apply_body_to_rider() -> void:
+	rider.body_on = use_rider_body and _rider_body.is_primed() and not is_crashed
+	if rider.body_on:
+		var frame := global_transform * rider.transform
+		var rest := rider.rest_pelvis()
+		rider.body_offset = _rider_body.local_offset(frame, rest)
+		rider.body_basis = _rider_body.local_basis(frame)
+	if not body_pose.is_empty():
+		rider.knee_out = Vector2(float(body_pose["knee_out_l"]), float(body_pose["knee_out_r"]))
+		rider.elbow_out = Vector2(float(body_pose["elbow_out_l"]), float(body_pose["elbow_out_r"]))
+		rider.head_turn = float(body_pose["head_turn"])
+
+
+## The rider's head in world space, smoothed for rendering (for first-person cameras):
+## -z looks forward along the upper body, which follows the rider's body, not the bike.
+func head_transform() -> Transform3D:
+	var bike_xf := get_global_transform_interpolated() * rider.transform
+	var head: Vector3 = rider.seg["head"][0]
+	# the camera follows the body's own motion without the body pose (as before the pose system)
+	return Transform3D((bike_xf.basis * rider.upper_basis()).orthonormalized(), bike_xf * head)
+
+
+## Where the rider is looking: a point on the trail ahead along the direction of travel.
+func look_target() -> Vector3:
+	var xf := get_global_transform_interpolated()
+	var travel := Vector3(linear_velocity.x, 0.0, linear_velocity.z)
+	var dir := travel.normalized() if travel.length() > 1.5 else Vector3(-xf.basis.z.x, 0.0, -xf.basis.z.z).normalized()
+	var p := xf.origin + dir * clampf(speed * 1.1, 5.0, 22.0)
+	if terrain:
+		p.y = terrain.get_height(p.x, p.z) + 0.3
+	return p
+
+
 func suspension_travel() -> Vector2:
 	return (Vector2(_hub_y[1], _hub_y[0]) + Vector2.ONE * SUSP_DOWN) / (SUSP_UP + SUSP_DOWN)
 
@@ -620,6 +845,9 @@ func capture_dust() -> TireDust.Frame:
 
 
 func _process(delta: float) -> void:
+	if _preview_id != "":
+		_update_preview()
+		return
 	if freeze:
 		_dust.show_contacts(_dust_contacts, false)
 		return
@@ -660,6 +888,9 @@ func _process(delta: float) -> void:
 	rider.air_extension = lerpf(rider.air_extension, extension * maxf(whip_pose, 0.25), k)
 	rider.steer = steer
 	rider.crank = _crank
+	if airborne and not body_pose.is_empty():   # feet level the cranks the way the pose says
+		_crank = lerp_angle(_crank, deg_to_rad(float(body_pose["cranks"])), 1.0 - exp(-6.0 * delta))
+	_apply_body_to_rider()
 	if rider.visible:
 		rider.update_pose()
 	_update_bike_visual()
@@ -696,6 +927,7 @@ func _build_visual() -> void:
 	_front_spin = _v10.get_node("Steer/ForkLower/FrontWheel/FrontSpin")
 	_cranks = _v10.get_node("Cranks")
 	_pedals = [_v10.get_node("Cranks/PedalL"), _v10.get_node("Cranks/PedalR")]
+	_fix_stanchions()
 	for mi: MeshInstance3D in _v10.find_children("*", "MeshInstance3D", true, false):
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	if OS.has_feature("web"):
@@ -768,6 +1000,99 @@ func _paint_material(key: String, base: StandardMaterial3D) -> ShaderMaterial:
 
 ## Submit one surface per material and moving rig part instead of submitting
 ## each spoke, fastener and component separately in WebGL.
+## The model's stanchion tubes join their end rings with a twist, so they render as an
+## hourglass. Rebuild each as a straight tube between the original end rings, keeping its material.
+func _fix_stanchions() -> void:
+	var src := _v10.get_node_or_null("Steer/ForkUpper/1Circle_003_M_Fox40_1_0") as MeshInstance3D
+	if src == null or src.mesh == null:
+		return
+	var parent := src.get_parent_node_3d()
+	var src_arrays := src.mesh.surface_get_arrays(0)
+	var verts: PackedVector3Array = src_arrays[Mesh.ARRAY_VERTEX]
+	# keep to the part of the texture the original tubes used
+	var uv_lo := Vector2(INF, INF)
+	var uv_hi := -uv_lo
+	if src_arrays[Mesh.ARRAY_TEX_UV] != null:
+		for t: Vector2 in src_arrays[Mesh.ARRAY_TEX_UV]:
+			uv_lo = uv_lo.min(t)
+			uv_hi = uv_hi.max(t)
+	if not uv_lo.is_finite():
+		uv_lo = Vector2.ZERO
+		uv_hi = Vector2.ONE
+	var axis := V10_STEER_AXIS.normalized()
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	var out_v := PackedVector3Array()
+	var out_n := PackedVector3Array()
+	var out_uv := PackedVector2Array()
+	var out_i := PackedInt32Array()
+	for side: float in [-1.0, 1.0]:
+		var pts: Array[Vector3] = []
+		for v in verts:
+			var q := src.transform * v
+			if signf(q.x) == side:
+				pts.append(q)
+		if pts.size() < 8:
+			return
+		var lo := INF
+		var hi := -INF
+		for q in pts:
+			lo = minf(lo, q.dot(axis))
+			hi = maxf(hi, q.dot(axis))
+		# centres and radius of the two end rings
+		var ends: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+		var counts := [0, 0]
+		for q in pts:
+			var t := q.dot(axis)
+			if t < lo + 0.01:
+				ends[0] += q
+				counts[0] += 1
+			elif t > hi - 0.01:
+				ends[1] += q
+				counts[1] += 1
+		if counts[0] == 0 or counts[1] == 0:
+			return
+		var a: Vector3 = ends[0] / counts[0]
+		var b: Vector3 = ends[1] / counts[1]
+		var radius := 0.0
+		for q in pts:
+			var t := q.dot(axis)
+			if t < lo + 0.01:
+				radius += (q - a).length()
+		radius /= counts[0]
+		var dir := (b - a).normalized()
+		var u := dir.cross(Vector3.RIGHT if absf(dir.x) < 0.9 else Vector3.UP).normalized()
+		var w := dir.cross(u)
+		const SEGS := 20
+		var base := out_v.size()
+		for i in SEGS + 1:
+			var ang := TAU * i / SEGS
+			var n := u * cos(ang) + w * sin(ang)
+			out_v.append(a + n * radius)
+			out_v.append(b + n * radius)
+			out_n.append(n)
+			out_n.append(n)
+			var tu := lerpf(uv_lo.x, uv_hi.x, float(i) / SEGS)
+			out_uv.append(Vector2(tu, uv_hi.y))
+			out_uv.append(Vector2(tu, uv_lo.y))
+		for i in SEGS:
+			var k := base + i * 2
+			out_i.append_array([k, k + 2, k + 1, k + 1, k + 2, k + 3])
+	arrays[Mesh.ARRAY_VERTEX] = out_v
+	arrays[Mesh.ARRAY_NORMAL] = out_n
+	arrays[Mesh.ARRAY_TEX_UV] = out_uv
+	arrays[Mesh.ARRAY_INDEX] = out_i
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.surface_set_material(0, src.get_active_material(0))
+	var fixed := MeshInstance3D.new()
+	fixed.name = src.name
+	fixed.mesh = mesh
+	parent.remove_child(src)
+	src.free()
+	parent.add_child(fixed)
+
+
 func _batch_static_rig_parts() -> void:
 	var anchors := replay_parts()
 	anchors.append(_v10)

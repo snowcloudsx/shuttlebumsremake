@@ -1,0 +1,145 @@
+class_name HeadCam
+extends RefCounted
+## First-person head camera (day2video1, item 3). The rider's head is stabilised and aimed
+## down the trail, not along the bike: it looks at a point ~8 m ahead on the line of travel
+## (leading into turns by the turn rate), dips toward drops and landings, stays within about
+## ±10° of level however far the bike leans, and only turns so far from the bike (neck
+## limit). In the video the bike yaws 25–60° under the head in tight corners while the fork
+## itself is only steered ~5–10°. Shared by the live ChaseCam and the replay camera.
+
+const HFOV := 130.0              # rendered HFOV; the barrel pass squeezes the sides so it reads like a ~100° action cam whose bottom edge still reaches the bars
+const FISHEYE := 0.3            # barrel strength of the post pass
+const LOOK_DIST := 5.0           # metres ahead on the ground the head looks at
+const MAX_ROLL := deg_to_rad(10.0)
+const NECK_YAW := deg_to_rad(75.0)
+const PITCH_MIN := deg_to_rad(-70.0)
+const PITCH_MAX := deg_to_rad(10.0)
+const FISHEYE_SHADER := preload("res://scripts/pov_fisheye.gdshader")
+
+var _yaw := 0.0
+var _pitch := deg_to_rad(-20.0)
+var _roll := 0.0
+var _heading := 0.0              # smoothed travel heading (radians)
+var _turn_rate := 0.0
+var _vel := Vector3.ZERO
+var _last_eye := Vector3.INF
+var _ready := false
+
+
+func reset() -> void:
+	_ready = false
+	_last_eye = Vector3.INF
+
+
+## World basis for the head. eye: world position; bike_basis: the bike's world basis;
+## vel: world velocity (pass Vector3.INF to derive it from eye motion, e.g. in replays);
+## target: optional world look point (Bike.look_target()); null = work it out here.
+func update(delta: float, eye: Vector3, bike_basis: Basis, vel: Vector3, terrain: Node, target: Variant = null) -> Basis:
+	delta = maxf(delta, 1e-4)
+	if _last_eye != Vector3.INF and eye.distance_to(_last_eye) > 4.0:
+		_ready = false               # respawn, replay scrub or cut: settle instantly
+	var b := bike_basis.orthonormalized()
+	var bike_fwd := -b.z
+	var fwd_h := Vector3(bike_fwd.x, 0, bike_fwd.z)
+	fwd_h = fwd_h.normalized() if fwd_h.length_squared() > 1e-4 else Vector3.FORWARD
+	if vel == Vector3.INF:
+		# replay: velocity from how the eye moved (ignore cuts / scrubs)
+		if _last_eye != Vector3.INF and eye.distance_to(_last_eye) < 4.0:
+			_vel = _vel.lerp((eye - _last_eye) / delta, 1.0 - exp(-10.0 * delta))
+		vel = _vel
+	_last_eye = eye
+	var vh := Vector3(vel.x, 0, vel.z)
+	var speed := vh.length()
+	# travel direction, falling back to where the bike points when slow or rolling backwards
+	var travel := fwd_h
+	if speed > 1.5 and vh.normalized().dot(fwd_h) > -0.3:
+		travel = fwd_h.slerp(vh.normalized(), smoothstep(1.5, 4.0, speed))
+	var h := atan2(-travel.x, -travel.z)
+	if not _ready:
+		_heading = h
+		_yaw = h
+		_turn_rate = 0.0
+	var dh := wrapf(h - _heading, -PI, PI)
+	_heading = wrapf(_heading + dh * (1.0 - exp(-12.0 * delta)), -PI, PI)
+	_turn_rate = lerpf(_turn_rate, clampf(dh / delta, -3.0, 3.0), 1.0 - exp(-5.0 * delta))
+
+	var look_yaw: float
+	var look_pitch: float
+	if target is Vector3:
+		var d: Vector3 = (target as Vector3) - eye
+		look_yaw = atan2(-d.x, -d.z) + clampf(_turn_rate * 0.55, -deg_to_rad(50.0), deg_to_rad(50.0))
+		look_pitch = atan2(d.y, maxf(Vector2(d.x, d.z).length(), 0.5))
+	else:
+		# lead into the turn: look where the line goes, ~0.55 s of turning ahead
+		var lead := clampf(_turn_rate * 0.55, -deg_to_rad(50.0), deg_to_rad(50.0))
+		look_yaw = _heading + lead
+		var dir := Vector3(-sin(look_yaw), 0, -cos(look_yaw))
+		var t := clampf(LOOK_DIST / maxf(speed, 0.1), 0.35, 1.1)
+		var ahead := eye + dir * maxf(speed * t, LOOK_DIST * 0.6)
+		var ground_here := _ground(terrain, eye, eye.y - 1.65)
+		var gy := _ground(terrain, ahead, ground_here + vel.y * t)
+		var airborne := eye.y - ground_here > 2.3
+		if airborne:
+			# in the air the head finds the landing: where the fall meets the ground
+			var fall := eye.y + vel.y * t - 4.9 * t * t - 1.6
+			gy = minf(gy, fall) if fall > gy else gy
+		look_pitch = atan2(gy - eye.y, maxf(Vector2(ahead.x - eye.x, ahead.z - eye.z).length(), 0.5))
+	# Pitch: the video keeps the bars across the bottom quarter, i.e. ~42° below the bike's
+	# own pitch, and only ever dips further (a landing, a roll-in): looking up loses the bars.
+	var bike_pitch := clampf(asin(clampf(bike_fwd.y, -1.0, 1.0)), deg_to_rad(-35.0), deg_to_rad(35.0))
+	var drop := clampf(look_pitch - (bike_pitch - deg_to_rad(14.0)), deg_to_rad(-30.0), 0.0)
+	look_pitch = bike_pitch - deg_to_rad(42.0) + drop * 0.5
+	# neck: the head can only turn so far from the bike
+	var rel := clampf(wrapf(look_yaw - atan2(-fwd_h.x, -fwd_h.z), -PI, PI), -NECK_YAW, NECK_YAW)
+	look_yaw = atan2(-fwd_h.x, -fwd_h.z) + rel
+	look_pitch = clampf(look_pitch, PITCH_MIN, PITCH_MAX)
+	# roll: a little of the bike's lean, never more than ±10° off level
+	var lean := asin(clampf(-b.x.y, -1.0, 1.0))
+	var want_roll := clampf(lean * 0.3, -MAX_ROLL, MAX_ROLL)
+	if not _ready:
+		_yaw = look_yaw
+		_pitch = look_pitch
+		_roll = want_roll
+		_ready = true
+	# a real neck: quick but damped (no tick jitter, no lag on direction changes)
+	_yaw = wrapf(_yaw + wrapf(look_yaw - _yaw, -PI, PI) * (1.0 - exp(-7.0 * delta)), -PI, PI)
+	_pitch = lerpf(_pitch, look_pitch, 1.0 - exp(-6.0 * delta))
+	_roll = lerpf(_roll, want_roll, 1.0 - exp(-5.0 * delta))
+	return Basis(Vector3.UP, _yaw) * Basis(Vector3.RIGHT, _pitch) * Basis(Vector3.BACK, _roll)
+
+
+static func _ground(terrain: Node, p: Vector3, fallback: float) -> float:
+	if terrain and terrain.has_method("get_height"):
+		var g: float = terrain.get_height(p.x, p.z)
+		# tests ride a pad far below the terrain: trust it only near the rider
+		if absf(g - fallback) < 12.0:
+			return g
+	return fallback
+
+
+## Vertical FOV for HFOV on this viewport (Camera3D's fov is vertical by default).
+static func vfov(cam: Camera3D) -> float:
+	var s := cam.get_viewport().get_visible_rect().size
+	var aspect := s.x / maxf(s.y, 1.0)
+	return rad_to_deg(2.0 * atan(tan(deg_to_rad(HFOV * 0.5)) / maxf(aspect, 0.3)))
+
+
+## A full-screen barrel-distortion pass parented to cam (show it only in head views).
+static func make_fisheye(cam: Camera3D) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.name = "Fisheye"
+	var q := QuadMesh.new()
+	q.size = Vector2(2, 2)
+	mi.mesh = q
+	var m := ShaderMaterial.new()
+	m.shader = FISHEYE_SHADER
+	m.set_shader_parameter("strength", FISHEYE)
+	m.render_priority = Material.RENDER_PRIORITY_MAX
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.extra_cull_margin = 16384.0
+	mi.ignore_occlusion_culling = true
+	mi.position = Vector3(0, 0, -1)
+	mi.visible = false
+	cam.add_child(mi)
+	return mi

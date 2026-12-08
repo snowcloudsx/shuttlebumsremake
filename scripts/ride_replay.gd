@@ -141,6 +141,8 @@ var _visual_rider: RiderSkin
 var _visual_dust: TireDust
 var _live_ragdoll: Ragdoll
 var _camera: Camera3D
+var _head := HeadCam.new()
+var _fisheye: MeshInstance3D
 
 # --- UI
 var _overlay: CanvasLayer
@@ -172,6 +174,7 @@ func _ready() -> void:
 	_camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_camera.near = 0.05
 	add_child(_camera)
+	_fisheye = HeadCam.make_fisheye(_camera)
 	_visual_dust = TireDust.new()
 	add_child(_visual_dust)
 	_build_overlay()
@@ -475,7 +478,12 @@ func _apply_frame(delta: float) -> void:
 # ================================================================== cameras
 
 func _place_camera(mode: int, heading: Vector3, crashed: bool, delta: float) -> void:
-	_camera.set_meta("onboard", 1.0 if mode in [3, 4] and not crashed else 0.0)
+	var onboard := mode in [3, 4] and not crashed
+	_camera.set_meta("onboard", 1.0 if onboard else 0.0)
+	_fisheye.visible = onboard
+	_camera.set_cull_mask_value(20, not onboard)
+	if not onboard:
+		_head.reset()
 	var subject := _visual_bike.global_position + Vector3.UP * 0.65
 	if crashed:
 		var hips := _visual_rider.global_transform * _visual_rider.skeleton.get_bone_global_pose(0).origin
@@ -489,18 +497,17 @@ func _place_camera(mode: int, heading: Vector3, crashed: bool, delta: float) -> 
 		3, 4:
 			var at := _locate(_playhead)
 			var fr: Frame = _view_runs[at.x].frames[at.y]
-			var pos: Vector3
-			var look: Basis
+			# same head camera as live riding (HeadCam): looks down the line, ~level, 100°
+			var pos := _visual_bike.global_transform * fr.head
+			var look := _head.update(delta, pos, bike_basis, Vector3.INF, terrain)
 			if mode == 3:
-				pos = _visual_bike.global_transform * fr.head
-				look = bike_basis * fr.head_basis * Basis(Vector3.RIGHT, deg_to_rad(-10.0))
-				_camera.fov = 98.0
+				pos += look * Vector3(0, 0.06, -0.05)
 			else:
-				pos = _visual_bike.global_transform * fr.chest
-				look = bike_basis * fr.head_basis * Basis(Vector3.RIGHT, deg_to_rad(-29.0))
-				_camera.fov = 94.0
+				pos += look * Vector3(0, -0.09, -0.16)
+				look = look * Basis(Vector3.RIGHT, deg_to_rad(-14.0))
+			_camera.fov = HeadCam.vfov(_camera)
 			_camera.global_transform = Transform3D(look, pos)
-			_camera.near = 0.05 if mode == 3 else 0.16
+			_camera.near = 0.05 if mode == 3 else 0.12
 			_cam_continuous = false
 			return
 		5:

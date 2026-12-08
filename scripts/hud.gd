@@ -47,6 +47,7 @@ var _route_button: Button
 var _main: MainMenu
 var _settings_from_main := false
 var _garage: Garage
+var _body_editor: BodyEditor
 var _rollers_available := false
 var _impact_screen: ColorRect
 var _impact_material: ShaderMaterial
@@ -177,7 +178,7 @@ func is_menu_open() -> bool:
 
 
 func is_main_menu_open() -> bool:
-	return (_main != null and _main.visible) or _garage != null
+	return (_main != null and _main.visible) or _garage != null or _body_editor != null
 
 
 ## Title screen: pauses the world behind it and hides the ride HUD.
@@ -194,6 +195,8 @@ func show_main_menu(rollers_available := _rollers_available) -> void:
 func main_menu_back() -> void:
 	if _garage:
 		_garage.back()
+	elif _body_editor:
+		_body_editor.back()
 	elif _settings_from_main:
 		_show_settings(false)
 
@@ -237,6 +240,7 @@ func _build_main_menu() -> void:
 		_show_settings(true))
 	_main.quit_pressed.connect(func() -> void: get_tree().quit())
 	_main.garage_pressed.connect(_open_garage)
+	_main.body_pressed.connect(_open_body_editor)
 
 
 func _open_garage() -> void:
@@ -250,6 +254,20 @@ func _open_garage() -> void:
 		_garage = null
 		_main.open(_rollers_available)
 		_main.focus_row("GARAGE"))
+
+
+## BODY POSITION (main menu): the pose editor over the frozen rider.
+func _open_body_editor() -> void:
+	if _body_editor or bike == null:
+		return
+	_main.hide()
+	_body_editor = BodyEditor.new(bike)
+	add_child(_body_editor)
+	_body_editor.closed.connect(func() -> void:
+		_body_editor.queue_free()
+		_body_editor = null
+		_main.open(_rollers_available)
+		_main.focus_row("BODY POSITION"))
 
 
 func show_landing(load: float) -> void:

@@ -9,6 +9,7 @@ signal ride_pressed
 signal rollers_pressed
 signal workshop_pressed
 signal garage_pressed
+signal body_pressed
 signal settings_pressed
 signal quit_pressed
 
@@ -59,6 +60,7 @@ func _ready() -> void:
 	_row("RIDE", "ridge start", func() -> void: ride_pressed.emit())
 	_rollers = _row("ROLLER LINE", "five-crest practice", func() -> void: rollers_pressed.emit())
 	_row("GARAGE", "rider kit, bike paint", func() -> void: garage_pressed.emit())
+	_row("BODY POSITION", "whips, tables, how you stand", func() -> void: body_pressed.emit())
 	_row("TRAIL WORKSHOP", "sculpt, paint, build trails", func() -> void: workshop_pressed.emit())
 	_row("SETTINGS", "", func() -> void: settings_pressed.emit())
 	if OS.get_name() != "Web":

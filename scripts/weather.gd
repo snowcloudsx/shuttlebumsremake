@@ -229,7 +229,7 @@ func _update(delta: float) -> void:
 
 	# --- ambient and fog
 	env.ambient_light_color = top.lerp(horizon, 0.6)
-	env.ambient_light_energy = lerpf(0.55, 0.32, day) + _flash * 1.5
+	env.ambient_light_energy = lerpf(0.55, 0.24, day) + _flash * 1.5   # day2video3 #23: darker sun shadows on bright dirt
 	env.fog_light_color = fog_col
 	env.fog_depth_begin = lerpf(_fog_begin, 3.0, fog)
 	env.fog_depth_end = lerpf(_fog_end, 70.0, pow(fog, 0.6))
