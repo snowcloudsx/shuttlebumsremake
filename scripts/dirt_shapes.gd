@@ -10,7 +10,7 @@ extends RefCounted
 ##   make_landing(terrain, knuckle, forward, height, angle_deg, width, deck) -> StaticBody3D
 ## lip / knuckle: ground point under the lip edge / landing knuckle. forward: direction of travel.
 
-const SIDE_ANGLE := 52.0      # packed side walls and backs (deg)
+const SIDE_ANGLE := 40.0      # average slope of the rounded sides (deg)
 const BACK_ANGLE := 55.0
 const SKIRT := 0.30           # sides and ends tuck this far under the ground
 const DIRT := Color(0.66, 0.50, 0.38)
@@ -37,7 +37,11 @@ static func kicker_profile(height: float, angle_deg: float, deck: float) -> Pack
 	if deck > 0.05:
 		p.append(Vector3(length + deck, height, 1))
 	var end := length + maxf(deck, 0.0)
-	p.append(Vector3(end + height / tan(deg_to_rad(BACK_ANGLE)), -0.05, 2))
+	# softly rounded top edge onto the steep back (the take-off face is untouched)
+	var rr := clampf(height * 0.22, 0.08, 0.35)
+	p.append(Vector3(end + rr * 0.35, height - rr * 0.12, 2))
+	p.append(Vector3(end + rr * 0.8, height - rr * 0.5, 2))
+	p.append(Vector3(end + rr * 0.8 + (height - rr * 0.5) / tan(deg_to_rad(BACK_ANGLE)), -0.05, 2))
 	p[0].y = -0.05
 	return p
 
@@ -48,7 +52,10 @@ static func landing_profile(height: float, angle_deg: float, deck: float) -> Pac
 	var p := PackedVector3Array()
 	var back := height / tan(deg_to_rad(BACK_ANGLE))
 	p.append(Vector3(0, -0.05, 0))
-	p.append(Vector3(back, height, 1))
+	var rr := clampf(height * 0.22, 0.08, 0.35)
+	p.append(Vector3(back - rr * 0.6, height - rr * 0.5, 0))
+	p.append(Vector3(back - rr * 0.1, height - rr * 0.08, 1))
+	p.append(Vector3(back + rr * 0.3, height, 1))
 	var x0 := back + maxf(deck, 0.3)
 	p.append(Vector3(x0, height, 1))
 	# rounded knuckle, straight slope, then a long transition back to the ground
@@ -102,7 +109,7 @@ static func item_line(terrain: Terrain, item: Dictionary) -> PackedVector3Array:
 	var start: Vector3
 	if item.get("role", "kicker") == "landing":
 		prof = landing_profile(item["height"], item["angle"], item.get("deck", 1.5))
-		start = (item["point"] as Vector3) - f * prof[2].x
+		start = (item["point"] as Vector3) - f * _knuckle_x(prof)
 	else:
 		prof = kicker_profile(item["height"], item["angle"], item.get("deck", 0.0))
 		start = (item["point"] as Vector3) - f * kicker_length(item["height"], item["angle"])
@@ -120,28 +127,76 @@ static func make_landing(terrain: Terrain, knuckle: Vector3, forward: Vector3, h
 		width: float, deck := 1.5) -> StaticBody3D:
 	var f := Vector3(forward.x, 0, forward.z).normalized()
 	var prof := landing_profile(height, angle_deg, deck)
-	var start := knuckle - f * prof[2].x
+	var start := knuckle - f * _knuckle_x(prof)
 	return _loft(terrain, start, f, prof, width)
+
+
+## x of the landing deck's end (where the knuckle starts): the last point of the flat top.
+static func _knuckle_x(prof: PackedVector3Array) -> float:
+	var top := 0.0
+	for p in prof:
+		top = maxf(top, p.y)
+	var x := prof[0].x
+	for p in prof:
+		if p.y >= top - 0.001:
+			x = p.x
+	return x
 
 
 static func _loft(terrain: Terrain, start: Vector3, f: Vector3, prof: PackedVector3Array, width: float) -> StaticBody3D:
 	var right := f.cross(Vector3.UP).normalized()
 	var hw := width * 0.5
 	var side_run := 1.0 / tan(deg_to_rad(SIDE_ANGLE))
-	# per station: left base, left top, right top, right base
+	# per station a rounded cross-section, left toe -> crown -> right toe:
+	# skirt, flared toe, concave side, shoulder, shoulder top, crown, and mirrored
 	var rings: Array[PackedVector3Array] = []
+	var shades: Array[PackedFloat32Array] = []
 	for p in prof:
 		var c := start + f * p.x
 		var g := _ground(terrain, c)
-		var top_y := g + p.y
-		var spread := hw + maxf(p.y, 0.0) * side_run + SKIRT
-		var lt := c - right * hw
-		var rt := c + right * hw
-		var lb := c - right * spread
-		var rb := c + right * spread
-		rings.append(PackedVector3Array([
-			Vector3(lb.x, _ground(terrain, lb) - SKIRT, lb.z), Vector3(lt.x, top_y, lt.z),
-			Vector3(rt.x, top_y, rt.z), Vector3(rb.x, _ground(terrain, rb) - SKIRT, rb.z)]))
+		var h := maxf(p.y, 0.0)
+		# one smooth curve from the crowned top over a wide rounded shoulder down to a concave
+		# toe (1 - smoothstep): no straight walls, no hard edges, like a shaped sand lip
+		var rs := minf(hw * 0.7, maxf(0.45, h * 0.65))
+		var core := hw - rs
+		var span := rs + h / tan(deg_to_rad(SIDE_ANGLE)) + 0.7
+		var xs := [core + span + 0.5]
+		var ys := [-SKIRT]
+		var ground_w := [1.0]
+		var shade := [0.80]
+		for k in range(5, -1, -1):
+			var u := k / 5.0
+			xs.append(core + span * u)
+			ys.append(h * (1.0 - smoothstep(0.0, 1.0, u)))
+			ground_w.append(smoothstep(0.0, 1.0, u))
+			shade.append(lerpf(1.0, 0.80, u))
+		xs.append(0.0)
+		ys.append(h + 0.06 * minf(h, 1.5) * minf(core, 1.5) / 1.5)
+		ground_w.append(0.0)
+		shade.append(1.0)
+		var ring := PackedVector3Array()
+		var sh := PackedFloat32Array()
+		var n := xs.size()
+		for k in range(n * 2 - 1):
+			var m := k if k < n else n * 2 - 2 - k
+			var sgn := -1.0 if k < n else 1.0
+			var q := c + right * (float(xs[m]) * sgn)
+			var gw: float = ground_w[m]
+			var gl := _ground(terrain, q) if gw > 0.0 else g
+			var base := lerpf(g, gl, gw)
+			if p.y < 0.0:          # end stations sit just under the ground
+				ring.append(Vector3(q.x, base + minf(float(ys[m]), 0.0) + p.y, q.z))
+			else:
+				ring.append(Vector3(q.x, base + float(ys[m]), q.z))
+			sh.append(float(shade[m]))
+		# no fold-overs on side slopes: heights never fall going from the crown out to the toes
+		var mid_k := n - 1
+		for k in range(mid_k - 1, -1, -1):
+			ring[k].y = minf(ring[k].y, ring[k + 1].y)
+		for k in range(mid_k + 1, ring.size()):
+			ring[k].y = minf(ring[k].y, ring[k - 1].y)
+		rings.append(ring)
+		shades.append(sh)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var faces := PackedVector3Array()
@@ -149,15 +204,16 @@ static func _loft(terrain: Terrain, start: Vector3, f: Vector3, prof: PackedVect
 		var a := rings[i - 1]
 		var b := rings[i]
 		var group := int(prof[i].z)
-		var shade := 0.86 + 0.03 * sin(i * 2.7)
-		# riding surface (smooth inside a group, creased where the group changes, e.g. the lip)
+		var stripe := 0.985 + 0.015 * sin(i * 2.7)
+		# one smooth group per profile part: round across the section, creased at the lip
 		st.set_smooth_group(group + 1)
-		_quad(st, faces, a[1], a[2], b[2], b[1], Vector3.UP, DIRT * shade)
-		# side walls
-		st.set_smooth_group(100)
-		_quad(st, faces, a[0], a[1], b[1], b[0], -right + Vector3.UP * 0.3, DIRT_SIDE * shade)
-		st.set_smooth_group(101)
-		_quad(st, faces, a[2], a[3], b[3], b[2], right + Vector3.UP * 0.3, DIRT_SIDE * shade)
+		for k in range(1, a.size()):
+			# the sweep runs left -> right across and forward along, so this is always outward
+			var out := (a[k] - a[k - 1]).cross(b[k - 1] - a[k - 1]) + (b[k] - b[k - 1]).cross(b[k] - a[k])
+			if out.length_squared() < 1e-10:
+				out = Vector3.UP
+			var t := clampf((shades[i][k] + shades[i][k - 1]) * 0.5 * 5.0 - 4.0, 0.0, 1.0)
+			_quad(st, faces, a[k - 1], a[k], b[k], b[k - 1], out, DIRT_SIDE.lerp(DIRT, t) * stripe)
 	st.generate_normals()
 	if _mat == null:
 		_mat = StandardMaterial3D.new()

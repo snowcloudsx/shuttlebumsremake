@@ -64,7 +64,7 @@ var _n_col := FastNoiseLite.new()
 
 var _chunks := {}                        # Vector2i -> MeshInstance3D
 var _dirty := {}
-var _mat: StandardMaterial3D
+var _mat: ShaderMaterial
 var _shape: HeightMapShape3D
 var _collision_dirty := false
 var _grid := PackedInt32Array()
@@ -319,7 +319,8 @@ func _carve_trail() -> void:
 		var target := ht[k] + _jump_h(k * DS) + berm
 		var blend := 1.0 - smoothstep(core + 0.5, ri, al)
 		heights[idx] = lerpf(heights[idx], target, blend)
-		dirt[idx] = 1.0 - smoothstep(core + 0.3, core + 2.2, al)
+		# soft ~2.5-3 m ramp: the ground shader cuts a crisp edge at dirt ~0.56 (a steep ramp follows the 1 m triangles)
+		dirt[idx] = 1.0 - smoothstep(core - 0.5, core + 2.5, al)
 
 
 static func _smooth(a: PackedFloat32Array, r: int, passes: int) -> PackedFloat32Array:
@@ -353,11 +354,15 @@ func get_height(x: float, z: float) -> float:
 	var j := int(fz)
 	var tx := fx - i
 	var tz := fz - j
-	var h00 := heights[j * N + i]
 	var h10 := heights[j * N + i + 1]
 	var h01 := heights[(j + 1) * N + i]
+	# same triangle split as the render mesh and the Jolt heightmap: diagonal (i+1, j)-(i, j+1),
+	# so anything placed with this sits exactly on the ground you see and ride
+	if tx + tz <= 1.0:
+		var h00 := heights[j * N + i]
+		return h00 + (h10 - h00) * tx + (h01 - h00) * tz
 	var h11 := heights[(j + 1) * N + i + 1]
-	return lerpf(lerpf(h00, h10, tx), lerpf(h01, h11, tx), tz)
+	return h11 + (h01 - h11) * (1.0 - tx) + (h10 - h11) * (1.0 - tz)
 
 
 ## March a ray against the live (possibly edited) heightfield. Returns null on a miss.
@@ -473,13 +478,28 @@ func _roller_area_clear(saved_heights: PackedFloat32Array, saved_dirt: PackedFlo
 ## Apply one brush step. strength is metres per second at the brush centre.
 func apply_brush(center: Vector3, radius: float, strength: float, tool: int, dt: float, flat_h := 0.0,
 		edge := 1.0, paint := 1.0, reverse := false) -> void:
+	# a 1 m grid can't hold a brush smaller than ~2 m: below that the centre vertex outruns its
+	# neighbours and every dab is a spike. Keep the footprint at least 2.6 m.
+	radius = maxf(radius, 2.6)
 	var i0 := maxi(int(floor(center.x - radius + HALF)), 1)
 	var i1 := mini(int(ceil(center.x + radius + HALF)), N - 2)
 	var j0 := maxi(int(floor(center.z - radius + HALF)), 1)
 	var j1 := mini(int(ceil(center.z + radius + HALF)), N - 2)
 	if i0 > i1 or j0 > j1:
 		return
-	var src := heights.duplicate() if tool in [Tool.SMOOTH, Tool.TRAIL, Tool.ROUGHEN] else heights
+	# neighbourhood tools read a snapshot of just the brush window (plus a 1-cell border), not a
+	# copy of the whole 263k-cell map every frame
+	var reads := tool in [Tool.SMOOTH, Tool.TRAIL, Tool.ROUGHEN]
+	var ww := i1 - i0 + 3
+	var src := PackedFloat32Array()
+	if reads:
+		src.resize(ww * (j1 - j0 + 3))
+		for j in range(j0 - 1, j1 + 2):
+			for i in range(i0 - 1, i1 + 2):
+				src[(j - j0 + 1) * ww + (i - i0 + 1)] = heights[j * N + i]
+	# a hard rim on a 1 m grid carves stair-steps; keep at least a short soft shoulder
+	# (a rim narrower than ~2.5 m can't be resolved and turns into a cliff)
+	var soft := clampf(maxf(maxf(0.3, edge), 2.5 / maxf(radius, 0.1)), 0.0, 1.0)
 	for j in range(j0, j1 + 1):
 		var z := float(j) - HALF
 		for i in range(i0, i1 + 1):
@@ -487,8 +507,11 @@ func apply_brush(center: Vector3, radius: float, strength: float, tool: int, dt:
 			var r := sqrt((x - center.x) * (x - center.x) + (z - center.z) * (z - center.z)) / radius
 			if r >= 1.0:
 				continue
-			var w := 1.0 - smoothstep(1.0 - maxf(0.05, edge), 1.0, r)
+			# round bell (1 - x²)² over the soft shoulder: flat-topped, no point in the middle
+			var xw := clampf((r - (1.0 - soft)) / soft, 0.0, 1.0)
+			var w := (1.0 - xw * xw) * (1.0 - xw * xw)
 			var idx := j * N + i
+			var si := (j - j0 + 1) * ww + (i - i0 + 1)
 			var h := heights[idx]
 			var d := dirt[idx]
 			match tool:
@@ -497,14 +520,22 @@ func apply_brush(center: Vector3, radius: float, strength: float, tool: int, dt:
 				Tool.LOWER:
 					h -= strength * w * dt
 				Tool.SMOOTH:
-					var avg := (src[idx - 1] + src[idx + 1] + src[idx - N] + src[idx + N] + src[idx] * 4.0) / 8.0
-					h = lerpf(src[idx], avg, clampf(w * strength * dt * 2.0, 0.0, 1.0))
+					# 3x3 binomial blur: isotropic, no diamond-shaped bias
+					var avg := (src[si] * 4.0 + (src[si - 1] + src[si + 1] + src[si - ww] + src[si + ww]) * 2.0
+						+ src[si - ww - 1] + src[si - ww + 1] + src[si + ww - 1] + src[si + ww + 1]) / 16.0
+					# frame-rate independent: holding it longer smooths more, one frame never wipes a crest
+					h = lerpf(src[si], avg, 1.0 - exp(-w * strength * dt * 2.0))
 				Tool.FLATTEN:
-					h = move_toward(h, flat_h, strength * w * dt * 1.5)
+					# blend toward the target by the falloff from the height the stroke started on,
+					# so the rim ramps into the surroundings instead of becoming a cliff
+					var base := h
+					if _editing and _patch.has(idx):
+						base = (_patch[idx] as Vector4).x
+					h = move_toward(h, lerpf(base, flat_h, w), strength * dt * 1.5)
 				Tool.TRAIL:
 					d = minf(1.0, d + w * dt * 4.0)
-					var avg2 := (src[idx - 1] + src[idx + 1] + src[idx - N] + src[idx + N]) * 0.25
-					h = lerpf(src[idx], avg2, clampf(w * dt * 1.5, 0.0, 1.0))
+					var avg2 := (src[si - 1] + src[si + 1] + src[si - ww] + src[si + ww]) * 0.25
+					h = lerpf(src[si], avg2, clampf(w * dt * 1.5, 0.0, 1.0))
 				Tool.PAINT:
 					d = move_toward(d, paint, w * strength * dt * 0.75)
 				Tool.ERASE, Tool.CLEAR:
@@ -513,11 +544,12 @@ func apply_brush(center: Vector3, radius: float, strength: float, tool: int, dt:
 					h = move_toward(h, _original_heights[idx], strength * w * dt * 2.0)
 					d = move_toward(d, _original_dirt[idx], w * strength * dt)
 				Tool.ROUGHEN:
-					var avg := (src[idx - 1] + src[idx + 1] + src[idx - N] + src[idx + N]) * 0.25
+					var avg := (src[si - 1] + src[si + 1] + src[si - ww] + src[si + ww]) * 0.25
 					if reverse:
 						h = lerpf(h, avg + (h - avg) * 0.45, clampf(w * dt * strength, 0.0, 1.0))
 					else:
-						var rough := sin(x * 2.71 + z * 0.82) * cos(z * 2.29 - x * 0.44)
+						# natural lumps (noise), not a repeating sine grid
+						var rough := _n_small.get_noise_2d(x * 1.6, z * 1.6) * 1.4
 						h = lerpf(h, avg + rough * 0.46, clampf(w * dt * strength, 0.0, 1.0))
 			_set_vertex(idx, Vector2(h, d))
 
@@ -538,6 +570,13 @@ func restore_patch(patch: Dictionary, redo: bool) -> void:
 	for index: int in patch:
 		var change: Vector4 = patch[index]
 		_set_vertex(index, Vector2(change.z, change.w) if redo else Vector2(change.x, change.y))
+
+
+## Public: set one grid vertex (index = j * N + i) to a height and dirt amount. Goes through the
+## same path as the brushes, so undo / redo, saving and mesh / collision rebuilds all follow.
+func set_cell(index: int, height: float, surface: float) -> void:
+	if index >= 0 and index < N * N:
+		_set_vertex(index, Vector2(height, surface))
 
 
 func _set_vertex(index: int, value: Vector2) -> void:
@@ -595,30 +634,71 @@ func build_corridor(line: PackedVector3Array, width: float, surface: float, bank
 	for index: int in best:
 		var sample: Vector2 = best[index]
 		var blend := 1.0 - smoothstep(core * 0.75, reach, sample.x)
-		var paint_blend := 1.0 - smoothstep(core * 0.78, core + 0.6, sample.x)
+		# soft ~2.5-3 m ramp: the ground shader cuts a crisp edge at dirt ~0.56 (a steep ramp follows the 1 m triangles)
+		var paint_blend := 1.0 - smoothstep(core - 0.9, core + 1.6, sample.x)
 		var paint := lerpf(dirt[index], surface, paint_blend) if surface >= 0.0 else dirt[index]
 		_set_vertex(index, Vector2(lerpf(heights[index], sample.y, blend), paint))
 
 
-## Banked turn along `line` (ground-level spline through entry, apex, exit). `turn` is +1 for a
-## left-hand turn, -1 for right; the wall rises on the outside to `wall` metres, curving up from a
-## flat inside line (a real berm's concave face), with a packed back slope behind it. Wall height
-## ramps in and out over the first and last quarter so the entry and exit stay smooth.
+## Scooped berm along `line` (entry, apex, exit, any spacing). The floor follows the ground
+## under the line (smoothed), never a straight ramp between clicks, so it sits in the hillside
+## instead of standing out of it. Across the trail the tread dishes slightly and curves up into a
+## tall concave outside wall (`wall` metres at the apex) with a rounded crest; behind the crest
+## the back slope runs down into the existing ground, and where the hill is higher than the wall
+## the wall is cut into it. The outside of the turn comes from the line's own curvature (`turn`
+## only decides a straight line). Wall height eases in over the first and last quarter.
 func build_berm(line: PackedVector3Array, width: float, wall: float, turn: float, surface: float) -> void:
 	if line.size() < 2:
 		return
-	var hw := width * 0.5
-	var back := wall / tan(deg_to_rad(38.0)) + 1.0
-	var reach := hw + back + 1.5
-	var total := 0.0
-	var along := PackedFloat32Array([0.0])
-	for k in range(1, line.size()):
-		total += Vector2(line[k].x - line[k - 1].x, line[k].z - line[k - 1].z).length()
-		along.append(total)
-	var best := {}
+	# resample the line every 0.5 m so curvature and the floor profile are smooth
+	var pts := PackedVector3Array([line[0]])
 	for k in range(1, line.size()):
 		var a := line[k - 1]
 		var b := line[k]
+		var n := maxi(1, ceili(Vector2(b.x - a.x, b.z - a.z).length() / 0.5))
+		for m in range(1, n + 1):
+			pts.append(a.lerp(b, float(m) / n))
+	var count := pts.size()
+	if count < 3:
+		return
+	var along := PackedFloat32Array([0.0])
+	for k in range(1, count):
+		along.append(along[k - 1] + Vector2(pts[k].x - pts[k - 1].x, pts[k].z - pts[k - 1].z).length())
+	var total := maxf(along[count - 1], 0.01)
+	# turn direction from the geometry: positive cross = turning toward +cross side (the inside)
+	var bend := 0.0
+	for k in range(1, count - 1):
+		var t1 := Vector2(pts[k].x - pts[k - 1].x, pts[k].z - pts[k - 1].z)
+		var t2 := Vector2(pts[k + 1].x - pts[k].x, pts[k + 1].z - pts[k].z)
+		bend += t1.cross(t2)
+	var inside_sign := signf(bend) if absf(bend) > 0.05 else -signf(turn)
+	if inside_sign == 0.0:
+		inside_sign = 1.0
+	# floor: ground under the line, smoothed along it (2.5 m window)
+	var floor_h := PackedFloat32Array()
+	floor_h.resize(count)
+	for k in count:
+		floor_h[k] = get_height(pts[k].x, pts[k].z)
+	for _pass in 3:
+		var sm := floor_h.duplicate()
+		for k in count:
+			var acc := 0.0
+			var wsum := 0.0
+			for d in range(-5, 6):
+				var q := clampi(k + d, 0, count - 1)
+				var wq := 1.0 - absf(d) / 6.0
+				acc += floor_h[q] * wq
+				wsum += wq
+			sm[k] = acc / wsum
+		floor_h = sm
+	var hw := width * 0.5
+	var crest := maxf(0.6, wall * 0.35)                   # rounded top beyond the tread edge
+	var back := wall / tan(deg_to_rad(34.0)) + 1.0
+	var reach := hw + crest + back + 1.5
+	var best := {}
+	for k in range(1, count):
+		var a := pts[k - 1]
+		var b := pts[k]
 		var start := Vector2(a.x, a.z)
 		var run := Vector2(b.x - a.x, b.z - a.z)
 		var length := run.length()
@@ -633,32 +713,45 @@ func build_berm(line: PackedVector3Array, width: float, wall: float, turn: float
 				var index := z * N + x
 				var limit: float = (best[index] as Vector4).x if best.has(index) else reach
 				if distance < limit:
-					# lateral offset, positive toward the outside of the turn
-					var side := tangent.cross(offset) * turn
-					best[index] = Vector4(distance, side, (along[k - 1] + length * u) / maxf(total, 0.01), lerpf(a.y, b.y, u))
+					var lateral := -tangent.cross(offset) * inside_sign     # + toward the outside
+					best[index] = Vector4(distance, lateral, (along[k - 1] + length * u) / total,
+						lerpf(floor_h[k - 1], floor_h[k], u))
 	for index: int in best:
 		var v: Vector4 = best[index]
 		var t := v.z
-		var ramp := smoothstep(0.0, 0.28, t) * (1.0 - smoothstep(0.72, 1.0, t))
-		var h := wall * ramp
-		var lateral := clampf(v.y, -reach, reach)
+		var ramp := smoothstep(0.0, 0.3, t) * (1.0 - smoothstep(0.7, 1.0, t))
+		var hgt := wall * ramp
+		var lat := clampf(v.y, -reach, reach)
+		var fl := v.w
+		var ground := heights[index]
 		var target: float
 		var blend := 1.0
-		if lateral <= -hw:
-			target = v.w
-			blend = 1.0 - smoothstep(hw, hw + 1.5, -lateral)
-		elif lateral <= hw:
-			target = v.w + h * pow((lateral + hw) / (2.0 * hw), 1.8)
+		if lat <= -hw:
+			# inside verge: ease from the tread back to the ground
+			target = fl
+			blend = 1.0 - smoothstep(0.0, 2.0, -lat - hw)
+		elif lat <= hw:
+			# tread: slight dish, then a concave curve up the wall
+			var q := (lat + hw) / (2.0 * hw)
+			target = fl - 0.08 * hgt * sin(PI * q) + hgt * pow(q, 2.2)
+		elif lat <= hw + crest:
+			# rounded crest: keeps rising a little and flattens
+			var c := (lat - hw) / crest
+			target = fl + hgt * (1.0 + 0.12 * sin(c * PI * 0.5))
 		else:
-			target = v.w + h * (1.0 - smoothstep(0.0, back, lateral - hw))
-			blend = 1.0 - smoothstep(back * 0.8, back + 1.5, lateral - hw)
-		# fade the whole stamp in at the very ends of the line
-		blend *= 1.0 - smoothstep(0.0, 1.0, maxf(0.0, (absf(t - 0.5) - 0.47) / 0.03))
-		if t <= 0.001 or t >= 0.999:
-			blend *= 0.5
-		var paint_blend := (1.0 - smoothstep(hw + 0.4, hw + back * 0.6, absf(lateral))) * blend
+			# back slope down into the ground
+			var top := fl + hgt * 1.12
+			var d := (lat - hw - crest) / back
+			target = lerpf(top, ground, smoothstep(0.0, 1.0, d))
+			blend = 1.0 - smoothstep(0.85, 1.0, d)
+		if lat > hw:
+			target = maxf(target, minf(ground, fl + hgt * 1.12))   # cut into a higher hillside
+		# the round end caps (beyond the first / last point) blend out to the ground
+		if t <= 0.0 or t >= 1.0:
+			blend *= 1.0 - smoothstep(0.0, 1.0, maxf(0.0, v.x - absf(lat)) / 2.0)
+		var paint_blend := (1.0 - smoothstep(hw + crest - 1.0, hw + crest + 1.5, absf(lat))) * blend
 		var paint := lerpf(dirt[index], surface, paint_blend) if surface >= 0.0 else dirt[index]
-		_set_vertex(index, Vector2(lerpf(heights[index], target, blend), paint))
+		_set_vertex(index, Vector2(lerpf(ground, target, blend), paint))
 
 
 func has_dirty() -> bool:
@@ -800,15 +893,15 @@ func _vertex_color(idx: int, nrm: Vector3) -> Color:
 	var v := _coln[idx]
 	var slope := clampf((1.0 - nrm.y) * 4.0, 0.0, 1.0)
 	var g := GRASS.lerp(GRASS_DARK, clampf(0.35 + v * 0.6 + slope * 0.3, 0.0, 1.0) * 0.6)
-	var dd := dirt[idx]
-	if dd <= 0.0:
-		return g
-	# day2video3 #9: the pale tread stops at a sharp edge onto a band of dark loam, which
-	# fades out into the grass (no soft pale smear across the verge)
-	if dd < 0.5:
-		return g.lerp(LOAM.lerp(DIRT_DARK, v * 0.3), smoothstep(0.0, 0.3, dd))
-	var dc := DIRT.lerp(DIRT_DARK, clampf(0.25 + v * 0.8 + (1.0 - dd) * 0.4, 0.0, 1.0))
-	return LOAM.lerp(dc, smoothstep(0.5, 0.58, dd))
+	# the dirt is mixed in per pixel by terrain_ground.gdshader (UV = dirt, noise)
+	return g
+
+
+## Editor: height contour lines on the ground (0 = off), every `step` metres.
+func set_contours(alpha: float, step := 0.5) -> void:
+	if _mat:
+		_mat.set_shader_parameter("contour_alpha", alpha)
+		_mat.set_shader_parameter("contour_step", step)
 
 
 func _chunk_mesh(ci: int, cj: int) -> ArrayMesh:
@@ -816,6 +909,8 @@ func _chunk_mesh(ci: int, cj: int) -> ArrayMesh:
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
 	var cols := PackedColorArray()
+	var uvs := PackedVector2Array()
+	uvs.resize(side * side)
 	verts.resize(side * side)
 	norms.resize(side * side)
 	cols.resize(side * side)
@@ -828,12 +923,14 @@ func _chunk_mesh(ci: int, cj: int) -> ArrayMesh:
 			verts[vi] = Vector3(float(i) - HALF, hh, float(j) - HALF)
 			norms[vi] = nrm
 			cols[vi] = _vertex_color(idx, nrm)
+			uvs[vi] = Vector2(dirt[idx], _coln[idx])
 			vi += 1
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = verts
 	arr[Mesh.ARRAY_NORMAL] = norms
 	arr[Mesh.ARRAY_COLOR] = cols
+	arr[Mesh.ARRAY_TEX_UV] = uvs
 	arr[Mesh.ARRAY_INDEX] = _grid
 	var am := ArrayMesh.new()
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], _lods)
@@ -846,11 +943,11 @@ func _build_mesh() -> void:
 	if true:   # all platforms; Graphics' "Level of detail" sets viewport.mesh_lod_threshold
 		_lods = {0.07: _grid_indices(_chunk_size, 2), 0.22: _grid_indices(_chunk_size, 4),
 			0.52: _grid_indices(_chunk_size, 8)}
-	_mat = StandardMaterial3D.new()
-	_mat.vertex_color_use_as_albedo = true
-	_mat.vertex_color_is_srgb = true
-	_mat.roughness = 1.0
-	_mat.metallic_specular = 0.1
+	_mat = ShaderMaterial.new()
+	_mat.shader = preload("res://scripts/terrain_ground.gdshader")
+	_mat.set_shader_parameter("dirt_color", DIRT)
+	_mat.set_shader_parameter("dirt_dark", DIRT_DARK)
+	_mat.set_shader_parameter("loam_color", LOAM)
 	for cj in range(0, N - 1, _chunk_size):
 		for ci in range(0, N - 1, _chunk_size):
 			var mi := MeshInstance3D.new()

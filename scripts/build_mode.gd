@@ -19,8 +19,20 @@ var features: Features
 var active := false
 var tool := Terrain.Tool.RAISE
 var radius := 6.0
-var strength := 3.0
-var fly := false
+var strength := 1.2
+var fly := false               # true in the free-look modes (fly / walk)
+## Camera modes: orbit round a point, free fly, top-down plan view, walk at eye height.
+enum Cam { ORBIT, FLY, TOP, WALK }
+const CAM_NAMES := ["orbit", "fly", "top", "walk"]
+const EYE_H := 1.7
+var cam_mode := Cam.ORBIT
+var _entered_once := false
+var _panning := false
+var _orbit_pitch := deg_to_rad(52.0)
+var _flat_locked := false        # Flatten: Alt+click picked a target height
+const FINE := 0.25               # Alt held: brushes work at a quarter strength
+## Each brush keeps its own strength: Raise / Lower is a speed in m/s, the rest a 0..20 rate.
+var _tool_strength := {}
 ## Editor camera settings (Settings > Editor camera), set by main via apply_camera_settings.
 var fly_speed := 14.0
 var look_sensitivity := 1.0
@@ -72,6 +84,7 @@ var _field := {
 	"gap": 1.8, "scale": 1.0, "rotation": 0.0, "surface": 0, "kicker": 0,
 	"wood_style": 0, "prop_type": 0, "supports": true, "blend_ends": true, "run_in": 28.0,
 	"show_profile": true, "show_grade": true, "lip_angle": 30.0, "wall": 2.0,
+	"roller_h": 0.0, "roller_gap": 7.0, "contours": true,
 }
 var _ghost: Node3D          # see-through preview of dirt kickers / landings while drafting
 var _brush: MeshInstance3D
@@ -174,14 +187,24 @@ func _setup_input() -> void:
 func enter(at: Vector3, heading: Vector3, guide := PackedVector3Array()) -> void:
 	focus = at
 	yaw = atan2(-heading.x, -heading.z)
-	dist = 38.0
-	fly = false
-	pitch = deg_to_rad(52.0)
-	if start_in_fly:
-		var look := Vector3(-sin(yaw), 0, -cos(yaw))
+	if not _entered_once:
+		# first visit: the default view (or fly, per Settings)
+		_entered_once = true
+		dist = 38.0
+		fly = false
+		cam_mode = Cam.ORBIT
+		pitch = deg_to_rad(52.0)
+		if start_in_fly:
+			pitch = deg_to_rad(35.0)
+			fly = true
+			cam_mode = Cam.FLY
+	# coming back (after a test ride): same camera mode, zoom and angle, centred on the spot
+	var look := Vector3(-sin(yaw), 0, -cos(yaw))
+	if cam_mode == Cam.FLY:
 		_fly_pos = at + Vector3.UP * sin(pitch) * 14.0 - look * cos(pitch) * 14.0
-		pitch = deg_to_rad(35.0)
-		fly = true
+	elif cam_mode == Cam.WALK:
+		_fly_pos = at - look * 4.0
+		_fly_pos.y = terrain.get_height(_fly_pos.x, _fly_pos.z) + EYE_H
 	_rewind = guide
 	_hit = terrain.raycast(at + Vector3.UP * 4.0, Vector3.DOWN, 150.0)
 	_dirty_preview = true
@@ -207,6 +230,7 @@ func _close() -> void:
 func _set_active(on: bool) -> void:
 	active = on
 	_brush.visible = on
+	terrain.set_contours(0.55 if on and bool(_field["contours"]) else 0.0)
 	_route.visible = on
 	if _ghost:
 		_ghost.visible = on
@@ -226,6 +250,11 @@ func _set_active(on: bool) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.is_pressed() and not event.is_echo() \
+			and (event as InputEventKey).physical_keycode == KEY_TAB:
+		switch_camera()
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventJoypadMotion:
 		if absf(event.axis_value) > 0.25:
 			_use_center = true
@@ -257,24 +286,39 @@ func _unhandled_input(event: InputEvent) -> void:
 			MOUSE_BUTTON_LEFT:
 				_painting = event.pressed
 				_use_center = false
-			MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE: _rotating = event.pressed
+			MOUSE_BUTTON_RIGHT: _rotating = event.pressed
+			MOUSE_BUTTON_MIDDLE:
+				# orbit / top: middle-drag pans the ground; fly / walk: it looks like RMB
+				if fly:
+					_rotating = event.pressed
+				else:
+					_panning = event.pressed
 			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
 				if event.pressed:
 					var direction := 1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0
 					if event.ctrl_pressed:
 						set_field("radius", clampf(radius * pow(1.12, direction), 1.5, 40.0))
-					elif fly:
+					elif cam_mode == Cam.FLY:
 						_fly_pos += _look_dir() * direction * fly_speed * 0.12
+					elif cam_mode == Cam.WALK:
+						fly_speed = clampf(fly_speed * pow(1.12, direction), 3.0, 60.0)
+						_message = "Walk speed %.0f m/s" % (fly_speed * 0.5)
 					else:
 						dist = clampf(dist * pow(0.90, direction), 4.0, 260.0)
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion:
 		_use_center = false
-		if _rotating:
+		if _panning and not fly:
+			var right := Vector3(cos(yaw), 0, -sin(yaw))
+			var forward := Vector3(-sin(yaw), 0, -cos(yaw))
+			var k := dist * 0.0016
+			focus += (-right * event.relative.x + forward * event.relative.y) * k
+		elif _rotating:
 			var invert := -1.0 if invert_look else 1.0
 			yaw -= event.relative.x * 0.006 * look_sensitivity
-			pitch = clampf(pitch + event.relative.y * 0.005 * look_sensitivity * invert,
-				deg_to_rad(-85.0 if fly else 15.0), deg_to_rad(88.0))
+			if cam_mode != Cam.TOP:
+				pitch = clampf(pitch + event.relative.y * 0.005 * look_sensitivity * invert,
+					deg_to_rad(-85.0 if fly else 5.0), deg_to_rad(88.0))
 	elif event is InputEventKey and event.is_pressed() and not event.is_echo():
 		var code: Key = event.physical_keycode
 		if (event.ctrl_pressed or event.meta_pressed) and code == KEY_Z:
@@ -292,7 +336,6 @@ func _unhandled_input(event: InputEvent) -> void:
 				KEY_BACKSPACE: remove_point()
 				KEY_F5: test_cursor()
 				KEY_F6: test_last()
-				KEY_TAB: switch_camera()
 				KEY_ESCAPE: exit()
 				_: return
 		get_viewport().set_input_as_handled()
@@ -302,12 +345,18 @@ func select_tool(index: int) -> void:
 	if index < 0 or index >= TOOL_NAMES.size():
 		return
 	_finish_edit()
+	_tool_strength[_strength_key(tool)] = strength
 	tool = index as Terrain.Tool
+	strength = _tool_strength.get(_strength_key(tool), 1.2 if _strength_key(tool) == Terrain.Tool.RAISE else 5.0)
 	if is_drafting() and _draft_tool != tool:
 		_draft_tool = tool
 		_load_draft()
 	_dirty_preview = true
 	_ui.sync()
+
+
+static func _strength_key(t: int) -> int:
+	return Terrain.Tool.RAISE if t in [Terrain.Tool.RAISE, Terrain.Tool.LOWER] else t
 
 
 func select_category(index: int) -> void:
@@ -340,15 +389,15 @@ func tool_help() -> String:
 
 func visible_fields() -> Array:
 	match tool:
-		Terrain.Tool.PATH: return ["width", "depth", "smoothing", "max_grade", "berm", "surface"]
+		Terrain.Tool.PATH: return ["width", "depth", "smoothing", "max_grade", "berm", "roller_h", "roller_gap", "surface"]
 		Terrain.Tool.LIP: return ["width", "rise", "lip_angle", "top", "surface", "kicker"]
 		Terrain.Tool.JUMP: return ["width", "rise", "lip_angle", "top", "surface"]
 		Terrain.Tool.BERM: return ["width", "wall", "surface"]
 		Terrain.Tool.WOOD: return ["width", "lift", "bank", "gap", "wood_style", "supports", "blend_ends", "point_lift", "point_bank"]
 		Terrain.Tool.OBJECT: return ["prop_type", "scale", "rotation"]
 		Terrain.Tool.SPAWN: return []
-		Terrain.Tool.PAINT: return ["radius", "strength", "edge", "surface"]
-	return ["radius", "strength", "edge"]
+		Terrain.Tool.PAINT: return ["radius", "strength", "edge", "surface", "contours"]
+	return ["radius", "strength", "edge", "contours"]
 
 
 func field_value(key: String) -> Variant:
@@ -388,6 +437,9 @@ func set_field(key: String, value: Variant) -> void:
 				points[i] += Vector3.UP * change
 			_field[key] = value
 			_finish_edit()
+		"contours":
+			_field[key] = value
+			terrain.set_contours(0.55 if bool(value) and active else 0.0)
 		"wood_style":
 			_field[key] = value
 			if int(value) == 2 and absf(float(_field["bank"])) < 12.0:
@@ -545,7 +597,8 @@ func can_build() -> bool:
 func _make_sketch() -> PackedVector3Array:
 	match _draft_tool:
 		Terrain.Tool.PATH:
-			return Lines.trail(terrain, points, _field["depth"], int(_field["smoothing"]), _field["max_grade"] / 100.0)
+			var line := Lines.trail(terrain, points, _field["depth"], int(_field["smoothing"]), _field["max_grade"] / 100.0)
+			return _rollers(line) if float(_field["roller_h"]) > 0.0 else line
 		Terrain.Tool.JUMP, Terrain.Tool.LIP:
 			if _draft_tool == Terrain.Tool.LIP and int(_field["kicker"]) == 1 and points.size() >= 2:
 				return Lines.spline(_kicker_anchors())
@@ -557,17 +610,48 @@ func _make_sketch() -> PackedVector3Array:
 	return PackedVector3Array()
 
 
+## Rollers (day2video3): resample the trail every 0.5 m and add a smooth bump train
+## (1 - cos) of `roller_h` every `roller_gap` metres, eased in and out over the first and last
+## roller. build_corridor follows the line's y, so the built tread gets the same rollers.
+func _rollers(line: PackedVector3Array) -> PackedVector3Array:
+	if line.size() < 2:
+		return line
+	var amp: float = _field["roller_h"]
+	var gap: float = maxf(float(_field["roller_gap"]), 2.0)
+	var total := 0.0
+	for i in range(1, line.size()):
+		total += line[i - 1].distance_to(line[i])
+	if total < gap:
+		return line
+	var out := PackedVector3Array()
+	var seg := 1
+	var seg_s := 0.0
+	var s := 0.0
+	while s <= total:
+		while seg < line.size() - 1 and seg_s + line[seg - 1].distance_to(line[seg]) < s:
+			seg_s += line[seg - 1].distance_to(line[seg])
+			seg += 1
+		var a := line[seg - 1]
+		var b := line[seg]
+		var p := a.lerp(b, clampf((s - seg_s) / maxf(a.distance_to(b), 0.001), 0.0, 1.0))
+		var ease := smoothstep(0.0, gap, s) * smoothstep(0.0, gap, total - s)
+		p.y += amp * 0.5 * (1.0 - cos(TAU * s / gap)) * ease
+		out.append(p)
+		s += 0.5
+	return out
+
+
 ## Dirt kicker (and, for a gap, its landing) the current draft would build.
 func _dirt_items() -> Array:
 	if points.size() < 2:
 		return []
 	var forward := (_flat(points[1]) - _flat(points[0])).normalized()
 	var angle: float = _field["lip_angle"]
-	var items := [{"kind": "dirt", "role": "kicker", "point": points[1], "forward": forward,
+	var items := [{"kind": "dirt", "role": "kicker", "point": TerrainJumps.snap_point(points[1]), "forward": forward,
 		"height": float(_field["rise"]), "angle": angle, "width": float(_field["width"]), "deck": float(_field["top"])}]
 	if _draft_tool == Terrain.Tool.JUMP and points.size() >= 3:
 		var land_dir := (_flat(points[2]) - _flat(points[1])).normalized()
-		items.append({"kind": "dirt", "role": "landing", "point": points[2], "forward": land_dir,
+		items.append({"kind": "dirt", "role": "landing", "point": TerrainJumps.snap_point(points[2]), "forward": land_dir,
 			"height": float(_field["rise"]) * 0.85, "angle": minf(angle + 4.0, 50.0),
 			"width": float(_field["width"]) + 0.8, "deck": 1.5})
 	return items
@@ -580,7 +664,7 @@ func _dirt_line() -> PackedVector3Array:
 	if items.is_empty():
 		return points.duplicate()
 	var line := PackedVector3Array()
-	var first := DirtShapes.item_line(terrain, items[0])
+	var first := TerrainJumps.line(terrain, items[0])
 	var forward: Vector3 = items[0]["forward"]
 	for i in range(8, 0, -1):
 		var p := first[0] - forward * float(i)
@@ -588,7 +672,7 @@ func _dirt_line() -> PackedVector3Array:
 	line.append_array(first)
 	var tail_dir := forward
 	if items.size() > 1:
-		var landing := DirtShapes.item_line(terrain, items[1])
+		var landing := TerrainJumps.line(terrain, items[1])
 		var a := line[-1]
 		var b := landing[0]
 		var steps := maxi(1, ceili(_flat(b).distance_to(_flat(a))))
@@ -633,15 +717,15 @@ func _update_ghost() -> void:
 	ghost_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	ghost_mat.albedo_color = Color(0.95, 0.62, 0.32, 0.55)
 	ghost_mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	ghost_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	ghost_mat.no_depth_test = false
+	# exactly the ground TerrainJumps.stamp will build (not a stand-in shape)
 	for item: Dictionary in _dirt_items():
-		var body := DirtShapes.from_item(terrain, item)
-		body.collision_layer = 0
-		for c in body.get_children():
-			if c is CollisionShape3D:
-				c.disabled = true
-			elif c is MeshInstance3D:
-				(c as MeshInstance3D).material_override = ghost_mat
-		_ghost.add_child(body)
+		var mi := MeshInstance3D.new()
+		mi.mesh = TerrainJumps.preview_mesh(terrain, item)
+		mi.material_override = ghost_mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_ghost.add_child(mi)
 
 
 func _kicker_anchors() -> PackedVector3Array:
@@ -672,20 +756,15 @@ func commit_draft() -> void:
 	var kicker := tool == Terrain.Tool.LIP and int(_field["kicker"]) == 1
 	var dirt := tool == Terrain.Tool.JUMP or (tool == Terrain.Tool.LIP and not kicker)
 	if dirt:
-		var objects: Array = terrain.editor_data.get("objects", [])
-		if objects.size() >= 149:
-			_finish_edit()
-			_message = "Placement limit reached."
-			return
-		# pack and paint the ground under the run-in, kicker and landing, then add the shapes
+		# pack and paint the run-in ground, then dig / pile the kicker (and landing) INTO the
+		# terrain: afterwards it is plain ground that every brush can refine (TerrainJumps)
+		var items := _dirt_items()
 		var ground := line.duplicate()
 		for i in ground.size():
 			ground[i].y = terrain.get_height(ground[i].x, ground[i].z)
 		terrain.build_corridor(ground, float(_field["width"]) + 1.0, _surface(), 0.0)
-		for item: Dictionary in _dirt_items():
-			objects.append(item)
-		terrain.editor_data["objects"] = objects
-		features.rebuild()
+		for item: Dictionary in items:
+			TerrainJumps.stamp(terrain, item, _surface())
 	elif tool == Terrain.Tool.BERM:
 		terrain.build_berm(line, _field["width"], _field["wall"], _berm_turn(), _surface())
 	elif tool == Terrain.Tool.WOOD or kicker:
@@ -714,7 +793,7 @@ func commit_draft() -> void:
 	last_start = _draft_start()
 	terrain.editor_data["last_start"] = last_start
 	terrain.editor_data["last_line"] = line
-	terrain.editor_data["last_line_is_deck"] = tool == Terrain.Tool.WOOD or kicker or dirt
+	terrain.editor_data["last_line_is_deck"] = tool == Terrain.Tool.WOOD or kicker   # dirt jumps are ground now
 	terrain.editor_data["last_line_width"] = _field["width"]
 	points.clear()
 	_deck_banks.clear()
@@ -816,27 +895,58 @@ func _flat(p: Vector3) -> Vector3:
 	return Vector3(p.x, 0.0, p.z)
 
 
+## Tab / the panel's Camera button: orbit -> fly -> top -> walk -> orbit.
 func switch_camera() -> void:
-	_set_fly(not fly)
-	_ui.sync()
+	set_camera_mode((int(cam_mode) + 1) % Cam.size())
 
 
-## Fly keeps the view where it is: the camera position becomes the fly position, and
-## going back to orbit pivots around whatever the camera is looking at.
-func _set_fly(on: bool) -> void:
-	if on == fly:
+func camera_name() -> String:
+	return CAM_NAMES[cam_mode]
+
+
+## Each switch keeps the view where it is: free-look modes start at the current camera
+## position, orbit / top pivot round whatever the camera is looking at.
+func set_camera_mode(m: int) -> void:
+	m = clampi(m, 0, Cam.size() - 1)
+	if m == cam_mode:
 		return
-	if on:
+	var was_free := fly
+	var free := m == Cam.FLY or m == Cam.WALK
+	if free and not was_free:
 		_fly_pos = cam.global_position
-	else:
+		if cam_mode == Cam.TOP:
+			pitch = deg_to_rad(40.0)
+	elif not free and was_free:
 		var look := _look_dir()
 		var hit: Variant = terrain.raycast(_fly_pos, look, 300.0)
 		var target: Vector3 = hit if hit != null else _fly_pos + look * 30.0
 		target.y = terrain.get_height(target.x, target.z)
 		dist = clampf(_fly_pos.distance_to(target), 4.0, 260.0)
 		focus = target
-		pitch = clampf(pitch, deg_to_rad(15.0), deg_to_rad(88.0))
-	fly = on
+		if cam_mode == Cam.WALK:
+			# from eye height: step back up to a working view of the same spot
+			dist = maxf(dist, 22.0)
+			pitch = maxf(pitch, deg_to_rad(40.0))
+	if m == Cam.TOP:
+		if cam_mode == Cam.ORBIT:
+			_orbit_pitch = pitch
+		pitch = deg_to_rad(89.5)
+		dist = maxf(dist, 30.0)
+	elif m == Cam.ORBIT:
+		pitch = clampf(_orbit_pitch if cam_mode == Cam.TOP else pitch, deg_to_rad(5.0), deg_to_rad(88.0))
+	elif m == Cam.WALK:
+		pitch = deg_to_rad(8.0)       # eye level, looking a little down the trail
+		_fly_pos.y = terrain.get_height(_fly_pos.x, _fly_pos.z) + EYE_H
+	cam_mode = m as Cam
+	fly = free
+	_panning = false
+	_message = "Camera: %s  (Tab: next)" % CAM_NAMES[cam_mode]
+	_ui.sync()
+
+
+## Kept for callers of the old two-mode switch.
+func _set_fly(on: bool) -> void:
+	set_camera_mode(Cam.FLY if on else Cam.ORBIT)
 
 
 func _look_dir() -> Vector3:
@@ -907,9 +1017,18 @@ func _process(delta: float) -> void:
 	if painting:
 		var hit: Vector3 = _hit
 		var reverse := Input.is_action_pressed("build_invert")
+		if not _was_painting and tool in [Terrain.Tool.FLATTEN, Terrain.Tool.TRAIL] 				and Input.is_key_pressed(KEY_ALT):
+			# Alt+click with Flatten: pick this height as the level to flatten to
+			_flat_h = hit.y
+			_flat_locked = true
+			_message = "Flatten height set to %.2f m. Alt+click elsewhere to change." % hit.y
+			_ui.sync()
+			_was_painting = true
+			return
 		if not _was_painting:
 			_begin_edit()
-			_flat_h = hit.y
+			if not _flat_locked:
+				_flat_h = hit.y
 			_last_brush = hit
 			_moving_point = false
 			_moving_all = false
@@ -980,7 +1099,8 @@ func _paint(hit: Vector3, reverse: bool, delta: float) -> void:
 	var steps := clampi(ceili(_flat(hit - _last_brush).length() / (radius * 0.55)), 1, 10)
 	for i in range(1, steps + 1):
 		var position := _last_brush.lerp(hit, float(i) / steps)
-		terrain.apply_brush(position, radius, strength, paint_tool, minf(delta, 0.05) / steps,
+		var power := strength * (FINE if Input.is_key_pressed(KEY_ALT) else 1.0)
+		terrain.apply_brush(position, radius, power, paint_tool, minf(delta, 0.05) / steps,
 			_flat_h, _field["edge"], maxf(_surface(), 0.0), reverse)
 	_last_brush = hit
 	_dirty_preview = true
@@ -997,12 +1117,9 @@ func _move_camera(delta: float) -> void:
 		focus += (right * pan.x - forward * pan.y) * dist * 0.8 * delta
 		yaw -= Input.get_axis("build_rot_left", "build_rot_right") * 1.8 * delta
 		var zoom := Input.get_axis("build_zoom_in", "build_zoom_out")
-		if fly:
-			focus.y -= zoom * dist * 0.6 * delta
-			focus.y = maxf(focus.y, terrain.get_height(focus.x, focus.z))
-		else:
-			dist = clampf(dist * exp(zoom * 1.4 * delta), 4.0, 260.0)
-			focus.y = lerpf(focus.y, terrain.get_height(focus.x, focus.z), 1.0 - exp(-4.0 * delta))
+		dist = clampf(dist * exp(zoom * 1.4 * delta), 4.0, 260.0)
+	focus.y = lerpf(focus.y, terrain.get_height(focus.x, focus.z), 1.0 - exp(-4.0 * delta))
+	if not _panel_focus:
 		var size := Input.get_axis("build_smaller", "build_bigger")
 		var power := Input.get_axis("build_weaker", "build_stronger")
 		if absf(size) > 0.0 or absf(power) > 0.0:
@@ -1011,11 +1128,14 @@ func _move_camera(delta: float) -> void:
 			_ui.sync()
 	focus.x = clampf(focus.x, -Terrain.HALF, Terrain.HALF)
 	focus.z = clampf(focus.z, -Terrain.HALF, Terrain.HALF)
+	if cam_mode == Cam.TOP:
+		pitch = deg_to_rad(89.5)
 	var heading := Vector3(-sin(yaw), 0, -cos(yaw))
 	var eye := focus + Vector3.UP * sin(pitch) * dist - heading * cos(pitch) * dist
 	eye.y = maxf(eye.y, terrain.get_height(eye.x, eye.z) + 0.8)
 	cam.global_position = eye
-	cam.look_at(focus)
+	# straight down needs an explicit up (the view's "up" is where you were heading)
+	cam.look_at(focus, heading if cam_mode == Cam.TOP else Vector3.UP)
 
 
 ## Free-fly camera: WASD / left stick move where you look, Space / X rise, C / Z sink,
@@ -1029,7 +1149,12 @@ func _move_fly(delta: float) -> void:
 		up += Input.get_axis("build_zoom_in", "build_zoom_out") * float(not _joy_look())
 		var boost := 3.0 if Input.is_physical_key_pressed(KEY_SHIFT) and not _painting else 1.0
 		var speed := fly_speed * boost
-		_fly_pos += (look * -pan.y + right * pan.x + Vector3.UP * up) * speed * delta
+		if cam_mode == Cam.WALK:
+			# walk: move over the ground at eye height, looking freely
+			var fwd := Vector3(-sin(yaw), 0, -cos(yaw))
+			_fly_pos += (fwd * -pan.y + right * pan.x) * speed * 0.5 * delta
+		else:
+			_fly_pos += (look * -pan.y + right * pan.x + Vector3.UP * up) * speed * delta
 		var invert := -1.0 if invert_look else 1.0
 		yaw -= Input.get_axis("build_rot_left", "build_rot_right") * 1.8 * look_sensitivity * delta
 		var stick_y := Input.get_joy_axis(0, JOY_AXIS_RIGHT_Y)
@@ -1043,7 +1168,10 @@ func _move_fly(delta: float) -> void:
 			_ui.sync()
 	_fly_pos.x = clampf(_fly_pos.x, -Terrain.HALF, Terrain.HALF)
 	_fly_pos.z = clampf(_fly_pos.z, -Terrain.HALF, Terrain.HALF)
-	_fly_pos.y = clampf(_fly_pos.y, terrain.get_height(_fly_pos.x, _fly_pos.z) + 0.6, 400.0)
+	var ground := terrain.get_height(_fly_pos.x, _fly_pos.z)
+	if cam_mode == Cam.WALK:
+		_fly_pos.y = lerpf(_fly_pos.y, ground + EYE_H, 1.0 - exp(-14.0 * delta))
+	_fly_pos.y = clampf(_fly_pos.y, ground + 0.6, 400.0)
 	cam.global_position = _fly_pos
 	cam.look_at(_fly_pos + _look_dir())
 
@@ -1061,7 +1189,8 @@ func _draw_cursor(visible_cursor: bool) -> void:
 			_cursor_point = Vector3.INF
 		return
 	var center: Vector3 = _hit
-	var extent := radius if tool < Terrain.Tool.PATH else (float(_field["width"]) * 0.5 if is_drafting() else 1.2)
+	# brushes never act on less than 2.6 m (Terrain.apply_brush), so the cursor shows that
+	var extent := maxf(radius, 2.6) if tool < Terrain.Tool.PATH else (float(_field["width"]) * 0.5 if is_drafting() else 1.2)
 	if (not _was_painting and _cursor_point.distance_squared_to(center) < 0.0025
 			and is_equal_approx(extent, _cursor_radius) and _cursor_mode == tool):
 		return
@@ -1070,11 +1199,24 @@ func _draw_cursor(visible_cursor: bool) -> void:
 	_cursor_mode = tool
 	_brush_im.clear_surfaces()
 	var color := Color("#8fffe0") if is_drafting() else Color("#e1a4ff")
+	_ring(center, extent, color)
+	if tool < Terrain.Tool.PATH:
+		# inner ring: where the brush works at full strength (the falloff is outside it)
+		var soft := clampf(maxf(maxf(0.3, float(_field["edge"])), 2.5 / maxf(extent, 0.1)), 0.0, 1.0)
+		var inner := extent * (1.0 - soft)
+		if inner > 0.3:
+			_ring(center, inner, Color(color, 0.45))
+		if tool in [Terrain.Tool.FLATTEN, Terrain.Tool.TRAIL] and _flat_locked:
+			# the picked flatten level, drawn flat at its height
+			_ring(Vector3(center.x, _flat_h, center.z), extent * 0.98, Color("#ffd166"), true)
+
+
+func _ring(center: Vector3, r: float, color: Color, level := false) -> void:
 	_brush_im.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
 	for segment in 65:
 		var angle := TAU * segment / 64.0
-		var p := center + Vector3(cos(angle), 0.0, sin(angle)) * extent
-		p.y = terrain.get_height(p.x, p.z) + 0.15
+		var p := center + Vector3(cos(angle), 0.0, sin(angle)) * r
+		p.y = center.y if level else terrain.get_height(p.x, p.z) + 0.15
 		_brush_im.surface_set_color(color)
 		_brush_im.surface_add_vertex(p)
 	_brush_im.surface_end()
@@ -1090,7 +1232,8 @@ func _update_preview() -> void:
 	if draft:
 		start = _draft_start()
 		deck = _draft_tool in [Terrain.Tool.WOOD, Terrain.Tool.LIP, Terrain.Tool.JUMP]
-	else:
+	elif is_drafting():
+		# the last built line stays up for checking, but only while a line tool is out
 		var built: PackedVector3Array = terrain.editor_data.get("last_line", PackedVector3Array())
 		sketch = built.duplicate()
 		deck = terrain.editor_data.get("last_line_is_deck", false)

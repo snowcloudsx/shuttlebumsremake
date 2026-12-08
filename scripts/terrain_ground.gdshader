@@ -1,0 +1,127 @@
+shader_type spatial;
+// Terrain ground (Terrain._mat). Grass colour comes per vertex (COLOR, sRGB); the dirt amount
+// and the colour noise come in UV (x = dirt 0..1, y = noise). Everything is mixed per pixel:
+//  - the tread edge is a worn, ragged line (world-space noise moves the cut-off), not a painted
+//    stripe; grass clumps creep into the tread near the edge and kicked-out loose dirt speckles
+//    the verge; the dark loam band breaks up the same way (day2video3 #9)
+//  - the tread has darker compacted patches, a smoother riding line, fine grain and pebbles
+//  - grass gets a little large-scale mottling
+// Fine detail fades out with distance (metres per pixel), so nothing shimmers far away.
+// Works on gl_compatibility / web (only fwidth, no textures).
+
+uniform vec3 dirt_color : source_color = vec3(0.66, 0.50, 0.38);
+uniform vec3 dirt_dark : source_color = vec3(0.50, 0.37, 0.25);
+uniform vec3 loam_color : source_color = vec3(0.27, 0.23, 0.18);
+uniform float edge = 0.56;         // dirt amount where the pale tread starts
+// editor: height contour lines every contour_step metres (bold every 5th); 0 = off
+uniform float contour_alpha = 0.0;
+uniform float contour_step = 0.5;
+varying float world_y;
+varying vec2 world_xz;
+
+float hash12(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
+
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), u.x),
+		mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+
+// rotated lookups: value noise sits on a square lattice; turning each layer hides it
+float rnoise(vec2 p, float a) {
+	float c = cos(a);
+	float s = sin(a);
+	return vnoise(vec2(c * p.x - s * p.y, s * p.x + c * p.y));
+}
+
+float fbm(vec2 p) {
+	return 0.62 * rnoise(p, 0.5) + 0.38 * rnoise(p * 2.13 + vec2(17.3, 9.1), 1.9);
+}
+
+// small round pebbles at random spots in a `cells`-per-metre grid; `amount` = share of cells
+float pebbles(vec2 p, float cells, float amount) {
+	vec2 q = p * cells;
+	vec2 c = floor(q);
+	vec2 o = vec2(hash12(c + 3.1), hash12(c + 7.7)) * 0.5 + 0.25;
+	float r = 0.12 + 0.1 * hash12(c + 1.3);
+	float d = length(fract(q) - o);
+	return (1.0 - smoothstep(r * 0.6, r, d)) * step(1.0 - amount, hash12(c + 5.9));
+}
+
+void vertex() {
+	vec4 w = MODEL_MATRIX * vec4(VERTEX, 1.0);
+	world_y = w.y;
+	world_xz = w.xz;
+}
+
+void fragment() {
+	vec3 grass = COLOR.rgb;
+	float dd = UV.x;
+	float v = UV.y;
+	vec2 wp = world_xz;
+	// metres per pixel: fade detail smaller than a few pixels
+	float mpp = max(length(fwidth(wp)), 1e-4);
+	float fade_mid = 1.0 - smoothstep(0.08, 0.35, mpp);    // ~25 cm features
+	float fade_fine = 1.0 - smoothstep(0.02, 0.08, mpp);   // ~5-10 cm grain, pebbles
+	// grass: soft large-scale mottling
+	grass *= 0.9 + 0.2 * fbm(wp * 0.21);
+	vec3 col = grass;
+	// near 0 the field is exactly zero on whole triangles: keep every transition at mid values
+	if (dd > 0.001) {
+		float n_big = fbm(wp * 0.85);                       // ~1 m wander of the edge
+		float n_mid = rnoise(wp * 3.9 + vec2(5.2, 1.7), 2.4);    // ~25 cm raggedness
+		float e = edge + (n_big - 0.5) * 0.24 + (n_mid - 0.5) * 0.10 * fade_mid;
+		// loam band: shares the wander so it hugs the ragged edge, breaks into patches outward
+		float loam_in = 0.20 + (n_big - 0.5) * 0.16 + (rnoise(wp * 2.3, 0.9) - 0.5) * 0.10;
+		vec3 loam = mix(loam_color, dirt_dark, v * 0.3 + 0.25 * rnoise(wp * 1.7, 1.3));
+		// grass ends at a crisp, tufty line (not a smear across the 2.5 m dirt ramp)
+		float g_edge = dd - (loam_in + (n_mid - 0.5) * 0.07 * fade_mid);
+		float g_aa = max(fwidth(g_edge), 0.004) * 1.4;
+		vec3 verge = mix(grass, loam, smoothstep(-g_aa, g_aa, g_edge));
+		// kicked-out loose dirt on the verge, thinning away from the tread
+		float speck = smoothstep(0.6, 0.82, rnoise(wp * 6.5 + vec2(3.1, 8.4), 0.7));
+		speck *= smoothstep(0.06, e, dd) * fade_mid;
+		verge = mix(verge, mix(dirt_dark, dirt_color, 0.35), speck * 0.75);
+		// tread: base, compacted darker patches, smoother riding line, grain, pebbles
+		vec3 tread = mix(dirt_color, dirt_dark, clamp(0.2 + v * 0.7 + (1.0 - dd) * 0.35, 0.0, 1.0));
+		float packed = smoothstep(0.5, 0.78, fbm(wp * 0.33 + vec2(41.0, 7.0)));
+		tread = mix(tread, tread * 0.86, packed * 0.6);
+		float line = smoothstep(0.86, 1.0, dd);
+		float grain = mix(0.5, rnoise(wp * 13.0, 2.9), fade_fine);
+		tread *= mix(0.93 + 0.14 * grain, 0.96 + 0.06 * grain, line);
+		tread = mix(tread, tread * 0.93, line * 0.5);
+		float peb = pebbles(wp, 9.0, 0.22) * fade_fine * (1.0 - line * 0.7);
+		tread = mix(tread, mix(vec3(0.80, 0.76, 0.69), tread * 0.7, step(0.5, hash12(floor(wp * 9.0) + 2.2))), peb * 0.6);
+		float lip = smoothstep(e, e + 0.12, dd) * (1.0 - smoothstep(e + 0.12, e + 0.3, dd));
+		tread *= 1.0 - 0.10 * lip;                          // worn, slightly darker edge
+		// grass clumps creeping into the tread near the edge
+		float tuft = smoothstep(0.64, 0.76, rnoise(wp * 4.6 + vec2(11.0, 3.0), 1.1));
+		tuft *= 1.0 - smoothstep(e, e + 0.2, dd);
+		float t = dd - e;
+		float aa = max(fwidth(t), 0.004) * 1.2;            // about a pixel of anti-aliasing
+		float tread_w = smoothstep(-aa, aa, t) * (1.0 - tuft * 0.9 * fade_mid);
+		col = mix(verge, tread, tread_w);
+	}
+	if (contour_alpha > 0.0) {
+		float h = world_y / contour_step;
+		float fw = max(fwidth(h), 1e-4);
+		float f = abs(fract(h - 0.5) - 0.5);                 // 0 on a contour
+		float cl = 1.0 - smoothstep(0.0, fw * 1.1, f);
+		float major = abs(fract(h / 5.0 - 0.5) - 0.5) * 5.0;  // 0 on every 5th
+		float bold = 1.0 - smoothstep(0.0, fw * 2.0, major);
+		// minor lines fade out where they crowd together (steep or far), majors last longer
+		float minor_a = cl * 0.4 * (1.0 - smoothstep(0.07, 0.2, fw));
+		float major_a = bold * 0.85 * (1.0 - smoothstep(0.35, 0.9, fw));
+		float a = contour_alpha * max(minor_a, major_a);
+		col = mix(col, vec3(0.02, 0.02, 0.02), a);
+	}
+	ALBEDO = col;
+	ROUGHNESS = 1.0;
+	SPECULAR = 0.1;
+}

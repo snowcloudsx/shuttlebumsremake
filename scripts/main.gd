@@ -91,6 +91,7 @@ func _ready() -> void:
 	hud.editor_requested.connect(_open_editor_from_pause)
 	hud.ride_requested.connect(_start_ride)
 	hud.main_menu_requested.connect(_show_main_menu)
+	hud.park_requested.connect(_start_park)
 	replay = RideReplay.new()
 	replay.bike = bike
 	replay.terrain = terrain
@@ -464,6 +465,25 @@ func _on_build_exited() -> void:
 		p.y = terrain.get_height(p.x, p.z)
 		bike.reset_to(Transform3D(Basis.looking_at(f.normalized() if f.length() > 0.1 else Vector3.FORWARD, Vector3.UP), p))
 	cam.snap()
+
+
+## Settings > Physics test park (physics_park.gd, built on first use): ride from a station's
+## start; R restarts it (the start rides on _editor_start), Ride on the main menu leaves.
+var park: PhysicsPark
+
+
+func _start_park(station: int) -> void:
+	if build.active:
+		return
+	if park == null:
+		park = PhysicsPark.new()
+		park.bike = bike
+		add_child(park)
+		park.build()
+		park.station_requested.connect(_start_park)
+	var start := park.spawn(station)
+	_editor_start = {"spawn": start["xf"], "velocity": start["vel"]}
+	reset_bike()
 
 
 ## Physics test geometry far below the world (see test_world.gd).

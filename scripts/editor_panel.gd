@@ -49,6 +49,8 @@ const NUMBERS := {
 	"smoothing": ["Smoothing", 0.0, 12.0, 1.0, "%.0f m"],
 	"max_grade": ["Max grade", 0.0, 100.0, 5.0, "%.0f%%"],
 	"berm": ["Berm", 0.0, 4.0, 0.1, "%.1f m"],
+	"roller_h": ["Rollers", 0.0, 2.5, 0.1, "%.1f m"],
+	"roller_gap": ["Roller spacing", 3.0, 16.0, 0.5, "%.1f m"],
 	"wall": ["Wall height", 0.5, 5.0, 0.1, "%.1f m"],
 	"rise": ["Lip height", 0.25, 8.0, 0.1, "%.1f m"],
 	"lip_angle": ["Lip angle", 10.0, 60.0, 1.0, "%.0f°"],
@@ -71,14 +73,14 @@ const PICKS := {
 }
 const CHECKS := {
 	"supports": "Supports", "blend_ends": "Blend ends",
-	"show_profile": "Profile", "show_grade": "Grade colours",
+	"show_profile": "Profile", "show_grade": "Grade colours", "contours": "Contours",
 }
 const EDGES := [0.9, 0.55, 0.2]
 const EDGE_NAMES := ["soft", "medium", "hard"]
 const ROW_ORDER := ["radius", "strength", "mode", "edge", "surface", "kicker", "width", "depth",
-	"smoothing", "max_grade", "berm", "wall", "rise", "lip_angle", "top", "cut", "lift", "bank",
+	"smoothing", "max_grade", "berm", "roller_h", "roller_gap", "wall", "rise", "lip_angle", "top", "cut", "lift", "bank",
 	"gap", "wood_style", "supports", "blend_ends", "prop_type", "scale", "rotation",
-	"point_lift", "point_bank", "run_in", "show_profile", "show_grade"]
+	"point_lift", "point_bank", "run_in", "show_profile", "show_grade", "contours"]
 
 class Profile extends Control:
 	var analysis: Dictionary = {}
@@ -141,6 +143,12 @@ var _focus_mode := false
 
 func _ready() -> void:
 	layer = 6
+	# Mouse clicks must never leave a panel button holding keyboard focus: Space (fly up),
+	# Enter (build) would press it again (Reset..., Back to ride, a value). Controller
+	# navigation (Y / Start) keeps focus on purpose.
+	get_viewport().gui_focus_changed.connect(func(c: Control) -> void:
+		if not _focus_mode and c is BaseButton and _owns(c):
+			c.release_focus.call_deferred())
 	_flight_root = Control.new()
 	_flight_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_flight_root.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -259,7 +267,12 @@ func _add_row(parent: Control, key: String) -> void:
 	value.add_theme_font_size_override("font_size", 12)
 	value.add_theme_color_override("font_color", TEXT)
 	value.set_meta("field", key)
-	value.pressed.connect(func() -> void: _step(key, 1))
+	value.pressed.connect(func() -> void:
+		_step(key, 1)
+		# a mouse click must not leave keyboard focus here: Space (fly up) / Enter (build)
+		# would press this button again and quietly change the value
+		if not _focus_mode:
+			value.release_focus())
 	var focus_box := StyleBoxFlat.new()
 	focus_box.bg_color = Color(ORANGE, 0.28)
 	focus_box.set_corner_radius_all(3)
@@ -382,7 +395,7 @@ func sync() -> void:
 		box.content_margin_left = 8
 		_item_buttons[i].add_theme_stylebox_override("normal", box)
 		_item_buttons[i].add_theme_stylebox_override("pressed", box)
-	_camera_label.text = "camera: fly" if editor.fly else "camera: orbit"
+	_camera_label.text = "camera: " + editor.camera_name()
 	var shown: Array = editor.visible_fields().duplicate()
 	if _canonical(tool) == T.FLATTEN:
 		shown.insert(2, "mode")
@@ -411,7 +424,7 @@ func sync() -> void:
 	_redo.disabled = not editor.can_redo()
 	_last.disabled = editor.last_start.is_empty()
 	_spawn.disabled = editor.terrain.editor_data.get("spawns", []).is_empty()
-	_camera.text = "Camera: fly" if editor.fly else "Camera: orbit"
+	_camera.text = "Camera: " + editor.camera_name()
 	_prompt_sig = ""
 	_update_prompts()
 
@@ -553,6 +566,8 @@ func _update_prompts() -> void:
 			["1-0", "Tool"], ["Ctrl Z", "Undo"], ["Tab", "Camera"], ["F5", "Test"], ["B", "Ride"]]
 		if editor.is_drafting():
 			list.insert(2, ["Enter", "Build"])
+		elif editor.tool < T.PATH:
+			list.insert(2, ["Alt", "Pick height" if editor.tool in [T.FLATTEN, T.TRAIL] else "Fine"])
 	var sig := str(list)
 	if sig == _prompt_sig:
 		return
@@ -596,6 +611,8 @@ func _value_text(key: String) -> String:
 			return "%.1f m/s" % v
 		return "%.0f%%" % (float(v) / 20.0 * 100.0)
 	if NUMBERS.has(key):
+		if key == "roller_h" and float(v) <= 0.0:
+			return "off"
 		if key == "max_grade" and float(v) <= 0.0:
 			return "off"
 		return NUMBERS[key][4] % v
@@ -688,6 +705,15 @@ func _chip(caption: String) -> PanelContainer:
 	chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	chip.add_child(_label(caption, 11, TEXT))
 	return chip
+
+
+func _owns(c: Node) -> bool:
+	var n := c
+	while n:
+		if n == self:
+			return true
+		n = n.get_parent()
+	return false
 
 
 func _small(parent: Control, caption: String, action: Callable, accent := false) -> Button:

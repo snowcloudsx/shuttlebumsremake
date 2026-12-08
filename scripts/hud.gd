@@ -10,6 +10,7 @@ signal editor_requested
 signal community_requested
 signal ride_requested(rollers: bool)
 signal main_menu_requested
+signal park_requested(station: int)      # Settings > Physics test park (physics_park.gd)
 
 const LANDING_EDGE := preload("res://scripts/landing_edge.gdshader")
 
@@ -439,12 +440,46 @@ func _build_menu() -> void:
 	_check(left, "Beta front / rear air controls", "beta_whip")
 	_check(left, "Show controls", "show_controls")
 	_check(left, "Show telemetry (T)", "show_telemetry")
+	_build_park(left)
 	_settings_back = Button.new()
 	_settings_back.text = "Back"
 	_settings_back.pressed.connect(_show_settings.bind(false))
 	_settings_page.add_child(_settings_back)
 	_settings_page.hide()
 	_menu.hide()
+
+
+# ------------------------------------------------------------------ physics test park
+# (third-claude; the park itself lives in physics_park.gd, main.gd spawns the rider there)
+
+func _build_park(parent: Control) -> void:
+	parent.add_child(_label("Physics test park", 18))
+	var row := HBoxContainer.new()
+	var stations := OptionButton.new()
+	for t: String in PhysicsPark.station_titles():
+		stations.add_item(t)
+	stations.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(stations)
+	var go := Button.new()
+	go.text = "Ride it"
+	go.pressed.connect(func() -> void: _go_park(stations.selected))
+	row.add_child(go)
+	parent.add_child(row)
+
+
+## Close whatever menu Settings was opened from and send the rider to a park station.
+func _go_park(station: int) -> void:
+	_settings_from_main = false
+	_settings_page.hide()
+	_pause_page.show()
+	if _main.visible:
+		_main.set_interactive(true)
+		_leave_main_menu()
+	else:
+		_menu.hide()
+		get_tree().paused = false
+		_save()
+	park_requested.emit(station)
 
 
 func _add_web_quality(parent: Control) -> void:

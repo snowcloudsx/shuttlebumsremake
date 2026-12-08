@@ -1,5 +1,19 @@
 extends Node3D
-## Fine dust streams during tire scrub. A separate short burst marks touchdown.
+## Dirt effects around the tyres (day2video2): fine dust streams during tyre scrub, a burst on
+## touchdown, roost spray thrown up and out of the rear tyre in hard carves (berms, skids), dust
+## columns that rise from a lip after takeoff and linger, and (via CrashDust) crash dust that
+## keeps billowing while the rider slides. Puffs are soft, round and lit by the sun (shaded
+## billboards with a sphere normal map).
+##
+## Public API (used by bike.gd and ride_replay.gd): Sample, Frame, warmup(), show_contacts(),
+## burst(), clear(). Takeoffs are detected from the contact samples alone (both contact points
+## stop moving after travelling fast), so replays get the same columns.
+
+const CrashDust := preload("res://scripts/crash_dust.gd")
+
+const ROOST_MIN := 0.33          # scrub strength (after dirt) that starts the roost spray
+const TAKEOFF_SPEED := 6.0       # m/s along the ground before the wheels leave it
+const TAKEOFF_STILL := 0.07      # s both contacts must be frozen to call it a takeoff
 
 class Sample:
 	var point := Vector3.ZERO
@@ -20,16 +34,42 @@ class Frame:
 	var landings: Array[Sample] = []
 
 static var _puff: QuadMesh
+static var _clod: QuadMesh
 var _roost: Array[CPUParticles3D] = []
 var _bursts: Array[CPUParticles3D] = []
+var _spray: CPUParticles3D           # rear-tyre clods
+var _spray_dust: CPUParticles3D      # the dust cloud that goes with them
+var _columns: Array[CPUParticles3D] = []
+var _column_i := 0
+var _web := OS.has_feature("web")
+
+# takeoff detection
+var _last_point: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var _still: Array[float] = [0.0, 0.0]
+var _vel: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var _air_fired := false
 
 
 func _ready() -> void:
 	if _puff == null:
 		_puff = _build_puff()
+		_clod = _build_clod()
 	for wheel in 2:
 		_roost.append(_emitter(64 if wheel == 0 else 30, false))
 		_bursts.append(_emitter(42 if wheel == 0 else 24, true))
+	_spray = _clods()
+	_spray_dust = _emitter(36, false)
+	_spray_dust.lifetime = 1.1
+	_spray_dust.spread = 24.0
+	_spray_dust.gravity = Vector3.UP * 0.2
+	for i in 2:
+		_columns.append(_column())
+	# crash dust needs the bike's crash signal and its ragdoll: only when we sit on a bike
+	var bike := get_parent()
+	if bike and bike.has_signal("crashed"):
+		var crash := CrashDust.new()
+		crash.setup(bike, _puff)
+		add_child(crash)
 
 
 func warmup(point: Vector3) -> void:
@@ -56,6 +96,8 @@ func show_contacts(contacts: Array[Sample], active := true) -> void:
 		emitter.initial_velocity_min = lerpf(0.9, 2.6, dry_strength)
 		emitter.initial_velocity_max = lerpf(2.2, 6.2, dry_strength)
 		emitter.color = _tint(sample.dirt, lerpf(0.16, 0.56, dry_strength))
+	_show_roost(contacts[0], active)
+	_track_takeoff(contacts, active)
 
 
 func burst(wheel: int, sample: Sample) -> void:
@@ -75,10 +117,93 @@ func burst(wheel: int, sample: Sample) -> void:
 
 
 func clear() -> void:
-	for emitter in _roost + _bursts:
+	for emitter in _roost + _bursts + _columns:
 		emitter.restart()
 		emitter.emitting = false
+	_spray.emitting = false
+	_spray_dust.emitting = false
+	_air_fired = false
+	for w in 2:
+		_still[w] = 0.0
+		_vel[w] = Vector3.ZERO
+	for c in get_children():
+		if c.has_method("clear"):
+			c.clear()
 
+
+# ---------------------------------------------------------------- roost spray
+
+## Hard rear-wheel scrub (a loaded berm, a skid) throws clods up and out with a dust cloud.
+func _show_roost(sample: Sample, active: bool) -> void:
+	var dry := sample.strength * lerpf(0.1, 1.0, sample.dirt)
+	var on := active and dry > ROOST_MIN
+	_spray.emitting = on
+	_spray_dust.emitting = on
+	if not on:
+		return
+	var k := smoothstep(ROOST_MIN, 0.9, dry)
+	# sample.direction already points back and out of the turn; lift it into a rooster tail
+	var dir := (sample.direction + Vector3.UP * 0.75).normalized()
+	_spray.global_position = sample.point
+	_spray.direction = dir
+	_spray.initial_velocity_min = lerpf(2.6, 4.0, k)
+	_spray.initial_velocity_max = lerpf(4.5, 7.5, k)
+	var clod := _tint(sample.dirt, 1.0).darkened(0.25)
+	_spray.color = clod
+	_spray_dust.global_position = sample.point + Vector3.UP * 0.15
+	_spray_dust.direction = dir
+	_spray_dust.initial_velocity_min = lerpf(1.6, 2.6, k)
+	_spray_dust.initial_velocity_max = lerpf(3.0, 5.2, k)
+	_spray_dust.scale_amount_max = lerpf(1.5, 2.4, k)
+	_spray_dust.color = _tint(sample.dirt, lerpf(0.35, 0.62, k))
+
+
+# ---------------------------------------------------------------- takeoff columns
+
+## Both contact points stop updating once the wheels leave the ground. If they had been moving
+## fast just before, that was a takeoff: leave a column of dust rising off the lip.
+func _track_takeoff(contacts: Array[Sample], active: bool) -> void:
+	var dt := maxf(get_process_delta_time(), 0.001)
+	for w in 2:
+		var p := contacts[w].point
+		var d := p.distance_to(_last_point[w])
+		if d > 3.0:
+			_vel[w] = Vector3.ZERO          # reset / teleport, not motion
+			_still[w] = 0.0
+		elif d > 0.0005:
+			_vel[w] = _vel[w].lerp((p - _last_point[w]) / dt, 0.5)
+			_still[w] = 0.0
+		else:
+			_still[w] += dt
+		_last_point[w] = p
+	if _still[0] < 0.03 or _still[1] < 0.03:
+		_air_fired = false
+	if not active or _air_fired:
+		return
+	if _still[0] < TAKEOFF_STILL or _still[1] < TAKEOFF_STILL or _still[0] > 0.4:
+		return
+	var v := _vel[0]
+	if v.length() < TAKEOFF_SPEED:
+		return
+	_air_fired = true
+	var dirt := contacts[0].dirt
+	if dirt < 0.25:
+		return
+	var col := _columns[_column_i]
+	_column_i = (_column_i + 1) % _columns.size()
+	var speed := v.length()
+	var k := smoothstep(TAKEOFF_SPEED, 16.0, speed)
+	col.global_position = _last_point[0]
+	# carried a little with the bike, mostly rising
+	col.direction = (v / speed * 0.45 + Vector3.UP).normalized()
+	col.initial_velocity_min = lerpf(0.5, 1.0, k)
+	col.initial_velocity_max = lerpf(1.3, 2.4, k)
+	col.color = _tint(dirt, lerpf(0.6, 0.85, k))
+	col.restart()
+	col.emitting = true
+
+
+# ---------------------------------------------------------------- emitters
 
 func _emitter(count: int, one_shot: bool) -> CPUParticles3D:
 	var emitter := CPUParticles3D.new()
@@ -86,8 +211,8 @@ func _emitter(count: int, one_shot: bool) -> CPUParticles3D:
 	emitter.emitting = false
 	emitter.local_coords = false
 	emitter.mesh = _puff
-	emitter.amount = maxi(9, roundi(count * 0.58)) if OS.has_feature("web") else count
-	if OS.has_feature("web"):
+	emitter.amount = maxi(9, roundi(count * 0.58)) if _web else count
+	if _web:
 		emitter.fixed_fps = 30
 	emitter.one_shot = one_shot
 	emitter.explosiveness = 0.92 if one_shot else 0.0
@@ -115,28 +240,118 @@ func _emitter(count: int, one_shot: bool) -> CPUParticles3D:
 	return emitter
 
 
+## Dirt clods: small dark bits on a ballistic arc.
+func _clods() -> CPUParticles3D:
+	var e := CPUParticles3D.new()
+	e.top_level = true
+	e.emitting = false
+	e.local_coords = false
+	e.mesh = _clod
+	e.amount = 26 if _web else 48
+	if _web:
+		e.fixed_fps = 30
+	e.lifetime = 0.75
+	e.lifetime_randomness = 0.3
+	e.spread = 16.0
+	e.gravity = Vector3(0.0, -9.8, 0.0)
+	e.damping_min = 0.2
+	e.damping_max = 0.6
+	e.scale_amount_min = 0.5
+	e.scale_amount_max = 1.4
+	e.angle_min = 0.0
+	e.angle_max = 360.0
+	var fade := Gradient.new()
+	fade.offsets = PackedFloat32Array([0.0, 0.8, 1.0])
+	fade.colors = PackedColorArray([Color.WHITE, Color.WHITE, Color(1, 1, 1, 0)])
+	e.color_ramp = fade
+	e.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(e)
+	return e
+
+
+## A dust column: big slow puffs that drift up off the lip and hang for ~2 s.
+func _column() -> CPUParticles3D:
+	var e := _emitter(30, true)
+	e.explosiveness = 0.75
+	e.lifetime = 2.1
+	e.lifetime_randomness = 0.3
+	e.spread = 38.0
+	e.gravity = Vector3.UP * 0.22
+	e.damping_min = 0.9
+	e.damping_max = 1.6
+	e.scale_amount_min = 1.5
+	e.scale_amount_max = 3.2
+	var fade := Gradient.new()
+	fade.offsets = PackedFloat32Array([0.0, 0.12, 0.55, 1.0])
+	fade.colors = PackedColorArray([Color(1, 1, 1, 0.6), Color.WHITE, Color(1, 1, 1, 0.75), Color(1, 1, 1, 0)])
+	e.color_ramp = fade
+	var growth := Curve.new()
+	growth.add_point(Vector2(0.0, 0.35))
+	growth.add_point(Vector2(0.3, 0.8))
+	growth.add_point(Vector2(1.0, 1.0))
+	e.scale_amount_curve = growth
+	return e
+
+
 static func _tint(dirt: float, opacity: float) -> Color:
 	var soil := Color(0.61, 0.56, 0.40).lerp(Color(0.84, 0.67, 0.48), dirt)
 	soil.a = opacity
 	return soil
 
 
+## Soft round puff, lit by the sun: alpha falls off to the rim, and a sphere normal map makes the
+## lit side brighter than the shadow side.
 static func _build_puff() -> QuadMesh:
-	var img := Image.create_empty(48, 48, false, Image.FORMAT_RGBA8)
-	for y in 48:
-		for x in 48:
-			var uv := (Vector2(x, y) + Vector2(0.5, 0.5)) / 24.0 - Vector2.ONE
-			var edge := 1.0 - smoothstep(0.10, 0.98, uv.length())
+	var n := 48
+	var img := Image.create_empty(n, n, false, Image.FORMAT_RGBA8)
+	var nrm := Image.create_empty(n, n, false, Image.FORMAT_RGBA8)
+	for y in n:
+		for x in n:
+			var uv := (Vector2(x, y) + Vector2(0.5, 0.5)) / (n * 0.5) - Vector2.ONE
+			var r := uv.length()
+			var edge := 1.0 - smoothstep(0.10, 0.98, r)
 			var lobe := 0.74 + 0.20 * sin(uv.x * 9.0 + uv.y * 5.0) * cos(uv.y * 8.0)
 			img.set_pixel(x, y, Color(1.0, 1.0, 1.0, edge * edge * lobe))
+			# softened sphere normal (tangent space; image y runs down)
+			var rr := minf(r, 1.0)
+			var v := Vector3(uv.x * 0.8, -uv.y * 0.8, sqrt(maxf(1.0 - rr * rr * 0.64, 0.0))).normalized()
+			nrm.set_pixel(x, y, Color(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5, v.z * 0.5 + 0.5, 1.0))
 	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	material.billboard_keep_scale = true
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	material.vertex_color_use_as_albedo = true
 	material.albedo_texture = ImageTexture.create_from_image(img)
+	material.normal_enabled = true
+	material.normal_texture = ImageTexture.create_from_image(nrm)
+	material.roughness = 1.0
+	material.metallic_specular = 0.0
+	# dust scatters light: keep the shadow side from going black
+	material.disable_receive_shadows = true
+	material.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT_WRAP
 	var mesh := QuadMesh.new()
 	mesh.size = Vector2(0.92, 0.92)
+	mesh.material = material
+	return mesh
+
+
+static func _build_clod() -> QuadMesh:
+	var n := 16
+	var img := Image.create_empty(n, n, false, Image.FORMAT_RGBA8)
+	for y in n:
+		for x in n:
+			var uv := (Vector2(x, y) + Vector2(0.5, 0.5)) / (n * 0.5) - Vector2.ONE
+			# lumpy, mostly opaque
+			var lump := 0.72 + 0.18 * sin(atan2(uv.y, uv.x) * 3.0)
+			img.set_pixel(x, y, Color(1, 1, 1, 1.0 - smoothstep(lump - 0.15, lump, uv.length())))
+	var material := StandardMaterial3D.new()
+	material.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	material.alpha_scissor_threshold = 0.5
+	material.vertex_color_use_as_albedo = true
+	material.albedo_texture = ImageTexture.create_from_image(img)
+	material.roughness = 1.0
+	var mesh := QuadMesh.new()
+	mesh.size = Vector2(0.07, 0.07)
 	mesh.material = material
 	return mesh

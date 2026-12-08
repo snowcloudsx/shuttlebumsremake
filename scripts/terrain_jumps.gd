@@ -1,0 +1,266 @@
+class_name TerrainJumps
+extends RefCounted
+## Dirt jumps shaped INTO the terrain (day2video3): the kicker and the landing are written into
+## the heightmap, following the ground under them, so they are ordinary ground afterwards -
+## Raise / Smooth / Flatten keep working on them and they blend into the hill like a dug lip.
+## (DirtShapes still draws the see-through draft preview; nothing here is a separate object.)
+##
+## An item is the same dictionary the editor drafts: {role "kicker" | "landing", point (lip /
+## knuckle), forward (travel direction), height, angle (deg: lip angle / landing slope), width,
+## deck (flat top length)}.
+
+const STEP := 0.1                 # profile resolution along the jump (m)
+const BACK_SLOPE := 36.0          # degrees: back of a kicker / front of a landing (dirt at rest)
+const SIDE_SLOPE := 38.0          # degrees: the shoulders
+const LANDING_RUNOUT_R := 7.0     # radius of the concave bottom of a landing
+
+
+## Height above the ground along the centreline, from u0 to u1 (u = metres along `forward` from
+## the item's point; negative = before it). Returns [u0, PackedFloat32Array] sampled every STEP.
+static func profile(item: Dictionary) -> Array:
+	var h: float = item["height"]
+	var ang := deg_to_rad(clampf(float(item["angle"]), 5.0, 70.0))
+	var deck: float = item.get("deck", 0.0)
+	if item["role"] == "kicker":
+		# the wheel rides 1 m terrain facets: a deck under one cell lets the crest facet
+		# straddle the lip and shave the take-off angle (see snap_point / the chord below)
+		deck = maxf(deck, 1.0)
+	var back := tan(deg_to_rad(BACK_SLOPE))
+	var raw: PackedFloat32Array
+	var u0: float
+	var u1: float
+	var smooth_r := 0.1
+	if item["role"] == "kicker":
+		# circular transition from flat to the lip angle, rising exactly `height`
+		var r := h / maxf(1.0 - cos(ang), 0.01)
+		var lt := r * sin(ang)
+		u0 = -lt - 1.0
+		u1 = deck + h / back + 1.0
+		var chord := minf(1.2, lt * 0.5)
+		var arc := func(u: float) -> float:
+			var x := u + lt
+			return r - sqrt(maxf(r * r - x * x, 0.0))
+		# the arc lies above its own tangent: drop it by that gap so it meets the straight
+		# last metre without a step
+		var gap: float = arc.call(-chord) - (h - tan(ang) * chord)
+		raw = _sample(u0, u1, func(u: float) -> float:
+			if u <= -lt:
+				return 0.0
+			if u >= -chord and u <= 0.0:
+				# last metre: the straight lip line, so the final 1 m facet has the full
+				# requested angle (an arc's chord there would be a few degrees flatter)
+				return h + tan(ang) * u
+			if u < -chord:
+				return maxf(float(arc.call(u)) - gap, 0.0)
+			if u <= deck:
+				return h
+			return maxf(h - back * (u - deck), 0.0))
+	else:
+		# landing: steep front, flat deck, rounded knuckle, straight slope, concave run-out
+		var slope := tan(ang)
+		var down := h / slope
+		u0 = -deck - h / back - 1.0
+		u1 = down + LANDING_RUNOUT_R * sin(ang) + 2.0
+		raw = _sample(u0, u1, func(u: float) -> float:
+			if u < -deck:
+				return maxf(h - back * (-deck - u), 0.0)
+			if u <= 0.0:
+				return h
+			return maxf(h - slope * u, 0.0))
+		smooth_r = 0.9           # knuckle and run-out are big, soft curves
+	return [u0, _blur(raw, smooth_r, item["role"] == "kicker")]
+
+
+static func _sample(u0: float, u1: float, f: Callable) -> PackedFloat32Array:
+	var n := int(ceil((u1 - u0) / STEP)) + 1
+	var out := PackedFloat32Array()
+	out.resize(n)
+	for i in n:
+		out[i] = f.call(u0 + i * STEP)
+	return out
+
+
+## Gaussian blur of the profile (rounds lips, knuckles and run-outs). A kicker keeps its
+## transition face exact: only the lip edge and the back get rounded, never the ramp itself.
+static func _blur(a: PackedFloat32Array, radius: float, keep_peak: bool) -> PackedFloat32Array:
+	var k := maxi(1, int(radius / STEP))
+	var w := PackedFloat32Array()
+	var ws := 0.0
+	for i in range(-k, k + 1):
+		var g := exp(-0.5 * pow(float(i) / (k * 0.5), 2.0))
+		w.append(g)
+		ws += g
+	var out := PackedFloat32Array()
+	out.resize(a.size())
+	for i in a.size():
+		var s := 0.0
+		for j in range(-k, k + 1):
+			s += a[clampi(i + j, 0, a.size() - 1)] * w[j + k]
+		out[i] = s / ws
+	if keep_peak:
+		# the transition face stays exact up to just under the lip
+		var peak := 0
+		for i in a.size():
+			if a[i] > a[peak]:
+				peak = i
+		# ...and so does the lip edge and the first deck cell (rounding it shaves the take-off)
+		for i in range(0, mini(peak + int(1.0 / STEP), a.size())):
+			out[i] = a[i]
+	return out
+
+
+static func _at(prof: Array, u: float) -> float:
+	var u0: float = prof[0]
+	var a: PackedFloat32Array = prof[1]
+	var x := (u - u0) / STEP
+	if x <= 0.0 or x >= a.size() - 1:
+		return 0.0
+	var i := int(x)
+	return lerpf(a[i], a[i + 1], x - i)
+
+
+## Frame of a (levelled) item: [profile, point, forward, side, core, reach, u0, u1].
+static func _frame(item: Dictionary) -> Array:
+	var prof := profile(item)
+	var p: Vector3 = item["point"]
+	var f: Vector3 = item["forward"]
+	f = Vector3(f.x, 0, f.z).normalized()
+	var side := Vector3(-f.z, 0, f.x)
+	var h: float = item["height"]
+	var core := float(item["width"]) * 0.5
+	var reach := core + h / tan(deg_to_rad(SIDE_SLOPE)) + 1.8
+	var u0: float = prof[0]
+	var u1: float = u0 + (prof[1] as PackedFloat32Array).size() * STEP
+	return [prof, p, f, side, core, reach, u0, u1]
+
+
+## Height added over the ground at (x, z) and the dirt weight there: [add, dirt_w].
+static func _add_at(fr: Array, x: float, z: float) -> Vector2:
+	var p: Vector3 = fr[1]
+	var d := Vector3(x - p.x, 0, z - p.z)
+	var u := d.dot(fr[2])
+	var l := absf(d.dot(fr[3]))
+	if l > fr[5] or u < fr[6] or u > fr[7]:
+		return Vector2.ZERO
+	var core: float = fr[4]
+	var ph := _at(fr[0], u)
+	# rounded shoulders: full height across the riding width, then a soft fall-off whose
+	# width grows with the local height (tall lips get wide, natural sides)
+	var local_shoulder := ph / tan(deg_to_rad(SIDE_SLOPE)) + 0.8
+	var s := 1.0 - smoothstep(core, core + local_shoulder, l)
+	s = s * s * (3.0 - 2.0 * s)
+	var dirt_w := 1.0 - smoothstep(core * 0.8, core + local_shoulder + 0.6, l) if ph > 0.01 else 0.0
+	return Vector2(ph * s, dirt_w)
+
+
+static func _bounds(fr: Array) -> Rect2:
+	var p: Vector3 = fr[1]
+	var f: Vector3 = fr[2]
+	var side: Vector3 = fr[3]
+	var reach: float = fr[5]
+	var r := Rect2(Vector2(p.x, p.z), Vector2.ZERO)
+	for u: float in [fr[6], fr[7]]:
+		for k: float in [-reach, reach]:
+			var c := p + f * u + side * k
+			r = r.expand(Vector2(c.x, c.z))
+	return r
+
+
+## Writes the item into the terrain: new height = ground + profile × rounded shoulder falloff
+## (never lower than the ground), and packs dirt over it. Goes through Terrain.set_cell, so
+## editor undo / redo and saving see every cell.
+static func stamp(terrain: Terrain, item: Dictionary, surface: float) -> void:
+	var fr := _frame(level_angle(terrain, item))
+	var b := _bounds(fr)
+	var n := Terrain.N
+	var i0 := maxi(int(floor(b.position.x + Terrain.HALF)), 1)
+	var i1 := mini(int(ceil(b.end.x + Terrain.HALF)), n - 2)
+	var j0 := maxi(int(floor(b.position.y + Terrain.HALF)), 1)
+	var j1 := mini(int(ceil(b.end.y + Terrain.HALF)), n - 2)
+	for j in range(j0, j1 + 1):
+		for i in range(i0, i1 + 1):
+			var a := _add_at(fr, float(i) - Terrain.HALF, float(j) - Terrain.HALF)
+			if a.x < 0.002 and a.y <= 0.0:
+				continue
+			var idx := j * n + i
+			var paint: float = terrain.dirt[idx]
+			if surface >= 0.0:
+				paint = lerpf(paint, surface, clampf(a.y, 0.0, 1.0))
+			terrain.set_cell(idx, terrain.heights[idx] + a.x, paint)
+
+
+## See-through preview of what stamp() will build: the new surface on a 0.5 m grid, lifted a
+## few cm so it shows over the ground (only where it actually adds height).
+static func preview_mesh(terrain: Terrain, item: Dictionary) -> ArrayMesh:
+	var fr := _frame(level_angle(terrain, item))
+	var b := _bounds(fr)
+	var cell := 0.5
+	var nx := int(ceil(b.size.x / cell)) + 1
+	var nz := int(ceil(b.size.y / cell)) + 1
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var pt := func(ix: int, iz: int) -> Vector3:
+		var x := b.position.x + ix * cell
+		var z := b.position.y + iz * cell
+		var a := _add_at(fr, x, z)
+		return Vector3(x, terrain.get_height(x, z) + a.x + 0.04, z)
+	var add := func(ix: int, iz: int) -> float:
+		return _add_at(fr, b.position.x + ix * cell, b.position.y + iz * cell).x
+	for iz in nz - 1:
+		for ix in nx - 1:
+			if maxf(maxf(add.call(ix, iz), add.call(ix + 1, iz)), maxf(add.call(ix, iz + 1), add.call(ix + 1, iz + 1))) < 0.03:
+				continue
+			var a: Vector3 = pt.call(ix, iz)
+			var bb: Vector3 = pt.call(ix + 1, iz)
+			var c: Vector3 = pt.call(ix + 1, iz + 1)
+			var d: Vector3 = pt.call(ix, iz + 1)
+			for v: Vector3 in [a, bb, c, a, c, d]:
+				st.add_vertex(v)
+	st.generate_normals()
+	return st.commit()
+
+
+## Lip and landing angles are measured from HORIZONTAL (how riders and the flight think), but
+## the profile is added on top of the ground: on a run-in that drops 15° a "30°" lip needs 45°
+## over the ground. Returns a copy with `angle` turned into the angle over the local ground.
+static func level_angle(terrain: Terrain, item: Dictionary) -> Dictionary:
+	var p: Vector3 = item["point"]
+	var f: Vector3 = item["forward"]
+	f = Vector3(f.x, 0, f.z).normalized()
+	var out := item.duplicate()
+	var a: float = item["angle"]
+	if item["role"] == "kicker":
+		# ground slope over the run-in just before the lip (positive = downhill)
+		# measured where the last facet sits (the final metre or so before the lip)
+		var drop := terrain.get_height(p.x - f.x * 1.5, p.z - f.z * 1.5) - terrain.get_height(p.x, p.z)
+		out["angle"] = clampf(rad_to_deg(atan(tan(deg_to_rad(a)) + drop / 1.5)), 8.0, 65.0)   # slopes add as tangents
+	else:
+		# ground falling away below the landing already gives some of the slope
+		var drop := terrain.get_height(p.x, p.z) - terrain.get_height(p.x + f.x * 5.0, p.z + f.z * 5.0)
+		out["angle"] = clampf(rad_to_deg(atan(maxf(tan(deg_to_rad(a)) - drop / 5.0, 0.1))), 6.0, 60.0)
+	return out
+
+
+## The lip / knuckle on a terrain vertex (integer x, z: the grid is 1 m from -HALF), so the
+## take-off edge is a mesh edge and the last facet carries the full lip angle.
+static func snap_point(p: Vector3) -> Vector3:
+	return Vector3(roundf(p.x), p.y, roundf(p.z))
+
+
+## Centreline ride line over the item on the CURRENT ground (for the draft's flight preview).
+static func line(terrain: Terrain, item: Dictionary) -> PackedVector3Array:
+	item = level_angle(terrain, item)
+	var prof := profile(item)
+	var p: Vector3 = item["point"]
+	var f: Vector3 = item["forward"]
+	f = Vector3(f.x, 0, f.z).normalized()
+	var u0: float = prof[0]
+	var n := (prof[1] as PackedFloat32Array).size()
+	var out := PackedVector3Array()
+	var i := 0
+	while i < n:
+		var u := u0 + i * STEP
+		var q := p + f * u
+		out.append(Vector3(q.x, terrain.get_height(q.x, q.z) + _at(prof, u), q.z))
+		i += 5          # every 0.5 m
+	return out
