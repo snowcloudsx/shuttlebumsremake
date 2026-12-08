@@ -66,18 +66,18 @@ const NUMBERS := {
 	"run_in": ["Run-in speed", 0.0, 90.0, 1.0, "%.0f km/h"],
 }
 const PICKS := {
-	"surface": ["Surface", ["packed dirt", "loose dirt", "grass", "keep"]],
+	"surface": ["Surface", ["packed sand", "packed dirt", "loose dirt", "grass", "keep"]],
 	"kicker": ["Material", ["dirt", "wood"]],
 	"wood_style": ["Style", ["deck", "ladder", "wall ride"]],
 	"prop_type": ["Object", ["boulder", "pine", "log", "marker"]],
 }
 const CHECKS := {
 	"supports": "Supports", "blend_ends": "Blend ends",
-	"show_profile": "Profile", "show_grade": "Grade colours", "contours": "Contours",
+	"show_profile": "Profile", "show_grade": "Grade colours", "contours": "Contours", "lip_drag": "Draw by dragging",
 }
 const EDGES := [0.9, 0.55, 0.2]
 const EDGE_NAMES := ["soft", "medium", "hard"]
-const ROW_ORDER := ["radius", "strength", "mode", "edge", "surface", "kicker", "width", "depth",
+const ROW_ORDER := ["lip_drag", "radius", "strength", "mode", "edge", "surface", "kicker", "width", "depth",
 	"smoothing", "max_grade", "berm", "roller_h", "roller_gap", "wall", "rise", "lip_angle", "top", "cut", "lift", "bank",
 	"gap", "wood_style", "supports", "blend_ends", "prop_type", "scale", "rotation",
 	"point_lift", "point_bank", "run_in", "show_profile", "show_grade", "contours"]
@@ -369,9 +369,12 @@ func select_item(index: int) -> void:
 	_item = index
 	var caption: String = ITEMS[index][1]
 	if caption == "Trail paint":
-		editor.set_field("surface", 0)
+		editor.set_field("surface", 1)
 	elif caption == "Shape (lips)":
 		editor.set_field("kicker", 0)
+	# jumps, landings and berms come out as pale packed sand like a dirt-jump park (day2video3)
+	if caption in ["Shape (lips)", "Kicker (dirt or wood)", "Gap jump", "Berm"]:
+		editor.set_field("surface", 0)
 	var want: int = ITEMS[index][2]
 	if _canonical(editor.tool) != want:
 		editor.select_tool(want)

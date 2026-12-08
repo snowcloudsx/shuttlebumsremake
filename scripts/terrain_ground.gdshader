@@ -7,11 +7,17 @@ shader_type spatial;
 //  - the tread has darker compacted patches, a smoother riding line, fine grain and pebbles
 //  - grass gets a little large-scale mottling
 // Fine detail fades out with distance (metres per pixel), so nothing shimmers far away.
+// Packed sand (day2video3 dirt-jump park, editor #5): UV.x above 1 is dirt -> sand (2 = all
+// sand), painted by the Workshop's "packed sand" surface. Pale beige with darker compressed
+// patches and fine grain, ending in a worn darker band where it meets the dirt / loam.
 // Works on gl_compatibility / web (only fwidth, no textures).
 
 uniform vec3 dirt_color : source_color = vec3(0.66, 0.50, 0.38);
 uniform vec3 dirt_dark : source_color = vec3(0.50, 0.37, 0.25);
 uniform vec3 loam_color : source_color = vec3(0.27, 0.23, 0.18);
+uniform vec3 sand_color : source_color = vec3(0.76, 0.68, 0.54);
+uniform vec3 sand_dark : source_color = vec3(0.63, 0.54, 0.42);
+uniform float sand_edge = 0.42;    // sand amount (UV.x - 1) where the sand surface starts
 uniform float edge = 0.56;         // dirt amount where the pale tread starts
 // editor: height contour lines every contour_step metres (bold every 5th); 0 = off
 uniform float contour_alpha = 0.0;
@@ -62,7 +68,8 @@ void vertex() {
 
 void fragment() {
 	vec3 grass = COLOR.rgb;
-	float dd = UV.x;
+	float dd = min(UV.x, 1.0);
+	float sd = clamp(UV.x - 1.0, 0.0, 1.0);
 	float v = UV.y;
 	vec2 wp = world_xz;
 	// metres per pixel: fade detail smaller than a few pixels
@@ -107,6 +114,28 @@ void fragment() {
 		float aa = max(fwidth(t), 0.004) * 1.2;            // about a pixel of anti-aliasing
 		float tread_w = smoothstep(-aa, aa, t) * (1.0 - tuft * 0.9 * fade_mid);
 		col = mix(verge, tread, tread_w);
+		if (sd > 0.001) {
+			// ragged sand edge: wanders with its own noise, ~1 m and ~20 cm
+			float se = sand_edge + (fbm(wp * 0.7 + vec2(23.0, 5.0)) - 0.5) * 0.3
+				+ (rnoise(wp * 4.8 + vec2(2.0, 13.0), 0.3) - 0.5) * 0.12 * fade_mid;
+			float st = sd - se;
+			float saa = max(fwidth(st), 0.004) * 2.0;
+			float sand_w = smoothstep(-saa, saa, st);
+			// base: pale, a touch darker where the paint thins (shoulders) and with the noise
+			vec3 sand = mix(sand_color, sand_dark, clamp(v * 0.45 + (1.0 - sd) * 0.3, 0.0, 1.0));
+			// big compressed (ridden, damp) patches, slightly darker and warmer
+			float comp = smoothstep(0.48, 0.78, fbm(wp * 0.42 + vec2(9.0, 31.0)));
+			sand = mix(sand, sand_dark * vec3(0.97, 0.95, 0.92), comp * 0.75);
+			// fine grain + the odd dark crumb
+			float sg = mix(0.5, rnoise(wp * 17.0 + vec2(4.0, 4.0), 0.8), fade_fine);
+			sand *= 0.95 + 0.1 * sg;
+			float crumb = pebbles(wp + vec2(0.37, 0.71), 11.0, 0.12) * fade_fine;
+			sand = mix(sand, sand_dark * 0.78, crumb * 0.45);
+			// worn darker rim where sand runs out into the dirt
+			float rim = 1.0 - smoothstep(0.0, 0.14, st);
+			vec3 under = mix(col, col * 0.88, smoothstep(-0.25, 0.0, st));
+			col = mix(under, sand * (1.0 - 0.07 * rim), sand_w);
+		}
 	}
 	if (contour_alpha > 0.0) {
 		float h = world_y / contour_step;

@@ -169,8 +169,16 @@ static func _bounds(fr: Array) -> Rect2:
 ## Writes the item into the terrain: new height = ground + profile × rounded shoulder falloff
 ## (never lower than the ground), and packs dirt over it. Goes through Terrain.set_cell, so
 ## editor undo / redo and saving see every cell.
-static func stamp(terrain: Terrain, item: Dictionary, surface: float) -> void:
-	var fr := _frame(level_angle(terrain, item))
+static func stamp(terrain: Terrain, item: Dictionary, surface: float) -> Dictionary:
+	var rec := level_angle(terrain, item)
+	apply(terrain, rec, 1.0, surface)
+	return rec
+
+
+## Adds (sign 1) or takes away (sign -1) a stamped record's shape. Re-editing a built jump is
+## apply(old, -1) then apply(new, 1): whatever was brushed on top of it stays.
+static func apply(terrain: Terrain, rec: Dictionary, sign: float, surface: float) -> void:
+	var fr := _frame(rec)
 	var b := _bounds(fr)
 	var n := Terrain.N
 	var i0 := maxi(int(floor(b.position.x + Terrain.HALF)), 1)
@@ -180,19 +188,27 @@ static func stamp(terrain: Terrain, item: Dictionary, surface: float) -> void:
 	for j in range(j0, j1 + 1):
 		for i in range(i0, i1 + 1):
 			var a := _add_at(fr, float(i) - Terrain.HALF, float(j) - Terrain.HALF)
-			if a.x < 0.002 and a.y <= 0.0:
+			if a.x < 0.002 and (a.y <= 0.0 or sign < 0.0):
 				continue
 			var idx := j * n + i
 			var paint: float = terrain.dirt[idx]
-			if surface >= 0.0:
+			if surface >= 0.0 and sign > 0.0:
 				paint = lerpf(paint, surface, clampf(a.y, 0.0, 1.0))
-			terrain.set_cell(idx, terrain.heights[idx] + a.x, paint)
+			terrain.set_cell(idx, terrain.heights[idx] + a.x * sign, paint)
+
+
+## Preview of a record as it stands (no re-measuring): used for the re-edit ghost.
+static func record_mesh(terrain: Terrain, rec: Dictionary) -> ArrayMesh:
+	return _mesh(terrain, _frame(rec))
 
 
 ## See-through preview of what stamp() will build: the new surface on a 0.5 m grid, lifted a
 ## few cm so it shows over the ground (only where it actually adds height).
 static func preview_mesh(terrain: Terrain, item: Dictionary) -> ArrayMesh:
-	var fr := _frame(level_angle(terrain, item))
+	return _mesh(terrain, _frame(level_angle(terrain, item)))
+
+
+static func _mesh(terrain: Terrain, fr: Array) -> ArrayMesh:
 	var b := _bounds(fr)
 	var cell := 0.5
 	var nx := int(ceil(b.size.x / cell)) + 1
@@ -227,18 +243,29 @@ static func level_angle(terrain: Terrain, item: Dictionary) -> Dictionary:
 	var p: Vector3 = item["point"]
 	var f: Vector3 = item["forward"]
 	f = Vector3(f.x, 0, f.z).normalized()
-	var out := item.duplicate()
-	var a: float = item["angle"]
+	var gt := 0.0
 	if item["role"] == "kicker":
 		# ground slope over the run-in just before the lip (positive = downhill)
 		# measured where the last facet sits (the final metre or so before the lip)
-		var drop := terrain.get_height(p.x - f.x * 1.5, p.z - f.z * 1.5) - terrain.get_height(p.x, p.z)
-		out["angle"] = clampf(rad_to_deg(atan(tan(deg_to_rad(a)) + drop / 1.5)), 8.0, 65.0)   # slopes add as tangents
+		gt = (terrain.get_height(p.x - f.x * 1.5, p.z - f.z * 1.5) - terrain.get_height(p.x, p.z)) / 1.5
 	else:
 		# ground falling away below the landing already gives some of the slope
-		var drop := terrain.get_height(p.x, p.z) - terrain.get_height(p.x + f.x * 5.0, p.z + f.z * 5.0)
-		out["angle"] = clampf(rad_to_deg(atan(maxf(tan(deg_to_rad(a)) - drop / 5.0, 0.1))), 6.0, 60.0)
-	return out
+		gt = -(terrain.get_height(p.x, p.z) - terrain.get_height(p.x + f.x * 5.0, p.z + f.z * 5.0)) / 5.0
+	var out := item.duplicate()
+	out["asked"] = float(item.get("asked", item["angle"]))
+	out["ground_tan"] = gt
+	return relevel(out)
+
+
+## Angle over the ground from the asked (horizontal) angle and the remembered ground slope:
+## slopes add as tangents.
+static func relevel(rec: Dictionary) -> Dictionary:
+	var t := tan(deg_to_rad(float(rec["asked"]))) + float(rec["ground_tan"])
+	if rec["role"] == "kicker":
+		rec["angle"] = clampf(rad_to_deg(atan(t)), 8.0, 65.0)
+	else:
+		rec["angle"] = clampf(rad_to_deg(atan(maxf(t, 0.1))), 6.0, 60.0)
+	return rec
 
 
 ## The lip / knuckle on a terrain vertex (integer x, z: the grid is 1 m from -HALF), so the

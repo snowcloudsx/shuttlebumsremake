@@ -12,6 +12,7 @@ var bike: Bike
 var cam: ChaseCam
 var hud: Hud
 var ragdoll: Ragdoll
+var ambience: Ambience
 var build: BuildMode
 var ride_audio: RideAudio
 var replay: RideReplay
@@ -180,6 +181,9 @@ func _setup_env() -> void:
 	add_child(sun)
 	weather = Weather.new()
 	add_child(weather)
+	ambience = Ambience.new()
+	ambience.weather = weather
+	add_child(ambience)
 	weather.setup(env, sun)
 
 
@@ -277,6 +281,8 @@ func _apply_settings() -> void:
 	if int(s.get("cam_mode", 0)) != cam.mode:
 		cam.set_mode(int(s.get("cam_mode", 0)))
 	ride_audio.volume = s["ride_volume"]
+	if ambience:
+		ambience.volume = float(s.get("amb_volume", 0.7))
 	bike.steer_sensitivity = s["steer_sens"]
 	bike.whip_strength = s["whip_strength"]
 	bike.pop_strength = s["pop_strength"]

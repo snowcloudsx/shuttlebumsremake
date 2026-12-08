@@ -341,10 +341,19 @@ static func _smooth(a: PackedFloat32Array, r: int, passes: int) -> PackedFloat32
 
 # ---------------------------------------------------------------- queries
 
+## Dirt amount 0 (grass) .. 1 (trail). The stored value goes on up to 2 for packed sand (the
+## Workshop's "packed sand" surface; terrain_ground.gdshader draws it); sand counts as dirt here.
 func trail_surface(point: Vector3) -> float:
 	var i := clampi(roundi(point.x + HALF), 0, N - 1)
 	var j := clampi(roundi(point.z + HALF), 0, N - 1)
-	return dirt[j * N + i]
+	return minf(dirt[j * N + i], 1.0)
+
+
+## Packed sand amount 0..1 at a point (stored dirt above 1).
+func trail_sand(point: Vector3) -> float:
+	var i := clampi(roundi(point.x + HALF), 0, N - 1)
+	var j := clampi(roundi(point.z + HALF), 0, N - 1)
+	return clampf(dirt[j * N + i] - 1.0, 0.0, 1.0)
 
 
 func get_height(x: float, z: float) -> float:
@@ -533,7 +542,7 @@ func apply_brush(center: Vector3, radius: float, strength: float, tool: int, dt:
 						base = (_patch[idx] as Vector4).x
 					h = move_toward(h, lerpf(base, flat_h, w), strength * dt * 1.5)
 				Tool.TRAIL:
-					d = minf(1.0, d + w * dt * 4.0)
+					d = maxf(d, minf(1.0, d + w * dt * 4.0))    # packs to trail dirt, keeps sand
 					var avg2 := (src[si - 1] + src[si + 1] + src[si - ww] + src[si + ww]) * 0.25
 					h = lerpf(src[si], avg2, clampf(w * dt * 1.5, 0.0, 1.0))
 				Tool.PAINT:

@@ -33,6 +33,11 @@ static func defaults() -> Dictionary:
 		"w_snow": 0.0, "w_fog": 0.0, "w_wind": 0.15, "w_sky": 0, "w_sky_amt": 0.6, "w_lightning": false}
 
 
+## Current weather values (w_* keys), read-only for others (Ambience).
+func state() -> Dictionary:
+	return _s
+
+
 static func use_preset(settings: Dictionary, index: int) -> void:
 	var v: Array = PRESET_VALUES[index]
 	settings["w_preset"] = index

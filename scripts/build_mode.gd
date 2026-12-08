@@ -33,6 +33,16 @@ var _flat_locked := false        # Flatten: Alt+click picked a target height
 const FINE := 0.25               # Alt held: brushes work at a quarter strength
 ## Each brush keeps its own strength: Raise / Lower is a speed in m/s, the rest a 0..20 rate.
 var _tool_strength := {}
+## Built dirt jumps are terrain, but each one is remembered (editor_data "jumps", TerrainJumps
+## records) so it can be picked again: grab its handle to move it, change its height / angle /
+## top / width, Backspace removes it. Changes go on as a difference, keeping brush work on it.
+var selected_jump := -1
+var _moving_jump := false
+var _jump_grab_point := Vector3.ZERO
+## Lip brush (Shape (lips), "Draw: drag"): press where the transition starts and pull toward
+## where the lip goes; the drag length and Lip angle set the transition (height = L·tan(θ/2)).
+var _lip_from := Vector3.INF
+var _lip_item := {}
 ## Editor camera settings (Settings > Editor camera), set by main via apply_camera_settings.
 var fly_speed := 14.0
 var look_sensitivity := 1.0
@@ -80,11 +90,11 @@ var _undo: Array[Dictionary] = []
 var _redo: Array[Dictionary] = []
 var _field := {
 	"edge": 0.95, "width": 4.0, "depth": 0.0, "smoothing": 4.0, "max_grade": 0.0,
-	"berm": 0.8, "rise": 1.4, "top": 0.75, "cut": 2.0, "lift": 0.8, "bank": 0.0,
-	"gap": 1.8, "scale": 1.0, "rotation": 0.0, "surface": 0, "kicker": 0,
+	"berm": 0.8, "rise": 2.5, "top": 0.75, "cut": 2.0, "lift": 0.8, "bank": 0.0,
+	"gap": 1.8, "scale": 1.0, "rotation": 0.0, "surface": 1, "kicker": 0,
 	"wood_style": 0, "prop_type": 0, "supports": true, "blend_ends": true, "run_in": 28.0,
-	"show_profile": true, "show_grade": true, "lip_angle": 30.0, "wall": 2.0,
-	"roller_h": 0.0, "roller_gap": 7.0, "contours": true,
+	"show_profile": true, "show_grade": true, "lip_angle": 32.0, "wall": 2.0,
+	"roller_h": 0.0, "roller_gap": 7.0, "contours": true, "lip_drag": true,
 }
 var _ghost: Node3D          # see-through preview of dirt kickers / landings while drafting
 var _brush: MeshInstance3D
@@ -336,7 +346,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				KEY_BACKSPACE: remove_point()
 				KEY_F5: test_cursor()
 				KEY_F6: test_last()
-				KEY_ESCAPE: exit()
+				KEY_ESCAPE:
+					if selected_jump >= 0:
+						selected_jump = -1
+						_dirty_preview = true
+						_ui.sync()
+					else:
+						exit()
 				_: return
 		get_viewport().set_input_as_handled()
 
@@ -347,6 +363,8 @@ func select_tool(index: int) -> void:
 	_finish_edit()
 	_tool_strength[_strength_key(tool)] = strength
 	tool = index as Terrain.Tool
+	if not _jump_tool():
+		selected_jump = -1
 	strength = _tool_strength.get(_strength_key(tool), 1.2 if _strength_key(tool) == Terrain.Tool.RAISE else 5.0)
 	if is_drafting() and _draft_tool != tool:
 		_draft_tool = tool
@@ -390,7 +408,7 @@ func tool_help() -> String:
 func visible_fields() -> Array:
 	match tool:
 		Terrain.Tool.PATH: return ["width", "depth", "smoothing", "max_grade", "berm", "roller_h", "roller_gap", "surface"]
-		Terrain.Tool.LIP: return ["width", "rise", "lip_angle", "top", "surface", "kicker"]
+		Terrain.Tool.LIP: return ["lip_drag", "width", "rise", "lip_angle", "top", "surface", "kicker"]
 		Terrain.Tool.JUMP: return ["width", "rise", "lip_angle", "top", "surface"]
 		Terrain.Tool.BERM: return ["width", "wall", "surface"]
 		Terrain.Tool.WOOD: return ["width", "lift", "bank", "gap", "wood_style", "supports", "blend_ends", "point_lift", "point_bank"]
@@ -401,6 +419,13 @@ func visible_fields() -> Array:
 
 
 func field_value(key: String) -> Variant:
+	var rec := _selected_rec()
+	if not rec.is_empty():
+		match key:
+			"rise": return rec["height"]
+			"lip_angle": return rec["asked"]
+			"top": return rec.get("deck", 0.0)
+			"width": return rec["width"]
 	match key:
 		"radius": return radius
 		"strength": return strength
@@ -415,6 +440,9 @@ func field_value(key: String) -> Variant:
 
 
 func set_field(key: String, value: Variant) -> void:
+	if selected_jump >= 0 and key in ["rise", "lip_angle", "top", "width"]:
+		_edit_jump(key, value)
+		return
 	match key:
 		"radius": radius = value
 		"strength": strength = value
@@ -437,6 +465,13 @@ func set_field(key: String, value: Variant) -> void:
 				points[i] += Vector3.UP * change
 			_field[key] = value
 			_finish_edit()
+		"roller_h", "roller_gap":
+			_field[key] = value
+			var amp := float(_field["roller_h"]) * 0.5
+			if amp > 0.0:
+				# above this speed the crest asks for more than 1 g and the rollers launch you
+				var v := float(_field["roller_gap"]) / TAU * sqrt(9.81 / amp)
+				_message = "Rollers stay on the ground up to ~%d km/h; faster and they launch you." % roundi(v * 3.6)
 		"contours":
 			_field[key] = value
 			terrain.set_contours(0.55 if bool(value) and active else 0.0)
@@ -450,7 +485,8 @@ func set_field(key: String, value: Variant) -> void:
 
 
 func _surface() -> float:
-	return [1.0, 0.58, 0.0, -1.0][int(_field["surface"])]
+	# packed sand is stored above 1 (see Terrain.trail_sand / terrain_ground.gdshader)
+	return [2.0, 1.0, 0.58, 0.0, -1.0][int(_field["surface"])]
 
 
 func _load_draft() -> void:
@@ -574,6 +610,9 @@ func next_point() -> void:
 
 
 func remove_point() -> void:
+	if selected_jump >= 0 and points.is_empty():
+		_delete_jump()
+		return
 	if not points.is_empty():
 		_begin_edit()
 		var index := clampi(selected_point, 0, points.size() - 1)
@@ -720,7 +759,8 @@ func _update_ghost() -> void:
 	ghost_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	ghost_mat.no_depth_test = false
 	# exactly the ground TerrainJumps.stamp will build (not a stand-in shape)
-	for item: Dictionary in _dirt_items():
+	var ghost_items := [_lip_item] if not _lip_item.is_empty() else _dirt_items()
+	for item: Dictionary in ghost_items:
 		var mi := MeshInstance3D.new()
 		mi.mesh = TerrainJumps.preview_mesh(terrain, item)
 		mi.material_override = ghost_mat
@@ -763,8 +803,10 @@ func commit_draft() -> void:
 		for i in ground.size():
 			ground[i].y = terrain.get_height(ground[i].x, ground[i].z)
 		terrain.build_corridor(ground, float(_field["width"]) + 1.0, _surface(), 0.0)
+		var recs: Array = terrain.editor_data.get("jumps", [])
 		for item: Dictionary in items:
-			TerrainJumps.stamp(terrain, item, _surface())
+			recs.append(TerrainJumps.stamp(terrain, item, _surface()))
+		terrain.editor_data["jumps"] = recs
 	elif tool == Terrain.Tool.BERM:
 		terrain.build_berm(line, _field["width"], _field["wall"], _berm_turn(), _surface())
 	elif tool == Terrain.Tool.WOOD or kicker:
@@ -890,6 +932,130 @@ func _clear_props(hit: Vector3) -> void:
 	if remaining.size() != items.size():
 		terrain.editor_data["objects"] = remaining
 		features.rebuild()
+
+
+# ------------------------------------------------------------------ built jumps / lip brush
+
+func _jump_tool() -> bool:
+	return tool in [Terrain.Tool.LIP, Terrain.Tool.JUMP] and not (tool == Terrain.Tool.LIP and int(_field["kicker"]) == 1)
+
+
+func _lip_brush() -> bool:
+	return tool == Terrain.Tool.LIP and int(_field["kicker"]) == 0 and bool(_field["lip_drag"])
+
+
+func _jumps() -> Array:
+	return terrain.editor_data.get("jumps", [])
+
+
+func _selected_rec() -> Dictionary:
+	var recs := _jumps()
+	return recs[selected_jump] if selected_jump >= 0 and selected_jump < recs.size() else {}
+
+
+## Picks the built jump whose lip / knuckle handle is within 2.5 m of `at`.
+func _pick_jump(at: Vector3) -> bool:
+	var best := -1
+	var best_d := 2.5
+	var recs := _jumps()
+	for i in recs.size():
+		var d := _flat(recs[i]["point"]).distance_to(_flat(at))
+		if d < best_d:
+			best_d = d
+			best = i
+	if best < 0:
+		return false
+	selected_jump = best
+	_moving_jump = true
+	_grab_aim = at
+	_jump_grab_point = recs[best]["point"]
+	var rec: Dictionary = recs[best]
+	_message = "%s selected: %.1f m, %.0f°. Drag to move, change the values, Backspace removes." % [
+		"Lip" if rec["role"] == "kicker" else "Landing", rec["height"], rec["asked"]]
+	_dirty_preview = true
+	_ui.sync()
+	return true
+
+
+## Swaps a built jump for an edited copy: its old shape comes off, the new one goes on.
+func _replace_jump(index: int, rec: Dictionary) -> void:
+	var recs := _jumps()
+	TerrainJumps.apply(terrain, recs[index], -1.0, -1.0)
+	TerrainJumps.apply(terrain, rec, 1.0, _surface())
+	recs[index] = rec
+	terrain.editor_data["jumps"] = recs
+	_dirty_preview = true
+
+
+func _edit_jump(key: String, value: Variant) -> void:
+	var rec := _selected_rec().duplicate()
+	match key:
+		"rise": rec["height"] = clampf(float(value), 0.25, 8.0)
+		"lip_angle":
+			rec["asked"] = float(value)
+			TerrainJumps.relevel(rec)
+		"top": rec["deck"] = maxf(float(value), 0.0)
+		"width": rec["width"] = float(value)
+	_begin_edit()
+	_replace_jump(selected_jump, rec)
+	_finish_edit()
+	_message = "Jump: %.1f m, %.0f°, top %.2f m, %.1f m wide." % [rec["height"], rec["asked"], rec.get("deck", 0.0), rec["width"]]
+	_ui.sync()
+
+
+func _drag_jump(hit: Vector3) -> void:
+	var rec := _selected_rec().duplicate()
+	if rec.is_empty():
+		return
+	var to := TerrainJumps.snap_point(_jump_grab_point + _flat(hit - _grab_aim))
+	if _flat(to).distance_to(_flat(rec["point"])) < 0.5:
+		return
+	rec["point"] = to
+	_replace_jump(selected_jump, rec)
+
+
+func _delete_jump() -> void:
+	var recs := _jumps()
+	_begin_edit()
+	TerrainJumps.apply(terrain, recs[selected_jump], -1.0, -1.0)
+	recs.remove_at(selected_jump)
+	terrain.editor_data["jumps"] = recs
+	selected_jump = -1
+	_finish_edit()
+	_message = "Jump removed."
+	_dirty_preview = true
+	_ui.sync()
+
+
+## Lip brush: the kicker the current drag would build (transition from the press point to here).
+func _drag_lip(hit: Vector3) -> void:
+	var run := _flat(hit - _lip_from)
+	var length := run.length()
+	if length < 1.0:
+		_lip_item = {}
+		_update_ghost()
+		return
+	var ang := deg_to_rad(clampf(float(_field["lip_angle"]), 8.0, 65.0))
+	var height := clampf(length * tan(ang * 0.5), 0.3, 8.0)
+	_lip_item = {"kind": "dirt", "role": "kicker", "point": TerrainJumps.snap_point(hit), "forward": run / length,
+		"height": height, "angle": float(_field["lip_angle"]), "width": float(_field["width"]), "deck": float(_field["top"])}
+	_message = "Lip %.1f m high at %.0f° (%.1f m transition). Release to shape it." % [height, _field["lip_angle"], length]
+	_update_ghost()
+
+
+func _release_lip() -> void:
+	if not _lip_item.is_empty():
+		var recs := _jumps()
+		recs.append(TerrainJumps.stamp(terrain, _lip_item, _surface()))
+		terrain.editor_data["jumps"] = recs
+		_field["rise"] = _lip_item["height"]
+		selected_jump = recs.size() - 1
+		_message = "Lip shaped: %.1f m. It's ground now: brush it, or grab its handle to change it." % _lip_item["height"]
+	_lip_item = {}
+	_lip_from = Vector3.INF
+	_update_ghost()
+	_dirty_preview = true
+	_ui.sync()
 
 
 func _flat(p: Vector3) -> Vector3:
@@ -1033,7 +1199,18 @@ func _process(delta: float) -> void:
 			_last_brush = hit
 			_moving_point = false
 			_moving_all = false
-			if is_drafting():
+			_moving_jump = false
+			_lip_from = Vector3.INF
+			if _jump_tool() and points.is_empty() and _pick_jump(hit):
+				pass                      # grabbed a built jump's handle (drag moves it)
+			elif _jump_tool() and selected_jump >= 0 and points.is_empty():
+				selected_jump = -1        # clicking off a selected jump just lets go of it
+				_message = "Jump deselected."
+				_dirty_preview = true
+				_ui.sync()
+			elif _lip_brush():
+				_lip_from = hit
+			elif is_drafting():
 				if tool == Terrain.Tool.WOOD and Input.is_action_pressed("build_move_all") and not points.is_empty():
 					_moving_all = true
 					_grab_aim = hit
@@ -1044,7 +1221,11 @@ func _process(delta: float) -> void:
 					_set_point(hit)
 			elif tool in [Terrain.Tool.OBJECT, Terrain.Tool.SPAWN]:
 				_place_object(hit, reverse)
-		if is_drafting():
+		if _moving_jump:
+			_drag_jump(hit)
+		elif _lip_from != Vector3.INF:
+			_drag_lip(hit)
+		elif is_drafting():
 			if _moving_all:
 				for i in _grab_route.size():
 					points[i] = _dragged_point(_grab_route[i], hit)
@@ -1055,6 +1236,9 @@ func _process(delta: float) -> void:
 		elif tool not in [Terrain.Tool.OBJECT, Terrain.Tool.SPAWN]:
 			_paint(hit, reverse, delta)
 	elif _was_painting:
+		if _lip_from != Vector3.INF:
+			_release_lip()
+		_moving_jump = false
 		_finish_edit()
 	_was_painting = painting
 	_rebuild_t -= delta
@@ -1248,7 +1432,8 @@ func _update_preview() -> void:
 	_ui.update_profile(_analysis)
 	_update_ghost()
 	_route_im.clear_surfaces()
-	if sketch.size() < 2 and points.is_empty() and _rewind.size() < 2:
+	var handles := _jump_tool() and not _jumps().is_empty()
+	if sketch.size() < 2 and points.is_empty() and _rewind.size() < 2 and not handles:
 		return
 	_route_im.surface_begin(Mesh.PRIMITIVE_LINES)
 	var grades: PackedFloat32Array = _analysis.get("grades", PackedFloat32Array())
@@ -1268,6 +1453,16 @@ func _update_preview() -> void:
 		var p := _rewind[i]
 		var above_ground := p.y - terrain.get_height(p.x, p.z)
 		_segment(_rewind[i - 1], p, Color("#f08a3c") if above_ground > 0.85 else Color("#9a9ea3"), 0.12)
+	if handles:
+		# built jumps: a handle on each lip / knuckle (gold, white when selected)
+		var recs := _jumps()
+		for i in recs.size():
+			var q: Vector3 = recs[i]["point"]
+			q.y = terrain.get_height(q.x, q.z)
+			var col := Color.WHITE if i == selected_jump else Color("#ffd166")
+			_segment(q, q + Vector3.UP * 1.8, col, 0.12)
+			var f: Vector3 = recs[i]["forward"]
+			_segment(q + Vector3.UP * 1.8, q + Vector3.UP * 1.8 + f * 0.9, col, 0.12)
 	for i in points.size():
 		var point := points[i]
 		var color := Color.WHITE if i == selected_point else Color("#67e1c9")

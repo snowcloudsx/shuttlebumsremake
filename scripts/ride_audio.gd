@@ -29,7 +29,7 @@ var volume := 0.8:
 		if volume == 0.0 and is_node_ready():
 			_stop_voices()
 
-var _hub: Array[AudioStreamPlayer3D] = []
+var _hub: FreehubSynth           # modelled freehub (fixed ring tones, click rate from the wheel)
 var _drive: AudioStreamPlayer3D
 var _rotor: AudioStreamPlayer3D
 var _touchdown: AudioStreamPlayer3D
@@ -56,8 +56,10 @@ var _web := OS.has_feature("web")
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	for rate in [27, 102, 234]:
-		_hub.append(_source(SoundBank.make("ratchet", 1.0, true, rate)))
+	_hub = FreehubSynth.new()
+	_hub.unit_size = 5.0
+	_hub.max_distance = 32.0
+	add_child(_hub)
 	_drive = _source(SoundBank.make("drive", 1.2, true, 55))
 	_rotor = _source(SoundBank.make("rotor", 1.5, true))
 	_touchdown = _source(TOUCHDOWN)
@@ -111,6 +113,8 @@ func _stop_voices() -> void:
 	for source in _voices:
 		source.stop()
 		source.volume_db = QUIET
+	if _hub:
+		_hub.set_state(0.0, 0.0)      # the generator keeps running; it just goes quiet
 
 
 func capture_frame() -> Frame:
@@ -201,15 +205,10 @@ func mix_frame(frame: Frame, delta: float, rate: float) -> void:
 	var playback_pitch := pow(rate, 0.4)
 	var drive := smoothstep(0.025, 0.38, frame.drive)
 	var speed_mix := smoothstep(1.0, 18.0, frame.hub_rate)
-	var slow_to_mid := smoothstep(6.0, 16.0, frame.hub_rate)
-	var mid_to_fast := smoothstep(22.0, 50.0, frame.hub_rate)
-	var bands := Vector3(1.0 - slow_to_mid, slow_to_mid * (1.0 - mid_to_fast), mid_to_fast)
 	var ratchet := 0.46 * speed_mix * (1.0 - drive)
-	for i in 3:
-		_hub[i].global_position = frame.rear
-		var reference: float = [4.0, 15.0, 35.0][i]
-		var tuning := lerpf(1.0, clampf(frame.hub_rate / reference, 0.58, 1.55), 0.7)
-		_mix(_hub[i], bands[i] * ratchet, tuning * playback_pitch, delta)
+	# the hub clicks at engagement points × wheel revs; replays at other speeds scale the rate
+	_hub.global_position = frame.rear
+	_hub.set_state(FreehubSynth.clicks_for(frame.hub_rate) * rate, ratchet * volume * 1.6)
 	_drive.global_position = frame.crank
 	_mix(_drive, 0.34 * drive * speed_mix, lerpf(0.75, 1.4, speed_mix) * playback_pitch, delta)
 	var wind_gain := smoothstep(3.3, 27.0, frame.speed)

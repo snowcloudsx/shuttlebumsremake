@@ -21,7 +21,7 @@ const OTHER_CONTROLS := "Space (A) - hold to load, release to pop\nR (Y) - reset
 
 var settings := {
 	"cam_distance": 4.3, "cam_height": 1.6, "fov": 70.0,
-	"ride_motion": 0.8, "ride_volume": 0.8,
+	"ride_motion": 0.8, "ride_volume": 0.8, "amb_volume": 0.7,
 	"steer_sens": 1.0, "whip_strength": 1.0, "pop_strength": 1.0,
 	"invert_lean": false, "show_controls": true, "show_telemetry": not OS.has_feature("web"),
 	"qe_whips": true, "beta_whip": false,
@@ -432,6 +432,7 @@ func _build_menu() -> void:
 		_add_web_quality(left)
 	_slider(left, "Camera motion", "ride_motion", 0.0, 1.0, 0.05)
 	_slider(left, "Ride volume", "ride_volume", 0.0, 1.0, 0.05)
+	_slider(left, "Ambience volume", "amb_volume", 0.0, 1.0, 0.05)
 	_slider(left, "Steering sensitivity", "steer_sens", 0.4, 1.6, 0.05)
 	_slider(left, "Whip strength", "whip_strength", 0.4, 1.6, 0.05)
 	_slider(left, "Pop strength", "pop_strength", 0.5, 1.6, 0.05)
