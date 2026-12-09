@@ -34,3 +34,8 @@
 
 - The game recreates an abandoned MTB sim shown in TikTok dev-log videos. Its developer gave
   permission for the recreation.
+
+- **"Bicycle - rear hub ratchet clicking.wav"** by [jodybruchon](https://freesound.org/people/jodybruchon/), from
+  [Freesound](https://freesound.org/people/jodybruchon/sounds/433861/), [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+  (public domain). 32 single pawl clicks cut from the spin-down, high-passed and level-matched
+  (`assets/audio/hub_real_clicks.wav`); the stock hub fires them at the wheel's click rate.

@@ -24,8 +24,11 @@ const SR := 32000.0
 const POE := 54                  # engagement points per wheel revolution (a loud 54T ratchet)
 ## name, engagement points, ring modes, snap length, timing scatter, weak-tick chance, loudness
 const PROFILES := [
-	{"name": "Stock (54 POE)", "poe": 54, "modes": [], "burst": 0.00035, "jitter": 0.16, "weak": 0.12, "loud": 1.0,
-		"tone": false},
+	# REAL clicks: 32 single pawl strikes cut from a recording of a rear hub spinning down
+	# (Freesound 433861, CC0), each with its own natural ring, fired at the wheel's click rate.
+	# No pitch shifting, so it sounds like the hub at every speed.
+	{"name": "Stock (54 POE)", "poe": 54, "modes": [], "burst": 0.00035, "jitter": 0.05, "weak": 0.05, "loud": 1.0,
+		"tone": false, "grains": "res://assets/audio/hub_real_clicks.wav", "grain_len": 832},
 	{"name": "High engagement (690 POE)", "poe": 690,
 		"modes": [[3150.0, 0.007, 0.7], [4820.0, 0.006, 1.0], [6600.0, 0.005, 0.95], [8900.0, 0.004, 0.7],
 			[11300.0, 0.003, 0.45]],
@@ -57,6 +60,7 @@ var _weak := 0.12
 var _tone := false                # every pawl strike the same sharp click (a pitched whine)
 var _kick := 0.0
 var profile := 0
+var _profile_loaded := false     # the starting profile still has to load (its recorded clicks)
 var _rec: AudioStreamPlayer3D     # sample profiles: the recording plays here instead of the synth
 var _rec_rate := 0.0              # clicks per second in the recording as it is
 var _gen: AudioStreamGeneratorPlayback
@@ -79,6 +83,14 @@ var _nx := 0.0                   # noise high-pass memory
 var _ox := 0.0                   # output high-pass memories
 var _oy := 0.0
 var _wob := 0.0                  # slow random wander of the rate (wheel is never perfectly steady)
+# recorded-click profiles: the click bank and the clicks currently ringing
+var _grains := PackedFloat32Array()
+var _glen := 0
+var _gcount := 0
+var _last_grain := -1
+var _v_at := PackedInt32Array()     # start of each ringing click in _grains
+var _v_pos := PackedInt32Array()    # how far it has rung
+var _v_gain := PackedFloat32Array()
 
 
 func _ready() -> void:
@@ -87,6 +99,7 @@ func _ready() -> void:
 	st.buffer_length = 0.12
 	stream = st
 	_rng.seed = 5402
+	use_profile(profile)
 	_setup()
 	if is_inside_tree():
 		play()
@@ -113,6 +126,10 @@ func _setup() -> void:
 func set_state(click_rate: float, gain: float) -> void:
 	_rate = clampf(click_rate, 0.0, 9000.0)
 	_gain = clampf(gain * loudness, 0.0, 2.0)
+	if _glen > 0:
+		# a real hub is loudest coasting slowly; at speed wind and tyres bury it, and a fast
+		# buzz at full level just gets tiring, so it eases back
+		_gain *= lerpf(1.0, 0.45, smoothstep(90.0, 450.0, _rate))
 	if _rec:
 		var g := _gain if _rate > 4.0 else 0.0
 		_gain = 0.0                   # the synth stays quiet; the recording speaks
@@ -129,8 +146,9 @@ func set_state(click_rate: float, gain: float) -> void:
 ## Switch hub (index into PROFILES); the sound carries on with the new ratchet and rings.
 func use_profile(i: int) -> void:
 	i = clampi(i, 0, PROFILES.size() - 1)
-	if i == profile and not _a1.is_empty():
+	if i == profile and _profile_loaded:
 		return
+	_profile_loaded = true
 	profile = i
 	var p: Dictionary = PROFILES[i]
 	poe = int(p.poe)
@@ -143,6 +161,20 @@ func use_profile(i: int) -> void:
 	if _rec:
 		_rec.queue_free()
 		_rec = null
+	_grains = PackedFloat32Array()
+	_glen = 0
+	_v_at.clear()
+	_v_pos.clear()
+	_v_gain.clear()
+	if p.has("grains"):
+		var bank := load(str(p.grains)) as AudioStreamWAV
+		if bank:
+			var data := bank.data
+			_grains.resize(data.size() / 2)
+			for k in _grains.size():
+				_grains[k] = data.decode_s16(k * 2) / 32768.0
+			_glen = int(p.grain_len)
+			_gcount = _grains.size() / _glen
 	if p.has("sample"):
 		var st := load(str(p.sample)) as AudioStreamWAV
 		if st:
@@ -198,6 +230,8 @@ func render(n: int) -> PackedVector2Array:
 	# fast hubs blur into a buzz: shorter, quieter ticks keep that buzz a hiss of clicks, not a hum
 	var busy := smoothstep(60.0, 400.0, _rate)
 	var tick_gain := lerpf(1.0, 0.6, busy)
+	if _glen > 0:
+		return _render_grains(buf, n)
 	for i in n:
 		_level += (_gain - _level) * 0.0012               # ~25 ms smoothing, no zipper noise
 		if _rate > 0.0:
@@ -233,4 +267,41 @@ func render(n: int) -> PackedVector2Array:
 		_ox = out
 		_oy = hp
 		buf[i] = Vector2.ONE * clampf(hp * _level * 9.0, -1.0, 1.0)
+	return buf
+
+
+## Recorded clicks: each tick starts one of the real strikes (never the same one twice in a
+## row, a little louder or softer each time); overlapping strikes simply add up, as they do on
+## a real hub at speed.
+func _render_grains(buf: PackedVector2Array, n: int) -> PackedVector2Array:
+	for i in n:
+		_level += (_gain - _level) * 0.0012
+		if _rate > 0.0:
+			_wob += (_rng.randf_range(-1.0, 1.0) - _wob * 0.002) * 0.0004
+			_phase += _rate * (1.0 + clampf(_wob, -0.04, 0.04)) / SR
+			if _phase >= _next:
+				_phase -= _next
+				_next = 1.0 + _rng.randf_range(-_jitter, _jitter)
+				var g := _rng.randi_range(0, _gcount - 1)
+				if g == _last_grain:
+					g = (g + 1) % _gcount
+				_last_grain = g
+				var hit := _rng.randf_range(0.75, 1.0)
+				if _rng.randf() < _weak:
+					hit *= 0.5
+				if _v_at.size() < 24:
+					_v_at.append(g * _glen)
+					_v_pos.append(0)
+					_v_gain.append(hit)
+		var out := 0.0
+		var k := _v_at.size() - 1
+		while k >= 0:
+			out += _grains[_v_at[k] + _v_pos[k]] * _v_gain[k]
+			_v_pos[k] += 1
+			if _v_pos[k] >= _glen:
+				_v_at.remove_at(k)
+				_v_pos.remove_at(k)
+				_v_gain.remove_at(k)
+			k -= 1
+		buf[i] = Vector2.ONE * clampf(out * _level * 0.55, -1.0, 1.0)
 	return buf
