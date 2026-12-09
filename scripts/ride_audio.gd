@@ -20,9 +20,11 @@ class Frame:
 	var landing := 0.0
 	var bottomed := false
 	var crashed := false
+	var air := false              # neither wheel on the ground (the hub is muted in the air)
 
 var bike: Bike
 var terrain: Terrain
+var _hub_air := 1.0              # hub level: fades out in the air, back on landing
 var volume := 0.8:
 	set(value):
 		volume = clampf(value, 0.0, 1.0)
@@ -133,6 +135,7 @@ func _read_bike(frame: Frame) -> void:
 	frame.speed = bike.speed
 	frame.hub_rate = maxf(bike.rear_wheel_rate(), 0.0)
 	frame.drive = bike.in_throttle if bike.grounded[0] and not bike.is_crashed else 0.0
+	frame.air = not (bike.grounded[0] or bike.grounded[1])
 	frame.brake = bike.in_brake if not bike.is_crashed else 0.0
 	frame.roll = bike.contact_speed
 	frame.slip = bike.contact_skid
@@ -211,7 +214,9 @@ func mix_frame(frame: Frame, delta: float, rate: float) -> void:
 	var hub := int(GarageLook.current.get("hub", 0))
 	if hub != _hub.profile:
 		_hub.use_profile(hub)
-	_hub.set_state(_hub.clicks(frame.hub_rate) * rate, ratchet * volume * 1.6)
+	# no ratcheting in the air (user: it got grating on every jump); quick fade out, back on landing
+	_hub_air = move_toward(_hub_air, 0.0 if frame.air else 1.0, delta * (8.0 if frame.air else 20.0))
+	_hub.set_state(_hub.clicks(frame.hub_rate) * rate, ratchet * volume * 1.0 * _hub_air)
 	_drive.global_position = frame.crank
 	_mix(_drive, 0.34 * drive * speed_mix, lerpf(0.75, 1.4, speed_mix) * playback_pitch, delta)
 	var wind_gain := smoothstep(3.3, 27.0, frame.speed)
