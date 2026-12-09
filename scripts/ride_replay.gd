@@ -5,10 +5,17 @@ extends Node3D
 ## a new run; the session keeps the most recent runs (about 10 minutes in total) on one
 ## timeline, with a tick at each run start.
 ##
-## Playback uses separate visuals so scrubbing can't touch the live rigid bodies. Seven
-## cameras (chase, low filmer, side track, helmet cam, chin cam, drone, tripod), x1 /
-## x0.5 / x0.25 speed, scrubbing, camera cuts and slow-motion ranges for director mode, a
-## trim range, photos, and clips saved to user://replays (zstd) that load back later.
+## Playback uses separate visuals so scrubbing can't touch the live rigid bodies. Cameras:
+## chase, low filmer, side track, helmet cam, chin cam, drone, tripod, pan & follow (a filmer
+## who swings in behind once you pass), keyframes and a free camera. The filmer cameras are
+## planned from the whole recording (ReplayShots), so a shot is the same every time it's
+## watched, scrubbed or cut to. Director mode plays camera cuts, eased slow-motion ranges and
+## keyframed camera moves (fixed / tracking / following keys, so a stationary shot can turn
+## into a moving one). The timeline marks every jump and crash of the runs (with a speed
+## graph); J / L hop between them. Trim, loop, photos, an automatic edit, a jump-stats card,
+## the riding line in 3D, cinematic bars, a handheld feel, and clips saved to user://replays
+## (zstd). Videos: the browser records the canvas with MediaRecorder; the desktop game plays the
+## clip frame by frame into a Motion-JPEG .avi with sound (AviWriter) in Videos/MTB Sim.
 
 const STEP := 1.0 / 30.0
 const SESSION_FRAMES := 30 * 600          # about 10 minutes across all runs
@@ -16,10 +23,16 @@ const RUN_FRAMES := 30 * 300              # one run keeps its last 5 minutes
 const SAVE_DIR := "user://replays"
 const PHOTO_DIR := "user://photos"
 const FILE_EXT := ".mtbreplay"
-const FILE_VERSION := 1
+const FILE_VERSION := 2                   # 2: camera keyframes (1 still loads)
 const RATES := [1.0, 0.5, 0.25]
 const SLOW_RATE := 0.3                     # director-mode slow motion
-const CAMERAS := ["Chase", "Low filmer", "Side track", "Helmet cam", "Chin cam", "Drone", "Tripod"]
+const CAMERAS := ["Chase", "Low filmer", "Side track", "Helmet cam", "Chin cam", "Drone", "Tripod",
+	"Pan & follow", "Keyframes", "Free cam"]
+const CAM_KEYS := 8
+const CAM_FREE := 9
+const RAMP := 0.3                          # s slow motion takes to ease in and out
+const BARS_ASPECT := 2.39                  # cinematic bars
+const VIDEO_DIR := "MTB Sim"              # desktop videos: <Videos>/MTB Sim
 const ORANGE := Color("#f08a3c")
 const TEAL := Color("#4fd6c4")
 const TEXT := Color("#ececec")
@@ -90,6 +103,8 @@ window.mtbRec = window.mtbRec || (function () {
 """
 const RideAudio := preload("res://scripts/ride_audio.gd")
 const TireDust := preload("res://scripts/tire_dust.gd")
+const ReplayShots := preload("res://scripts/replay_shots.gd")
+const AviWriter := preload("res://scripts/avi_writer.gd")
 
 class Frame:
 	var bike_pose: Transform3D
@@ -117,7 +132,9 @@ class Run:
 	func length() -> float:
 		return maxf(0.0, (frames.size() - 1) * STEP)
 
-## The timeline: the playhead and markers, drawn in the video's style; click / drag scrubs.
+## The timeline: the playhead, the speed of the ride as a faint graph, markers for every jump
+## (yellow, width = airtime) and crash (red), camera cuts (blue), keyframes (teal diamonds),
+## slow motion and the trim range. Click / drag scrubs.
 class TimelineBar extends Control:
 	signal seek(t: float)
 	var total := 1.0
@@ -126,6 +143,10 @@ class TimelineBar extends Control:
 	var cuts: Array = []
 	var slow: Array = []
 	var trim := Vector2(-1, -1)
+	var events: Array = []
+	var keys: Array = []
+	var graph := PackedVector2Array()       # (t, 0..1 speed) samples
+	var loop := false
 
 	func _gui_input(event: InputEvent) -> void:
 		var press: bool = event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed
@@ -138,24 +159,48 @@ class TimelineBar extends Control:
 		return clampf(t / maxf(total, 0.001), 0.0, 1.0) * size.x
 
 	func _draw() -> void:
-		var mid := size.y * 0.5
+		var mid := size.y * 0.5 + 4.0
+		# speed graph behind the bar
+		if graph.size() > 1:
+			var pts := PackedVector2Array()
+			for g in graph:
+				pts.append(Vector2(_x(g.x), mid - 5.0 - g.y * (mid - 7.0)))
+			draw_polyline(pts, Color(1, 1, 1, 0.3), 1.5, true)
 		draw_rect(Rect2(0, mid - 3, size.x, 6), Color(1, 1, 1, 0.22))
 		for r: Vector2 in slow:
-			draw_rect(Rect2(_x(r.x), mid - 5, maxf(_x(r.y) - _x(r.x), 2.0), 10), Color("#f2c94c", 0.8))
+			draw_rect(Rect2(_x(r.x), mid - 5, maxf(_x(r.y) - _x(r.x), 2.0), 10), Color("#f2c94c", 0.55))
 		draw_rect(Rect2(0, mid - 3, _x(playhead), 6), Color(1, 1, 1, 0.55))
+		for e: Dictionary in events:
+			var x0 := _x(e.t0)
+			if e.kind == "jump":
+				var w := maxf(_x(e.t1) - x0, 3.0)
+				draw_rect(Rect2(x0, mid - 3, w, 6), Color("#ffd166", 0.95))
+				draw_colored_polygon(PackedVector2Array([Vector2(x0 + w * 0.5 - 4, mid + 13), Vector2(x0 + w * 0.5 + 4, mid + 13),
+					Vector2(x0 + w * 0.5, mid + 7)]), Color("#ffd166"))
+			else:
+				var c := Color("#ff5a5a")
+				draw_line(Vector2(x0 - 4, mid + 7), Vector2(x0 + 4, mid + 15), c, 2.0)
+				draw_line(Vector2(x0 + 4, mid + 7), Vector2(x0 - 4, mid + 15), c, 2.0)
 		for t: float in run_starts:
 			draw_line(Vector2(_x(t), mid - 9), Vector2(_x(t), mid + 9), Color(1, 1, 1, 0.85), 2.0)
 		for c: Dictionary in cuts:
 			var x := _x(c.t)
 			draw_colored_polygon(PackedVector2Array([Vector2(x - 5, mid - 15), Vector2(x + 5, mid - 15),
 				Vector2(x, mid - 8)]), Color("#3d8bff"))
+		for k: Dictionary in keys:
+			var x := _x(k.t)
+			draw_colored_polygon(PackedVector2Array([Vector2(x, mid - 19), Vector2(x + 5, mid - 14), Vector2(x, mid - 9),
+				Vector2(x - 5, mid - 14)]), Color("#4fd6c4"))
+		if keys.size() > 1:
+			draw_line(Vector2(_x(keys[0].t), mid - 14), Vector2(_x(keys[-1].t), mid - 14), Color("#4fd6c4", 0.45), 2.0)
 		if trim.x >= 0.0:
 			for t: float in [trim.x, trim.y]:
 				var x := _x(t)
 				draw_line(Vector2(x, mid - 13), Vector2(x, mid + 13), Color("#f08a3c"), 3.0)
 			draw_rect(Rect2(_x(trim.x), mid + 7, _x(trim.y) - _x(trim.x), 3), Color("#f08a3c", 0.8))
 		var px := _x(playhead)
-		draw_line(Vector2(px, mid - 14), Vector2(px, mid + 14), Color("#f08a3c"), 3.0)
+		draw_line(Vector2(px, mid - 16), Vector2(px, mid + 16), Color("#f08a3c"), 3.0)
+
 
 signal closed
 signal edit_requested(point: Vector3, heading: Vector3, guide: PackedVector3Array)
@@ -195,10 +240,27 @@ var _recording := false                    # "Download video" is playing the cli
 var _rec_tail := 0.0
 var _rec_hide_was := false
 var _cam_continuous := false
-var _cam_pos := Vector3.ZERO
-var _cam_look := Vector3.ZERO
-var _drone_t := 0.0
-var _drone_side := 1.0
+var _shots := ReplayShots.new()
+var _keys: Array = []                      # camera keyframes [{t, mode, pos, rot, fov}] sorted by t
+var _key_mode := ReplayShots.Key.TRACK
+var _subject := Vector3.ZERO
+var _free_xf := Transform3D()
+var _free_fov := 60.0
+var _free_look := false                    # right mouse held: mouse looks, WASD QE fly
+var _loop := false
+var _bars := false
+var _handheld := true
+var _show_line := false
+var _video_stats := false
+var _line: MeshInstance3D
+var _line_run := -1
+var _avi: AviWriter
+var _avi_cap: AudioEffectCapture
+var _avi_fps_was := 0
+var _rec_desktop := false
+var _rec_audio := PackedVector2Array()
+var _rec_samples := 0
+var _menu_page := "main"
 
 # --- visuals
 var _visual_parts: Array[Node3D] = []
@@ -229,7 +291,11 @@ var _toast: Label
 var _toast_t := 0.0
 var _menu: PanelContainer
 var _menu_box: VBoxContainer
-var _director_button: Button
+var _card: PanelContainer
+var _card_title: Label
+var _card_body: Label
+var _bar_top: ColorRect
+var _bar_bottom: ColorRect
 var _saved: PanelContainer
 var _saved_list: VBoxContainer
 
@@ -353,6 +419,7 @@ func open_saved(path: String, ragdoll: Ragdoll) -> bool:
 	_slow = data.get("slow", [])
 	_trim = data.get("trim", Vector2(-1, -1))
 	_camera_i = int(data.get("camera", 0))
+	_keys = data.get("keys", [])
 	_viewing_saved = String(data.get("title", path.get_file().get_basename()))
 	_begin(ragdoll, true)
 	_seek(_trim.x if _trim.x >= 0.0 else 0.0)
@@ -385,7 +452,13 @@ func _begin(ragdoll: Ragdoll, keep_edits := false) -> void:
 	if not keep_edits:
 		_cuts = []
 		_slow = []
+		_keys = []
 		_trim = Vector2(-1, -1)
+	if _camera_i == CAM_FREE:
+		_camera_i = 0
+	_shots.setup(_view_runs, _starts, terrain)
+	_line_run = -1
+	_build_graph()
 	_slow_start = -1.0
 	_rate_i = 0
 	_hide_ui = false
@@ -402,6 +475,9 @@ func close() -> void:
 		return
 	if _recording:
 		_stop_video(true)
+	if _free_look:
+		_free_look = false
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	active = false
 	_end_visuals()
 	if is_instance_valid(_live_ragdoll):
@@ -413,6 +489,8 @@ func close() -> void:
 
 func _end_visuals() -> void:
 	audio.set_replaying(false)
+	if is_instance_valid(_line):
+		_line.hide()
 	_visual_dust.clear()
 	_overlay.hide()
 	if is_instance_valid(_visual_bike):
@@ -443,16 +521,24 @@ func _current_run() -> int:
 
 func _effective_rate() -> float:
 	var r: float = RATES[_rate_i]
-	if _director and _in_slow(_playhead):
-		r *= SLOW_RATE
+	if _director:
+		r *= lerpf(1.0, SLOW_RATE, _slow_weight(_playhead))
 	return r
 
 
-func _in_slow(t: float) -> bool:
+## 0 = normal speed, 1 = full slow motion; eases in and out over RAMP at each end of a range.
+func _slow_weight(t: float) -> float:
+	var w := 0.0
 	for s: Vector2 in _slow:
-		if t >= s.x and t <= s.y:
-			return true
-	return _slow_start >= 0.0 and t >= _slow_start
+		var ramp := minf(RAMP, (s.y - s.x) * 0.5)
+		w = maxf(w, minf(smoothstep(s.x - 0.0001, s.x + ramp, t), 1.0 - smoothstep(s.y - ramp, s.y + 0.0001, t)))
+	if _slow_start >= 0.0 and t >= _slow_start:
+		w = 1.0
+	return w
+
+
+func _in_slow(t: float) -> bool:
+	return _slow_weight(t) > 0.5
 
 
 func _camera_at(t: float) -> int:
@@ -483,10 +569,15 @@ func _process(delta: float) -> void:
 	_toast.modulate.a = clampf(_toast_t, 0.0, 1.0)
 	_toast.visible = not _recording
 	var span := _range()
+	if _recording and _rec_desktop:
+		_capture_video_frame()
+		delta = 1.0 / VIDEO_FPS          # the video's own clock: smooth however slow the PC renders
 	if _recording and not _playing:
 		_rec_tail -= delta
 		if _rec_tail <= 0.0:
 			_stop_video(false)
+	if _camera_at(_playhead) == CAM_FREE and not _menu.visible and not _saved.visible:
+		_fly_free(delta)
 	if absf(_scrub) > 0.01:
 		_playing = false
 		_seek(clampf(_playhead + _scrub * delta * 3.0, span.x, span.y), true)
@@ -496,7 +587,10 @@ func _process(delta: float) -> void:
 		_playhead = minf(_playhead + delta * rate, span.y)
 		_play_events(before, _playhead, rate, delta)
 		if _playhead >= span.y:
-			_set_playing(false)
+			if _loop and not _recording:
+				_seek(span.x)
+			else:
+				_set_playing(false)
 	_apply_frame(delta)
 	_update_ui()
 
@@ -542,112 +636,240 @@ func _apply_frame(delta: float) -> void:
 	var skeleton := _visual_rider.skeleton
 	for i in mini(skeleton.get_bone_count(), mini(a.bones.size(), b.bones.size())):
 		skeleton.set_bone_pose(i, a.bones[i].interpolate_with(b.bones[i], rider_weight))
-	var heading := a.heading.lerp(b.heading, weight)
-	heading = heading.normalized() if heading.length_squared() > 0.01 else a.heading
-	_place_camera(_camera_at(_playhead), heading, a.crashed, delta)
+	_place_camera(_camera_at(_playhead), a.crashed, delta)
 	_gauges.show_state(lerpf(a.speed, b.speed, weight) * 3.6, a.steer, a.body, a.susp.x, a.susp.y,
 		a.crashed, a.steer_y, a.body_y)
 
 
 # ================================================================== cameras
 
-func _place_camera(mode: int, heading: Vector3, crashed: bool, delta: float) -> void:
-	var onboard := mode in [3, 4] and not crashed
-	_camera.set_meta("onboard", 1.0 if onboard else 0.0)
-	_fisheye.visible = onboard
-	_camera.set_cull_mask_value(20, not onboard)
-	if not onboard:
-		_head.reset()
+func _place_camera(mode: int, crashed: bool, delta: float) -> void:
 	var subject := _visual_bike.global_position + Vector3.UP * 0.65
 	if crashed:
 		var hips := _visual_rider.global_transform * _visual_rider.skeleton.get_bone_global_pose(0).origin
 		subject += (hips - subject).limit_length(5.0) * 0.45
 		if mode == 3 or mode == 4:
 			mode = 0           # rider-mounted views make no sense once they've let go
-	var side := heading.cross(Vector3.UP)
-	var bike_basis := _visual_bike.global_basis.orthonormalized()
-	_camera.fov = 69.0
+	_subject = subject
+	var onboard := mode in [3, 4]
+	_camera.set_meta("onboard", 1.0 if onboard else 0.0)
+	_fisheye.visible = onboard
+	_camera.set_cull_mask_value(20, not onboard)
+	if not onboard:
+		_head.reset()
+	else:
+		var at := _locate(_playhead)
+		var fr: Frame = _view_runs[at.x].frames[at.y]
+		# same head camera as live riding (HeadCam): looks down the line, ~level, 100°
+		var bike_basis := _visual_bike.global_basis.orthonormalized()
+		var pos := _visual_bike.global_transform * fr.head
+		var look := _head.update(delta, pos, bike_basis, Vector3.INF, terrain)
+		if mode == 3:
+			pos += look * Vector3(0, 0.06, -0.05)
+		else:
+			pos += look * Vector3(0, -0.09, -0.16)
+			look = look * Basis(Vector3.RIGHT, deg_to_rad(-14.0))
+		_camera.fov = HeadCam.vfov(_camera)
+		_camera.global_transform = Transform3D(look, pos)
+		_camera.near = 0.05 if mode == 3 else 0.12
+		return
+	var t := _playhead
+	var shot: Dictionary
 	match mode:
-		3, 4:
-			var at := _locate(_playhead)
-			var fr: Frame = _view_runs[at.x].frames[at.y]
-			# same head camera as live riding (HeadCam): looks down the line, ~level, 100°
-			var pos := _visual_bike.global_transform * fr.head
-			var look := _head.update(delta, pos, bike_basis, Vector3.INF, terrain)
-			if mode == 3:
-				pos += look * Vector3(0, 0.06, -0.05)
-			else:
-				pos += look * Vector3(0, -0.09, -0.16)
-				look = look * Basis(Vector3.RIGHT, deg_to_rad(-14.0))
-			_camera.fov = HeadCam.vfov(_camera)
-			_camera.global_transform = Transform3D(look, pos)
-			_camera.near = 0.05 if mode == 3 else 0.12
-			_cam_continuous = false
-			return
+		1:
+			shot = _shots.low_filmer(t, subject)
+		2:
+			shot = _shots.side_track(t, subject)
 		5:
-			_drone_cam(subject, heading, side, delta)
-			return
+			shot = _shots.drone(t, subject)
 		6:
-			_tripod_cam(subject, heading, side)
-			return
+			shot = _shots.tripod(t, subject)
+		7:
+			shot = _shots.pan_follow(t, subject)
+		CAM_KEYS:
+			shot = _shots.keyframed(_keys, t, subject)
+		CAM_FREE:
+			shot = {"xf": _free_xf, "fov": _free_fov}
+	if shot.is_empty():
+		shot = _shots.chase(t, subject)
+	var xf: Transform3D = shot.xf
+	if _handheld and mode in [1, 2, 5, 6, 7, CAM_KEYS]:
+		xf.basis = xf.basis * _shake(t, 0.5 if mode == 5 else 1.0)
 	_camera.near = 0.05
-	var offset := -heading * 5.0 + Vector3.UP * 1.8
-	if mode == 1:
-		offset = -heading * 3.8 - side * 2.0 - Vector3.UP * 0.25
-		_camera.fov = 77.0
-	elif mode == 2:
-		offset = -side * 7.2 + heading * 1.0 + Vector3.UP * 0.7
-		_camera.fov = 57.0
-	var eye := subject + offset
-	eye = _clear_ground(subject, eye)
-	_camera.global_position = eye
-	_camera.look_at(subject + heading * 0.35)
-	_cam_continuous = false
+	_camera.global_transform = xf
+	_camera.fov = shot.fov
 
 
-func _clear_ground(subject: Vector3, eye: Vector3) -> Vector3:
-	if terrain and subject.y > terrain.get_height(subject.x, subject.z) - 3.0:
-		for u: float in [0.35, 0.65, 1.0]:
-			var sample: Vector3 = subject.lerp(eye, u)
-			var clearance := terrain.get_height(sample.x, sample.z) + 0.45 - sample.y
-			eye.y += maxf(clearance, 0.0) / u
-	return eye
+## A filmer's hands: a slow, small wander in pitch, yaw and roll, the same every time t plays.
+func _shake(t: float, amount: float) -> Basis:
+	var a := 0.0045 * amount
+	var pitch := (sin(t * 1.31) + sin(t * 2.97 + 1.3) * 0.6 + sin(t * 7.3) * 0.15) * a
+	var yaw := (sin(t * 1.07 + 2.1) + sin(t * 3.41 + 0.4) * 0.5 + sin(t * 8.1 + 1.0) * 0.15) * a
+	var roll := (sin(t * 0.83 + 0.7) + sin(t * 2.3) * 0.4) * a * 0.6
+	return Basis.from_euler(Vector3(pitch, yaw, roll))
 
 
-## A drone that holds a drifting side-on framing with soft lag and cuts to a new spot when
-## the rider gets away or the hill hides them.
-func _drone_cam(subject: Vector3, heading: Vector3, side: Vector3, delta: float) -> void:
-	_drone_t += delta
-	var drift := sin(_drone_t * 0.17) * 0.5
-	var mark := subject + (side * _drone_side * cos(drift) + heading * sin(drift)) * 9.0 + Vector3.UP * 3.0
+## Free camera: right mouse looks, W A S D fly, Q E down / up, Shift faster, wheel zooms;
+## on a pad the left stick flies and the right stick looks.
+func _fly_free(delta: float) -> void:
+	var move := Vector3.ZERO
+	var look := Vector2.ZERO
+	if _free_look:
+		move.x = float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A))
+		move.z = float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))
+		move.y = float(Input.is_physical_key_pressed(KEY_E)) - float(Input.is_physical_key_pressed(KEY_Q))
+	for pad in Input.get_connected_joypads():
+		var l := Vector2(Input.get_joy_axis(pad, JOY_AXIS_LEFT_X), Input.get_joy_axis(pad, JOY_AXIS_LEFT_Y))
+		var r := Vector2(Input.get_joy_axis(pad, JOY_AXIS_RIGHT_X), Input.get_joy_axis(pad, JOY_AXIS_RIGHT_Y))
+		if l.length() > 0.15:
+			move += Vector3(l.x, 0.0, l.y)
+		if r.length() > 0.15:
+			look += r * 2.2 * delta
+	var speed := 9.0 * (3.0 if Input.is_physical_key_pressed(KEY_SHIFT) else 1.0)
+	_free_xf.origin += _free_xf.basis * move * speed * delta
+	if look != Vector2.ZERO:
+		_turn_free(look)
+
+
+func _turn_free(look: Vector2) -> void:
+	var e := _free_xf.basis.get_euler()
+	e.y -= look.x
+	e.x = clampf(e.x - look.y, -1.5, 1.5)
+	e.z = 0.0
+	_free_xf.basis = Basis.from_euler(e)
+
+
+# ================================================================== keyframes, jumps, auto edit
+
+## A keyframe from what the camera shows now. Track keys stay where they are and turn to follow
+## the rider; follow keys ride along with them; fixed keys don't move at all.
+func _add_key() -> void:
+	var key := _shots.make_key(_playhead, _key_mode, _camera.global_transform, _camera.fov, _subject)
+	_keys = _keys.filter(func(k: Dictionary) -> bool: return absf(k.t - _playhead) > 0.05)
+	_keys.append(key)
+	_keys.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.t < b.t)
+	var hint := "" if _camera_i == CAM_KEYS else " · camera “Keyframes” plays the move"
+	_toast_show("Keyframe %d · %s%s" % [_keys.find(key) + 1, ReplayShots.KEY_NAMES[_key_mode], hint])
+	_refresh_bar()
+
+
+func _delete_key() -> void:
+	var best := -1
+	for i in _keys.size():
+		if absf(_keys[i].t - _playhead) < 0.35 and (best < 0 or absf(_keys[i].t - _playhead) < absf(_keys[best].t - _playhead)):
+			best = i
+	if best < 0:
+		_toast_show("No keyframe here · move the playhead onto one (teal diamond)")
+		return
+	_keys.remove_at(best)
+	_toast_show("Keyframe removed")
+	_refresh_bar()
+
+
+func _cycle_key_mode() -> void:
+	_key_mode = (_key_mode + 1) % ReplayShots.KEY_NAMES.size()
+	_toast_show("New keyframes: %s" % ReplayShots.KEY_NAMES[_key_mode])
+
+
+## Hops to the next / previous jump or crash, a second before it.
+func _jump_event(d: int) -> void:
+	var list := _shots.events
+	if list.is_empty():
+		_toast_show("No jumps on this timeline")
+		return
+	var pick := -1
+	if d > 0:
+		for i in list.size():
+			if list[i].t0 - 1.0 > _playhead + 0.05:
+				pick = i
+				break
+	else:
+		for i in range(list.size() - 1, -1, -1):
+			if list[i].t0 - 1.0 < _playhead - 0.4:
+				pick = i
+				break
+	if pick < 0:
+		_toast_show("That's the %s one" % ("last" if d > 0 else "first"))
+		return
+	var e: Dictionary = list[pick]
+	_seek(maxf(e.t0 - 1.0, 0.0))
+	_set_playing(true)
+	_toast_show(_event_title(e))
+
+
+func _event_title(e: Dictionary) -> String:
+	if e.kind == "crash":
+		return "Crash"
+	var jumps := _shots.events.filter(func(x: Dictionary) -> bool: return x.kind == "jump")
+	return "Jump %d of %d · %.2f s air" % [jumps.find(e) + 1, jumps.size(), e.air]
+
+
+func _auto_edit() -> void:
+	var span := _range()
+	var edit := _shots.auto_edit(span)
+	_cuts = edit.cuts
+	_slow = edit.slow
+	_slow_start = -1.0
+	_director = true
+	_refresh_bar()
+	_menu.hide()
+	_seek(span.x)
+	_set_playing(true)
+	var jumps := _shots.events.filter(func(e: Dictionary) -> bool: return e.kind == "jump" and e.t0 >= span.x and e.t1 <= span.y)
+	_toast_show("Auto edit · %d jumps · %d cuts" % [jumps.size(), _cuts.size()])
+
+
+## The riding line of the run on screen, coloured by speed (blue slow, red fast).
+func _update_line() -> void:
+	var run := _locate(_playhead).x
+	if not _show_line:
+		if is_instance_valid(_line):
+			_line.hide()
+		return
+	if _line == null:
+		_line = MeshInstance3D.new()
+		_line.mesh = ImmediateMesh.new()
+		_line.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.vertex_color_use_as_albedo = true
+		_line.material_override = mat
+		add_child(_line)
+	_line.show()
+	if run == _line_run:
+		return
+	_line_run = run
+	var frames := _view_runs[run].frames
+	var lift := _line_lift(frames)
+	var mesh := _line.mesh as ImmediateMesh
+	mesh.clear_surfaces()
+	for pass_i in 2:
+		mesh.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+		for i in range(0, frames.size(), 2):
+			var fr: Frame = frames[i]
+			if fr.crashed:
+				break
+			var u := clampf(fr.speed * 3.6 / maxf(_shots.top_speed, 1.0), 0.0, 1.0)
+			mesh.surface_set_color(Color("#3d8bff").lerp(Color("#ffd166"), minf(u * 1.6, 1.0)).lerp(Color("#ff5a5a"), maxf(u * 2.0 - 1.0, 0.0)))
+			mesh.surface_add_vertex(fr.bike_pose.origin - Vector3.UP * (lift - 0.07 - pass_i * 0.05))
+		mesh.surface_end()
+
+
+## How high the recorded bike origin sits above the ground (median over grounded frames).
+func _line_lift(frames: Array[Frame]) -> float:
+	var list := PackedFloat32Array()
 	if terrain:
-		mark.y = maxf(mark.y, terrain.get_height(mark.x, mark.z) + 2.5)
-	if not _cam_continuous or _cam_pos.distance_to(subject) > 24.0 or delta <= 0.0:
-		_drone_side = -_drone_side if _cam_continuous else _drone_side
-		_cam_pos = subject + heading * 6.0 + side * _drone_side * 8.0 + Vector3.UP * 3.0
-		if terrain:
-			_cam_pos.y = maxf(_cam_pos.y, terrain.get_height(_cam_pos.x, _cam_pos.z) + 2.5)
-		_cam_look = subject
-		_cam_continuous = true
-	_cam_pos = _cam_pos.lerp(mark, 1.0 - exp(-0.9 * delta))
-	_cam_look = _cam_look.lerp(subject, 1.0 - exp(-5.0 * delta))
-	_camera.global_position = _cam_pos
-	_camera.look_at(_cam_look)
-	_camera.fov = clampf(rad_to_deg(2.0 * atan(3.2 / maxf(_cam_pos.distance_to(subject), 1.0))), 22.0, 70.0)
-
-
-## A filmer standing by the trail: placed ahead of the rider, it only pans and zooms;
-## it moves on once the rider is well past.
-func _tripod_cam(subject: Vector3, heading: Vector3, side: Vector3) -> void:
-	var to := subject - _cam_pos
-	if not _cam_continuous or to.length() > 32.0 or (to.dot(heading) > 14.0):
-		_cam_pos = subject + heading * 16.0 + side * (4.0 if randf() < 0.5 else -4.0)
-		if terrain:
-			_cam_pos.y = terrain.get_height(_cam_pos.x, _cam_pos.z) + 1.5
-		_cam_continuous = true
-	_camera.global_position = _cam_pos
-	_camera.look_at(subject)
-	_camera.fov = clampf(rad_to_deg(2.0 * atan(2.6 / maxf(_cam_pos.distance_to(subject), 1.0))), 14.0, 60.0)
+		for i in range(0, frames.size(), 15):
+			var fr := frames[i]
+			if fr.audio and not fr.audio.air and not fr.crashed:
+				var o := fr.bike_pose.origin
+				var g := terrain.get_height(o.x, o.z)
+				if absf(o.y - g) < 3.0:
+					list.append(o.y - g)
+	if list.is_empty():
+		return 0.4
+	list.sort()
+	return list[list.size() / 2]
 
 
 # ================================================================== controls
@@ -670,9 +892,27 @@ func _input(event: InputEvent) -> void:
 		return
 	if _menu.visible:
 		if _is(event, KEY_ESCAPE, JOY_BUTTON_B) or _is(event, KEY_NONE, JOY_BUTTON_START):
-			_menu.hide()
+			if _menu_page != "main":
+				_open_menu()
+			else:
+				_menu.hide()
 			get_viewport().set_input_as_handled()
 		return
+	# free camera: hold the right mouse button to look; W A S D Q E fly while it's held
+	var free := _camera_at(_playhead) == CAM_FREE
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
+		_free_look = event.pressed and free
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if _free_look else Input.MOUSE_MODE_VISIBLE
+		get_viewport().set_input_as_handled()
+		return
+	if _free_look:
+		if event is InputEventMouseMotion:
+			_turn_free(event.relative * 0.0035)
+		elif event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			_free_fov = clampf(_free_fov + (-4.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 4.0), 12.0, 100.0)
+		if event is InputEventKey and event.physical_keycode in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_SHIFT]:
+			get_viewport().set_input_as_handled()
+			return
 	var handled := true
 	if _is(event, KEY_ESCAPE, JOY_BUTTON_START):
 		_open_menu()
@@ -690,12 +930,28 @@ func _input(event: InputEvent) -> void:
 		_add_cut()
 	elif _is(event, KEY_S, JOY_BUTTON_Y):
 		_mark_slow()
+	elif _is(event, KEY_F, JOY_BUTTON_B):
+		if event is InputEventKey and event.shift_pressed:
+			_cycle_key_mode()
+		else:
+			_add_key()
+	elif _is(event, KEY_DELETE, JOY_BUTTON_INVALID) or _is(event, KEY_BACKSPACE, JOY_BUTTON_INVALID):
+		_delete_key()
+	elif _is(event, KEY_J, JOY_BUTTON_LEFT_SHOULDER):
+		_jump_event(-1)
+	elif _is(event, KEY_L, JOY_BUTTON_RIGHT_SHOULDER):
+		_jump_event(1)
 	elif _is(event, KEY_BRACKETLEFT, JOY_BUTTON_LEFT_STICK):
 		_set_trim_in()
 	elif _is(event, KEY_BRACKETRIGHT, JOY_BUTTON_RIGHT_STICK):
 		_set_trim_out()
 	elif _is(event, KEY_H, JOY_BUTTON_BACK):
 		_hide_ui = not _hide_ui
+	elif _is(event, KEY_O, JOY_BUTTON_INVALID):
+		_loop = not _loop
+		_toast_show("Loop %s" % ("on" if _loop else "off"))
+	elif _is(event, KEY_B, JOY_BUTTON_INVALID):
+		_bars = not _bars
 	elif _is(event, KEY_P, JOY_BUTTON_INVALID):
 		_take_photo()
 	elif _is(event, KEY_V, JOY_BUTTON_INVALID):
@@ -742,6 +998,14 @@ func _set_playing(on: bool) -> void:
 
 
 func _set_camera(i: int) -> void:
+	if i == CAM_FREE and _camera_at(_playhead) != CAM_FREE:
+		# the free camera starts from whatever was on screen
+		_free_xf = _camera.global_transform
+		_free_xf.basis = Basis.from_euler(Vector3(_free_xf.basis.get_euler().x, _free_xf.basis.get_euler().y, 0.0))
+		_free_fov = _camera.fov
+		_toast_show("Free cam · hold right mouse: look, W A S D Q E fly, wheel zoom · F sets a keyframe")
+	elif i == CAM_KEYS and _keys.is_empty():
+		_toast_show("No keyframes yet · line up a shot (Free cam or any camera) and press F")
 	_camera_i = i
 	_cam_continuous = false
 	# with director mode on and cuts placed, a manual change at this point is a new cut
@@ -794,56 +1058,163 @@ func _step_frame(d: int) -> void:
 
 # ================================================================== menu actions
 
-func _open_menu() -> void:
+## The replay's pause menu: two columns (playback + edit | view + save & share), toggles show
+## their state, the rarely used "clear" actions sit on their own page.
+func _open_menu(page := "main", focus := "") -> void:
 	_set_playing(false)
-	_director_button.text = "Director mode: %s  (cuts + slow motion play)" % ("on" if _director else "off")
-	_menu.show()
-	(_menu_box.get_child(0) as Button).grab_focus()
-
-
-func _menu_actions() -> Array:
-	return [
-		["Resume", func() -> void:
+	_scrub = 0.0
+	_free_look = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_menu_page = page
+	for c in _menu_box.get_children():
+		_menu_box.remove_child(c)
+		c.queue_free()
+	var buttons := {}
+	var add := func(box: Container, text: String, action: Callable, id: String) -> Button:
+		var b := _menu_button(text)
+		b.pressed.connect(action)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		box.add_child(b)
+		buttons[id] = b
+		return b
+	var toggle := func(box: Container, text: String, on: bool, flip: Callable) -> void:
+		add.call(box, "%s  ·  %s" % [text, "On" if on else "Off"], func() -> void:
+			flip.call()
+			_open_menu(_menu_page, text), text)
+	# header: title on the left, what's loaded on the right
+	var head := HBoxContainer.new()
+	var at := _locate(_playhead)
+	head.add_child(_label("REPLAY" if page == "main" else "CLEAR EDITS", 24, TEXT))
+	var info := _label("%s   ·   run %d of %d   ·   %s / %s" % [_viewing_saved if _viewing_saved != "" else
+		(map_name if map_name != "" else "Ride"), at.x + 1, _view_runs.size(), _clock(_playhead), _clock(_total)], 13, DIM)
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	if page == "main":
+		head.add_child(info)
+	_menu_box.add_child(head)
+	if page == "clear":
+		_menu.custom_minimum_size.x = 440
+		var col := VBoxContainer.new()
+		col.add_theme_constant_override("separation", 4)
+		_menu_box.add_child(col)
+		var cleared := func(what: String) -> void:
+			_refresh_bar()
+			_toast_show("%s cleared" % what)
+			_open_menu("main", "Clear edits…")
+		add.call(col, "Clear trim", func() -> void:
+			_trim = Vector2(-1, -1)
+			cleared.call("Trim"), "trim")
+		add.call(col, "Clear camera cuts (%d)" % _cuts.size(), func() -> void:
+			_cuts.clear()
+			cleared.call("Camera cuts"), "cuts")
+		add.call(col, "Clear slow motion (%d)" % _slow.size(), func() -> void:
+			_slow.clear()
+			_slow_start = -1.0
+			cleared.call("Slow motion"), "slow")
+		add.call(col, "Clear keyframes (%d)" % _keys.size(), func() -> void:
+			_keys.clear()
+			cleared.call("Keyframes"), "keys")
+		add.call(col, "Clear everything", func() -> void:
+			_trim = Vector2(-1, -1)
+			_cuts.clear()
+			_slow.clear()
+			_slow_start = -1.0
+			_keys.clear()
+			cleared.call("All edits"), "all")
+		_menu_box.add_child(_gap(6))
+		add.call(col, "Back", func() -> void: _open_menu("main", "Clear edits…"), "back")
+	else:
+		_menu.custom_minimum_size.x = 820
+		var cols := HBoxContainer.new()
+		cols.add_theme_constant_override("separation", 18)
+		_menu_box.add_child(cols)
+		var left := VBoxContainer.new()
+		var right := VBoxContainer.new()
+		for c: VBoxContainer in [left, right]:
+			c.add_theme_constant_override("separation", 4)
+			c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			cols.add_child(c)
+		left.add_child(_section("PLAYBACK"))
+		add.call(left, "Resume", func() -> void:
 			_menu.hide()
-			_set_playing(true)],
-		["Save clip", _save_clip],
-		["Take a photo", func() -> void:
-			_menu.hide()
-			_take_photo()],
-		["Download video (MP4)", _record_video],
-		["Director mode", func() -> void:
-			_director = not _director
-			_open_menu()],
-		["Back to the start of this run", func() -> void:
+			_set_playing(true), "Resume")
+		add.call(left, "Restart this run", func() -> void:
 			_menu.hide()
 			_seek(_starts[_current_run()])
-			_set_playing(true)],
-		["Previous run", func() -> void: _jump_run(-1)],
-		["Next run", func() -> void: _jump_run(1)],
-		["Trim this run only (in/out = run start/end)", func() -> void:
+			_set_playing(true), "restart")
+		var runs_row := HBoxContainer.new()
+		runs_row.add_theme_constant_override("separation", 4)
+		left.add_child(runs_row)
+		(add.call(runs_row, "‹  Previous run", func() -> void: _jump_run(-1), "prev") as Button).disabled = at.x == 0
+		(add.call(runs_row, "Next run  ›", func() -> void: _jump_run(1), "next") as Button).disabled = at.x >= _view_runs.size() - 1
+		left.add_child(_section("EDIT"))
+		add.call(left, "Auto edit  ·  cuts + slow-mo on your jumps", _auto_edit, "auto")
+		toggle.call(left, "Director mode (play cuts + slow-mo)", _director, func() -> void: _director = not _director)
+		add.call(left, "Trim to this run", func() -> void:
 			var r := _current_run()
 			_trim = Vector2(_starts[r], _starts[r] + _view_runs[r].length())
 			_refresh_bar()
 			_menu.hide()
 			_seek(_trim.x)
-			_set_playing(true)],
-		["Clear trim", func() -> void:
-			_trim = Vector2(-1, -1)
-			_refresh_bar()
-			_toast_show("Trim cleared")],
-		["Clear camera cuts", func() -> void:
-			_cuts.clear()
-			_refresh_bar()
-			_toast_show("Camera cuts cleared")],
-		["Clear slow motion", func() -> void:
-			_slow.clear()
-			_slow_start = -1.0
-			_refresh_bar()
-			_toast_show("Slow motion cleared")],
-		["Saved replays…", _show_saved],
-		["Edit the map from here", _edit_here],
-		["Exit replay (back to the pause menu)", close],
-	]
+			_set_playing(true), "trim")
+		add.call(left, "New keyframes  ·  %s" % ReplayShots.KEY_NAMES[_key_mode], func() -> void:
+			_key_mode = (_key_mode + 1) % ReplayShots.KEY_NAMES.size()
+			_open_menu("main", "keymode"), "keymode")
+		add.call(left, "Clear edits…", func() -> void: _open_menu("clear"), "Clear edits…")
+		right.add_child(_section("VIEW"))
+		toggle.call(right, "Loop", _loop, func() -> void: _loop = not _loop)
+		toggle.call(right, "Cinematic bars", _bars, func() -> void: _bars = not _bars)
+		toggle.call(right, "Handheld camera", _handheld, func() -> void: _handheld = not _handheld)
+		toggle.call(right, "Riding line", _show_line, func() -> void: _show_line = not _show_line)
+		toggle.call(right, "Jump stats in videos", _video_stats, func() -> void: _video_stats = not _video_stats)
+		right.add_child(_section("SAVE & SHARE"))
+		add.call(right, "Save clip", _save_clip, "save")
+		add.call(right, "Take a photo", func() -> void:
+			_menu.hide()
+			_take_photo(), "photo")
+		var web := OS.has_feature("web")
+		add.call(right, "Download video (MP4)" if web else "Save video (.avi with sound)", _record_video, "video")
+		add.call(right, "Saved replays…", _show_saved, "saved")
+		var foot := HBoxContainer.new()
+		foot.add_theme_constant_override("separation", 18)
+		_menu_box.add_child(_gap(4))
+		_menu_box.add_child(foot)
+		add.call(foot, "Edit the map from here", _edit_here, "edit")
+		add.call(foot, "Exit replay", close, "exit")
+		var keys := _label("Space play  ·  ← → scrub  ·  J L jumps  ·  C camera  ·  X cut  ·  S slow-mo  ·  F keyframe "
+			+ "(Shift+F type, Del remove)  ·  [ ] trim  ·  , . frame  ·  ↑ ↓ speed  ·  O loop  ·  B bars  ·  P photo  ·  "
+			+ "V video  ·  H hide UI", 12, DIM)
+		keys.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		keys.custom_minimum_size.x = 780
+		_menu_box.add_child(keys)
+	_menu.show()
+	_recenter_menu.call_deferred()
+	var target: Button = buttons.get(focus, buttons.get("Resume", buttons.get("back")))
+	if target:
+		target.grab_focus.call_deferred()
+
+
+func _recenter_menu() -> void:
+	_menu.reset_size()
+	var half := _menu.get_combined_minimum_size() * 0.5
+	_menu.offset_left = -half.x
+	_menu.offset_right = half.x
+	_menu.offset_top = -half.y
+	_menu.offset_bottom = half.y
+
+
+func _section(text: String) -> Control:
+	var l := _label(text, 12, ORANGE)
+	l.custom_minimum_size.y = 26
+	l.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	return l
+
+
+func _gap(h: float) -> Control:
+	var c := Control.new()
+	c.custom_minimum_size.y = h
+	return c
 
 
 func _jump_run(d: int) -> void:
@@ -893,7 +1264,7 @@ func _record_video() -> void:
 	if _recording:
 		return
 	if not OS.has_feature("web"):
-		_toast_show("Video download works in the browser version of the game")
+		_record_desktop()
 		return
 	JavaScriptBridge.eval(VIDEO_JS, true)
 	_set_playing(false)
@@ -919,14 +1290,98 @@ func _record_video() -> void:
 	_set_playing(true)
 
 
+static func video_dir() -> String:
+	var movies := OS.get_system_dir(OS.SYSTEM_DIR_MOVIES)
+	return movies.path_join(VIDEO_DIR) if movies != "" else ProjectSettings.globalize_path("user://videos")
+
+
+## Desktop: plays the trimmed range (or the whole timeline) on the video's own 30 fps clock,
+## so it's smooth however long each frame takes to grab, and writes every frame plus the
+## game's sound (a capture on the Master bus) into an .avi. Esc / B cancels.
+func _record_desktop() -> void:
+	var dir := video_dir()
+	DirAccess.make_dir_recursive_absolute(dir)
+	_set_playing(false)
+	_scrub = 0.0
+	_seek(_range().x)
+	_rec_hide_was = _hide_ui
+	_hide_ui = true
+	_update_ui()
+	_toast.visible = false
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	if not active:
+		return
+	var tex := get_viewport().get_texture()
+	var stamp := Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
+	_avi = AviWriter.new()
+	if not _avi.open(dir.path_join("mtb_replay_%s.avi" % stamp), tex.get_width(), tex.get_height(), VIDEO_FPS,
+			int(AudioServer.get_mix_rate())):
+		_avi = null
+		_hide_ui = _rec_hide_was
+		_toast.visible = true
+		_toast_show("Couldn't create the video file in %s" % dir)
+		return
+	_avi_cap = AudioEffectCapture.new()
+	_avi_cap.buffer_length = 2.0
+	AudioServer.add_bus_effect(0, _avi_cap)
+	_rec_audio = PackedVector2Array()
+	_rec_samples = 0
+	_avi_fps_was = Engine.max_fps
+	Engine.max_fps = VIDEO_FPS          # keeps the live sound in step with the video clock
+	_recording = true
+	_rec_desktop = true
+	_rec_tail = VIDEO_TAIL
+	_set_playing(true)
+
+
+## One video frame: what's on screen now, and the sound since the last one (kept in a small
+## buffer so frame-time jitter doesn't click).
+func _capture_video_frame() -> void:
+	if _avi == null:
+		return
+	var img := get_viewport().get_texture().get_image()
+	var rate := AudioServer.get_mix_rate()
+	var need := int(roundf(rate * (_avi.frames() + 1) / VIDEO_FPS)) - _rec_samples
+	var avail := _avi_cap.get_frames_available()
+	if avail > 0:
+		_rec_audio.append_array(_avi_cap.get_buffer(avail))
+	if _rec_audio.size() > need * 4:
+		_rec_audio = _rec_audio.slice(_rec_audio.size() - need * 2)
+	var sound := _rec_audio.slice(0, need)
+	_rec_audio = _rec_audio.slice(mini(need, _rec_audio.size()))
+	sound.resize(need)
+	_avi.add_frame(img.save_jpg_to_buffer(0.9), sound)
+	_rec_samples += need
+	if _avi.bytes() > 3_900_000_000:
+		_stop_video(false)
+
+
 func _stop_video(cancel: bool) -> void:
 	if not _recording:
 		return
 	_recording = false
-	JavaScriptBridge.eval("window.mtbRec.stop(%s)" % ("true" if cancel else "false"), true)
 	_set_playing(false)
 	_hide_ui = _rec_hide_was
 	_toast.visible = true
+	if _rec_desktop:
+		_rec_desktop = false
+		Engine.max_fps = _avi_fps_was
+		for i in AudioServer.get_bus_effect_count(0):
+			if AudioServer.get_bus_effect(0, i) == _avi_cap:
+				AudioServer.remove_bus_effect(0, i)
+				break
+		_avi_cap = null
+		var avi := _avi
+		_avi = null
+		if cancel:
+			avi.discard()
+			_toast_show("Video cancelled")
+			return
+		avi.close()
+		_toast_show("Video saved · %s  (%s)" % [avi.path, _clock(avi.frames() / float(VIDEO_FPS))])
+		return
+	JavaScriptBridge.eval("window.mtbRec.stop(%s)" % ("true" if cancel else "false"), true)
 	if cancel:
 		_toast_show("Video cancelled")
 		return
@@ -973,10 +1428,15 @@ func _save_clip() -> void:
 		.map(func(c: Dictionary) -> Dictionary: return {"t": c.t + shift, "cam": c.cam})
 	var slow := _slow.filter(func(s: Vector2) -> bool: return s.y >= span.x and s.x <= span.y) \
 		.map(func(s: Vector2) -> Vector2: return Vector2(maxf(s.x, span.x), minf(s.y, span.y)) + Vector2.ONE * shift)
+	var keys := _keys.filter(func(k: Dictionary) -> bool: return k.t >= span.x and k.t <= span.y) \
+		.map(func(k: Dictionary) -> Dictionary:
+			var c := k.duplicate()
+			c.t += shift
+			return c)
 	var stamp := Time.get_datetime_string_from_system()
 	var title := "%s · %s" % [map_name if map_name != "" else "Ride", stamp.replace("T", " ").substr(0, 16)]
 	var data := {"version": FILE_VERSION, "title": title, "map": map_name, "date": stamp,
-		"runs": runs, "cuts": cuts, "slow": slow, "camera": _camera_i, "length": offset - STEP}
+		"runs": runs, "cuts": cuts, "slow": slow, "keys": keys, "camera": _camera_i if _camera_i != CAM_FREE else 0, "length": offset - STEP}
 	DirAccess.make_dir_recursive_absolute(SAVE_DIR)
 	var path := "%s/%s%s" % [SAVE_DIR, stamp.replace(":", "-").replace("T", "_"), FILE_EXT]
 	var f := FileAccess.open_compressed(path, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
@@ -1016,7 +1476,7 @@ func _read_file(path: String) -> Dictionary:
 	if f == null:
 		return {}
 	var d: Variant = f.get_var()
-	if d is not Dictionary or int(d.get("version", 0)) != FILE_VERSION:
+	if d is not Dictionary or int(d.get("version", 0)) < 1 or int(d.get("version", 0)) > FILE_VERSION:
 		return {}
 	var runs: Array[Run] = []
 	for rd: Dictionary in d["runs"]:
@@ -1125,6 +1585,9 @@ func _show_saved() -> void:
 # ================================================================== UI
 
 func _update_ui() -> void:
+	_update_bars()
+	_update_card()
+	_update_line()
 	_ui_root.visible = not _hide_ui
 	if _hide_ui:
 		return
@@ -1135,13 +1598,19 @@ func _update_ui() -> void:
 	var slow_now := _director and _in_slow(_playhead)
 	_rate_pill.visible = rate < 0.999 or slow_now
 	_rate_label.text = ("Slow motion x%s" if slow_now else "Playback x%s") % _rate_text(rate)
-	_cam_label.text = "CAMERA  ·  %s" % String(CAMERAS[_camera_at(_playhead)]).to_upper()
+	var cam := _camera_at(_playhead)
+	var cam_text := String(CAMERAS[cam]).to_upper()
+	if cam == CAM_KEYS:
+		cam_text += "  ·  %d KEY%s" % [_keys.size(), "" if _keys.size() == 1 else "S"]
+	elif cam == CAM_FREE:
+		cam_text += "  ·  HOLD RIGHT MOUSE"
+	_cam_label.text = "CAMERA  ·  %s" % cam_text
 	var state := "PLAYING" if _playing else ("SCRUBBING" if absf(_scrub) > 0.01 else "PAUSED")
 	_state_label.text = state
 	if _state_icon:
 		_state_icon.texture = Icons.tex({"PLAYING": "play", "SCRUBBING": "scrub", "PAUSED": "pause"}[state], 32)
 	_state_rate.text = "x" + _rate_text(RATES[_rate_i])
-	_time_label.text = "%s  /  %s" % [_clock(_playhead), _clock(_total)]
+	_time_label.text = "%s%s  /  %s" % ["LOOP   " if _loop else "", _clock(_playhead), _clock(_total)]
 	_bar.playhead = _playhead
 	_bar.queue_redraw()
 	_update_hints()
@@ -1156,18 +1625,60 @@ func _refresh_bar() -> void:
 		slow.append(Vector2(_slow_start, maxf(_slow_start, _playhead)))
 	_bar.slow = slow
 	_bar.trim = _trim
+	_bar.events = _shots.events
+	_bar.keys = _keys
 	_bar.queue_redraw()
+
+
+func _build_graph() -> void:
+	var g := PackedVector2Array()
+	var t := 0.0
+	while t <= _total:
+		var at := _shots.locate(t)
+		var spd: PackedFloat32Array = _shots.speeds[int(at.x)]
+		g.append(Vector2(t, spd[int(at.y)] / maxf(_shots.top_speed, 1.0)))
+		t += maxf(_total / 400.0, STEP)
+	_bar.graph = g
+
+
+func _update_bars() -> void:
+	_bar_top.visible = _bars
+	_bar_bottom.visible = _bars
+	if _bars:
+		var vs := get_viewport().get_visible_rect().size
+		var h := maxf((vs.y - vs.x / BARS_ASPECT) * 0.5, 0.0)
+		_bar_top.position = Vector2.ZERO
+		_bar_top.size = Vector2(vs.x, h)
+		_bar_bottom.position = Vector2(0, vs.y - h)
+		_bar_bottom.size = Vector2(vs.x, h)
+
+
+## The jump card: airtime, height, distance and landing speed while a jump plays (and a moment
+## after it lands).
+func _update_card() -> void:
+	var e := {}
+	for x: Dictionary in _shots.events:
+		if x.kind == "jump" and _playhead >= x.t0 - 0.05 and _playhead <= x.t1 + 1.6:
+			e = x
+	var show := not e.is_empty() and ((not _hide_ui and not _recording) or (_recording and _video_stats))
+	_card.visible = show
+	if not show:
+		return
+	var jumps := _shots.events.filter(func(x: Dictionary) -> bool: return x.kind == "jump")
+	_card_title.text = "JUMP %d OF %d" % [jumps.find(e) + 1, jumps.size()]
+	_card_body.text = "AIR  %.2f s     HEIGHT  %.1f m     DISTANCE  %.0f m     LANDED  %.0f km/h" % [
+		e.air, e.height, e.dist, e.land_kmh]
 
 
 func _update_hints() -> void:
 	var pad := Input.get_connected_joypads().size() > 0
 	var list: Array
 	if pad:
-		list = [["A", "Pause" if _playing else "Play"], ["LT RT", "Scrub"], ["D-pad", "Camera / speed"],
-			["X", "Cut"], ["Y", "Slow-mo"], ["L3 R3", "Trim"], ["View", "Hide UI"], ["Start", "Menu"]]
+		list = [["A", "Pause" if _playing else "Play"], ["LT RT", "Scrub"], ["LB RB", "Jumps"], ["D-pad", "Camera / speed"],
+			["X", "Cut"], ["Y", "Slow-mo"], ["B", "Keyframe"], ["View", "Hide UI"], ["Start", "Menu"]]
 	else:
-		list = [["Space", "Pause" if _playing else "Play"], ["Left Right", "Scrub"], ["C  Up Down", "Camera / speed"],
-			["X", "Cut"], ["S", "Slow-mo"], ["[ ]", "Trim"], ["P", "Photo"], ["V", "Video"], ["H", "Hide UI"], ["Esc", "Menu"]]
+		list = [["Space", "Pause" if _playing else "Play"], ["← →", "Scrub"], ["J L", "Jumps"], ["C", "Camera"],
+			["X", "Cut"], ["S", "Slow-mo"], ["F", "Keyframe"], ["H", "Hide UI"], ["Esc", "Menu · all keys"]]
 	var sig := str(list)
 	if sig == _hint_sig:
 		return
@@ -1191,6 +1702,13 @@ func _build_overlay() -> void:
 	_overlay = CanvasLayer.new()
 	_overlay.layer = 10
 	add_child(_overlay)
+	_bar_top = ColorRect.new()
+	_bar_bottom = ColorRect.new()
+	for b: ColorRect in [_bar_top, _bar_bottom]:
+		b.color = Color.BLACK
+		b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b.hide()
+		_overlay.add_child(b)
 	_ui_root = Control.new()
 	_ui_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_ui_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1247,8 +1765,8 @@ func _build_overlay() -> void:
 	_gauges.anchor_top = 1.0
 	_gauges.anchor_bottom = 1.0
 	_gauges.offset_left = 26
-	_gauges.offset_top = -205
-	_gauges.offset_bottom = -110
+	_gauges.offset_top = -217
+	_gauges.offset_bottom = -122
 
 	# button hints, bottom-right above the timeline
 	_hints = HBoxContainer.new()
@@ -1260,7 +1778,7 @@ func _build_overlay() -> void:
 	_hints.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_hints.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_hints.offset_right = -28
-	_hints.offset_bottom = -128
+	_hints.offset_bottom = -140
 	_ui_root.add_child(_hints)
 
 	# timeline panel, bottom
@@ -1278,7 +1796,7 @@ func _build_overlay() -> void:
 	panel.anchor_right = 1.0
 	panel.offset_left = 20
 	panel.offset_right = -20
-	panel.offset_top = -112
+	panel.offset_top = -124
 	panel.offset_bottom = -16
 	_ui_root.add_child(panel)
 	var col := VBoxContainer.new()
@@ -1300,7 +1818,7 @@ func _build_overlay() -> void:
 	top.add_child(_time_label)
 	col.add_child(top)
 	_bar = TimelineBar.new()
-	_bar.custom_minimum_size.y = 36
+	_bar.custom_minimum_size.y = 48
 	_bar.seek.connect(func(t: float) -> void:
 		_set_playing(false)
 		_seek(t, true))
@@ -1316,17 +1834,28 @@ func _build_overlay() -> void:
 	_toast.modulate.a = 0.0
 	_overlay.add_child(_toast)
 
-	# replay menu
-	_menu = _center_panel(560)
+	# jump card, top-right under the camera pill
+	_card = _pill()
+	_card.anchor_left = 1.0
+	_card.anchor_right = 1.0
+	_card.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_card.offset_right = -24
+	_card.offset_top = 64
+	var card_col := VBoxContainer.new()
+	card_col.add_theme_constant_override("separation", 0)
+	_card_title = _label("", 13, Color("#ffd166"))
+	_card_body = _label("", 15, TEXT)
+	card_col.add_child(_card_title)
+	card_col.add_child(_card_body)
+	_card.add_child(card_col)
+	_card.hide()
+	_overlay.add_child(_card)
+
+	# replay menu (filled in by _open_menu)
+	_menu = _center_panel(820)
 	_menu_box = VBoxContainer.new()
-	_menu_box.add_theme_constant_override("separation", 4)
+	_menu_box.add_theme_constant_override("separation", 6)
 	_menu.add_child(_menu_box)
-	for entry: Array in _menu_actions():
-		var b := _menu_button(entry[0])
-		b.pressed.connect(entry[1])
-		_menu_box.add_child(b)
-		if entry[0] == "Director mode":
-			_director_button = b
 	_overlay.add_child(_menu)
 	_menu.hide()
 

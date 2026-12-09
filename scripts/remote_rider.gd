@@ -20,6 +20,8 @@ var _parts: Array[Node3D] = []
 var _paint := {}
 var _tag: Label3D
 var _style := {}
+var _look := {}
+var _art := {}                    # layer -> ImageTexture: their painted / uploaded artwork
 var _shadows := true
 static var _plain: StandardMaterial3D        # untextured parts, coloured per vertex
 static var _tyre: StandardMaterial3D
@@ -64,9 +66,18 @@ func set_look(look: Dictionary) -> void:
 		_rider.global_transform = keep
 		_finish(_rider)
 		_shadows = true           # new meshes cast shadows; pose() turns them off again if far
+	_look = look
 	var mats := _rider.own_mats
-	GarageLook.apply_rider_to(look, func(key: String) -> Material: return mats.get(key), false)
+	GarageLook.apply_rider_to(look, func(key: String) -> Material: return mats.get(key), false, _art)
 	Bike.paint_tree(_bike, look, _paint)
+
+
+## Their artwork arrived or changed: {layer: ImageTexture} (missing layer = none).
+func set_art(art: Dictionary) -> void:
+	_art = art
+	if _rider:
+		var mats := _rider.own_mats
+		GarageLook.apply_rider_to(_look, func(key: String) -> Material: return mats.get(key), false, _art)
 
 
 func pose(fr: Array, eye: Vector3) -> void:

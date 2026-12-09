@@ -108,6 +108,9 @@ const RIDER_KEYS := ["name", "top_style", "top_pattern", "top_a", "top_b", "top_
 	"skin", "hair", "fh_shell_on", "fh_shell", "fh_accent_on", "fh_accent", "fh_clean", "fh_stickers", "fh_finish"]
 const BIKE_KEYS := ["frame_on", "frame", "accent_on", "accent", "decal_on", "decal", "fork_on", "fork", "finish", "hub"]
 
+## Artwork sent to other riders: WebP, small enough for one multiplayer message.
+const ART_NET_MAX := 60000          # base64 characters (the server takes 64 KB frames)
+
 static var current := {}
 static var art := {}        # layer -> Image (RGBA8)
 static var art_tex := {}    # layer -> ImageTexture
@@ -167,6 +170,33 @@ static func art_blank(layer: String) -> bool:
 static func art_changed(layer: String) -> void:
 	(art_tex[layer] as ImageTexture).update(art[layer])
 	art_material(layer).set_shader_parameter("has_art", not art_blank(layer))
+
+
+## A layer's artwork for other riders: {"h": short hash, "d": base64 WebP}, {} if blank.
+static func art_packet(layer: String) -> Dictionary:
+	if art_blank(layer):
+		return {}
+	var img := (art[layer] as Image).duplicate() as Image
+	# lower quality until it fits; very busy artwork goes at half size
+	for half in [false, true]:
+		if half:
+			img.resize(maxi(1, img.get_width() / 2), maxi(1, img.get_height() / 2), Image.INTERPOLATE_BILINEAR)
+		for q: float in [0.8, 0.6, 0.45]:
+			var b64 := Marshalls.raw_to_base64(img.save_webp_to_buffer(true, q))
+			if b64.length() <= ART_NET_MAX:
+				return {"h": b64.sha256_text().left(16), "d": b64}
+	return {}
+
+
+## Decode art_packet()'s "d" into a texture (null if it isn't a valid picture).
+static func art_from_packet(b64: String) -> ImageTexture:
+	var img := Image.new()
+	if b64.length() > ART_NET_MAX + 16 or img.load_webp_from_buffer(Marshalls.base64_to_raw(b64)) != OK:
+		return null
+	if img.get_width() > 1024 or img.get_height() > 1024:
+		return null
+	img.convert(Image.FORMAT_RGBA8)
+	return ImageTexture.create_from_image(img)
 
 
 static func art_material(layer: String) -> ShaderMaterial:
@@ -248,8 +278,9 @@ static func apply_rider(look: Dictionary) -> void:
 
 
 ## Paint a look onto a set of rider materials: the shared ones (the player) or another rider's
-## own copies (RiderSkin.for_other_rider; `with_art` false: their drawings aren't sent).
-static func apply_rider_to(look: Dictionary, mat: Callable, with_art: bool) -> void:
+## own copies (RiderSkin.for_other_rider; `with_art` false: not the player's own drawings,
+## but `other_art` {layer: ImageTexture}, the other rider's, received over the network).
+static func apply_rider_to(look: Dictionary, mat: Callable, with_art: bool, other_art := {}) -> void:
 	for k: String in DEFAULT:
 		if not look.has(k) or typeof(look[k]) != typeof(DEFAULT[k]) and not (DEFAULT[k] is int and look[k] is float):
 			look = look.duplicate()
@@ -271,7 +302,12 @@ static func apply_rider_to(look: Dictionary, mat: Callable, with_art: bool) -> v
 			continue
 		var a: Dictionary = ART[layer]
 		if not with_art:
-			m.set_shader_parameter("has_art", false)
+			var t: Variant = other_art.get(layer)
+			m.set_shader_parameter("has_art", t is ImageTexture)
+			if t is ImageTexture:
+				m.set_shader_parameter("art_tex", t)
+				if not a.has("wrap"):
+					m.set_shader_parameter("art_rect", Vector3(a["xr"], a["y0"], a["y1"]))
 			continue
 		if not art_tex.has(layer):
 			set_art(layer, null)

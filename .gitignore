@@ -14,3 +14,7 @@ vpsdetails.txt
 
 # python bytecode
 __pycache__/
+
+# local build archives and test-run screenshots
+build.zip
+core/

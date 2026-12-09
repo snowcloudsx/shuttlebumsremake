@@ -37,6 +37,8 @@ const POSES := [
 	["back", "WEIGHT BACK", "On the ground, body stick back", "ground", Vector2(0, -1)],
 	["preload", "PRELOAD", "Holding pop, before the lip", "ground", Vector2(0, 0)],
 	["landing", "LANDING", "Soaking up a landing", "ground", Vector2(0, 0)],
+	["carve_left", "CARVE LEFT", "Leaning hard into a left turn (blends in with the lean)", "ground", Vector2(0, 0)],
+	["carve_right", "CARVE RIGHT", "Leaning hard into a right turn (blends in with the lean)", "ground", Vector2(0, 0)],
 	["air", "IN THE AIR", "In the air, body stick centred", "air", Vector2(0, 0)],
 	["air_forward", "NOSE DOWN", "In the air, body stick forward", "air", Vector2(0, 1)],
 	["whip_left", "WHIP: LEAN IN LEFT", "In the air, body stick left", "air", Vector2(-1, 0)],
@@ -55,6 +57,9 @@ const DEFAULTS := {
 	"back": {"fwd": 0.14, "lower": 0.05, "chest": 10.0},
 	"preload": {"lower": 0.16, "fwd": 0.04},
 	"landing": {"lower": 0.22, "fwd": 0.03},
+	# day2video4 0.4-2 s: hips dropped into the turn, inside knee out, outside leg long, chest low
+	"carve_left": {"lower": 0.15, "hang": -0.16, "hip_twist": -12.0, "chest": -14.0, "fwd": 0.03, "knee_out_l": 42.0, "knee_out_r": 0.0, "head_turn": -14.0},
+	"carve_right": {"lower": 0.15, "hang": 0.16, "hip_twist": 12.0, "chest": -14.0, "fwd": 0.03, "knee_out_r": 42.0, "knee_out_l": 0.0, "head_turn": 14.0},
 	"air": {"lower": -0.03},
 	"air_forward": {"fwd": -0.08, "chest": -12.0},
 	"whip_left": {"lay_over": 39.0, "hip_twist": 32.0, "chest": -29.0, "hang": 0.20, "lower": 0.29, "fwd": -0.12, "knee_out_l": 32.0},

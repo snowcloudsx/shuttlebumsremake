@@ -221,6 +221,10 @@ static func remember_map(id: int, map_name: String, sig := "", version := 1) -> 
 ## anything else: "sig-" + its fingerprint, so riders on identical ground (Green Hills, or the
 ## same unshared map) still meet.
 static func map_identity(t: Terrain) -> Dictionary:
+	# in a Workshop build session: one shared riding room for the whole session (fingerprints
+	# can differ between its members, e.g. one has the map tracked as a community download)
+	if CoEdit.instance and CoEdit.instance.ride_key() != "":
+		return {"key": CoEdit.instance.ride_key(), "name": "Build session " + CoEdit.instance.code, "id": 0}
 	var now := signature(t)
 	var cf := ConfigFile.new()
 	if cf.load(TRACK_FILE) == OK:

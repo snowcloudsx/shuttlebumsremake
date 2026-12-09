@@ -56,7 +56,7 @@ var terrain: Terrain
 var _web := OS.has_feature("web")
 var _sections: Array = []      # Dictionary: idx, cols, hs, mesh (sand), plants: Array, valid, nodes...
 var _sand_mat: ShaderMaterial
-var _plant_mat: StandardMaterial3D
+var _plant_mat: Material
 var _poll_i := 0
 var _poll_t := 0.0
 
@@ -76,10 +76,7 @@ func build() -> void:
 	sh.code = OVERLAY_SHADER
 	_sand_mat = ShaderMaterial.new()
 	_sand_mat.shader = sh
-	_plant_mat = StandardMaterial3D.new()
-	_plant_mat.vertex_color_use_as_albedo = true
-	_plant_mat.vertex_color_is_srgb = true
-	_plant_mat.roughness = 0.95
+	_plant_mat = Trees.material()          # vertex colours + wind sway
 	var rng := RandomNumberGenerator.new()
 	rng.seed = SEED
 	var pts: PackedVector2Array = terrain._trail
@@ -212,6 +209,17 @@ func _build_sand(sec: Dictionary) -> void:
 	node.mesh = am
 
 
+## Pines as [Vector3(x, z, crown radius)] for CanopyLight (dappled shade under the trees).
+func tree_points() -> Array:
+	var out: Array = []
+	for sec: Dictionary in _sections:
+		for it: Dictionary in sec["plants"]:
+			if it["kind"] != "bush":
+				var p: Vector2 = it["p"]
+				out.append(Vector3(p.x, p.y, float(it["h"]) * 0.55))
+	return out
+
+
 # ---------------------------------------------------------------- scrub and pines
 
 func _scatter_plants(sec: Dictionary, pts: PackedVector2Array, tang: PackedVector2Array, s0: float, s1: float,
@@ -223,7 +231,11 @@ func _scatter_plants(sec: Dictionary, pts: PackedVector2Array, tang: PackedVecto
 		var s := s0 + rng.randf_range(0.0, 6.0)
 		while s < s1:
 			var lat := side * rng.randf_range(half + 4.0, half + 14.0)
-			_add_plant(plants, pts, tang, s, lat, {"kind": "pine", "h": rng.randf_range(3.0, 6.5), "seed": rng.randi()})
+			# mostly pines and spruce, now and then a broadleaf
+			var pick := rng.randf()
+			var kind := "pine" if pick < 0.55 else "spruce" if pick < 0.8 else "leaf"
+			_add_plant(plants, pts, tang, s, lat, {"kind": kind, "h": rng.randf_range(3.5, 7.5) if kind != "leaf"
+				else rng.randf_range(4.0, 6.5), "seed": rng.randi()})
 			s += rng.randf_range(5.0, 11.0)
 		# scrub between the lines and along the loam
 		s = s0 + rng.randf_range(0.0, 2.0)
@@ -269,8 +281,10 @@ func _build_plants(sec: Dictionary) -> void:
 		rng.seed = it["seed"]
 		var p: Vector2 = it["p"]
 		var base := Vector3(p.x, terrain.get_height(p.x, p.y), p.y)
-		if it["kind"] == "pine":
-			pine(trunks, foliage, rng, base, it["h"])
+		if it["kind"] == "pine" or it["kind"] == "spruce":
+			Trees.pine(trunks, foliage, rng, base, it["h"], Trees.Kind.SPRUCE if it["kind"] == "spruce" else Trees.Kind.PINE)
+		elif it["kind"] == "leaf":
+			Trees.broadleaf(trunks, foliage, rng, base, it["h"])
 		else:
 			bush(foliage, rng, base, it["size"])
 	sec["valid"] = valid
@@ -307,23 +321,10 @@ func _build_plants(sec: Dictionary) -> void:
 		cs.disabled = false
 
 
-## A small pine: thin tapering trunk and four stacked needle cones, slightly leaning.
+## A pine (Trees.pine; kept for the physics park and other callers).
 static func pine(trunks: TrailRocks.Geo, foliage: TrailRocks.Geo, rng: RandomNumberGenerator, base: Vector3,
 		height: float) -> void:
-	var lean := Vector3(rng.randf_range(-1.0, 1.0), 0.0, rng.randf_range(-1.0, 1.0)) * 0.03 * height
-	var top := base + Vector3.UP * height + lean
-	var r0 := 0.07 + height * 0.022
-	_prism(trunks, base - Vector3.UP * 0.3, top, r0, r0 * 0.3, 6, TRUNK, TRUNK.darkened(0.2))
-	var layers := 4
-	var green := NEEDLES.lerp(NEEDLES_LIGHT, rng.randf() * 0.6)
-	for l in layers:
-		var f := float(l) / layers
-		var y0 := lerpf(0.28, 0.78, f) * height
-		var h := height * lerpf(0.42, 0.3, f)
-		var r := height * lerpf(0.3, 0.13, f) * rng.randf_range(0.85, 1.15)
-		var c0 := base + lean * (y0 / height) + Vector3.UP * y0
-		var tip := c0 + Vector3.UP * h + lean * (h / height)
-		_cone(foliage, rng, c0, tip, r, 7, green.darkened(0.25 - f * 0.15), green.lightened(0.08 * f))
+	Trees.pine(trunks, foliage, rng, base, height)
 
 
 ## A scrub bush: a few squashed, faceted clumps of olive leaves.
@@ -382,8 +383,8 @@ static func _blob(g: TrailRocks.Geo, rng: RandomNumberGenerator, o: Vector3, r: 
 		top.append(o + Vector3(cos(a) * rr * 0.6, h * rng.randf_range(0.7, 0.9), sin(a) * rr * 0.6))
 	var apex := o + Vector3(0.0, h, 0.0)
 	var dark := col.darkened(0.3)
-	dark.a = 1.0
-	col.a = 1.0
+	dark.a = 0.0                   # sway weight (Trees wind shader): base still, top moves a little
+	col.a = 0.35
 	for s in sides:
 		var k := (s + 1) % sides
 		var out := (mid[s] + mid[k]) * 0.5 - o

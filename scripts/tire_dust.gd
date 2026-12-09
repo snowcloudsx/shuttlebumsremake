@@ -14,6 +14,7 @@ const CrashDust := preload("res://scripts/crash_dust.gd")
 const ROOST_MIN := 0.33          # scrub strength (after dirt) that starts the roost spray
 const TAKEOFF_SPEED := 6.0       # m/s along the ground before the wheels leave it
 const TAKEOFF_STILL := 0.07      # s both contacts must be frozen to call it a takeoff
+const CLOUD_MIN := 0.09          # roost power (scrub x dirt x speed) that throws the big cloud
 
 class Sample:
 	var point := Vector3.ZERO
@@ -39,6 +40,7 @@ var _roost: Array[CPUParticles3D] = []
 var _bursts: Array[CPUParticles3D] = []
 var _spray: CPUParticles3D           # rear-tyre clods
 var _spray_dust: CPUParticles3D      # the dust cloud that goes with them
+var _cloud: CPUParticles3D           # big lingering roost cloud on hard fast carves (day2video4)
 var _columns: Array[CPUParticles3D] = []
 var _column_i := 0
 var _web := OS.has_feature("web")
@@ -64,6 +66,7 @@ func _ready() -> void:
 	_spray_dust.gravity = Vector3.UP * 0.2
 	for i in 2:
 		_columns.append(_column())
+	_cloud = _big_cloud()
 	# crash dust needs the bike's crash signal and its ragdoll: only when we sit on a bike
 	var bike := get_parent()
 	if bike and bike.has_signal("crashed"):
@@ -122,6 +125,8 @@ func clear() -> void:
 		emitter.emitting = false
 	_spray.emitting = false
 	_spray_dust.emitting = false
+	_cloud.restart()
+	_cloud.emitting = false
 	_air_fired = false
 	for w in 2:
 		_still[w] = 0.0
@@ -139,6 +144,7 @@ func _show_roost(sample: Sample, active: bool) -> void:
 	var on := active and dry > ROOST_MIN
 	_spray.emitting = on
 	_spray_dust.emitting = on
+	_show_cloud(sample, dry, active)
 	if not on:
 		return
 	var k := smoothstep(ROOST_MIN, 0.9, dry)
@@ -156,6 +162,31 @@ func _show_roost(sample: Sample, active: bool) -> void:
 	_spray_dust.initial_velocity_max = lerpf(3.0, 5.2, k)
 	_spray_dust.scale_amount_max = lerpf(1.5, 2.4, k)
 	_spray_dust.color = _tint(sample.dirt, lerpf(0.35, 0.62, k))
+
+
+## day2video4 0.6-2.2 s: carving hard and fast on a bank throws a big brown cloud off the rear
+## wheel that arcs out behind / outside the turn and hangs in the air for 2-3 s. Power is
+## scrub x dirt (grass makes little) x ground speed.
+func _show_cloud(sample: Sample, dry: float, active: bool) -> void:
+	var speed := _vel[0].length()
+	var power := dry * smoothstep(3.5, 13.0, speed)
+	var on := active and power > CLOUD_MIN
+	_cloud.emitting = on
+	if not on:
+		return
+	var k := smoothstep(CLOUD_MIN, 0.5, power)
+	# thrown back and out of the turn, lifted; a share of the bike's speed carries it along
+	var out := sample.direction
+	out.y = 0.0
+	var dir := (out.normalized() * 0.9 + Vector3.UP * 0.55).normalized() if out.length() > 0.01 else Vector3.UP
+	_cloud.global_position = sample.point + Vector3.UP * 0.25
+	_cloud.direction = dir
+	_cloud.initial_velocity_min = lerpf(2.0, 3.5, k) + speed * 0.12
+	_cloud.initial_velocity_max = lerpf(4.0, 7.5, k) + speed * 0.22
+	_cloud.scale_amount_min = lerpf(2.4, 3.4, k)
+	_cloud.scale_amount_max = lerpf(4.0, 6.5, k)
+	var c := _tint(sample.dirt, lerpf(0.6, 0.95, k) * lerpf(0.35, 1.0, sample.dirt))
+	_cloud.color = Color(c.r * 0.86, c.g * 0.8, c.b * 0.72, c.a)     # browner than the fine dust
 
 
 # ---------------------------------------------------------------- takeoff columns
@@ -266,6 +297,28 @@ func _clods() -> CPUParticles3D:
 	e.color_ramp = fade
 	e.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(e)
+	return e
+
+
+## The big roost cloud: large soft puffs, thrown hard, stopped by drag, hanging ~2.5 s.
+func _big_cloud() -> CPUParticles3D:
+	var e := _emitter(70, false)
+	e.amount = 40 if _web else 90
+	e.lifetime = 2.6
+	e.lifetime_randomness = 0.3
+	e.spread = 26.0
+	e.gravity = Vector3.UP * 0.12
+	e.damping_min = 2.4
+	e.damping_max = 3.6
+	var fade := Gradient.new()
+	fade.offsets = PackedFloat32Array([0.0, 0.08, 0.45, 1.0])
+	fade.colors = PackedColorArray([Color(1, 1, 1, 0.5), Color.WHITE, Color(1, 1, 1, 0.7), Color(1, 1, 1, 0)])
+	e.color_ramp = fade
+	var growth := Curve.new()
+	growth.add_point(Vector2(0.0, 0.25))
+	growth.add_point(Vector2(0.2, 0.7))
+	growth.add_point(Vector2(1.0, 1.0))
+	e.scale_amount_curve = growth
 	return e
 
 

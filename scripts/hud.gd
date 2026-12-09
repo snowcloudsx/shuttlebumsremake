@@ -25,8 +25,13 @@ var settings := {
 	"steer_sens": 1.0, "whip_strength": 1.0, "pop_strength": 1.0,
 	"invert_lean": false, "show_controls": true, "show_telemetry": not OS.has_feature("web"),
 	"qe_whips": true, "beta_whip": false, "ghost": true, "online": true, "show_riders": true,
-	"web_quality": 0,
+	"web_quality": 0, "vibration": true, "auto_update": true,
 }
+
+## True while the player is using a controller (last input came from a pad): the key hints
+## show pad buttons. Starts true when a pad is plugged in.
+var pad_active := Input.get_connected_joypads().size() > 0
+var tracing := false             # a traced Workshop test ride: show "Keep line"
 
 ## Set by main; telemetry reads speed / lean / steer / air time / grounded from it.
 var bike: Bike
@@ -151,6 +156,31 @@ func _label(t: String, size: int) -> Label:
 	l.add_theme_constant_override("shadow_offset_x", 1)
 	l.add_theme_constant_override("shadow_offset_y", 1)
 	return l
+
+
+## Switch the key hints to whichever device was used last.
+func _input(event: InputEvent) -> void:
+	var pad := pad_active
+	if event is InputEventJoypadButton and event.pressed:
+		pad = true
+	elif event is InputEventJoypadMotion and absf((event as InputEventJoypadMotion).axis_value) > 0.5:
+		pad = true
+	elif (event is InputEventKey and event.pressed) or (event is InputEventMouseButton and event.pressed):
+		pad = false
+	if pad != pad_active:
+		pad_active = pad
+		if _controls:
+			_build_hints()
+
+
+## B on the pause menu: settings page -> pause page -> back to riding.
+func menu_back() -> void:
+	if not _menu.visible:
+		return
+	if _settings_page.visible:
+		_show_settings(false)
+	else:
+		toggle_menu()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -482,11 +512,14 @@ func _build_menu() -> void:
 	_slider(left, "Whip strength", "whip_strength", 0.4, 1.6, 0.05)
 	_slider(left, "Pop strength", "pop_strength", 0.5, 1.6, 0.05)
 	_check(left, "Invert lean (back / forward)", "invert_lean")
-	_check(left, "Q / E whips", "qe_whips")
+	_check(left, "Q / E whips (LB / RB)", "qe_whips")
+	_check(left, "Controller vibration", "vibration")
 	_check(left, "Beta front / rear air controls", "beta_whip")
 	_check(left, "Show control hints", "show_controls")
 	_check(left, "Show ghost in timed runs", "ghost")
-	_check(left, "Show telemetry (T)", "show_telemetry")
+	_check(left, "Show telemetry (T / R stick click)", "show_telemetry")
+	if OS.has_feature("pc") and not OS.has_feature("web"):
+		_check(left, "Auto-update (new versions download in the background)", "auto_update")
 	left.add_child(UiStyle.section("Multiplayer"))
 	_check(left, "Ride online with others (signed in)", "online")
 	_check(left, "Show other riders", "show_riders")
@@ -831,16 +864,22 @@ func _build_hints() -> void:
 		c.queue_free()
 	var beta := bool(settings["beta_whip"])
 	var list: Array
-	if Input.get_connected_joypads().size() > 0:
+	if pad_active:
 		list = [["RT LT", "Pedal / brake"], ["L stick", "Steer"], ["A", "Pop"],
-			["R stick", "Rear / pitch" if beta else "Lean / whip"], ["Y", "Reset"],
-			["Select", "Workshop"], ["Start", "Menu"]]
+			["R stick", "Rear / pitch" if beta else "Lean / whip"]]
+		if bool(settings["qe_whips"]):
+			list.append(["LB RB", "Whip"])
+		if tracing:
+			list.append(["D-pad left", "Keep line"])
+		list.append_array([["Y", "Reset"], ["D-pad up", "Camera"], ["D-pad down", "Starts"], ["Select", "Workshop"], ["Start", "Menu"]])
 	else:
 		list = [["W S", "Pedal / brake"], ["A D", "Steer"], ["Space", "Pop"],
 			["Arrows", "Rear / pitch" if beta else "Lean / whip"]]
 		if bool(settings["qe_whips"]):
 			list.append(["Q E", "Whip"])
-		list.append_array([["R", "Reset"], ["B", "Workshop"], ["Esc", "Menu"]])
+		if tracing:
+			list.append(["K", "Keep line"])
+		list.append_array([["R", "Reset"], ["G", "Starts"], ["B", "Workshop"], ["Esc", "Menu"]])
 	for e: Array in list:
 		_controls.add_child(UiStyle.chip(e[0]))
 		var l := UiStyle.shadow(UiStyle.label(e[1], 13))

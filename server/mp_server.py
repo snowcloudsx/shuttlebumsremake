@@ -16,12 +16,26 @@ Protocol (one WebSocket per rider):
     {"t":"hello","token","map","map_name","look"?,"join"?}   first message: sign in + pick room
     {"t":"chat","text"}                                       <= 120 chars, 1 per second
     {"t":"look","look"}                                       outfit / paint changed
+    {"t":"art","layer","h","d"}    outfit artwork (shirt/pants/helmet), base64 WebP <= 62000 chars;
+                                   the look names each layer by hash ("art_<layer>": h or "")
   client -> server, binary: one pose packet (<= 1500 bytes, <= 25 a second)
   server -> client, text JSON:
     {"t":"welcome","you","room","map_name","players":[{"slot","name","look"}]}
     {"t":"join","slot","name","look"} / {"t":"leave","slot"} / {"t":"look","slot","look"}
     {"t":"chat","slot","name","text"} / {"t":"error","error"}
+    {"t":"art","slot","layer","h","d"}   relayed live, and stored ones sent to a newcomer
   server -> client, binary: u8 sender slot + the sender's pose packet
+
+Build sessions (Workshop co-editing): map key "build-<CODE>" (6 letters / digits). "host": true
+opens the session (the code must be free), anyone else needs an open session with that code.
+The first rider is the host; when the host leaves the next lowest slot takes over. In a build
+room these are relayed too (each with the sender's "slot" added):
+    {"t":"cells","i","v"}  {"t":"data","set","del"}   terrain cells / editor data (to all others)
+    {"t":"cur","p","r"}                                 editor cursor (to all others, <= 25 a second)
+    {"t":"snap_req"}                                    asks the host for the whole map
+    {"t":"snap","to","id","i","n","d"}                  one part of it (to slot "to" only)
+  server -> client: {"t":"host","slot"} when the host changes; "welcome" carries "host".
+Build connections don't count as riding: they don't kick your ride connection or set presence.
 
 Rooms are per map key ("map-<id>@v<version>" for a shared map, else "sig-<fingerprint>"), at most ROOM_SIZE riders;
 when one is full the next rider opens another. "join": "<rider name>" asks for that rider's
@@ -49,7 +63,12 @@ SESSION_DAYS = 90
 IDLE_SECS = 25.0          # nothing heard (not even a pong) for this long: drop
 PING_SECS = 8.0
 MAX_LOOK = 4096           # bytes of look JSON
-MAP_KEY_RE = re.compile(r"(map-\d{1,9}@v\d{1,6}|sig-[0-9a-f]{16})")
+ART_LAYERS = ("shirt", "pants", "helmet")
+MAX_ART = 62000           # base64 chars of one artwork layer (WebP)
+ART_RATE = (6, 20.0)      # at most 6 artwork messages per 20 s per rider
+ART_HASH_RE = re.compile(r"[0-9a-f]{1,32}")
+MAP_KEY_RE = re.compile(r"(map-\d{1,9}@v\d{1,6}|sig-[0-9a-f]{16}|build-[A-Z0-9]{6})")
+BUILD_RELAY = ("cells", "data", "snap")
 
 _db: sqlite3.Connection
 _rooms: dict = {}         # map key -> list of Room
@@ -65,6 +84,8 @@ class Room:
         self.id = _next_room
         _next_room += 1
         self.players: dict = {}           # slot -> Client
+        self.build = key.startswith("build-")
+        self.host = 0
         m = re.match(r"map-(\d+)@", key)
         self.map_id = int(m.group(1)) if m else 0     # friends without the map download it to join
 
@@ -82,6 +103,8 @@ class Client:
         self.user_id = 0
         self.name = ""
         self.look = {}
+        self.art = {}                     # layer -> {"h", "d"}: outfit artwork, for late joiners
+        self.art_times = []
         self.room = None
         self.slot = 0
         self.heard = time.monotonic()
@@ -158,6 +181,28 @@ def set_riding(user_id: int, room) -> None:
 
 # -------------------------------------------------------------------- rooms
 
+def place_build(client: Client, key: str, map_name: str, host: bool):
+    """A build session: one room per code. (None, reason) if it can't be joined."""
+    rooms = _rooms.get(key, [])
+    if host and rooms:
+        return None, "that session code is taken, try again"
+    if not host and not rooms:
+        return None, "no open session with that code"
+    if rooms:
+        room = rooms[0]
+        if not room.free_slot():
+            return None, "that session is full"
+    else:
+        room = Room(key, map_name)
+        _rooms[key] = [room]
+    client.room = room
+    client.slot = room.free_slot()
+    room.players[client.slot] = client
+    if not room.host:
+        room.host = client.slot
+    return room, ""
+
+
 def place(client: Client, key: str, map_name: str, join: str) -> Room:
     rooms = _rooms.setdefault(key, [])
     room = None
@@ -188,6 +233,10 @@ def leave(client: Client) -> None:
     room.players.pop(client.slot, None)
     for other in room.players.values():
         other.send_json({"t": "leave", "slot": client.slot})
+    if room.build and room.host == client.slot and room.players:
+        room.host = min(room.players)
+        for other in room.players.values():
+            other.send_json({"t": "host", "slot": room.host})
     if not room.players:
         rooms = _rooms.get(room.key, [])
         if room in rooms:
@@ -331,6 +380,24 @@ def hello(c: Client, msg: dict) -> bool:
     if not MAP_KEY_RE.fullmatch(key):
         c.send_json({"t": "error", "error": "this map can't be ridden online"})
         return False
+    map_name = re.sub(r"[\x00-\x1f\x7f]", "", str(msg.get("map_name", "")))[:40] or key
+    if key.startswith("build-"):
+        # co-editing: separate from riding (no kick of the ride connection, no presence)
+        c.user_id = user["id"]
+        c.name = user["name"]
+        c.look = clean_look(msg.get("look"))
+        room, why = place_build(c, key, map_name, bool(msg.get("host")))
+        if room is None:
+            c.send_json({"t": "error", "error": why})
+            return False
+        c.send_json({"t": "welcome", "you": c.slot, "room": room.id, "map_name": room.map_name,
+                     "host": room.host,
+                     "players": [{"slot": s, "name": o.name, "look": o.look}
+                                 for s, o in room.players.items() if o is not c]})
+        for o in room.players.values():
+            if o is not c:
+                o.send_json({"t": "join", "slot": c.slot, "name": c.name, "look": c.look})
+        return True
     old = _by_user.get(user["id"])
     if old is not None:                     # signed in somewhere else (another tab): that one goes
         old.send_json({"t": "error", "error": "you joined from somewhere else"})
@@ -339,7 +406,6 @@ def hello(c: Client, msg: dict) -> bool:
     c.user_id = user["id"]
     c.name = user["name"]
     c.look = clean_look(msg.get("look"))
-    map_name = re.sub(r"[\x00-\x1f\x7f]", "", str(msg.get("map_name", "")))[:40] or key
     room = place(c, key, map_name, str(msg.get("join", ""))[:20])
     _by_user[c.user_id] = c
     set_riding(c.user_id, room)
@@ -349,6 +415,8 @@ def hello(c: Client, msg: dict) -> bool:
     for s, o in room.players.items():
         if o is not c:
             o.send_json({"t": "join", "slot": c.slot, "name": c.name, "look": c.look})
+            for layer, a in o.art.items():       # their outfit artwork, for the newcomer
+                c.send_json({"t": "art", "slot": s, "layer": layer, "h": a["h"], "d": a["d"]})
     return True
 
 
@@ -368,6 +436,59 @@ def on_text(c: Client, msg: dict) -> None:
         for o in c.room.players.values():
             if o is not c:
                 o.send_json({"t": "look", "slot": c.slot, "look": c.look})
+    elif t == "art" and not c.room.build:
+        on_art(c, msg)
+    elif c.room.build:
+        on_build(c, t, msg)
+
+
+def on_art(c: Client, msg: dict) -> None:
+    """Outfit artwork (a painted / uploaded shirt, trousers or helmet as WebP): kept for
+    riders who join later and passed to the room. Size and rate limited."""
+    layer = msg.get("layer")
+    h = msg.get("h")
+    d = msg.get("d")
+    if layer not in ART_LAYERS or not isinstance(h, str) or not ART_HASH_RE.fullmatch(h) \
+            or not isinstance(d, str) or not d or len(d) > MAX_ART:
+        return
+    now = time.monotonic()
+    c.art_times = [x for x in c.art_times if now - x < ART_RATE[1]]
+    if len(c.art_times) >= ART_RATE[0]:
+        return
+    c.art_times.append(now)
+    c.art[layer] = {"h": h, "d": d}
+    out = {"t": "art", "slot": c.slot, "layer": layer, "h": h, "d": d}
+    for o in c.room.players.values():
+        if o is not c:
+            o.send_json(out)
+
+
+def on_build(c: Client, t, msg: dict) -> None:
+    """Workshop co-editing: forward edits to the others in the session (the frame size limit
+    bounds each message; edits are never dropped, cursors are rate limited and droppable)."""
+    room = c.room
+    if t in BUILD_RELAY:
+        out = dict(msg)
+        out["slot"] = c.slot
+        to = out.pop("to", None) if t == "snap" else None
+        for s, o in room.players.items():
+            if o is not c and (to is None or s == to):
+                o.send_json(out)
+    elif t == "cur":
+        now = time.monotonic()
+        c.tokens = min(float(POSE_RATE), c.tokens + (now - c.refill) * POSE_RATE)
+        c.refill = now
+        if c.tokens < 1.0:
+            return
+        c.tokens -= 1.0
+        out = {"t": "cur", "slot": c.slot, "p": msg.get("p"), "r": msg.get("r")}
+        for o in room.players.values():
+            if o is not c:
+                o.send_frame(0x1, json.dumps(out, separators=(",", ":")).encode(), droppable=True)
+    elif t == "snap_req":
+        host = room.players.get(room.host)
+        if host is not None and host is not c:
+            host.send_json({"t": "snap_req", "slot": c.slot})
 
 
 def on_pose(c: Client, data: bytes) -> None:

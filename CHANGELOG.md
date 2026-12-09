@@ -1,0 +1,111 @@
+# Changelog
+
+## Beta — 2026-12-09
+
+Everything since `82dfc83` (hub sound), on the `vps-beta` branch.
+
+### Replay system overhaul (`ride_replay.gd`, new `replay_shots.gd`, new `avi_writer.gd`)
+
+**Timeline**
+- Every jump on your runs is marked in yellow; the mark's width is the airtime. Crashes are marked with a red ✕.
+- A faint speed graph runs along the timeline.
+- Camera cuts (blue), keyframes (teal diamonds joined by a line), slow-motion ranges and the trim range all show on the bar. The bar is taller and easier to click and drag.
+- **J / L** (LB / RB on a controller) jump to the previous / next jump or crash, starting a second before it.
+
+**Cameras**
+- The filmer cameras are planned from the whole recording, so a shot is the same every time it's watched, scrubbed back over or cut to.
+  - No more random tripod spots after a cut.
+  - No more drone side flips.
+- The tripod and filmers stand where they can actually see the rider. A line-of-sight check over the terrain picks the side; filmers prefer the outside of turns.
+- The chase, low-filmer and side-track cameras follow a smoothed travel direction, so they don't wobble. The chase camera pulls back further at speed and looks a little ahead.
+- The drone keeps to whichever side of the run it has the clearer view from. Its framing drifts slowly and it zooms to keep the rider in frame.
+- **New: Pan & follow.** A filmer waits beside the trail and pans as you come past. Once you've passed, the camera swings in behind and chases you, then hands over to the next filmer down the hill.
+- **New: Free cam.**
+  - Mouse: hold the right mouse button to look, W A S D fly, Q E down / up, Shift faster, the wheel zooms.
+  - Controller: the sticks fly and look.
+- **New: Keyframes camera.** It plays your keyframed camera moves.
+- Handheld feel: a slight, natural wobble on the filmer cameras. It plays the same way every time, and you can turn it off.
+
+**Camera keyframes**
+- **F** sets a keyframe from whatever the camera shows now (B on a controller). **Shift+F** changes the type of new keyframes; **Delete** removes the one under the playhead.
+- Keyframe types:
+  - **Fixed:** doesn't move.
+  - **Track rider:** stays put and turns to follow the rider.
+  - **Follow rider:** rides along at its offset.
+- Moves between keyframes follow a smooth curve with eased rotation and zoom. A Track keyframe followed by a Follow keyframe turns a stationary shot into a moving one.
+- Keyframes are saved with clips.
+
+**Editing**
+- **Auto edit:** one click adds camera cuts and slow motion around your biggest jumps and around crashes.
+- Slow motion eases in and out instead of snapping between speeds.
+- Loop playback (**O**).
+- Cinematic letterbox bars (**B**).
+- 3D riding line: the line you rode, drawn in the world, coloured blue (slow) through yellow to red (fast).
+- Jump card: air time, height, distance and landing speed show while a jump plays.
+
+**Saving videos**
+- **Desktop:** "Save video" writes an `.avi` file (Motion-JPEG with 48 kHz stereo sound) to `Videos/MTB Sim`. No extra programs are needed.
+  - It plays the clip on a steady 30 fps clock, so the video is smooth even when the PC is slow.
+  - It includes cuts, slow motion, bars and, optionally, the jump card.
+  - Files are about 375 MB per minute at 1080p.
+- **Browser:** the MP4 download works as before.
+- Saved clips are now file version 2 (they include keyframes). Version 1 clips still load.
+
+**Pause menu**
+- Rebuilt as two columns: **Playback**, **Edit**, **View** and **Save & share**.
+- Toggles show On / Off.
+- The clear actions (trim, cuts, slow motion, keyframes, everything) moved to their own page and show how many of each there are.
+- A full key list is at the bottom. The on-screen key hints are shorter.
+
+### Workshop (map editor)
+
+- **Trace rides:**
+  - Turn it on in the editor panel. Each test ride draws its line behind the bike, and every restart is a fresh attempt.
+  - Press **K** (D-pad left) on the attempt you like. You're back in the editor with that line laid out on the map: teal on the ground, orange in the air, with dots at each take-off and landing. The editor message shows its length, jumps and top speed.
+  - The kept line stays on later test rides so you can compare against it. Keep another attempt to replace it, or use **Clear line**. The line follows the ground if you reshape it.
+- **Start flags:**
+  - Flags are named (Start 1, Start 2…) and labelled in the editor with their name, speed and a direction arrow.
+  - Clicking near an existing flag re-aims it and sets its speed. There can be up to 24 flags.
+  - The Start flags tool lists every flag with **Ride** and **Delete** buttons. Deleting is undoable.
+- **Start wheel:** hold **G** (D-pad down) for a radial wheel of every start: the trail start, the roller line and every flag. Pick with the mouse, stick, scroll wheel or keys 1–9; a quick tap keeps the wheel open. It works while riding and in the editor.
+- **Build together (live co-editing):** one player hosts a session and gets a 6-character code; friends join with it. Joining loads the host's map, and every change reaches everyone as it's made. Your own map is backed up and comes back when you leave.
+  - Everyone in a build session rides in the same shared world, even if they started on different maps.
+- **Bank wall tool:** builds a tall, smooth, curved bank (a quarter-pipe-like transition) along a drawn line. It can have a brick wall and chain-link fence along the top.
+- **Packed sand** surface for jumps and trails.
+- The Workshop pine object uses the new tree models.
+
+### Riding and physics
+
+- Berms: the bike can lean much deeper in banked turns (lean limit rises with the bank, up to 62°). Flat ground keeps its old grip.
+- **"Shlarp" slides:** full steer plus brake at speed lays the bike past grip. The rear drifts with a big roost and speed scrub, then the bike stands back up.
+- Carve pose: hips dropped into the turn, outside leg long, chest low.
+- First-person camera on backflips and frontflips: no more 180° heading flip past vertical. The view rotates smoothly with the bike in the air and eases back after landing.
+- Physics test park: a new "Bowl wall" station.
+
+### Visuals and sound
+
+- **Trees** rebuilt: tiered drooping pines, spruce and broadleaf trees with wind sway. This also fixes the trees that were rendering black.
+- **Dappled canopy light:** sun flecks and leaf shade under trees that drift in the wind. It follows the weather and time of day.
+- **Big roost cloud:** hard carves and skids throw a large lingering dirt cloud off the rear wheel.
+- **Carve ruts:** hard carves and skids on dirt leave dark scars. Each fades out after about a minute, only the newest 100 are kept, and they're no longer saved.
+- Sand paint no longer breaks up into camo patches on jumps.
+- Rider neck: a more natural posture. The head pivots at the top of the neck. This is visual only; the camera is unchanged.
+- Fewer, quieter bird calls.
+
+### Garage and multiplayer
+
+- **Shirt photo upload:** the background is detected and removed automatically. This includes soft shadows and the white edges that used to show on the model.
+- **Outfit artwork in multiplayer:** other players now see your painted or uploaded designs, not just colours.
+  - Artwork is sent once per layer as a compressed picture and cached by fingerprint.
+  - The server keeps it for players who join later. **The server needs redeploying for this.**
+
+### Desktop auto-update
+
+- The desktop game checks the server for a newer game pack and downloads it in the background. It's checked for size and checksum, then installed on the next start or with "Restart now" (Settings > Auto-update).
+- `deploy_desktop.sh [beta|prod]` builds and publishes an update. It needs `VPS=<server address>` set; the address isn't stored in the repo.
+- `build_info.gd` holds the build number; 0 means an editor/dev run, which never updates.
+- `export_presets.cfg`: Windows Desktop preset added for updates.
+
+### Housekeeping
+
+- `.gitignore`: local build archives (`build.zip`) and test screenshots (`core/`).

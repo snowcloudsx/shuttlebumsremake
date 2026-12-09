@@ -26,6 +26,7 @@ var _test_pad := Transform3D()
 var _use_pad := false
 var _use_rollers := false
 var _editor_start: Dictionary = {}
+var start_wheel: StartWheel
 var _editor_touch_visible := false
 var _web := OS.has_feature("web")
 
@@ -34,10 +35,15 @@ var _auto_dir := ""
 var _auto_t := 0.0
 
 var map_name := "Green Hills"
+var ruts: CarveRuts            # persistent carve scars (day2video4)
+var canopy: CanopyLight
 var features: Node3D
 
 
 func _ready() -> void:
+	if Updater.boot(get_tree()):
+		process_mode = Node.PROCESS_MODE_DISABLED     # restarting into a downloaded update
+		return
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	var joining := Net.pending_join != ""     # Join on a friend downloaded their map: ride straight in
 	if _web:
@@ -57,6 +63,7 @@ func _ready() -> void:
 			Engine.max_physics_steps_per_frame = 16 * k
 	_setup_input()
 	_setup_env()
+	CoEdit.recover_backup()        # a co-editing session's leftover backup of your own map
 	terrain = Terrain.new()
 	terrain.process_mode = Node.PROCESS_MODE_PAUSABLE
 	var t0 := Time.get_ticks_msec()
@@ -68,12 +75,24 @@ func _ready() -> void:
 	add_child(features)
 	add_child(TrailRocks.create(terrain))
 	add_child(TrailProps.create(terrain))
+	var trail_ground := TrailGround.create(terrain)   # sandy jump sections, scrub + pines (day2video3)
+	add_child(trail_ground)
+	add_child(Undergrowth.create(terrain))              # ferns / bushes beside the trails (day2video2)
+	canopy = CanopyLight.create(terrain, weather, trail_ground)   # dappled light under trees (day2video4)
+	add_child(canopy)
 	bike = Bike.new()
 	bike.terrain = terrain
 	bike.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(bike)
 	add_child(TireTracks.new(bike))
+	ruts = CarveRuts.new(bike, map_name)
+	add_child(ruts)
 	bike.crashed.connect(_on_crash)
+	bike.crashed.connect(func(_r: String) -> void: _rumble(0.6, 1.0, 0.45))
+	bike.landed.connect(func(load: float) -> void:
+		var k := smoothstep(1.0, 9.0, load)
+		if k > 0.05:
+			_rumble(0.25 + 0.5 * k, 0.9 * k, 0.12 + 0.18 * k))
 	weather.attach_flashlight(bike)
 	cam = ChaseCam.new()
 	cam.process_mode = Node.PROCESS_MODE_PAUSABLE
@@ -157,7 +176,20 @@ func _ready() -> void:
 			hud.leave_main_menu()
 			_start_ride(false))
 	build.exited.connect(_on_build_exited)
+	add_child(Updater.new())                  # desktop auto-update (Settings > Auto-update)
+	var co := CoEdit.ensure(get_tree())       # Workshop co-editing (lives across scene reloads)
+	co.attach(terrain, build)
 	build.test_requested.connect(_start_editor_test)
+	# riding in a build session: one shared room for the session (Race.map_identity)
+	var co_was := [co.ride_key()]
+	co.changed.connect(func() -> void:
+		if co.ride_key() != co_was[0]:
+			co_was[0] = co.ride_key()
+			net.refresh_map())
+	start_wheel = StartWheel.new()
+	hud.add_child(start_wheel)
+	start_wheel.picked.connect(_on_start_picked)
+	build.start_wheel_requested.connect(func() -> void: _open_start_wheel(false))
 	if _auto and not args.has("--terrain"):
 		_make_test_pad()
 	hud.settings_changed.connect(_apply_settings)
@@ -181,7 +213,12 @@ func _ready() -> void:
 	if _web:
 		bike.warmup_dust()
 		build.warmup_cursor(bike.global_position + Vector3.UP * 0.4)
-	if joining and not _auto:
+	if CoEdit.instance.resume and not _auto:
+		# back from loading a co-editing session's map: straight into the Workshop
+		CoEdit.instance.resume = false
+		_start_ride(false)
+		_enter_build_at(CoEdit.instance.resume_at, CoEdit.instance.resume_dir)
+	elif joining and not _auto:
 		_start_ride(false)
 	elif not _auto:
 		_show_main_menu()
@@ -220,6 +257,8 @@ func _setup_env() -> void:
 	ambience.weather = weather
 	add_child(ambience)
 	weather.setup(env, sun)
+	if canopy:
+		canopy.weather = weather
 
 
 # ------------------------------------------------------------------ input
@@ -250,6 +289,30 @@ func _joy_btn(b: JoyButton) -> InputEventJoypadButton:
 	return e
 
 
+## Controller vibration (Settings > Controller vibration): every connected pad.
+func _rumble(weak: float, strong: float, duration: float) -> void:
+	if not bool(hud.settings.get("vibration", true)) or _auto:
+		return
+	for d in Input.get_connected_joypads():
+		Input.start_joy_vibration(d, clampf(weak, 0.0, 1.0), clampf(strong, 0.0, 1.0), duration)
+
+
+var _slide_rumble_t := 0.0
+
+
+## Skids and shlarps rumble while they last (light: the weak motor, the strong one only in a
+## full slide).
+func _rumble_ride(delta: float) -> void:
+	_slide_rumble_t -= delta
+	if _slide_rumble_t > 0.0 or bike.is_crashed or hud.is_menu_open() or build.active:
+		return
+	var skid := maxf(bike.contact_skid[0], bike.contact_skid[1]) * smoothstep(2.0, 8.0, bike.speed)
+	var k := maxf(bike.slide, skid * 0.6)
+	if k > 0.08:
+		_rumble(0.15 + 0.35 * k, 0.4 * bike.slide, 0.12)
+		_slide_rumble_t = 0.1
+
+
 func _setup_input() -> void:
 	_add_action("throttle", [_key(KEY_W), _joy_axis(JOY_AXIS_TRIGGER_RIGHT, 1.0)])
 	_add_action("brake", [_key(KEY_S), _joy_axis(JOY_AXIS_TRIGGER_LEFT, 1.0)])
@@ -259,11 +322,18 @@ func _setup_input() -> void:
 	_add_action("lean_forward", [_key(KEY_UP), _joy_axis(JOY_AXIS_RIGHT_Y, -1.0)])
 	_add_action("whip_left", [_key(KEY_LEFT), _joy_axis(JOY_AXIS_RIGHT_X, -1.0)])
 	_add_action("whip_right", [_key(KEY_RIGHT), _joy_axis(JOY_AXIS_RIGHT_X, 1.0)])
-	_add_action("whip_q", [_key(KEY_Q)])
-	_add_action("whip_e", [_key(KEY_E)])
+	_add_action("whip_q", [_key(KEY_Q), _joy_btn(JOY_BUTTON_LEFT_SHOULDER)])
+	_add_action("whip_e", [_key(KEY_E), _joy_btn(JOY_BUTTON_RIGHT_SHOULDER)])
+	_add_action("menu_back", [_joy_btn(JOY_BUTTON_B)])      # B: back out of menus (Esc does it on keys)
+	# the built-in UI actions have no pad buttons in this project: A presses the focused button,
+	# B cancels (D-pad / left stick already move the focus)
+	_add_action("ui_accept", [_joy_btn(JOY_BUTTON_A)])
+	_add_action("ui_cancel", [_joy_btn(JOY_BUTTON_B)])
 	_add_action("pop", [_key(KEY_SPACE), _joy_btn(JOY_BUTTON_A)])
 	_add_action("reset", [_key(KEY_R), _joy_btn(JOY_BUTTON_Y)])
 	_add_action("camera_cycle", [_key(KEY_V), _joy_btn(JOY_BUTTON_DPAD_UP)])
+	_add_action("start_wheel", [_key(KEY_G), _joy_btn(JOY_BUTTON_DPAD_DOWN)])   # hold: start-flag wheel
+	_add_action("keep_line", [_key(KEY_K), _joy_btn(JOY_BUTTON_DPAD_LEFT)])     # traced test ride: keep this line
 	_add_action("menu", [_key(KEY_ESCAPE), _joy_btn(JOY_BUTTON_START)])
 
 
@@ -273,8 +343,12 @@ func _unhandled_input(event: InputEvent) -> void:
 	if community.visible:
 		return
 	if hud.is_main_menu_open():
-		if event.is_action_pressed("menu"):
+		if event.is_action_pressed("menu") or event.is_action_pressed("menu_back"):
 			hud.main_menu_back()
+		return
+	if event.is_action_pressed("menu_back") and hud.is_menu_open() and not build.active:
+		hud.menu_back()
+		get_viewport().set_input_as_handled()
 		return
 	if replay.active:
 		if event.is_action_pressed("menu"):
@@ -302,8 +376,74 @@ func _unhandled_input(event: InputEvent) -> void:
 		hud.toggle_menu()
 	elif build.active:
 		return
+	elif event.is_action_pressed("keep_line") and _tracing() and not hud.is_menu_open():
+		_keep_trace()
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("start_wheel") and not hud.is_menu_open() and not race.active:
+		_open_start_wheel(true)
+		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("reset") and not hud.is_menu_open():
 		reset_bike()
+
+
+# ------------------------------------------------------------------ start flags
+
+## Every start on the map for the start wheel: the map's own start, the roller line, and the
+## start flags placed in the Workshop (shared with a build session).
+func _start_entries() -> Array:
+	var cam3d := get_viewport().get_camera_3d()
+	var here := cam3d.global_position if cam3d else bike.global_position
+	var dist := func(p: Vector3) -> String:
+		var d := Vector2(p.x - here.x, p.z - here.z).length()
+		return "%d m away" % roundi(d) if d >= 1000.0 or d < 10.0 else "%d m" % roundi(d)
+	var out := []
+	var xf := terrain.spawn_transform()
+	out.append({"name": "Trail start", "xf": xf, "speed": 0.0, "kind": "trail", "note": dist.call(xf.origin)})
+	if terrain.has_roller_line:
+		var rx := terrain.roller_spawn_transform()
+		out.append({"name": "Roller line", "xf": rx, "speed": 0.0, "kind": "rollers", "note": dist.call(rx.origin)})
+	var spawns: Array = terrain.editor_data.get("spawns", [])
+	for i in spawns.size():
+		var s: Dictionary = spawns[i]
+		var sx := BuildMode.start_xf(terrain, s)
+		var kmh := float(s.get("speed", 0.0))
+		out.append({"name": BuildMode.start_name(spawns, i), "xf": sx, "speed": kmh / 3.6, "kind": "flag",
+			"start": s, "note": ("%.0f km/h · " % kmh if kmh > 0.5 else "") + str(dist.call(sx.origin))})
+	return out
+
+
+func _open_start_wheel(hold: bool) -> void:
+	if start_wheel.is_open():
+		return
+	start_wheel.open(_start_entries(), hold)
+
+
+func _on_start_picked(e: Dictionary) -> void:
+	var kind := str(e.get("kind", ""))
+	if build.active:
+		if kind == "flag":
+			build.ride_from(e["start"])          # leaves the Workshop and rides from the flag
+		else:
+			build.exit()
+			_ride_route(kind == "rollers")
+		return
+	if kind == "flag":
+		race.leave()
+		_use_rollers = false
+		_use_pad = false
+		var sx: Transform3D = e["xf"]
+		_editor_start = {"spawn": sx, "velocity": -sx.basis.z * float(e.get("speed", 0.0))}
+		reset_bike()                            # R keeps restarting from this flag
+	else:
+		_ride_route(kind == "rollers")
+
+
+func _ride_route(rollers: bool) -> void:
+	race.leave()
+	_use_pad = false
+	_use_rollers = rollers and terrain.has_roller_line
+	_editor_start.clear()
+	reset_bike()
 
 
 func _apply_settings() -> void:
@@ -361,6 +501,12 @@ func _physics_process(delta: float) -> void:
 	else:
 		hud.update_run(delta)
 		replay.record(delta, ragdoll)
+		var tracing := _tracing()
+		if tracing:
+			build.tracer.record(bike, delta)
+		if tracing != hud.tracing:
+			hud.tracing = tracing
+			hud._build_hints()
 		race.show_ghost = bool(hud.settings.get("ghost", true))
 		race.tick(delta)
 		var inv := -1.0 if hud.settings["invert_lean"] else 1.0
@@ -373,6 +519,7 @@ func _physics_process(delta: float) -> void:
 		var extra_whip := Input.get_axis("whip_q", "whip_e") if hud.settings["qe_whips"] else 0.0
 		bike.in_whip = clampf(standard_whip + extra_whip, -1.0, 1.0)
 		bike.in_pop = Input.is_action_pressed("pop")
+		_rumble_ride(delta)
 		if net_hud.typing:
 			bike.in_throttle = 0.0      # typing a chat message: the keys are for the text box
 			bike.in_brake = 0.0
@@ -416,6 +563,8 @@ func reset_bike() -> void:
 		bike.reset_to(race.spawn())
 	elif not _editor_start.is_empty():
 		bike.reset_to(_editor_start.spawn, _editor_start.velocity)
+		if build.trace_on:
+			build.tracer.begin_attempt()      # each restart is a new traced attempt
 	else:
 		bike.reset_to(spawn)
 	if race:
@@ -539,10 +688,31 @@ func _start_editor_test(spawn: Transform3D, speed: float) -> void:
 	race.leave()
 	_leave_editor()
 	_editor_start = {"spawn": spawn, "velocity": -spawn.basis.z * speed}
+	build.tracer.show_live(build.trace_on)
 	reset_bike()
 
 
+## Workshop "Trace rides": test rides from an editor start record their line.
+func _tracing() -> bool:
+	return build.trace_on and not build.active and not _editor_start.is_empty() and not race.active \
+		and not (park != null and park._active)
+
+
+## Keep line: this attempt's line becomes the traced line and you're back in the Workshop
+## looking along it from its start.
+func _keep_trace() -> void:
+	if not build.tracer.keep():
+		return
+	var pts: PackedVector3Array = build.tracer.kept
+	var h := pts[mini(12, pts.size() - 1)] - pts[0]
+	h.y = 0.0
+	var start: Transform3D = _editor_start.spawn
+	_enter_build_at(pts[0], h.normalized() if h.length() > 0.5 else -start.basis.z)
+	build._message = "Kept this line: %s · test again to compare, Clear line to remove it." % build.tracer.kept_info
+
+
 func _on_build_exited() -> void:
+	build.tracer.show_live(false)
 	_apply_graphics()   # distance-cull anything placed in the workshop
 	race.refresh()      # race gates may have moved; edits can make a track practice-only
 	net.refresh_map()   # an edited map is a different room

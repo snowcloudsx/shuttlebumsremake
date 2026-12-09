@@ -4,6 +4,7 @@ extends Node3D
 
 signal exited
 signal test_requested(spawn: Transform3D, speed: float)
+signal start_wheel_requested           # "Start flags…": main shows the start wheel
 
 const Lines := preload("res://scripts/editor_lines.gd")
 const Prediction := preload("res://scripts/editor_prediction.gd")
@@ -96,6 +97,7 @@ var _field := {
 	"show_profile": true, "show_grade": true, "lip_angle": 32.0, "wall": 2.0,
 	"roller_h": 0.0, "roller_gap": 7.0, "contours": true, "lip_drag": true,
 	"gate": 0, "gate_width": 16.0,
+	"bowl": false, "fence": true,     # Berm tool as a tall bank wall (day2video4) + brick wall / fence on top
 }
 var _ghost: Node3D          # see-through preview of dirt kickers / landings while drafting
 var _brush: MeshInstance3D
@@ -104,6 +106,10 @@ var _brush_im := ImmediateMesh.new()
 var _route: MeshInstance3D
 var _route_im := ImmediateMesh.new()
 var _ui: WorkshopPanel
+const TraceLine := preload("res://scripts/trace_line.gd")
+## "Trace rides": each test ride draws its line; K / D-pad left keeps the one you like (trace_line.gd)
+var trace_on := false
+var tracer: TraceLine
 
 
 func _ready() -> void:
@@ -119,6 +125,9 @@ func _ready() -> void:
 	add_child(cam)
 	_brush = _overlay_mesh(_brush_im)
 	_route = _overlay_mesh(_route_im)
+	tracer = TraceLine.new()
+	tracer.terrain = terrain
+	add_child(tracer)
 	_load_draft()
 	_ui = WorkshopPanel.new()
 	_ui.editor = self
@@ -220,6 +229,10 @@ func enter(at: Vector3, heading: Vector3, guide := PackedVector3Array()) -> void
 	_hit = terrain.raycast(at + Vector3.UP * 4.0, Vector3.DOWN, 150.0)
 	_dirty_preview = true
 	_message = "Edits autosave after each stroke."
+	tracer.show_live(false)
+	tracer.refresh()
+	if trace_on and tracer.has_kept():
+		_message = "Traced line: %s" % tracer.kept_info
 	_set_active(true)
 	cam.make_current()
 
@@ -396,10 +409,13 @@ func tool_help() -> String:
 		Terrain.Tool.PATH: return "Place waypoints with LMB or RT. Drag to adjust a point, then build the route."
 		Terrain.Tool.LIP: return "Click where you ride in from, then where the lip goes. Set height and lip angle; the transition is sized for you."
 		Terrain.Tool.JUMP: return "Click the run-in, the lip, then the landing knuckle. Check the predicted flight (orange) before building."
-		Terrain.Tool.BERM: return "Click the turn's entry, its apex, then the exit. The wall builds on the outside of the turn."
+		Terrain.Tool.BERM:
+			if bool(_field["bowl"]):
+				return "Click along the bottom of the bank: start, middle, end. It rises on the outside of the curve (right side if straight)."
+			return "Click the turn's entry, its apex, then the exit. The wall builds on the outside of the turn."
 		Terrain.Tool.WOOD: return "Place deck points. Adjust point height or bank. Ctrl-drag or L3 + RT moves the whole draft."
 		Terrain.Tool.OBJECT: return "Click or press RT to place. Shift or LT removes a nearby object."
-		Terrain.Tool.SPAWN: return "Place a test start facing the camera. Shift or LT removes a nearby start."
+		Terrain.Tool.SPAWN: return "Click to place a start flag facing the camera, with the run-in speed. Click a flag again to re-aim it and set its speed; Shift or LT removes one. Riders pick flags with G (D-pad down)."
 		Terrain.Tool.GATE: return _gate_help()
 		Terrain.Tool.CLEAR: return "Remove paint and scenery from an area."
 		Terrain.Tool.RESTORE: return "Restore the original ground shape and surface under the brush."
@@ -412,7 +428,7 @@ func visible_fields() -> Array:
 		Terrain.Tool.PATH: return ["width", "depth", "smoothing", "max_grade", "berm", "roller_h", "roller_gap", "surface"]
 		Terrain.Tool.LIP: return ["lip_drag", "width", "rise", "lip_angle", "top", "surface", "kicker"]
 		Terrain.Tool.JUMP: return ["width", "rise", "lip_angle", "top", "surface"]
-		Terrain.Tool.BERM: return ["width", "wall", "surface"]
+		Terrain.Tool.BERM: return ["wall", "fence", "surface"] if bool(_field["bowl"]) else ["width", "wall", "surface"]
 		Terrain.Tool.WOOD: return ["width", "lift", "bank", "gap", "wood_style", "supports", "blend_ends", "point_lift", "point_bank"]
 		Terrain.Tool.OBJECT: return ["prop_type", "scale", "rotation"]
 		Terrain.Tool.SPAWN: return []
@@ -537,6 +553,7 @@ func _finish_edit() -> void:
 	if patch.is_empty() and _metadata_before == terrain.editor_data:
 		return
 	_undo.append({"patch": patch, "before": _metadata_before, "after": terrain.editor_data.duplicate(true)})
+	tracer.refresh()
 	if _undo.size() > 20:
 		_undo.pop_front()
 	_redo.clear()
@@ -544,6 +561,32 @@ func _finish_edit() -> void:
 	_save_t = 0.75
 	_message = "Changes pending save."
 	_ui.sync()
+
+
+## CoEdit: a collaborator changed the editor data (jumps, objects, gates, spawns).
+func remote_data_changed(features_changed: bool) -> void:
+	if features_changed:
+		features.rebuild()
+	if selected_jump >= _jumps().size():
+		selected_jump = -1
+	_dirty_preview = true
+	_save_t = maxf(_save_t, 0.75)
+
+
+## CoEdit: a collaborator changed terrain cells: save them with your edits.
+func remote_cells_changed() -> void:
+	_save_t = maxf(_save_t, 0.75)
+
+
+## CoEdit: the map file is about to be replaced: drop any pending autosave of this one.
+func cancel_autosave() -> void:
+	_save_t = -1.0
+	_editing = false
+
+
+## Where the brush is (for collaborators' view), or INF.
+func cursor_point() -> Vector3:
+	return _hit if _hit != null and active else Vector3.INF
 
 
 func can_undo() -> bool: return not _undo.is_empty()
@@ -567,8 +610,15 @@ func redo_edit() -> void:
 func _restore_history(edit: Dictionary, redo: bool) -> void:
 	terrain.restore_patch(edit.patch, redo)
 	var data: Dictionary = edit.after if redo else edit.before
+	var other: Dictionary = edit.before if redo else edit.after
 	var changed: bool = terrain.editor_data.get("objects", []) != data.get("objects", []) or terrain.editor_data.get("spawns", []) != data.get("spawns", [])
-	terrain.editor_data = data.duplicate(true)
+	# only the entries this edit changed go back: a collaborator's changes to the rest stay
+	for key: Variant in data.keys() + other.keys():
+		if data.get(key) != other.get(key):
+			if data.has(key):
+				terrain.editor_data[key] = data[key].duplicate(true) if data[key] is Array or data[key] is Dictionary else data[key]
+			else:
+				terrain.editor_data.erase(key)
 	if changed:
 		features.rebuild()
 	_load_draft()
@@ -810,6 +860,13 @@ func commit_draft() -> void:
 		for item: Dictionary in items:
 			recs.append(TerrainJumps.stamp(terrain, item, _surface()))
 		terrain.editor_data["jumps"] = recs
+	elif tool == Terrain.Tool.BERM and bool(_field["bowl"]):
+		var fence := BankWall.build(terrain, line, float(_field["wall"]), _surface())
+		if bool(_field["fence"]) and fence.size() >= 2:
+			var objects: Array = terrain.editor_data.get("objects", [])
+			objects.append({"kind": "bankfence", "points": fence})
+			terrain.editor_data["objects"] = objects
+			features.rebuild()
 	elif tool == Terrain.Tool.BERM:
 		terrain.build_berm(line, _field["width"], _field["wall"], _berm_turn(), _surface())
 	elif tool == Terrain.Tool.WOOD or kicker:
@@ -915,12 +972,39 @@ func _place_object(hit: Vector3, reverse: bool) -> void:
 		if index < 0:
 			return
 		items.remove_at(index)
-	elif items.size() >= (24 if tool == Terrain.Tool.SPAWN else 150):
+	elif tool == Terrain.Tool.SPAWN:
+		# a start flag remembers the run-in speed it was placed with (the field resets every
+		# session). Clicking an existing flag re-aims it and updates its speed instead.
+		var heading := Vector3(-sin(yaw), 0.0, -cos(yaw))
+		var near := -1
+		var best := 3.0
+		for i in items.size():
+			var d := _flat(hit).distance_to(_flat(items[i]["point"]))
+			if d < best:
+				best = d
+				near = i
+		if near >= 0:
+			var it: Dictionary = (items[near] as Dictionary).duplicate()
+			it["heading"] = heading
+			it["speed"] = float(_field["run_in"])
+			it["name"] = start_name(items, near)
+			items[near] = it
+			_message = "%s re-aimed: %.0f km/h run-in." % [it["name"], it["speed"]]
+		elif items.size() >= 24:
+			_message = "Placement limit reached (24 start flags)."
+			return
+		else:
+			var n := 1
+			var used := {}
+			for i in items.size():
+				used[start_name(items, i)] = true
+			while used.has("Start %d" % n):
+				n += 1
+			items.append({"point": hit, "heading": heading, "speed": float(_field["run_in"]), "name": "Start %d" % n})
+			_message = "Placed Start %d." % n
+	elif items.size() >= 150:
 		_message = "Placement limit reached."
 		return
-	elif tool == Terrain.Tool.SPAWN:
-		# a start remembers the run-in speed it was placed with (the field resets every session)
-		items.append({"point": hit, "heading": Vector3(-sin(yaw), 0.0, -cos(yaw)), "speed": float(_field["run_in"])})
 	else:
 		items.append({"kind": "prop", "type": _field["prop_type"], "point": hit,
 			"size": _field["scale"], "yaw": yaw + deg_to_rad(_field["rotation"])})
@@ -1223,31 +1307,92 @@ func test_cursor() -> void:
 		_test_ride({"point": _hit, "heading": Vector3(-sin(yaw), 0.0, -cos(yaw))})
 
 
+## Workshop "Trace rides" toggle: every test ride draws its line; keep the attempt you like.
+func toggle_trace() -> void:
+	trace_on = not trace_on
+	tracer.show_kept(trace_on)
+	_message = "Trace rides on: test ride, then press K (D-pad left) on the attempt you like to keep its line." \
+		if trace_on else "Trace rides off."
+	_ui.sync()
+
+
+func clear_trace() -> void:
+	tracer.clear_kept()
+	_message = "Traced line cleared."
+	_ui.sync()
+
+
 func test_last() -> void:
 	if not last_start.is_empty():
 		_test_ride(last_start)
 
 
+## "Start flags…": pick any start on the map from the start wheel (main shows it).
 func test_spawn() -> void:
-	var spawn := features.get_nearest_spawn(_hit if _hit != null else focus)
-	if not spawn.is_empty():
-		_test_ride(spawn)
+	start_wheel_requested.emit()
+
+
+## Workshop panel: delete start flag i (undoable; shared with a build session). The others keep
+## their names (numbered flags without a stored name get it written in first).
+func delete_start(i: int) -> void:
+	var items: Array = terrain.editor_data.get("spawns", [])
+	if i < 0 or i >= items.size():
+		return
+	_begin_edit()
+	var kept := []
+	for k in items.size():
+		var it: Dictionary = (items[k] as Dictionary).duplicate()
+		it["name"] = start_name(items, k)
+		if k != i:
+			kept.append(it)
+	var gone := start_name(items, i)
+	terrain.editor_data["spawns"] = kept
+	features.rebuild()
+	_finish_edit()
+	_message = "Deleted %s (Ctrl+Z brings it back)." % gone
+	_ui.sync()
+
+
+## Workshop panel: ride from start flag i.
+func ride_start(i: int) -> void:
+	var items: Array = terrain.editor_data.get("spawns", [])
+	if i >= 0 and i < items.size():
+		_test_ride(items[i])
+
+
+## Ride from a start flag (or any {point, heading, speed?}).
+func ride_from(start: Dictionary) -> void:
+	_test_ride(start)
 
 
 func _test_ride(start: Dictionary) -> void:
 	if not active:
 		return
+	var spawn := start_xf(terrain, start)
+	_close()
+	test_requested.emit(spawn, float(start.get("speed", _field["run_in"])) / 3.6)
+
+
+## Where a start {point, heading} puts the bike: on the ground, facing along it, pitched to
+## the slope.
+static func start_xf(t: Terrain, start: Dictionary) -> Transform3D:
 	var p: Vector3 = start.point
 	p.x = clampf(p.x, -Terrain.HALF + 1.0, Terrain.HALF - 1.0)
 	p.z = clampf(p.z, -Terrain.HALF + 1.0, Terrain.HALF - 1.0)
-	p.y = terrain.get_height(p.x, p.z)
-	var heading: Vector3 = start.heading
+	p.y = t.get_height(p.x, p.z)
+	var heading: Vector3 = start.get("heading", Vector3.FORWARD)
+	heading.y = 0.0
+	heading = heading.normalized() if heading.length_squared() > 1e-4 else Vector3.FORWARD
 	var a := p - heading * 0.7
 	var b := p + heading * 0.7
-	heading.y = (terrain.get_height(b.x, b.z) - terrain.get_height(a.x, a.z)) / 1.4
-	var spawn := Transform3D(Basis.looking_at(heading.normalized(), Vector3.UP), p)
-	_close()
-	test_requested.emit(spawn, float(start.get("speed", _field["run_in"])) / 3.6)
+	heading.y = (t.get_height(b.x, b.z) - t.get_height(a.x, a.z)) / 1.4
+	return Transform3D(Basis.looking_at(heading.normalized(), Vector3.UP), p)
+
+
+## A start flag's name (older flags have none: numbered by position).
+static func start_name(spawns: Array, i: int) -> String:
+	var n := str((spawns[i] as Dictionary).get("name", ""))
+	return n if n != "" else "Start %d" % (i + 1)
 
 
 func _process(delta: float) -> void:
@@ -1376,6 +1521,8 @@ func _paint(hit: Vector3, reverse: bool, delta: float) -> void:
 
 
 func _move_camera(delta: float) -> void:
+	if get_viewport().gui_get_focus_owner() is LineEdit:
+		return                   # typing (a session code): keys are text, not camera moves
 	if fly:
 		_move_fly(delta)
 		return

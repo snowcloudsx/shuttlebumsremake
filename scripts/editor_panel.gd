@@ -32,8 +32,9 @@ const ITEMS := [
 	["N", "North Shore (wood)", T.WOOD],
 	["", "Gap jump", T.JUMP],
 	["", "Berm", T.BERM],
+	["", "Bank wall", T.BERM],
 	["", "Erase paint", T.ERASE],
-	["", "Place test start", T.SPAWN],
+	["", "Start flags", T.SPAWN],
 	["", "Race start", T.GATE],
 	["", "Race checkpoint", T.GATE],
 	["", "Race finish", T.GATE],
@@ -78,12 +79,12 @@ const PICKS := {
 }
 const CHECKS := {
 	"supports": "Supports", "blend_ends": "Blend ends",
-	"show_profile": "Profile", "show_grade": "Grade colours", "contours": "Contours", "lip_drag": "Draw by dragging",
+	"show_profile": "Profile", "show_grade": "Grade colours", "contours": "Contours", "lip_drag": "Draw by dragging", "fence": "Wall + fence",
 }
 const EDGES := [0.9, 0.55, 0.2]
 const EDGE_NAMES := ["soft", "medium", "hard"]
 const ROW_ORDER := ["lip_drag", "radius", "strength", "mode", "edge", "surface", "kicker", "width", "depth",
-	"smoothing", "max_grade", "berm", "roller_h", "roller_gap", "wall", "rise", "lip_angle", "top", "cut", "lift", "bank",
+	"smoothing", "max_grade", "berm", "roller_h", "roller_gap", "wall", "fence", "rise", "lip_angle", "top", "cut", "lift", "bank",
 	"gap", "wood_style", "supports", "blend_ends", "prop_type", "scale", "rotation",
 	"point_lift", "point_bank", "run_in", "gate", "gate_width", "show_profile", "show_grade", "contours"]
 
@@ -128,7 +129,11 @@ var _clear: Button
 var _undo: Button
 var _redo: Button
 var _last: Button
+var _trace: Button
+var _trace_clear: Button
 var _spawn: Button
+var _flags_box: VBoxContainer         # Start flags tool: every flag with Ride / Delete
+var _flags_sig := ""
 var _camera: Button
 var _banner: PanelContainer
 var _banner_key: Label
@@ -229,6 +234,10 @@ func _build_tool_panel() -> void:
 	ground_box.add_child(_ground)
 	col.add_child(ground_box)
 
+	_flags_box = VBoxContainer.new()
+	_flags_box.add_theme_constant_override("separation", 2)
+	col.add_child(_flags_box)
+
 	_draft_note = _label("", 11, DIM)
 	col.add_child(_draft_note)
 	var draft := _flow(col)
@@ -245,7 +254,9 @@ func _build_tool_panel() -> void:
 	_redo = _small(tools, "Redo", editor.redo_edit)
 	_small(tools, "Test ride", editor.test_cursor)
 	_last = _small(tools, "Test last", editor.test_last)
-	_spawn = _small(tools, "Ride from start", editor.test_spawn)
+	_spawn = _small(tools, "Start flags…", editor.test_spawn)
+	_trace = _small(tools, "Trace rides: off", editor.toggle_trace)
+	_trace_clear = _small(tools, "Clear line", editor.clear_trace)
 	_camera = _small(tools, "Camera", editor.switch_camera)
 	_small(tools, "Save", editor.save_now)
 	_small(tools, "Reset…", _confirm_reset)
@@ -382,6 +393,13 @@ func select_item(index: int) -> void:
 	# jumps, landings and berms come out as pale packed sand like a dirt-jump park (day2video3)
 	if caption in ["Shape (lips)", "Kicker (dirt or wood)", "Gap jump", "Berm"]:
 		editor.set_field("surface", 0)
+	if caption == "Berm":
+		editor.set_field("bowl", false)
+	elif caption == "Bank wall":
+		# tall hardpack bank like one side of a bowl (day2video4)
+		editor.set_field("bowl", true)
+		editor.set_field("wall", 3.5)
+		editor.set_field("surface", 1)
 	var want: int = ITEMS[index][2]
 	if _canonical(editor.tool) != want:
 		editor.select_tool(want)
@@ -437,10 +455,48 @@ func sync() -> void:
 	_undo.disabled = not editor.can_undo()
 	_redo.disabled = not editor.can_redo()
 	_last.disabled = editor.last_start.is_empty()
-	_spawn.disabled = editor.terrain.editor_data.get("spawns", []).is_empty()
+	_trace.text = "Trace rides: %s" % ("on" if editor.trace_on else "off")
+	_trace_clear.disabled = not editor.tracer.has_kept()
 	_camera.text = "Camera: " + editor.camera_name()
+	_sync_flags(tool == T.SPAWN)
 	_prompt_sig = ""
 	_update_prompts()
+
+
+## The Start flags tool lists every flag: name, run-in speed, Ride and Delete.
+func _sync_flags(show: bool) -> void:
+	_flags_box.visible = show
+	if not show:
+		return
+	var spawns: Array = editor.terrain.editor_data.get("spawns", [])
+	var sig := str(spawns.map(func(s: Dictionary) -> String: return "%s|%s" % [s.get("name", ""), s.get("speed", 0)]))
+	if sig == _flags_sig and _flags_box.get_child_count() > 0:
+		return
+	_flags_sig = sig
+	for c in _flags_box.get_children():
+		_flags_box.remove_child(c)
+		c.queue_free()
+	var head := _label("START FLAGS  %d / 24" % spawns.size(), 11, DIM)
+	_flags_box.add_child(head)
+	if spawns.is_empty():
+		var none := _label("None yet: click the ground to place one.", 11, DIM)
+		none.autowrap_mode = TextServer.AUTOWRAP_WORD
+		_flags_box.add_child(none)
+		return
+	for i in spawns.size():
+		var index := i
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 4)
+		var s: Dictionary = spawns[i]
+		var name_l := _label("%s  ·  %.0f km/h" % [BuildMode.start_name(spawns, i), float(s.get("speed", 0.0))], 12, TEXT)
+		name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		name_l.clip_text = true
+		row.add_child(name_l)
+		_small(row, "Ride", func() -> void: editor.ride_start(index))
+		var del := _small(row, "Delete", func() -> void: editor.delete_start(index))
+		del.add_theme_color_override("font_color", Color("#ff8a80"))
+		del.add_theme_color_override("font_hover_color", Color("#ffb3ab"))
+		_flags_box.add_child(row)
 
 
 func update_readout(hit: Variant, message: String, controller: bool, rewind: bool) -> void:

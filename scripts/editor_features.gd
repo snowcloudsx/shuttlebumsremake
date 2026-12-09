@@ -40,8 +40,11 @@ func rebuild() -> void:
 				_wood_path(item)
 			"dirt":
 				_objects.add_child(DirtShapes.from_item(terrain, item))
-	for spawn: Dictionary in terrain.editor_data.get("spawns", []):
-		_marker(_markers, spawn["point"])
+			"bankfence":
+				_objects.add_child(BankWall.fence_node(item["points"]))
+	var spawns: Array = terrain.editor_data.get("spawns", [])
+	for i in spawns.size():
+		_start_flag(spawns, i)
 	var race: Dictionary = terrain.editor_data.get("race", {})
 	if race.has("start"):
 		_gate_marker(race.start, Color("#f08a3c"))
@@ -90,18 +93,21 @@ func _prop(item: Dictionary) -> void:
 			trunk.radius = 0.16 * size
 			trunk.height = size * 3.0
 			_collision(body, trunk, Vector3.UP * trunk.height * 0.5)
-			_beam(body, Vector3.ZERO, Vector3.UP * (size * 3.2), trunk.radius * 2.0, _support)
-			for i in 3:
-				var cone := CylinderMesh.new()
-				cone.top_radius = 0
-				cone.bottom_radius = size * (0.83 - i * 0.14)
-				cone.height = size * 1.55
-				cone.radial_segments = 7
-				var canopy := MeshInstance3D.new()
-				canopy.mesh = cone
-				canopy.material_override = _green
-				canopy.position.y = size * (1.7 + i * 0.55)
-				body.add_child(canopy)
+			# a proper tree (Trees.pine), the same look as the trail-side pines; its own
+			# variation from where it stands
+			var rng := RandomNumberGenerator.new()
+			var p: Vector3 = item["point"]
+			rng.seed = hash(Vector2i(roundi(p.x * 10.0), roundi(p.z * 10.0)))
+			var trunks := TrailRocks.Geo.new()
+			trunks.collide = false
+			var foliage := TrailRocks.Geo.new()
+			foliage.collide = false
+			Trees.pine(trunks, foliage, rng, Vector3.ZERO, size * 4.4,
+				Trees.Kind.SPRUCE if rng.randf() < 0.4 else Trees.Kind.PINE)
+			for g: TrailRocks.Geo in [trunks, foliage]:
+				var mi := MeshInstance3D.new()
+				mi.mesh = g.mesh(Trees.material())
+				body.add_child(mi)
 		2:
 			var shape := BoxShape3D.new()
 			shape.size = Vector3(0.4, 0.36, 2.4) * size
@@ -187,6 +193,33 @@ func _wood_path(item: Dictionary) -> void:
 	shape.backface_collision = true
 	shape.set_faces(faces)
 	_collision(body, shape, Vector3.ZERO)
+
+
+## Workshop start flag: the marker, an arrow the way it starts, and its name and run-in speed.
+func _start_flag(spawns: Array, i: int) -> void:
+	var s: Dictionary = spawns[i]
+	var p: Vector3 = s["point"]
+	_marker(_markers, p)
+	var h: Vector3 = s.get("heading", Vector3.FORWARD)
+	h.y = 0.0
+	if h.length_squared() > 1e-4:
+		h = h.normalized()
+		var tip := p + h * 2.2
+		tip.y = terrain.get_height(tip.x, tip.z) + 0.15
+		_beam(_markers, p + Vector3.UP * 0.15, tip, 0.12, _flag)
+		var side := h.cross(Vector3.UP) * 0.45
+		_beam(_markers, tip, tip - h * 0.6 + side, 0.1, _flag)
+		_beam(_markers, tip, tip - h * 0.6 - side, 0.1, _flag)
+	var tag := Label3D.new()
+	tag.text = "%s\n%.0f km/h" % [BuildMode.start_name(spawns, i), float(s.get("speed", 0.0))]
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	tag.fixed_size = true
+	tag.pixel_size = 0.0012
+	tag.font_size = 26
+	tag.outline_size = 8
+	tag.no_depth_test = true
+	tag.position = p + Vector3.UP * 1.65
+	_markers.add_child(tag)
 
 
 func _marker(parent: Node3D, p: Vector3) -> void:

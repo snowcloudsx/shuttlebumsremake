@@ -24,6 +24,9 @@ var _turn_rate := 0.0
 var _vel := Vector3.ZERO
 var _last_eye := Vector3.INF
 var _ready := false
+var _flip := 0.0                 # 0 = stabilised head, 1 = pitching round with the bike (flip)
+var _bp_u := 0.0                 # bike pitch, unwrapped: keeps counting past ±180° through flips
+var _bp_last := 0.0
 
 
 func reset() -> void:
@@ -40,7 +43,10 @@ func update(delta: float, eye: Vector3, bike_basis: Basis, vel: Vector3, terrain
 		_ready = false               # respawn, replay scrub or cut: settle instantly
 	var b := bike_basis.orthonormalized()
 	var bike_fwd := -b.z
-	var fwd_h := Vector3(bike_fwd.x, 0, bike_fwd.z)
+	# heading that survives flips: past vertical the nose points backwards and the bike's up
+	# points down, so plain fwd.xz turns 180° mid-flip (the old snap). For a pitch of θ,
+	# fwd.xz * cosθ - up.xz * sinθ is the true heading at any θ, upside down included.
+	var fwd_h := Vector3(bike_fwd.x, 0, bike_fwd.z) * b.y.y - Vector3(b.y.x, 0, b.y.z) * bike_fwd.y
 	fwd_h = fwd_h.normalized() if fwd_h.length_squared() > 1e-4 else Vector3.FORWARD
 	if vel == Vector3.INF:
 		# replay: velocity from how the eye moved (ignore cuts / scrubs)
@@ -93,6 +99,33 @@ func update(delta: float, eye: Vector3, bike_basis: Basis, vel: Vector3, terrain
 	var rel := clampf(wrapf(look_yaw - atan2(-fwd_h.x, -fwd_h.z), -PI, PI), -NECK_YAW, NECK_YAW)
 	look_yaw = atan2(-fwd_h.x, -fwd_h.z) + rel
 	look_pitch = clampf(look_pitch, PITCH_MIN, PITCH_MAX)
+	# flips: far over in the air the head pitches round with the bike (the world turns over
+	# in view, like a helmet cam) instead of trying to stay level. The bike's pitch is
+	# tracked unwrapped (past 180°, 360°...) so the head's pitch stays one continuous angle
+	# and the view never jumps; heading comes from fwd_h, which already survives the flip.
+	var bp := atan2(bike_fwd.y, bike_fwd.dot(fwd_h))
+	if not _ready:
+		_bp_u = bp
+		_bp_last = bp
+	_bp_u += wrapf(bp - _bp_last, -PI, PI)
+	_bp_last = bp
+	var ground_y := _ground(terrain, eye, eye.y - 1.65)
+	var in_air := eye.y - ground_y > 2.0
+	var over := 1.0 - b.y.y                     # 0 level, 1 on its nose / tail, 2 upside down
+	var flip_want := smoothstep(0.35, 0.7, over) if in_air else 0.0
+	_flip = lerpf(_flip, flip_want, 1.0 - exp(-(10.0 if flip_want > _flip else 4.0) * delta))
+	# the level view, counted in the same whole turns as the flip (so easing back after a
+	# full rotation carries on forward rather than unwinding the turn)
+	look_pitch += roundf(_bp_u / TAU) * TAU
+	# fully with the bike near upside down, where the turn count above rolls over
+	var w := maxf(_flip, smoothstep(1.4, 1.8, over) if in_air else 0.0)
+	look_pitch = lerpf(look_pitch, _bp_u - deg_to_rad(38.0), w)
+	if _flip < 0.02 and absf(_bp_u) > PI:
+		# flip done and settled: take the whole turns back out (same view, smaller numbers)
+		var turns := roundf(_bp_u / TAU) * TAU
+		_bp_u -= turns
+		_pitch -= turns
+		look_pitch -= turns
 	# roll: a little of the bike's lean, never more than ±10° off level
 	var lean := asin(clampf(-b.x.y, -1.0, 1.0))
 	var want_roll := clampf(lean * 0.3, -MAX_ROLL, MAX_ROLL)
@@ -100,10 +133,11 @@ func update(delta: float, eye: Vector3, bike_basis: Basis, vel: Vector3, terrain
 		_yaw = look_yaw
 		_pitch = look_pitch
 		_roll = want_roll
+		_flip = 0.0
 		_ready = true
 	# a real neck: quick but damped (no tick jitter, no lag on direction changes)
 	_yaw = wrapf(_yaw + wrapf(look_yaw - _yaw, -PI, PI) * (1.0 - exp(-7.0 * delta)), -PI, PI)
-	_pitch = lerpf(_pitch, look_pitch, 1.0 - exp(-6.0 * delta))
+	_pitch = lerpf(_pitch, look_pitch, 1.0 - exp(-lerpf(6.0, 22.0, _flip) * delta))
 	_roll = lerpf(_roll, want_roll, 1.0 - exp(-5.0 * delta))
 	return Basis(Vector3.UP, _yaw) * Basis(Vector3.RIGHT, _pitch) * Basis(Vector3.BACK, _roll)
 

@@ -28,7 +28,13 @@ const HIP_X := 0.10
 const KNEE_Y := PEL_Y - 0.44
 const ANK_Y := KNEE_Y - 0.45
 const CHEST_Y := PEL_Y + 0.27
-const HEAD_TILT := 58.0      # deg the head is pitched back from the torso line (looks ahead)
+const HEAD_TILT := 48.0      # deg the head is pitched back from the torso line (looks ahead)
+# The neck carries on from the back with only a slight lift (NECK_LIFT) and the rest of the
+# tilt happens at the top of the neck (the skull's pivot, NECK_TOP above the base), the way a
+# rider's neck reaches forward with the chin up, instead of the whole tilt at the shoulders
+# (which stood the neck upright and craned the head back).
+const NECK_LIFT := 16.0
+const NECK_TOP := 0.085
 
 # limb rest bases: arms bend about +X (elbow), legs about -X (knee); see _limb_basis
 const ARM_REST := Basis(Vector3(1, 0, 0), Vector3(0, -1, 0), Vector3(0, 0, -1))
@@ -348,7 +354,9 @@ func _pose(ends: Callable, level_feet: bool) -> void:
 	_set_bone(B.PELVIS, pelvis, pel)
 	_set_bone(B.SPINE, pelvis.slerp(chest, 0.55), pel)
 	_set_bone(B.CHEST, chest, neck - chest * Vector3(0, NECK_Y - CHEST_Y, 0))
-	_set_bone(B.HEAD, spine * Basis(Vector3.UP, deg_to_rad(head_turn)) * Basis(Vector3.RIGHT, deg_to_rad(HEAD_TILT)), neck)
+	var head_b := spine * Basis(Vector3.UP, deg_to_rad(head_turn)) * Basis(Vector3.RIGHT, deg_to_rad(HEAD_TILT))
+	var neck_top := neck + (chest * Basis(Vector3.RIGHT, deg_to_rad(NECK_LIFT))) * Vector3(0, NECK_TOP, 0)
+	_set_bone(B.HEAD, head_b, neck_top - head_b * Vector3(0, NECK_TOP, 0))
 	for s in ["l", "r"]:
 		var o := 0 if s == "l" else 3
 		var ua: Array = ends.call("ua_" + s)
@@ -439,7 +447,7 @@ static func _wt(pairs: Array) -> Array:
 
 
 static func _w_torso(p: Vector3) -> Array:
-	var t := smoothstep(NECK_Y + 0.02, NECK_Y + 0.09, p.y)
+	var t := smoothstep(NECK_Y - 0.01, NECK_Y + NECK_TOP + 0.01, p.y)   # neck bends along its length
 	var a := smoothstep(PEL_Y - 0.03, PEL_Y + 0.15, p.y)      # pelvis -> abdomen
 	var b := smoothstep(PEL_Y + 0.13, CHEST_Y + 0.06, p.y)    # abdomen -> chest
 	var body := 1.0 - t

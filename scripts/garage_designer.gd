@@ -903,16 +903,79 @@ func apply_photo(src: Image, back: bool) -> void:
 				gfirst = false
 	if gfirst:
 		gbox = Rect2i(x0, 0, half, sz.y)
+	# Fit: top to bottom by the garment's height; across by its torso width (the lower half,
+	# below the sleeves) about its centre line, so prints keep their proportions. Where the
+	# photo's shape and the model's differ (sleeves, neckline, hem) a pixel that would land
+	# off the garment takes the nearest garment pixel in that row: background is never sampled.
+	var rx0 := PackedInt32Array()
+	var rx1 := PackedInt32Array()
+	rx0.resize(h)
+	rx1.resize(h)
+	for y in h:
+		rx0[y] = -1
+		rx1[y] = -1
+		for x in w:
+			if mask[y * w + x] == 1:
+				if rx0[y] < 0:
+					rx0[y] = x
+				rx1[y] = x
+	var g0 := PackedInt32Array()
+	var g1 := PackedInt32Array()
+	g0.resize(sz.y)
+	g1.resize(sz.y)
 	for y in sz.y:
+		g0[y] = -1
+		g1[y] = -1
+		for x in range(x0, x0 + half):
+			if _guide_img.get_pixel(x, y).a > 0.5:
+				if g0[y] < 0:
+					g0[y] = x
+				g1[y] = x
+	var torso := func(a0: PackedInt32Array, a1: PackedInt32Array, from: int, to: int) -> Vector2:
+		var ws := []
+		var cs := []
+		for y in range(from, to):
+			if a0[y] >= 0:
+				ws.append(a1[y] - a0[y] + 1)
+				cs.append((a0[y] + a1[y] + 1) * 0.5)
+		if ws.is_empty():
+			return Vector2(-1, -1)
+		ws.sort()
+		cs.sort()
+		return Vector2(float(ws[ws.size() / 2]), float(cs[cs.size() / 2]))
+	var tp: Vector2 = torso.call(rx0, rx1, box.position.y + box.size.y / 2, box.end.y)
+	var tg: Vector2 = torso.call(g0, g1, gbox.position.y + gbox.size.y / 2, gbox.end.y)
+	var scale_x := tp.x / tg.x if tp.x > 0 and tg.x > 0 else float(box.size.x) / gbox.size.x
+	if tp.x <= 0 or tg.x <= 0:
+		tp.y = box.get_center().x
+		tg.y = gbox.get_center().x
+	for y in sz.y:
+		var gx0 := g0[y]
+		var py := -1
+		if gx0 >= 0:
+			var v := (y - gbox.position.y + 0.5) / gbox.size.y
+			var want_y := clampi(box.position.y + int(v * box.size.y), 0, h - 1)
+			for d in h:                          # nearest photo row that has garment in it
+				if want_y - d >= 0 and rx0[want_y - d] >= 0:
+					py = want_y - d
+					break
+				if want_y + d < h and rx0[want_y + d] >= 0:
+					py = want_y + d
+					break
 		for x in range(x0, x0 + half):
 			var c := main
-			if gbox.has_point(Vector2i(x, y)):
-				var u := (x - gbox.position.x + 0.5) / gbox.size.x
-				var v := (y - gbox.position.y + 0.5) / gbox.size.y
-				var px := clampi(box.position.x + int(u * box.size.x), 0, w - 1)
-				var py := clampi(box.position.y + int(v * box.size.y), 0, h - 1)
-				if mask[py * w + px] == 1:
-					c = img.get_pixel(px, py)
+			if py >= 0:
+				var px := clampi(int(tp.y + (x + 0.5 - tg.y) * scale_x), 0, w - 1)
+				var hit := -1
+				for d in w:
+					if px - d >= 0 and mask[py * w + px - d] == 1:
+						hit = px - d
+						break
+					if px + d < w and mask[py * w + px + d] == 1:
+						hit = px + d
+						break
+				if hit >= 0:
+					c = img.get_pixel(hit, py)
 			_img.set_pixel(x, y, Color(c, 1.0))
 	if not back:
 		var other := _img.get_region(Rect2i(half, 0, half, sz.y))
@@ -921,8 +984,14 @@ func apply_photo(src: Image, back: bool) -> void:
 	_changed()
 
 
-## 1 = garment, 0 = background: flood in from the picture's edges over pixels close to the
-## edge colour. If no background is found (a close-up), the whole picture is the garment.
+## 1 = garment, 0 = background. The background is flooded in from the picture's edges, step
+## by step through pixels that change only gently from their neighbour and stay within reach
+## of the edge colour: that follows lighting gradients and soft drop shadows (which a plain
+## "close to the edge colour" test kept as garment, showing as a grey / white band on the
+## model) but stops at the garment's sharp edge. Patches of background colour enclosed by
+## the garment are kept (they're usually a white logo or print, not background). The result
+## is shrunk by a couple of pixels so the anti-aliased fringe of the edge doesn't come along. If no background is found (a
+## close-up), the whole picture is the garment.
 static func _garment_mask(img: Image) -> PackedByteArray:
 	var w := img.get_width()
 	var h := img.get_height()
@@ -941,49 +1010,58 @@ static func _garment_mask(img: Image) -> PackedByteArray:
 		ch[2].append(c.b)
 	for a: Array in ch:
 		a.sort()
-	var bg := Color(ch[0][ch[0].size() / 2], ch[1][ch[1].size() / 2], ch[2][ch[2].size() / 2])
-	var near := PackedByteArray()
-	near.resize(w * h)
+	var bg := Vector3(ch[0][ch[0].size() / 2], ch[1][ch[1].size() / 2], ch[2][ch[2].size() / 2])
+	var px := PackedVector3Array()
+	px.resize(w * h)
 	for y in h:
 		for x in w:
 			var c := img.get_pixel(x, y)
-			var d := Vector3(c.r - bg.r, c.g - bg.g, c.b - bg.b).length()
-			near[y * w + x] = 1 if d < 0.16 else 0
+			px[y * w + x] = Vector3(c.r, c.g, c.b)
+	const STEP := 0.075        # neighbour-to-neighbour change allowed inside the background
+	const REACH := 0.42        # how far from the edge colour the background may drift (shadows)
+	const NEAR := 0.16         # plain background colour (seeds, enclosed patches)
 	var mask := PackedByteArray()
 	mask.resize(w * h)
 	mask.fill(1)
 	var stack := PackedInt32Array()
-	for x in w:
-		for y: int in [0, h - 1]:
-			var k := y * w + x
-			if near[k] == 1 and mask[k] == 1:
-				mask[k] = 0
-				stack.append(k)
-	for y in h:
-		for x: int in [0, w - 1]:
-			var k := y * w + x
-			if near[k] == 1 and mask[k] == 1:
-				mask[k] = 0
-				stack.append(k)
+	for k in w * h:
+		var x := k % w
+		var y := k / w
+		if (x == 0 or y == 0 or x == w - 1 or y == h - 1) and px[k].distance_to(bg) < NEAR:
+			mask[k] = 0
+			stack.append(k)
 	while not stack.is_empty():
 		var k: int = stack[stack.size() - 1]
 		stack.remove_at(stack.size() - 1)
 		var x := k % w
 		var y := k / w
+		var here := px[k]
 		for o: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
 			var nx := x + o.x
 			var ny := y + o.y
 			if nx < 0 or ny < 0 or nx >= w or ny >= h:
 				continue
 			var nk := ny * w + nx
-			if mask[nk] == 1 and near[nk] == 1:
+			if mask[nk] == 1 and px[nk].distance_to(here) < STEP and px[nk].distance_to(bg) < REACH:
 				mask[nk] = 0
 				stack.append(nk)
 	var count := 0
 	for v in mask:
 		count += v
-	if count < w * h * 0.05:
+	if count < w * h * 0.05 or count == w * h:
 		mask.fill(1)
+		return mask
+	# shrink by 2 px: drops the half-background fringe along the edge
+	for _pass in 2:
+		var edge := PackedInt32Array()
+		for y in h:
+			for x in w:
+				var k := y * w + x
+				if mask[k] == 1 and ((x > 0 and mask[k - 1] == 0) or (x < w - 1 and mask[k + 1] == 0)
+						or (y > 0 and mask[k - w] == 0) or (y < h - 1 and mask[k + w] == 0)):
+					edge.append(k)
+		for k in edge:
+			mask[k] = 0
 	return mask
 
 

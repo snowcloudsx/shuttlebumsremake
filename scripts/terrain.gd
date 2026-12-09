@@ -83,6 +83,11 @@ var _modified: Dictionary = {}
 var _sparse_save := true
 var _loaded_dense := false
 var _editing := false
+## Workshop co-editing (CoEdit): while net_collect is on, every cell changed here (not by a
+## collaborator) is listed in net_changes for CoEdit to send.
+var net_collect := false
+var net_changes := {}
+var _remote := false
 var _trail := PackedVector2Array()
 var _jumps: Array = []                   # [s0, type]
 
@@ -588,11 +593,28 @@ func set_cell(index: int, height: float, surface: float) -> void:
 		_set_vertex(index, Vector2(height, surface))
 
 
+## CoEdit: a collaborator's cells (indices + height, surface pairs). Kept out of undo and out
+## of net_changes so they aren't sent back.
+func apply_remote_cells(indices: PackedInt32Array, values: PackedFloat32Array) -> void:
+	if values.size() != indices.size() * 2:
+		return
+	_remote = true
+	for k in indices.size():
+		var index := indices[k]
+		var h := values[k * 2]
+		var d := values[k * 2 + 1]
+		if index >= 0 and index < N * N and is_finite(h) and is_finite(d):
+			_set_vertex(index, Vector2(h, d))
+	_remote = false
+
+
 func _set_vertex(index: int, value: Vector2) -> void:
 	var before := Vector2(heights[index], dirt[index])
 	if before.is_equal_approx(value):
 		return
-	if _editing:
+	if net_collect and not _remote:
+		net_changes[index] = true
+	if _editing and not _remote:     # a collaborator's change is not part of your undo step
 		var change: Vector4 = _patch.get(index, Vector4(before.x, before.y, before.x, before.y))
 		_patch[index] = Vector4(change.x, change.y, value.x, value.y)
 	heights[index] = value.x

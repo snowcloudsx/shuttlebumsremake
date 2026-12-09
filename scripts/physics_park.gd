@@ -35,6 +35,7 @@ const STATIONS := [
 	["steep35", "Steep 35° chute", "front-brake limit, rear skid, G-out"],
 	["camber15", "Off-camber 15°", "riding across a side slope"],
 	["camber25", "Off-camber 25°", "steep side slope: grip limit"],
+	["bowl", "Bowl wall (video 4)", "hardpack bowl side: flat floor into a 3.6 m bank, 76° at the top, brick wall + fence; carve high, roost the top"],
 ]
 
 const FLOOR := Color(0.46, 0.50, 0.44)
@@ -98,6 +99,7 @@ func build() -> void:
 	_lane_steep("steep35", 190.0, 35.0, 30.0)
 	_lane_camber("camber15", 225.0, 15.0)
 	_lane_camber("camber25", 258.0, 25.0)
+	_lane_bowl()
 	_finish()
 	_build_hint()
 	print("physics park: %d stations, %d ms" % [STATIONS.size(), Time.get_ticks_msec() - t0])
@@ -287,6 +289,110 @@ func _lane_berms(x: float) -> void:
 		pos += head * 28.0          # room to settle back onto the line before the next turn
 		berm_line.append(pos)
 	_start("berms", x, 0.0, 13.0)
+
+
+## day2video4 bowl side: a long curved wall around a flat hardpack floor. Measured off the
+## video: ~3.6 m tall, the transition steepens to ~76° under the lip, a short deck, then a brick
+## wall with chain-link on top, scrub on the deck and pines behind (their shadows dapple the
+## bank in the afternoon sun). The wall is a real mesh (not heightfield), so it can be this
+## steep. Rider starts on the floor rolling at it at ~40 km/h; the wall wraps 200°.
+const BOWL_C := Vector2(0.0, -160.0)      # centre (park-local x, z), clear of the other lanes
+const BOWL_R := 20.0                      # radius of the bottom of the transition
+const BOWL_H := 3.6
+const BOWL_MAX := 76.0
+const BOWL_DECK := 1.4
+const BOWL_SPAN := 200.0
+const BOWL_HARDPACK := Color(0.56, 0.50, 0.42)
+const BOWL_HARDPACK_DARK := Color(0.47, 0.42, 0.35)
+
+
+func _lane_bowl() -> void:
+	var c := Vector2(ORIGIN.x + BOWL_C.x, ORIGIN.z + BOWL_C.y)
+	var y0 := ORIGIN.y
+	var amax := deg_to_rad(BOWL_MAX)
+	var rad := BOWL_H / (1.0 - cos(amax))        # quarter-pipe radius: 4.75 m
+	var seg := 160
+	var prof := 14
+	var fence := PackedVector3Array()
+	var rows := []                                # per angle step: [points], [normals]
+	for i in seg + 1:
+		var t := float(i) / seg
+		var phi := deg_to_rad(180.0 + BOWL_SPAN * t)
+		var out := Vector2(cos(phi), sin(phi))
+		# ends ease down over 22° so you can roll onto / off the wall
+		var ramp := smoothstep(0.0, 0.11, t) * smoothstep(1.0, 0.89, t)
+		var top := acos(1.0 - BOWL_H * maxf(ramp, 0.02) / rad)
+		var pts := []
+		var nrm := []
+		for k in prof + 1:
+			var th := top * float(k) / prof
+			var r := BOWL_R + rad * sin(th)
+			var h := rad * (1.0 - cos(th))
+			pts.append(Vector3(c.x + out.x * r, y0 + h, c.y + out.y * r))
+			var n2 := -out * sin(th)
+			nrm.append(Vector3(n2.x, cos(th), n2.y).normalized())
+		var lip: Vector3 = pts[prof]
+		var hl := lip.y - y0
+		var r_deck := BOWL_R + rad * sin(top) + BOWL_DECK
+		pts.append(Vector3(c.x + out.x * r_deck, lip.y, c.y + out.y * r_deck))
+		nrm.append(Vector3.UP)
+		pts.append(Vector3(c.x + out.x * (r_deck + 0.2), y0, c.y + out.y * (r_deck + 0.2)))
+		nrm.append(Vector3(out.x, 0.0, out.y))
+		rows.append([pts, nrm])
+		if hl > 0.4:
+			var rf := r_deck - 0.5
+			fence.append(Vector3(c.x + out.x * rf, lip.y, c.y + out.y * rf))
+	for i in seg:
+		var pa: Array = rows[i][0]
+		var na: Array = rows[i][1]
+		var pb: Array = rows[i + 1][0]
+		var nb: Array = rows[i + 1][1]
+		for k in pa.size() - 1:
+			var ca := BOWL_HARDPACK.lerp(BOWL_HARDPACK_DARK, float(k) / prof * 0.5)    # a touch darker up the face
+			var cb := ca
+			_geo.tri(pa[k], pb[k], pb[k + 1], na[k], nb[k], nb[k + 1], ca, cb, cb)
+			_geo.tri(pa[k], pb[k + 1], pa[k + 1], na[k], nb[k + 1], na[k + 1], ca, cb, ca)
+	# hardpack floor disc (visual only: the park floor is the collision)
+	_geo.collide = false
+	var r_in := BOWL_R - 16.0
+	for i in seg:
+		var p0 := deg_to_rad(180.0 + BOWL_SPAN * float(i) / seg)
+		var p1 := deg_to_rad(180.0 + BOWL_SPAN * float(i + 1) / seg)
+		var a0 := Vector3(c.x + cos(p0) * r_in, y0 + 0.01, c.y + sin(p0) * r_in)
+		var a1 := Vector3(c.x + cos(p1) * r_in, y0 + 0.01, c.y + sin(p1) * r_in)
+		var b0 := Vector3(c.x + cos(p0) * BOWL_R, y0 + 0.01, c.y + sin(p0) * BOWL_R)
+		var b1 := Vector3(c.x + cos(p1) * BOWL_R, y0 + 0.01, c.y + sin(p1) * BOWL_R)
+		_geo.flat(a0, b0, b1, Vector3.UP, BOWL_HARDPACK, BOWL_HARDPACK, BOWL_HARDPACK)
+		_geo.flat(a0, b1, a1, Vector3.UP, BOWL_HARDPACK, BOWL_HARDPACK, BOWL_HARDPACK)
+	_geo.collide = true
+	if fence.size() > 1:
+		add_child(BankWall.fence_node(fence))
+	# scrub on the deck, pines behind the wall
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4
+	var trunks := TrailRocks.Geo.new()
+	var foliage := TrailRocks.Geo.new()
+	trunks.collide = false
+	foliage.collide = false
+	var r_top := BOWL_R + rad * sin(amax)
+	for n in 26:
+		var phi := deg_to_rad(180.0 + rng.randf_range(0.12, 0.88) * BOWL_SPAN)
+		var rr := r_top + rng.randf_range(0.2, 0.7)
+		TrailGround.bush(foliage, rng, Vector3(c.x + cos(phi) * rr, y0 + BOWL_H, c.y + sin(phi) * rr),
+				rng.randf_range(0.5, 1.0))
+	for n in 34:
+		var phi := deg_to_rad(180.0 + rng.randf_range(-0.05, 1.05) * BOWL_SPAN)
+		var rr := r_top + BOWL_DECK + rng.randf_range(2.5, 14.0)
+		TrailGround.pine(trunks, foliage, rng, Vector3(c.x + cos(phi) * rr, y0, c.y + sin(phi) * rr),
+				rng.randf_range(11.0, 18.0))
+	var pm := Trees.material()
+	for g: TrailRocks.Geo in [trunks, foliage]:
+		var mi := MeshInstance3D.new()
+		mi.mesh = g.mesh(pm)
+		add_child(mi)
+	# start: on the floor, rolling straight at the start of the curve
+	var lx := BOWL_C.x - (BOWL_R - 3.0)
+	_start("bowl", lx, 0.0, 11.0, BOWL_C.y + 26.0)
 
 
 ## One banked turn, `side` +1 = right, -1 = left (seen riding). The whole riding surface is
@@ -539,10 +645,17 @@ func _process(_delta: float) -> void:
 	_hint.visible = _active and not get_tree().paused
 	if _hint.visible:
 		var s: Array = STATIONS[current]
-		_hint.text = "PHYSICS TEST PARK   %d/%d  %s: %s\nR restart    [ / ]  previous / next station    T telemetry    Esc menu" % [
-			current + 1, STATIONS.size(), s[1], s[2]]
+		var keys := ("Y restart    D-pad left / right  previous / next station    R stick click telemetry    Start menu"
+			if _pad_hints() else "R restart    [ / ]  previous / next station    T telemetry    Esc menu")
+		_hint.text = "PHYSICS TEST PARK   %d/%d  %s: %s\n%s" % [current + 1, STATIONS.size(), s[1], s[2], keys]
 		_hint.reset_size()
 		_hint.position.x = (get_viewport().get_visible_rect().size.x - _hint.size.x) * 0.5
+
+
+## The hints follow the device in use (Hud.pad_active).
+func _pad_hints() -> bool:
+	var huds := get_tree().root.find_children("*", "Hud", true, false) if is_inside_tree() else []
+	return bool(huds[0].pad_active) if not huds.is_empty() else Input.get_connected_joypads().size() > 0
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -555,4 +668,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		elif k == KEY_BRACKETLEFT:
 			station_requested.emit(posmod(current - 1, STATIONS.size()))
+			get_viewport().set_input_as_handled()
+	elif event is InputEventJoypadButton and event.pressed:
+		var b := (event as InputEventJoypadButton).button_index
+		if b == JOY_BUTTON_DPAD_RIGHT or b == JOY_BUTTON_DPAD_LEFT:
+			station_requested.emit(posmod(current + (1 if b == JOY_BUTTON_DPAD_RIGHT else -1), STATIONS.size()))
 			get_viewport().set_input_as_handled()

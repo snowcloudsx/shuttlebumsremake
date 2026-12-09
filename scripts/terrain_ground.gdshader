@@ -17,9 +17,15 @@ uniform vec3 dirt_dark : source_color = vec3(0.50, 0.37, 0.25);
 uniform vec3 loam_color : source_color = vec3(0.27, 0.23, 0.18);
 uniform vec3 sand_color : source_color = vec3(0.76, 0.68, 0.54);
 uniform vec3 sand_dark : source_color = vec3(0.63, 0.54, 0.42);
-uniform float sand_edge = 0.42;    // sand amount (UV.x - 1) where the sand surface starts
+uniform float sand_edge = 0.3;     // sand amount (UV.x - 1) where the sand surface starts
 uniform float edge = 0.56;         // dirt amount where the pale tread starts
 // editor: height contour lines every contour_step metres (bold every 5th); 0 = off
+// dappled canopy light (CanopyLight): shade mask under trees (2 m texels over the terrain),
+// strength from the sun (0 = off), leaf sway speed from the wind
+uniform sampler2D canopy_tex : filter_linear, hint_default_black, repeat_disable;
+uniform float canopy_amt = 0.0;
+uniform float canopy_time = 0.0;
+uniform float canopy_wind = 0.4;
 uniform float contour_alpha = 0.0;
 uniform float contour_step = 0.5;
 varying float world_y;
@@ -116,10 +122,12 @@ void fragment() {
 		col = mix(verge, tread, tread_w);
 		if (sd > 0.001) {
 			// ragged sand edge: wanders with its own noise, ~1 m and ~20 cm
-			float se = sand_edge + (fbm(wp * 0.7 + vec2(23.0, 5.0)) - 0.5) * 0.3
-				+ (rnoise(wp * 4.8 + vec2(2.0, 13.0), 0.3) - 0.5) * 0.12 * fade_mid;
+			// only a little wander: partly painted sand (stamped jumps blend their paint) must
+			// fade evenly, not break into camo patches across the whole feature
+			float se = sand_edge + (fbm(wp * 0.7 + vec2(23.0, 5.0)) - 0.5) * 0.08
+				+ (rnoise(wp * 4.8 + vec2(2.0, 13.0), 0.3) - 0.5) * 0.04 * fade_mid;
 			float st = sd - se;
-			float saa = max(fwidth(st), 0.004) * 2.0;
+			float saa = max(fwidth(st), 0.004) * 2.0 + 0.18;     // soft blend, not a hard cut
 			float sand_w = smoothstep(-saa, saa, st);
 			// base: pale, a touch darker where the paint thins (shoulders) and with the noise
 			vec3 sand = mix(sand_color, sand_dark, clamp(v * 0.45 + (1.0 - sd) * 0.3, 0.0, 1.0));
@@ -135,6 +143,20 @@ void fragment() {
 			float rim = 1.0 - smoothstep(0.0, 0.14, st);
 			vec3 under = mix(col, col * 0.88, smoothstep(-0.25, 0.0, st));
 			col = mix(under, sand * (1.0 - 0.07 * rim), sand_w);
+		}
+	}
+	if (canopy_amt > 0.001) {
+		float shade = texture(canopy_tex, (wp + 256.0) / 512.0).r * canopy_amt;
+		if (shade > 0.002) {
+			// two leaf layers drifting and swaying at different speeds; gaps = sun flecks
+			float tt = canopy_time * canopy_wind;
+			vec2 sway = vec2(sin(tt * 1.3), cos(tt * 1.1)) * 0.35;
+			float l1 = fbm(wp * 1.7 + sway + vec2(tt * 0.12, tt * 0.05));
+			float l2 = rnoise(wp * 4.8 - sway * 1.6 + vec2(-tt * 0.2, tt * 0.17), 0.8);
+			float leaves = l1 * 0.65 + l2 * 0.35;
+			float fleck_aa = max(fwidth(leaves), 0.01);
+			float fleck = smoothstep(0.58 - fleck_aa, 0.58 + fleck_aa, leaves);   // sunlit gap in the leaves
+			col *= mix(1.0, mix(0.78, 1.02, fleck), shade);
 		}
 	}
 	if (contour_alpha > 0.0) {

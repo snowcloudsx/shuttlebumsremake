@@ -43,6 +43,9 @@ var _retry_at := 0.0
 var _retry := 2.0
 var _join := ""
 var _look_sent := {}
+var _art_out := {}                # layer -> art_packet() of our own artwork (as last sent)
+var _art_sent := {}               # layer -> hash the room has from us
+static var _art_cache := {}       # hash -> ImageTexture (others' artwork; survives rooms)
 var _kicked := false              # the same account joined from elsewhere: stay off until you leave the ride
 
 
@@ -99,6 +102,7 @@ func look_changed() -> void:
 		if look != _look_sent:
 			_look_sent = look
 			_send_json({"t": "look", "look": look})
+			_send_art()
 
 
 func server_url() -> String:
@@ -169,7 +173,7 @@ func _process(delta: float) -> void:
 func _connect() -> void:
 	_ws = WebSocketPeer.new()
 	_ws.inbound_buffer_size = 256 * 1024
-	_ws.outbound_buffer_size = 64 * 1024
+	_ws.outbound_buffer_size = 512 * 1024      # outfit artwork goes as messages of up to ~60 KB
 	var err := _ws.connect_to_url(server_url())
 	if err != OK:
 		status = "Can't reach the multiplayer server"
@@ -205,7 +209,38 @@ func _my_look() -> Dictionary:
 	for k: String in GarageLook.RIDER_KEYS + GarageLook.BIKE_KEYS:
 		if k != "name" and look.has(k):
 			out[k] = look[k]
+	# painted / uploaded artwork: the look names it by hash, the pictures follow as "art"
+	_art_out = {}
+	for layer: String in GarageLook.ART:
+		var pk := GarageLook.art_packet(layer)
+		_art_out[layer] = pk
+		out["art_" + layer] = str(pk.get("h", ""))
 	return out
+
+
+## Send the artwork layers the room doesn't have from us yet.
+func _send_art() -> void:
+	for layer: String in _art_out:
+		var pk: Dictionary = _art_out[layer]
+		var h := str(pk.get("h", ""))
+		if h != "" and _art_sent.get(layer, "") != h:
+			_send_json({"t": "art", "layer": layer, "h": h, "d": pk["d"]})
+		_art_sent[layer] = h
+
+
+## Work out which of a rider's artwork layers we have, and put them on their model.
+func _refresh_art(slot: int) -> void:
+	if not players.has(slot):
+		return
+	var p: Dictionary = players[slot]
+	var art := {}
+	for layer: String in GarageLook.ART:
+		var h := str((p.look as Dictionary).get("art_" + layer, ""))
+		if h != "" and _art_cache.has(h):
+			art[layer] = _art_cache[h]
+	p.art = art
+	if p.rider:
+		(p.rider as RemoteRider).set_art(art)
 
 
 # ------------------------------------------------------------------ messages
@@ -223,6 +258,8 @@ func _on_json(text: String) -> void:
 			room = int(msg.get("room", 0))
 			for p: Dictionary in msg.get("players", []):
 				_add(int(p.get("slot", 0)), str(p.get("name", "")), p.get("look", {}))
+			_art_sent = {}
+			_send_art()
 			changed.emit()
 		"join":
 			_add(int(msg.get("slot", 0)), str(msg.get("name", "")), msg.get("look", {}))
@@ -240,6 +277,17 @@ func _on_json(text: String) -> void:
 				players[slot].look = msg.look
 				if players[slot].rider:
 					(players[slot].rider as RemoteRider).set_look(msg.look)
+				_refresh_art(slot)
+		"art":
+			var slot := int(msg.get("slot", 0))
+			var h := str(msg.get("h", ""))
+			if h != "" and not _art_cache.has(h) and GarageLook.ART.has(str(msg.get("layer", ""))):
+				var tex := GarageLook.art_from_packet(str(msg.get("d", "")))
+				if tex:
+					if _art_cache.size() >= 48:
+						_art_cache.erase(_art_cache.keys()[0])
+					_art_cache[h] = tex
+			_refresh_art(slot)
 		"chat":
 			chat_received.emit(str(msg.get("name", "")), str(msg.get("text", "")))
 		"error":
@@ -256,7 +304,8 @@ func _add(slot: int, who: String, look: Variant) -> void:
 		return
 	_drop(slot)
 	players[slot] = {"name": who, "look": look if look is Dictionary else {}, "rider": null,
-		"buf": NetBuffer.new(), "heard": Time.get_ticks_msec()}
+		"buf": NetBuffer.new(), "heard": Time.get_ticks_msec(), "art": {}}
+	_refresh_art(slot)
 
 
 func _drop(slot: int) -> void:
@@ -322,6 +371,7 @@ func _draw_riders() -> void:
 			var r := RemoteRider.new()
 			get_parent().add_child(r)
 			r.build(bike, p.look, str(p.name))
+			r.set_art(p.get("art", {}))
 			p.rider = r
 		var r: RemoteRider = p.rider
 		r.visible = true
