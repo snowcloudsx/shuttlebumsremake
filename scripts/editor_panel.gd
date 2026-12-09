@@ -34,6 +34,9 @@ const ITEMS := [
 	["", "Berm", T.BERM],
 	["", "Erase paint", T.ERASE],
 	["", "Place test start", T.SPAWN],
+	["", "Race start", T.GATE],
+	["", "Race checkpoint", T.GATE],
+	["", "Race finish", T.GATE],
 ]
 const ITEM_KEYS := {KEY_1: 0, KEY_2: 1, KEY_3: 2, KEY_4: 3, KEY_5: 4, KEY_6: 5, KEY_7: 6,
 	KEY_8: 7, KEY_9: 8, KEY_0: 9, KEY_R: 10, KEY_I: 11, KEY_N: 12}
@@ -64,12 +67,14 @@ const NUMBERS := {
 	"point_lift": ["Point lift", -3.0, 14.0, 0.2, "%.1f m"],
 	"point_bank": ["Point bank", -65.0, 65.0, 1.0, "%.0f°"],
 	"run_in": ["Run-in speed", 0.0, 90.0, 1.0, "%.0f km/h"],
+	"gate_width": ["Gate width", 6.0, 40.0, 1.0, "%.0f m"],
 }
 const PICKS := {
 	"surface": ["Surface", ["packed sand", "packed dirt", "loose dirt", "grass", "keep"]],
 	"kicker": ["Material", ["dirt", "wood"]],
 	"wood_style": ["Style", ["deck", "ladder", "wall ride"]],
 	"prop_type": ["Object", ["boulder", "pine", "log", "marker"]],
+	"gate": ["Gate", ["start", "checkpoint", "finish"]],
 }
 const CHECKS := {
 	"supports": "Supports", "blend_ends": "Blend ends",
@@ -80,7 +85,7 @@ const EDGE_NAMES := ["soft", "medium", "hard"]
 const ROW_ORDER := ["lip_drag", "radius", "strength", "mode", "edge", "surface", "kicker", "width", "depth",
 	"smoothing", "max_grade", "berm", "roller_h", "roller_gap", "wall", "rise", "lip_angle", "top", "cut", "lift", "bank",
 	"gap", "wood_style", "supports", "blend_ends", "prop_type", "scale", "rotation",
-	"point_lift", "point_bank", "run_in", "show_profile", "show_grade", "contours"]
+	"point_lift", "point_bank", "run_in", "gate", "gate_width", "show_profile", "show_grade", "contours"]
 
 class Profile extends Control:
 	var analysis: Dictionary = {}
@@ -370,6 +375,8 @@ func select_item(index: int) -> void:
 	var caption: String = ITEMS[index][1]
 	if caption == "Trail paint":
 		editor.set_field("surface", 1)
+	elif caption.begins_with("Race "):
+		editor.set_field("gate", ["Race start", "Race checkpoint", "Race finish"].find(caption))
 	elif caption == "Shape (lips)":
 		editor.set_field("kicker", 0)
 	# jumps, landings and berms come out as pale packed sand like a dirt-jump park (day2video3)
@@ -506,7 +513,7 @@ func _process(delta: float) -> void:
 		return
 	_hint_t -= delta
 	_hint.visible = _hint_t > 0.0 and _hint_text != ""
-	_hint.text = "●  " + _hint_text
+	_hint.text = _hint_text
 	_hint.modulate.a = clampf(_hint_t, 0.0, 1.0)
 	_place_flight_labels()
 

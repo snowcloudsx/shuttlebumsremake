@@ -9,6 +9,11 @@ extends AudioStreamPlayer3D
 ##
 ## Driven by set_state(click_rate, gain) every frame (RideAudio): click_rate = POE × rev/s.
 ##
+## Hub choice (Garage > Bike > Hub, look key "hub"): use_profile(i) picks one of PROFILES.
+## The high-engagement hub (690 POE, Industry Nine Hydra style) ticks so fast and so evenly that,
+## unlike the stock hub, it SHOULD be heard as a pitch: the famous loud high whine / "angry bees"
+## buzz, so its ticks are regular and its rings brighter.
+##
 ## Why it must not be a clean pulse train: identical clicks at a steady rate are heard as a PITCH
 ## at the click rate (~240 Hz at 35 km/h): an engine. So every tick is a tiny burst of
 ## high-passed noise (no two alike, no low-frequency content), loudness is random per tick (no
@@ -17,6 +22,19 @@ extends AudioStreamPlayer3D
 
 const SR := 32000.0
 const POE := 54                  # engagement points per wheel revolution (a loud 54T ratchet)
+## name, engagement points, ring modes, snap length, timing scatter, weak-tick chance, loudness
+const PROFILES := [
+	{"name": "Stock (54 POE)", "poe": 54, "modes": [], "burst": 0.00035, "jitter": 0.16, "weak": 0.12, "loud": 1.0,
+		"tone": false},
+	{"name": "High engagement (690 POE)", "poe": 690,
+		"modes": [[3150.0, 0.007, 0.7], [4820.0, 0.006, 1.0], [6600.0, 0.005, 0.95], [8900.0, 0.004, 0.7],
+			[11300.0, 0.003, 0.45]],
+		"burst": 0.00022, "jitter": 0.02, "weak": 0.0, "loud": 0.52, "tone": true},
+	# a real recording (CREDITS.md): a loud BMX freewheel coasting, looped. It clicks ~188 times a
+	# second as recorded; played at that speed at 25 km/h (= 63 POE), faster / slower with the wheel
+	{"name": "Recorded BMX freewheel", "poe": 63, "modes": [], "burst": 0.00035, "jitter": 0.16,
+		"weak": 0.12, "loud": 1.0, "sample": "res://assets/audio/hub_bmx_freewheel.wav", "sample_rate": 188.0},
+]
 ## hub shell / spoke / rim modes: [frequency Hz, decay seconds (to -60 dB), gain]. All bright
 ## and short: a low or long ring sums into a steady tone (= motor) once the ticks overlap.
 const MODES := [
@@ -30,6 +48,17 @@ const BURST := 0.00035           # s: length of one pawl snap (noise burst)
 const HP_HZ := 1500.0            # output high-pass: nothing left at the click rate itself
 const JITTER := 0.16             # +- share of a period each tick may land early / late
 
+var poe := POE
+var loudness := 1.0
+var _modes: Array = MODES
+var _burst := BURST
+var _jitter := JITTER
+var _weak := 0.12
+var _tone := false                # every pawl strike the same sharp click (a pitched whine)
+var _kick := 0.0
+var profile := 0
+var _rec: AudioStreamPlayer3D     # sample profiles: the recording plays here instead of the synth
+var _rec_rate := 0.0              # clicks per second in the recording as it is
 var _gen: AudioStreamGeneratorPlayback
 var _rate := 0.0                 # clicks per second wanted
 var _gain := 0.0                 # target loudness 0..1
@@ -67,7 +96,7 @@ func _ready() -> void:
 func _setup() -> void:
 	if not _a1.is_empty():
 		return
-	for m: Array in MODES:
+	for m: Array in _modes:
 		var w := TAU * float(m[0]) / SR
 		var r := pow(0.001, 1.0 / (float(m[1]) * SR))     # -60 dB after the decay time
 		_a1.append(2.0 * r * cos(w))
@@ -75,23 +104,83 @@ func _setup() -> void:
 		_g.append(float(m[2]) * (1.0 - r))                 # roughly level-matched modes
 		_y1.append(0.0)
 		_y2.append(0.0)
-	_env_k = exp(-1.0 / (BURST * SR / 3.0))
+	_env_k = exp(-1.0 / (_burst * SR / 3.0))
 	var rc := 1.0 / (TAU * HP_HZ)
 	_hp_a = rc / (rc + 1.0 / SR)
 
 
 ## click_rate: clicks per second (0 = silent); gain: 0..1 loudness.
 func set_state(click_rate: float, gain: float) -> void:
-	_rate = clampf(click_rate, 0.0, 1400.0)
-	_gain = clampf(gain, 0.0, 1.5)
+	_rate = clampf(click_rate, 0.0, 9000.0)
+	_gain = clampf(gain * loudness, 0.0, 2.0)
+	if _rec:
+		var g := _gain if _rate > 4.0 else 0.0
+		_gain = 0.0                   # the synth stays quiet; the recording speaks
+		if g < 0.002:
+			if _rec.playing:
+				_rec.stop()
+			return
+		_rec.pitch_scale = clampf(_rate / _rec_rate, 0.25, 3.0)
+		_rec.volume_db = linear_to_db(g * 0.9)
+		if not _rec.playing and _rec.is_inside_tree():
+			_rec.play(randf() * 1.5)
 
 
-## For coasting: wheel angular speed (rad/s) -> clicks per second.
+## Switch hub (index into PROFILES); the sound carries on with the new ratchet and rings.
+func use_profile(i: int) -> void:
+	i = clampi(i, 0, PROFILES.size() - 1)
+	if i == profile and not _a1.is_empty():
+		return
+	profile = i
+	var p: Dictionary = PROFILES[i]
+	poe = int(p.poe)
+	_modes = p.modes if not (p.modes as Array).is_empty() else MODES
+	_burst = float(p.burst)
+	_jitter = float(p.jitter)
+	_weak = float(p.weak)
+	loudness = float(p.loud)
+	_tone = bool(p.get("tone", false))
+	if _rec:
+		_rec.queue_free()
+		_rec = null
+	if p.has("sample"):
+		var st := load(str(p.sample)) as AudioStreamWAV
+		if st:
+			st = st.duplicate() as AudioStreamWAV
+			st.loop_mode = AudioStreamWAV.LOOP_FORWARD
+			st.loop_begin = 0
+			st.loop_end = int(st.get_length() * st.mix_rate)
+			_rec = AudioStreamPlayer3D.new()
+			_rec.stream = st
+			_rec.unit_size = unit_size
+			_rec.max_distance = max_distance
+			_rec.attenuation_model = attenuation_model
+			_rec.bus = bus
+			_rec_rate = float(p.sample_rate)
+			add_child(_rec)
+	_a1.clear()
+	_a2.clear()
+	_g.clear()
+	_y1.clear()
+	_y2.clear()
+	_setup()
+
+
+## For coasting: wheel angular speed (rad/s) -> clicks per second, for this hub.
+func clicks(wheel_omega: float) -> float:
+	return poe * absf(wheel_omega) / TAU
+
+
+## The stock hub's rate (kept for callers that have no synth).
 static func clicks_for(wheel_omega: float) -> float:
 	return POE * absf(wheel_omega) / TAU
 
 
 func _process(_delta: float) -> void:
+	if _rec:                          # follow RideAudio's on-board / chase-cam distance law
+		_rec.unit_size = unit_size
+		_rec.panning_strength = panning_strength
+		_rec.max_db = max_db
 	if _gen == null:
 		return
 	var n := _gen.get_frames_available()
@@ -116,17 +205,22 @@ func render(n: int) -> PackedVector2Array:
 			_phase += _rate * (1.0 + clampf(_wob, -0.05, 0.05)) / SR
 			if _phase >= _next:
 				_phase -= _next
-				_next = 1.0 + _rng.randf_range(-JITTER, JITTER)
+				_next = 1.0 + _rng.randf_range(-_jitter, _jitter)
 				# every snap is different: random strength, the odd weak / missed-looking one
 				var hit := _rng.randf_range(0.55, 1.0)
-				if _rng.randf() < 0.12:
+				if _rng.randf() < _weak:
 					hit *= 0.35
 				_env = maxf(_env, hit * tick_gain)
+				if _tone:
+					_kick = (0.8 + 0.2 * hit) * 0.45     # near-identical strikes: the rings repeat = pitch
 		# the snap: high-passed white noise under a ~0.35 ms envelope
 		var noise := _rng.randf_range(-1.0, 1.0)
 		var hn := noise - _nx
 		_nx = noise * 0.55 + _nx * 0.45
 		var x := hn * _env
+		if _tone:
+			x = _kick                     # a deterministic click: +, -, + ... decaying
+			_kick *= -0.55
 		_env *= _env_k
 		var out := x * 0.35
 		for k in modes:

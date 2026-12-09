@@ -95,6 +95,7 @@ var _field := {
 	"wood_style": 0, "prop_type": 0, "supports": true, "blend_ends": true, "run_in": 28.0,
 	"show_profile": true, "show_grade": true, "lip_angle": 32.0, "wall": 2.0,
 	"roller_h": 0.0, "roller_gap": 7.0, "contours": true, "lip_drag": true,
+	"gate": 0, "gate_width": 16.0,
 }
 var _ghost: Node3D          # see-through preview of dirt kickers / landings while drafting
 var _brush: MeshInstance3D
@@ -399,6 +400,7 @@ func tool_help() -> String:
 		Terrain.Tool.WOOD: return "Place deck points. Adjust point height or bank. Ctrl-drag or L3 + RT moves the whole draft."
 		Terrain.Tool.OBJECT: return "Click or press RT to place. Shift or LT removes a nearby object."
 		Terrain.Tool.SPAWN: return "Place a test start facing the camera. Shift or LT removes a nearby start."
+		Terrain.Tool.GATE: return _gate_help()
 		Terrain.Tool.CLEAR: return "Remove paint and scenery from an area."
 		Terrain.Tool.RESTORE: return "Restore the original ground shape and surface under the brush."
 		Terrain.Tool.ROUGHEN: return "Add texture to the ground. Shift or LT smooths it."
@@ -414,6 +416,7 @@ func visible_fields() -> Array:
 		Terrain.Tool.WOOD: return ["width", "lift", "bank", "gap", "wood_style", "supports", "blend_ends", "point_lift", "point_bank"]
 		Terrain.Tool.OBJECT: return ["prop_type", "scale", "rotation"]
 		Terrain.Tool.SPAWN: return []
+		Terrain.Tool.GATE: return ["gate_width"]
 		Terrain.Tool.PAINT: return ["radius", "strength", "edge", "surface", "contours"]
 	return ["radius", "strength", "edge", "contours"]
 
@@ -925,6 +928,64 @@ func _place_object(hit: Vector3, reverse: bool) -> void:
 	features.rebuild()
 
 
+func _gate_help() -> String:
+	var race: Dictionary = terrain.editor_data.get("race", {})
+	var what: String = ["start", "checkpoint", "finish"][clampi(int(_field["gate"]), 0, 2)]
+	var status := "Track: start %s, %d checkpoints, finish %s." % [
+		"placed" if race.has("start") else "not placed", race.get("checkpoints", []).size(), "placed" if race.has("finish") else "not placed"]
+	return "Click to place the %s, facing the way riders go (the camera's direction). Shift or LT removes the nearest gate. %s" % [what, status]
+
+
+## Race gates live in editor_data["race"]: {start, checkpoints: [...], finish}, each
+## {point, heading, width}. Start and finish are unique (placing one moves it).
+func _place_gate(hit: Vector3, reverse: bool) -> void:
+	var race: Dictionary = terrain.editor_data.get("race", {}).duplicate(true)
+	var checkpoints: Array = race.get("checkpoints", [])
+	if reverse:
+		var best := 10.0
+		var which := ""
+		var index := -1
+		for key in ["start", "finish"]:
+			if race.has(key) and _flat(race[key].point).distance_to(_flat(hit)) < best:
+				best = _flat(race[key].point).distance_to(_flat(hit))
+				which = key
+		for i in checkpoints.size():
+			var d := _flat(checkpoints[i].point).distance_to(_flat(hit))
+			if d < best:
+				best = d
+				which = "checkpoint"
+				index = i
+		if which == "":
+			return
+		if which == "checkpoint":
+			checkpoints.remove_at(index)
+		else:
+			race.erase(which)
+		_message = "Removed the %s." % which
+	else:
+		var gate := {"point": hit, "heading": Vector3(-sin(yaw), 0.0, -cos(yaw)), "width": float(_field["gate_width"])}
+		match int(_field["gate"]):
+			0:
+				race["start"] = gate
+				_message = "Start gate placed."
+			1:
+				if checkpoints.size() >= 16:
+					_message = "Checkpoint limit reached."
+					return
+				checkpoints.append(gate)
+				_message = "Checkpoint %d placed (ride them in this order)." % checkpoints.size()
+			_:
+				race["finish"] = gate
+				_message = "Finish line placed."
+	race["checkpoints"] = checkpoints
+	if not race.has("start") or not race.has("finish"):
+		_message += "  Add a %s to make RACE available on this map." % ("start" if not race.has("start") else "finish")
+	else:
+		_message += "  RACE is on for this map (main menu or pause menu)."
+	terrain.editor_data["race"] = race
+	features.rebuild()
+
+
 func _clear_props(hit: Vector3) -> void:
 	var items: Array = terrain.editor_data.get("objects", [])
 	var remaining := items.filter(func(item: Dictionary) -> bool:
@@ -1240,6 +1301,8 @@ func _process(delta: float) -> void:
 					remove_point()
 				else:
 					_set_point(hit)
+			elif tool == Terrain.Tool.GATE:
+				_place_gate(hit, reverse)
 			elif tool in [Terrain.Tool.OBJECT, Terrain.Tool.SPAWN]:
 				_place_object(hit, reverse)
 		if _moving_jump:
@@ -1254,7 +1317,7 @@ func _process(delta: float) -> void:
 			elif _moving_point and selected_point >= 0:
 				points[selected_point] = _dragged_point(_grab_point, hit)
 				_dirty_preview = true
-		elif tool not in [Terrain.Tool.OBJECT, Terrain.Tool.SPAWN]:
+		elif tool not in [Terrain.Tool.OBJECT, Terrain.Tool.SPAWN, Terrain.Tool.GATE]:
 			_paint(hit, reverse, delta)
 	elif _was_painting:
 		if _lip_from != Vector3.INF:

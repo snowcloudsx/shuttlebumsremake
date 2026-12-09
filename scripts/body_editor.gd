@@ -346,20 +346,21 @@ func _arrow_row(list: VBoxContainer, text: String, step: Callable) -> Label:
 	var l := _label(text, 15)
 	l.custom_minimum_size = Vector2(120, 0)
 	row.add_child(l)
-	var prev := _arrow_button("◀", func() -> void: step.call(-1))
+	var prev := _arrow_button("chevron_left", func() -> void: step.call(-1))
 	row.add_child(prev)
 	var value := _label("", 15)
 	value.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	row.add_child(value)
-	row.add_child(_arrow_button("▶", func() -> void: step.call(1)))
+	row.add_child(_arrow_button("chevron_right", func() -> void: step.call(1)))
 	list.add_child(row)
 	return value
 
 
-func _arrow_button(text: String, f: Callable) -> Button:
+func _arrow_button(icon: String, f: Callable) -> Button:
 	var b := Button.new()
-	b.text = text
+	Icons.on_button(b, icon, 16)
+	b.add_theme_color_override("icon_normal_color", Color(1, 1, 1, 0.8))
 	b.flat = true
 	b.focus_mode = Control.FOCUS_NONE
 	b.add_theme_color_override("font_color", Color(1, 1, 1, 0.8))

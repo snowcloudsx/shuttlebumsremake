@@ -181,7 +181,7 @@ func _build() -> void:
 	acts.add_theme_constant_override("separation", 6)
 	acts.add_child(_btn("Undo", _do_undo))
 	if not _wrap():
-		acts.add_child(_btn("Front → back", _copy_front))
+		acts.add_child(_btn("Copy front to back", _copy_front))
 	acts.add_child(_btn("Clear", func() -> void:
 		_push_undo()
 		_img.fill(Color(0, 0, 0, 0))
@@ -191,8 +191,8 @@ func _build() -> void:
 		var photo := HBoxContainer.new()
 		photo.add_theme_constant_override("separation", 6)
 		photo.add_child(_label("From a photo", 14, Color.WHITE))
-		photo.add_child(_btn("Photo → front", func() -> void: _pick_photo(false)))
-		photo.add_child(_btn("Photo → back", func() -> void: _pick_photo(true)))
+		photo.add_child(_btn("Photo on front", func() -> void: _pick_photo(false)))
+		photo.add_child(_btn("Photo on back", func() -> void: _pick_photo(true)))
 		add_child(photo)
 		add_child(_label("Best: the garment laid flat on a plain background.", 12, Color(1, 1, 1, 0.5)))
 	var hint := _label("Click/drag on the garment · fill on a blank side colours the whole side · Ctrl+Z undo", 12, Color(1, 1, 1, 0.5))

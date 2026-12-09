@@ -42,6 +42,13 @@ func rebuild() -> void:
 				_objects.add_child(DirtShapes.from_item(terrain, item))
 	for spawn: Dictionary in terrain.editor_data.get("spawns", []):
 		_marker(_markers, spawn["point"])
+	var race: Dictionary = terrain.editor_data.get("race", {})
+	if race.has("start"):
+		_gate_marker(race.start, Color("#f08a3c"))
+	for c: Dictionary in race.get("checkpoints", []):
+		_gate_marker(c, Color(1, 1, 1))
+	if race.has("finish"):
+		_gate_marker(race.finish, Color(0.1, 0.1, 0.12))
 
 
 func get_nearest_spawn(point: Vector3) -> Dictionary:
@@ -187,6 +194,27 @@ func _marker(parent: Node3D, p: Vector3) -> void:
 	var flag := U.box(Vector3(0.42, 0.28, 0.04), _flag)
 	flag.position = p + Vector3(0.20, 1.0, 0.0)
 	parent.add_child(flag)
+
+
+## Workshop preview of a race gate: two posts, a bar between them and an arrow the way you ride.
+func _gate_marker(g: Dictionary, colour: Color) -> void:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = colour
+	var h: Vector3 = g.get("heading", Vector3.FORWARD)
+	var right := h.cross(Vector3.UP).normalized()
+	var half := float(g.get("width", 14.0)) * 0.5
+	var ends: Array[Vector3] = []
+	for side in [-1.0, 1.0]:
+		var p: Vector3 = g.point + right * half * side
+		p.y = terrain.get_height(p.x, p.z)
+		_beam(_markers, p, p + Vector3.UP * 3.0, 0.15, mat)
+		ends.append(p + Vector3.UP * 3.0)
+	_beam(_markers, ends[0], ends[1], 0.15, mat)
+	var tip: Vector3 = g.point + h * 3.0
+	tip.y = terrain.get_height(tip.x, tip.z) + 0.3
+	var tail: Vector3 = g.point
+	tail.y = terrain.get_height(tail.x, tail.z) + 0.3
+	_beam(_markers, tail, tip, 0.25, mat)
 
 
 func _beam(parent: Node3D, a: Vector3, b: Vector3, width: float, material: Material) -> void:

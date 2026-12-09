@@ -11,3 +11,6 @@ vpsdetails.txt
 *.db
 *.db-wal
 *.db-shm
+
+# python bytecode
+__pycache__/

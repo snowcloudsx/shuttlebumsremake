@@ -17,6 +17,14 @@
 
 ## Audio
 
+- **"BMX bike pedaling and wheel hub spinning or fishing reel"** by
+  [byjoshberry](https://freesound.org/people/byjoshberry/), from
+  [Freesound](https://freesound.org/people/byjoshberry/sounds/460345/), licensed under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+  Changes: 2 s of the coasting part cut from the preview (12.0-14.0 s), low frequencies below
+  150 Hz removed, level raised, looped with a crossfade (`assets/audio/hub_bmx_freewheel.wav`);
+  in game its playback speed follows the rear wheel ("Recorded BMX freewheel" hub in the Garage).
+
 - **Bike touchdown** combines [Thump 2 by _stubb](https://freesound.org/people/_stubb/sounds/389630/)
   with [bike_thump.wav by ChemiCatz](https://freesound.org/people/ChemiCatz/sounds/267919/).
   Both recordings are licensed under [CC0](https://creativecommons.org/publicdomain/zero/1.0/).

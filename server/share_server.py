@@ -9,21 +9,46 @@ behind nginx or Caddy for HTTPS; the web build needs HTTPS when the game page is
 
 API (JSON; CORS is open so the web build can call it):
     GET  /api/health
-    GET  /api/items?kind=map|outfit&sort=new|top|downloads&q=text&offset=0&limit=30
+  accounts (username + password; "(auth)" = header "Authorization: Bearer <token>"):
+    POST /api/auth/register  {name, password}  -> {token, user: {id, name}}
+    POST /api/auth/login     {name, password}  -> {token, user}
+    POST /api/auth/logout    (auth)            ends this session
+    GET  /api/me             (auth)            {user, friends_pending}; also marks you online
+    POST /api/me/password    (auth) {old, new} ends your other sessions
+    GET  /api/users/<name>                     {user: {name, created, online}, maps: [...]}
+  community items (maps posted before accounts have no owner; only admin can change those):
+    GET  /api/items?kind=map|outfit&sort=new|top|downloads&q=text&owner=<name>&offset=0&limit=30
     GET  /api/items/<id>            full item with its data payload (counts a download)
     GET  /api/items/<id>/thumb      PNG thumbnail
     GET  /api/code/<CODE>           same as /api/items/<id>, looked up by share code
-    POST /api/items                 {kind, name, author, data, thumb?} -> {id, code}
+    POST /api/items                 (auth) {kind, name, data, thumb?} -> {id, code, version}
+    POST /api/items/<id>/update     (auth, owner) {name?, data?, thumb?} -> {id, code, version}
+                                    new data bumps the version and clears the map's leaderboard
+    POST /api/items/<id>/delete     (auth, owner)
     POST /api/items/<id>/like
     POST /api/items/<id>/report     {reason?}  (hidden automatically after REPORT_HIDE reports)
+  friends (auth):
+    GET  /api/live                  {rooms: [{key, room, map, map_id, riders: [name]}], riders}
+                                    who rides online now (public; from mp_server.py)
+    GET  /api/friends               {friends: [{name, online, since, riding: {key, map, room}|null}],
+                                     incoming: [name], outgoing: [name]}   (riding: from mp_server.py)
+    POST /api/friends/request {name}   (accepts if they already asked you)
+    POST /api/friends/accept  {name}
+    POST /api/friends/remove  {name}   unfriend, decline or cancel
+  time trials on community maps (one best time per account per map; track = map-<item id>):
+    GET  /api/times?track=<id>&limit=20      {times: [{id, rank, name, ms, splits, created}], total, version}
+    GET  /api/times/<id>/ghost               the run's ghost (binary, see GHOST_MAGIC)
+    POST /api/times  (auth) {track, version, ms, splits, ghost}  -> {id, rank, total, best, improved}
   admin (header X-Admin-Token):
     GET  /api/admin/reported
     POST /api/admin/items/<id>/hide | /unhide | /delete
+    POST /api/admin/times/<id>/delete
 """
 
 import argparse
 import base64
 import binascii
+import hashlib
 import json
 import os
 import re
@@ -43,12 +68,23 @@ UPLOADS_PER_HOUR = 20
 ACTIONS_PER_MINUTE = 60
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # no 0/O, 1/I
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+MAX_GHOST = 2 * 1024 * 1024
+GHOST_MAGIC = b"MTBG"               # header: magic, u8 version, u8 hz, u32 frames, u32 ms (little endian)
+MIN_RUN_MS = 3000
+MAX_RUN_MS = 30 * 60 * 1000
+TIMES_PER_HOUR = 60
+NAME_RE = re.compile(r"[A-Za-z0-9_\-]{3,20}")
+MIN_PASSWORD = 8
+SESSION_DAYS = 90
+ONLINE_SECS = 150                  # seen this recently = online
+MAX_FRIENDS = 500
 
 ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
 _db_lock = threading.Lock()
 _db: sqlite3.Connection
 _rate: dict = {}
 TRUST_PROXY = False
+ALLOW_ANON_UPLOADS = False          # --allow-anonymous-uploads: for game builds from before accounts
 
 
 def init_db(path: str) -> None:
@@ -77,8 +113,90 @@ def init_db(path: str) -> None:
             item INTEGER NOT NULL, ip TEXT NOT NULL, what TEXT NOT NULL,
             PRIMARY KEY (item, ip, what)
         );
+        CREATE TABLE IF NOT EXISTS times (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            track TEXT NOT NULL,
+            name TEXT NOT NULL,
+            ms INTEGER NOT NULL,
+            splits TEXT NOT NULL DEFAULT '[]',
+            ghost BLOB NOT NULL,
+            created REAL NOT NULL,
+            ip TEXT,
+            UNIQUE (track, name)
+        );
+        CREATE INDEX IF NOT EXISTS times_track ON times(track, ms);
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT UNIQUE NOT NULL COLLATE NOCASE,
+            pw TEXT NOT NULL,              -- scrypt$<salt hex>$<hash hex>
+            created REAL NOT NULL,
+            last_seen REAL NOT NULL DEFAULT 0,
+            ip TEXT
+        );
+        CREATE TABLE IF NOT EXISTS sessions (
+            token_hash TEXT PRIMARY KEY,   -- sha256 of the bearer token; the token itself is never stored
+            user INTEGER NOT NULL,
+            created REAL NOT NULL,
+            last_used REAL NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user);
+        CREATE TABLE IF NOT EXISTS friends (
+            a INTEGER NOT NULL,            -- asked
+            b INTEGER NOT NULL,            -- was asked
+            accepted INTEGER NOT NULL DEFAULT 0,
+            created REAL NOT NULL,
+            PRIMARY KEY (a, b)
+        );
+        CREATE INDEX IF NOT EXISTS friends_b ON friends(b);
     """)
+    # columns added after the first release
+    for table, col, decl in (("items", "owner", "INTEGER"), ("items", "version", "INTEGER NOT NULL DEFAULT 1"),
+                             ("items", "updated", "REAL"), ("times", "user", "INTEGER"),
+                             ("users", "riding", "TEXT")):   # riding: set by mp_server.py while connected
+        have = [r["name"] for r in _db.execute("PRAGMA table_info(%s)" % table)]
+        if col not in have:
+            _db.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, col, decl))
+    _db.execute("CREATE INDEX IF NOT EXISTS items_owner ON items(owner)")
     _db.commit()
+
+
+# ------------------------------------------------------------------ accounts
+
+def hash_password(pw: str) -> str:
+    salt = secrets.token_bytes(16)
+    h = hashlib.scrypt(pw.encode(), salt=salt, n=2 ** 14, r=8, p=1, dklen=32)
+    return "scrypt$%s$%s" % (salt.hex(), h.hex())
+
+
+def check_password(pw: str, stored: str) -> bool:
+    try:
+        kind, salt, want = stored.split("$")
+        if kind != "scrypt":
+            return False
+        h = hashlib.scrypt(pw.encode(), salt=bytes.fromhex(salt), n=2 ** 14, r=8, p=1, dklen=32)
+    except (ValueError, TypeError):
+        return False
+    return secrets.compare_digest(h.hex(), want)
+
+
+def token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def new_session(user_id: int) -> str:
+    token = secrets.token_urlsafe(32)
+    now = time.time()
+    _db.execute("INSERT INTO sessions (token_hash, user, created, last_used) VALUES (?,?,?,?)",
+                (token_hash(token), user_id, now, now))
+    return token
+
+
+def public_user(row) -> dict:
+    return {"id": row["id"], "name": row["name"]}
+
+
+def is_online(row) -> bool:
+    return time.time() - (row["last_seen"] or 0) < ONLINE_SECS
 
 
 def clean_text(s, limit: int, fallback: str) -> str:
@@ -107,7 +225,39 @@ def allow(ip: str, bucket: str, limit: int, window: float) -> bool:
 def summary(row: sqlite3.Row) -> dict:
     return {"id": row["id"], "code": row["code"], "kind": row["kind"], "name": row["name"],
             "author": row["author"], "created": row["created"], "downloads": row["downloads"],
-            "likes": row["likes"], "size": len(row["data"]), "has_thumb": row["thumb"] is not None}
+            "likes": row["likes"], "size": len(row["data"]), "has_thumb": row["thumb"] is not None,
+            "owned": row["owner"] is not None, "owner": row["owner"], "version": row["version"],
+            "updated": row["updated"]}
+
+
+def check_ghost(ghost: bytes, ms: int) -> str:
+    """Header sanity: the ghost has to be about as long as the time it claims."""
+    if len(ghost) < 14 or not ghost.startswith(GHOST_MAGIC):
+        return "bad ghost"
+    hz = ghost[5]
+    frames = int.from_bytes(ghost[6:10], "little")
+    ghost_ms = int.from_bytes(ghost[10:14], "little")
+    if hz < 5 or hz > 60 or frames < 2 or ghost_ms != ms:
+        return "bad ghost"
+    if abs((frames - 1) * 1000.0 / hz - ms) > 1000.0:
+        return "ghost does not match the time"
+    return ""
+
+
+def track_item(track: str):
+    """The map item a track id names (None when unknown or hidden). Call under _db_lock."""
+    m = re.fullmatch(r"map-(\d{1,9})", track)
+    if not m:
+        return None
+    return _db.execute("SELECT id, version FROM items WHERE id = ? AND kind = 'map' AND hidden = 0",
+                       (int(m.group(1)),)).fetchone()
+
+
+def board(track: str, limit: int) -> list:
+    rows = _db.execute("SELECT id, name, ms, splits, created FROM times WHERE track = ? "
+                       "ORDER BY ms, created LIMIT ?", (track, limit)).fetchall()
+    return [{"id": r["id"], "rank": i + 1, "name": r["name"], "ms": r["ms"],
+             "splits": json.loads(r["splits"]), "created": r["created"]} for i, r in enumerate(rows)]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -130,7 +280,7 @@ class Handler(BaseHTTPRequestHandler):
     def cors(self):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Admin-Token")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Admin-Token, Authorization")
 
     def reply(self, code: int, obj) -> None:
         body = json.dumps(obj).encode()
@@ -152,6 +302,34 @@ class Handler(BaseHTTPRequestHandler):
             return (json.loads(self.rfile.read(n) or b"{}"), None)
         except (ValueError, UnicodeDecodeError):
             return None, "bad json"
+
+    def user(self):
+        """The signed-in account (sqlite Row) from the bearer token, or None. Marks it online."""
+        auth = self.headers.get("Authorization", "")
+        if not auth.startswith("Bearer "):
+            return None
+        th = token_hash(auth[7:].strip())
+        now = time.time()
+        with _db_lock:
+            row = _db.execute("SELECT u.*, s.last_used FROM sessions s JOIN users u ON u.id = s.user "
+                              "WHERE s.token_hash = ?", (th,)).fetchone()
+            if row is None:
+                return None
+            if now - row["last_used"] > SESSION_DAYS * 86400:
+                _db.execute("DELETE FROM sessions WHERE token_hash = ?", (th,))
+                _db.commit()
+                return None
+            if now - row["last_used"] > 30:
+                _db.execute("UPDATE sessions SET last_used = ? WHERE token_hash = ?", (now, th))
+                _db.execute("UPDATE users SET last_seen = ? WHERE id = ?", (now, row["id"]))
+                _db.commit()
+        return row
+
+    def need_user(self):
+        u = self.user()
+        if u is None:
+            self.error(401, "sign in first")
+        return u
 
     def is_admin(self) -> bool:
         tok = self.headers.get("X-Admin-Token", "")
@@ -177,6 +355,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.get_thumb(int(parts[2]))
         if len(parts) == 3 and parts[:2] == ["api", "code"]:
             return self.get_item("code", parts[2].upper())
+        if parts == ["api", "times"]:
+            return self.list_times(q)
+        if parts == ["api", "me"]:
+            return self.me()
+        if parts == ["api", "friends"]:
+            return self.list_friends()
+        if parts == ["api", "live"]:
+            return self.list_live()
+        if len(parts) == 3 and parts[:2] == ["api", "users"]:
+            return self.profile(parts[2])
+        if len(parts) == 4 and parts[:2] == ["api", "times"] and parts[2].isdigit() and parts[3] == "ghost":
+            return self.get_ghost(int(parts[2]))
         if parts == ["api", "admin", "reported"]:
             if not self.is_admin():
                 return self.error(403, "admin only")
@@ -199,6 +389,10 @@ class Handler(BaseHTTPRequestHandler):
         text = q.get("q", [""])[0][:60]
         sql = "SELECT * FROM items WHERE kind = ? AND hidden = 0"
         args = [kind]
+        owner = q.get("owner", [""])[0][:20]
+        if owner:
+            sql += " AND owner = (SELECT id FROM users WHERE name = ?)"
+            args.append(owner)
         if text:
             sql += " AND (name LIKE ? OR author LIKE ? OR code = ?)"
             like = "%" + text.replace("%", "").replace("_", "") + "%"
@@ -219,6 +413,31 @@ class Handler(BaseHTTPRequestHandler):
         out = summary(row)
         out["data"] = base64.b64encode(row["data"]).decode()
         self.reply(200, out)
+
+    def list_times(self, q):
+        track = q.get("track", [""])[0][:40]
+        try:
+            limit = min(100, max(1, int(q.get("limit", ["20"])[0])))
+        except ValueError:
+            return self.error(400, "bad limit")
+        with _db_lock:
+            times = board(track, limit)
+            total = _db.execute("SELECT COUNT(*) FROM times WHERE track = ?", (track,)).fetchone()[0]
+            item = track_item(track)
+        self.reply(200, {"track": track, "times": times, "total": total,
+                         "version": item["version"] if item else 0})
+
+    def get_ghost(self, time_id: int):
+        with _db_lock:
+            row = _db.execute("SELECT ghost FROM times WHERE id = ?", (time_id,)).fetchone()
+        if row is None:
+            return self.error(404, "not found")
+        self.send_response(200)
+        self.cors()
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(len(row["ghost"])))
+        self.end_headers()
+        self.wfile.write(row["ghost"])
 
     def get_thumb(self, item_id: int):
         with _db_lock:
@@ -241,12 +460,32 @@ class Handler(BaseHTTPRequestHandler):
             return self.upload(ip)
         if len(parts) == 4 and parts[:2] == ["api", "items"] and parts[2].isdigit() and parts[3] in ("like", "report"):
             return self.vote(ip, int(parts[2]), parts[3])
+        if len(parts) == 4 and parts[:2] == ["api", "items"] and parts[2].isdigit() and parts[3] in ("update", "delete"):
+            return self.change_item(ip, int(parts[2]), parts[3])
+        if len(parts) == 3 and parts[:2] == ["api", "auth"] and parts[2] in ("register", "login", "logout"):
+            return getattr(self, "auth_" + parts[2])(ip)
+        if parts == ["api", "me", "password"]:
+            return self.change_password(ip)
+        if len(parts) == 3 and parts[:2] == ["api", "friends"] and parts[2] in ("request", "accept", "remove"):
+            return self.friend(ip, parts[2])
         if len(parts) == 5 and parts[:3] == ["api", "admin", "items"] and parts[3].isdigit():
             return self.admin(int(parts[3]), parts[4])
+        if parts == ["api", "times"]:
+            return self.post_time(ip)
+        if parts[:3] == ["api", "admin", "times"] and len(parts) == 5 and parts[3].isdigit() and parts[4] == "delete":
+            if not self.is_admin():
+                return self.error(403, "admin only")
+            with _db_lock:
+                _db.execute("DELETE FROM times WHERE id = ?", (int(parts[3]),))
+                _db.commit()
+            return self.reply(200, {"ok": True})
         self.error(404, "not found")
 
     def upload(self, ip: str):
-        if not allow(ip, "upload", UPLOADS_PER_HOUR, 3600):
+        u = self.user()
+        if u is None and not ALLOW_ANON_UPLOADS:
+            return self.error(401, "sign in first")
+        if not allow(ip, "upload", UPLOADS_PER_HOUR, 3600) or (u is not None and not allow(str(u["id"]), "upload", UPLOADS_PER_HOUR, 3600)):
             return self.error(429, "too many uploads, try again later")
         body, err = self.body_json()
         if err:
@@ -264,19 +503,295 @@ class Handler(BaseHTTPRequestHandler):
         if thumb is not None and (len(thumb) > MAX_THUMB or not thumb.startswith(PNG_MAGIC)):
             thumb = None
         name = clean_text(body.get("name"), 40, "Untitled")
-        author = clean_text(body.get("author"), 24, "anonymous")
         with _db_lock:
             for _ in range(10):
                 code = new_code()
                 try:
                     cur = _db.execute(
-                        "INSERT INTO items (code, kind, name, author, data, thumb, created, ip) VALUES (?,?,?,?,?,?,?,?)",
-                        (code, kind, name, author, data, thumb, time.time(), ip))
+                        "INSERT INTO items (code, kind, name, author, data, thumb, created, ip, owner, version) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,1)",
+                        (code, kind, name, u["name"] if u else clean_text(body.get("author"), 24, "anonymous"),
+                         data, thumb, time.time(), ip, u["id"] if u else None))
                     _db.commit()
-                    return self.reply(201, {"id": cur.lastrowid, "code": code})
+                    return self.reply(201, {"id": cur.lastrowid, "code": code, "version": 1})
                 except sqlite3.IntegrityError:
                     continue
         self.error(500, "could not allocate a code")
+
+    def post_time(self, ip: str):
+        u = self.need_user()
+        if u is None:
+            return
+        if not allow(ip, "time", TIMES_PER_HOUR, 3600):
+            return self.error(429, "too many runs posted, try again later")
+        body, err = self.body_json()
+        if err:
+            return self.error(413 if err == "too large" else 400, err)
+        track = str(body.get("track", ""))[:40]
+        with _db_lock:
+            item = track_item(track)
+        if item is None:
+            return self.error(400, "unknown track")
+        try:
+            version = int(body.get("version", 1))
+        except (ValueError, TypeError):
+            version = 0
+        if version != item["version"]:
+            return self.error(409, "this map was updated by its maker: download it again to race the new version")
+        try:
+            ms = int(body.get("ms"))
+            splits = [int(x) for x in body.get("splits", [])][:32]
+            ghost = base64.b64decode(body.get("ghost", ""), validate=True)
+        except (binascii.Error, ValueError, TypeError):
+            return self.error(400, "bad run")
+        if ms < MIN_RUN_MS or ms > MAX_RUN_MS or any(x <= 0 or x >= ms for x in splits):
+            return self.error(400, "bad time")
+        if len(ghost) > MAX_GHOST:
+            return self.error(413, "ghost too large")
+        problem = check_ghost(ghost, ms)
+        if problem:
+            return self.error(400, problem)
+        name = u["name"]
+        with _db_lock:
+            row = _db.execute("SELECT id, ms FROM times WHERE track = ? AND (user = ? OR (user IS NULL AND name = ?))",
+                              (track, u["id"], name)).fetchone()
+            improved = row is None or ms < row["ms"]
+            if row is None:
+                _db.execute("INSERT INTO times (track, name, ms, splits, ghost, created, ip, user) VALUES (?,?,?,?,?,?,?,?)",
+                            (track, name, ms, json.dumps(splits), ghost, time.time(), ip, u["id"]))
+            elif improved:
+                _db.execute("UPDATE times SET ms = ?, splits = ?, ghost = ?, created = ?, ip = ?, user = ?, name = ? "
+                            "WHERE id = ?", (ms, json.dumps(splits), ghost, time.time(), ip, u["id"], name, row["id"]))
+            _db.commit()
+            mine = _db.execute("SELECT id, ms, created FROM times WHERE track = ? AND user = ?", (track, u["id"])).fetchone()
+            rank = 1 + _db.execute("SELECT COUNT(*) FROM times WHERE track = ? AND (ms < ? OR (ms = ? AND created < ?))",
+                                   (track, mine["ms"], mine["ms"], mine["created"])).fetchone()[0]
+            total = _db.execute("SELECT COUNT(*) FROM times WHERE track = ?", (track,)).fetchone()[0]
+        self.reply(200, {"id": mine["id"], "rank": rank, "total": total, "best": mine["ms"], "improved": improved})
+
+    # ------------------------------------------------------------- accounts
+    def _credentials(self):
+        body, err = self.body_json()
+        if err:
+            self.error(400, err)
+            return None, None
+        return str(body.get("name", "")).strip(), str(body.get("password", ""))
+
+    def auth_register(self, ip: str):
+        if not allow(ip, "register", 5, 3600):
+            return self.error(429, "too many new accounts from here, try again later")
+        name, pw = self._credentials()
+        if name is None:
+            return
+        if not NAME_RE.fullmatch(name):
+            return self.error(400, "names are 3-20 letters, numbers, _ or -")
+        if len(pw) < MIN_PASSWORD or len(pw) > 200:
+            return self.error(400, "passwords need at least %d characters" % MIN_PASSWORD)
+        h = hash_password(pw)
+        with _db_lock:
+            try:
+                cur = _db.execute("INSERT INTO users (name, pw, created, last_seen, ip) VALUES (?,?,?,?,?)",
+                                  (name, h, time.time(), time.time(), ip))
+            except sqlite3.IntegrityError:
+                return self.error(409, "that name is taken")
+            token = new_session(cur.lastrowid)
+            _db.commit()
+        self.reply(201, {"token": token, "user": {"id": cur.lastrowid, "name": name}})
+
+    def auth_login(self, ip: str):
+        name, pw = self._credentials()
+        if name is None:
+            return
+        if not allow(ip, "login", 20, 600) or not allow(name.lower(), "login", 10, 600):
+            return self.error(429, "too many tries, wait a few minutes")
+        with _db_lock:
+            row = _db.execute("SELECT * FROM users WHERE name = ?", (name,)).fetchone()
+        if row is None or not check_password(pw, row["pw"]):
+            return self.error(401, "wrong name or password")
+        with _db_lock:
+            token = new_session(row["id"])
+            _db.execute("UPDATE users SET last_seen = ? WHERE id = ?", (time.time(), row["id"]))
+            _db.commit()
+        self.reply(200, {"token": token, "user": public_user(row)})
+
+    def auth_logout(self, ip: str):
+        auth = self.headers.get("Authorization", "")
+        if auth.startswith("Bearer "):
+            with _db_lock:
+                _db.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash(auth[7:].strip()),))
+                _db.commit()
+        self.reply(200, {"ok": True})
+
+    def me(self):
+        u = self.need_user()
+        if u is None:
+            return
+        with _db_lock:
+            pending = _db.execute("SELECT COUNT(*) FROM friends WHERE b = ? AND accepted = 0", (u["id"],)).fetchone()[0]
+        self.reply(200, {"user": public_user(u), "friends_pending": pending})
+
+    def change_password(self, ip: str):
+        u = self.need_user()
+        if u is None:
+            return
+        body, err = self.body_json()
+        if err:
+            return self.error(400, err)
+        if not allow(str(u["id"]), "password", 10, 3600):
+            return self.error(429, "too many tries, try again later")
+        new = str(body.get("new", ""))
+        if not check_password(str(body.get("old", "")), u["pw"]):
+            return self.error(401, "current password is wrong")
+        if len(new) < MIN_PASSWORD or len(new) > 200:
+            return self.error(400, "passwords need at least %d characters" % MIN_PASSWORD)
+        th = token_hash(self.headers.get("Authorization", "")[7:].strip())
+        with _db_lock:
+            _db.execute("UPDATE users SET pw = ? WHERE id = ?", (hash_password(new), u["id"]))
+            _db.execute("DELETE FROM sessions WHERE user = ? AND token_hash != ?", (u["id"], th))
+            _db.commit()
+        self.reply(200, {"ok": True})
+
+    def profile(self, name: str):
+        with _db_lock:
+            row = _db.execute("SELECT * FROM users WHERE name = ?", (name[:20],)).fetchone()
+            if row is None:
+                return self.error(404, "no such rider")
+            maps = _db.execute("SELECT * FROM items WHERE owner = ? AND hidden = 0 ORDER BY created DESC LIMIT 60",
+                               (row["id"],)).fetchall()
+        self.reply(200, {"user": {"name": row["name"], "created": row["created"], "online": is_online(row)},
+                         "maps": [summary(r) for r in maps]})
+
+    # ------------------------------------------------------------- owned items
+    def change_item(self, ip: str, item_id: int, action: str):
+        u = self.user()
+        admin = self.is_admin()
+        if u is None and not admin:
+            return self.error(401, "sign in first")
+        with _db_lock:
+            row = _db.execute("SELECT * FROM items WHERE id = ?", (item_id,)).fetchone()
+        if row is None:
+            return self.error(404, "not found")
+        if not admin and row["owner"] != u["id"]:
+            return self.error(403, "only its maker can change this")
+        if action == "delete":
+            with _db_lock:
+                _db.execute("DELETE FROM items WHERE id = ?", (item_id,))
+                _db.execute("DELETE FROM times WHERE track = ?", ("map-%d" % item_id,))
+                _db.execute("DELETE FROM votes WHERE item = ?", (item_id,))
+                _db.commit()
+            return self.reply(200, {"ok": True})
+        if not allow(ip, "upload", UPLOADS_PER_HOUR, 3600):
+            return self.error(429, "too many uploads, try again later")
+        body, err = self.body_json()
+        if err:
+            return self.error(413 if err == "too large" else 400, err)
+        name = clean_text(body.get("name"), 40, row["name"]) if "name" in body else row["name"]
+        data = row["data"]
+        thumb = row["thumb"]
+        version = row["version"]
+        try:
+            if body.get("data"):
+                data = base64.b64decode(body["data"], validate=True)
+                if len(data) > MAX_DATA:
+                    return self.error(413, "data too large")
+                version += 1
+            if body.get("thumb"):
+                t = base64.b64decode(body["thumb"], validate=True)
+                if len(t) <= MAX_THUMB and t.startswith(PNG_MAGIC):
+                    thumb = t
+        except (binascii.Error, ValueError, TypeError):
+            return self.error(400, "bad base64")
+        with _db_lock:
+            _db.execute("UPDATE items SET name = ?, data = ?, thumb = ?, version = ?, updated = ? WHERE id = ?",
+                        (name, data, thumb, version, time.time(), item_id))
+            if version != row["version"]:
+                # a different map now: old times and ghosts no longer fit it
+                _db.execute("DELETE FROM times WHERE track = ?", ("map-%d" % item_id,))
+            _db.commit()
+        self.reply(200, {"id": item_id, "code": row["code"], "version": version})
+
+    # ------------------------------------------------------------- friends
+    def list_friends(self):
+        u = self.need_user()
+        if u is None:
+            return
+        with _db_lock:
+            rows = _db.execute(
+                "SELECT f.a, f.b, f.accepted, f.created, u.name, u.last_seen, u.riding FROM friends f "
+                "JOIN users u ON u.id = CASE WHEN f.a = ? THEN f.b ELSE f.a END "
+                "WHERE f.a = ? OR f.b = ? ORDER BY u.name COLLATE NOCASE", (u["id"], u["id"], u["id"])).fetchall()
+        out = {"friends": [], "incoming": [], "outgoing": []}
+        for r in rows:
+            if r["accepted"]:
+                riding = None
+                if r["riding"]:
+                    try:
+                        riding = json.loads(r["riding"])      # {key, map, room} from the relay
+                    except ValueError:
+                        riding = None
+                out["friends"].append({"name": r["name"], "online": is_online(r) or riding is not None,
+                                       "since": r["created"], "riding": riding})
+            elif r["b"] == u["id"]:
+                out["incoming"].append(r["name"])
+            else:
+                out["outgoing"].append(r["name"])
+        self.reply(200, out)
+
+    def list_live(self):
+        """Who is riding online right now (users.riding, kept by mp_server.py), by map and room."""
+        with _db_lock:
+            rows = _db.execute("SELECT name, riding FROM users WHERE riding IS NOT NULL "
+                               "ORDER BY name COLLATE NOCASE").fetchall()
+        rooms = {}
+        for r in rows:
+            try:
+                where = json.loads(r["riding"])
+            except ValueError:
+                continue
+            k = (str(where.get("key", "")), int(where.get("room", 0)))
+            room = rooms.setdefault(k, {"key": k[0], "room": k[1], "map": str(where.get("map", "")),
+                                        "map_id": int(where.get("map_id", 0) or 0), "riders": []})
+            room["riders"].append(r["name"])
+        live = sorted(rooms.values(), key=lambda x: (-len(x["riders"]), x["map"].lower()))[:50]
+        self.reply(200, {"rooms": live, "riders": len(rows)})
+
+    def friend(self, ip: str, action: str):
+        u = self.need_user()
+        if u is None:
+            return
+        if not allow(str(u["id"]), "friend", ACTIONS_PER_MINUTE, 60):
+            return self.error(429, "slow down")
+        body, err = self.body_json()
+        if err:
+            return self.error(400, err)
+        with _db_lock:
+            other = _db.execute("SELECT id, name FROM users WHERE name = ?", (str(body.get("name", ""))[:20],)).fetchone()
+            if other is None:
+                return self.error(404, "no rider with that name")
+            if other["id"] == u["id"]:
+                return self.error(400, "that's you")
+            me, them = u["id"], other["id"]
+            mine = _db.execute("SELECT * FROM friends WHERE a = ? AND b = ?", (me, them)).fetchone()
+            theirs = _db.execute("SELECT * FROM friends WHERE a = ? AND b = ?", (them, me)).fetchone()
+            if action == "remove":
+                _db.execute("DELETE FROM friends WHERE (a = ? AND b = ?) OR (a = ? AND b = ?)", (me, them, them, me))
+                _db.commit()
+                return self.reply(200, {"ok": True, "status": "none"})
+            if theirs is not None:          # they asked first: request or accept both make you friends
+                _db.execute("UPDATE friends SET accepted = 1 WHERE a = ? AND b = ?", (them, me))
+                _db.commit()
+                return self.reply(200, {"ok": True, "status": "friends", "name": other["name"]})
+            if action == "accept":
+                return self.error(404, "%s hasn't asked to be friends" % other["name"])
+            if mine is not None:
+                return self.reply(200, {"ok": True, "status": "friends" if mine["accepted"] else "requested",
+                                        "name": other["name"]})
+            count = _db.execute("SELECT COUNT(*) FROM friends WHERE a = ? OR b = ?", (me, me)).fetchone()[0]
+            if count >= MAX_FRIENDS:
+                return self.error(400, "friend list is full")
+            _db.execute("INSERT INTO friends (a, b, accepted, created) VALUES (?,?,0,?)", (me, them, time.time()))
+            _db.commit()
+        self.reply(200, {"ok": True, "status": "requested", "name": other["name"]})
 
     def vote(self, ip: str, item_id: int, what: str):
         if not allow(ip, "vote", ACTIONS_PER_MINUTE, 60):
@@ -307,20 +822,25 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(404, "unknown action")
         with _db_lock:
             _db.execute(sql, (item_id,))
+            if action == "delete":
+                _db.execute("DELETE FROM times WHERE track = ?", ("map-%d" % item_id,))
             _db.commit()
         self.reply(200, {"ok": True})
 
 
 def main():
-    global TRUST_PROXY
+    global TRUST_PROXY, ALLOW_ANON_UPLOADS
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--host", default="127.0.0.1", help="bind address (keep 127.0.0.1 behind a proxy)")
     ap.add_argument("--port", type=int, default=8787)
     ap.add_argument("--db", default="share.db")
+    ap.add_argument("--allow-anonymous-uploads", action="store_true",
+                    help="accept unowned uploads without an account (game builds from before accounts)")
     ap.add_argument("--behind-proxy", action="store_true",
                     help="trust X-Forwarded-For from the reverse proxy for rate limits")
     a = ap.parse_args()
     TRUST_PROXY = a.behind_proxy
+    ALLOW_ANON_UPLOADS = a.allow_anonymous_uploads
     init_db(a.db)
     if not ADMIN_TOKEN:
         print("note: ADMIN_TOKEN is not set, so the admin endpoints are disabled", flush=True)

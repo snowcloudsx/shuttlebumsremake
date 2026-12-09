@@ -1,20 +1,30 @@
 class_name Garage
 extends Control
-## Garage (from the main menu): dress the rider and paint the bike. Pick a stock kit, or
-## design your own (clothing style, pattern and colours, gloves, shoes, helmet, goggles,
-## skin and hair; bike frame paint, accents, decals, fork accents and finish). Changes show
-## live on the rider and bike behind the panel, through a turntable camera you can drag.
+## Garage (from the main menu): dress the rider and paint the bike. Changes show live on the
+## rider and bike behind the panel, through a turntable camera you can drag.
+## Tabs:
+##   RIDER   stock kits, then one row per colour showing just the current colour (click it
+##           to open the palette), helmet / goggles, skin and hair, and Body position.
+##   BIKE    stock paint, then frame / accents / decals / fork colours and finish.
+##   DESIGN  draw your own gear on the shirt, trousers or helmet (GarageDesigner).
+##   UPLOAD  put a photo on your gear, and share this outfit with the community.
+##   OUTFITS community outfits: browse, search and wear them.
 
 signal closed
+signal body_requested      # Rider > Body position (hud.gd swaps to the pose editor)
 
 const ORANGE := Color(0.95, 0.47, 0.16)
-const PANEL_W := 470.0
+const PANEL_W := 500.0
+const TAB_NAMES := ["RIDER", "BIKE", "DESIGN", "UPLOAD", "OUTFITS"]
+enum { RIDER, BIKE, DESIGN, UPLOAD, OUTFITS }
 
 var bike: Node3D
 var _look: Dictionary
 var _tab := 0
 var _tabs: Array[Button] = []
-var _list: VBoxContainer
+var _list: VBoxContainer          # where rows go: the tab, or the open fold's body
+var _tab_list: VBoxContainer      # the tab itself
+var _folds_open := {}             # fold title -> open (remembered while the Garage is open)
 var _scroll: ScrollContainer
 var _cam: Camera3D
 var _prev_cam: Camera3D
@@ -29,6 +39,13 @@ var _focus := Vector3.ZERO     # smoothed camera target
 var _want_dist := 3.5
 var _want_yaw := NAN           # NAN = free (auto-turn / drag)
 var _painting3d := false
+var _open_palette: Control         # the one colour palette that's open (one at a time)
+var _status: Label                 # Upload / Outfits messages
+var _outfit_sort := "new"
+var _outfit_search := ""
+var _thumbs := {}
+var _confirm_delete := 0
+var _reset_button: Button
 
 
 func _init(the_bike: Node3D) -> void:
@@ -49,7 +66,7 @@ func _ready() -> void:
 func back() -> void:
 	if _design != "":
 		_design = ""
-		_show_tab(0)
+		_show_tab(_tab)
 	else:
 		close()
 
@@ -127,6 +144,7 @@ func _place_camera() -> void:
 
 
 func _process(delta: float) -> void:
+	_tick_hub_preview(delta)
 	var k := 1.0 - exp(-delta * 6.0)
 	if not is_nan(_want_yaw):
 		_yaw = lerp_angle(_yaw, _want_yaw, k)
@@ -189,8 +207,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_yaw -= (event as InputEventJoypadMotion).axis_value * 0.08
 	elif event is InputEventJoypadButton and event.pressed:
 		match (event as InputEventJoypadButton).button_index:
-			JOY_BUTTON_LEFT_SHOULDER: _show_tab(0)
-			JOY_BUTTON_RIGHT_SHOULDER: _show_tab(1)
+			JOY_BUTTON_LEFT_SHOULDER: _show_tab(posmod(_tab - 1, TAB_NAMES.size()))
+			JOY_BUTTON_RIGHT_SHOULDER: _show_tab(posmod(_tab + 1, TAB_NAMES.size()))
 
 
 # ------------------------------------------------------------------ layout
@@ -223,32 +241,35 @@ func _build_ui() -> void:
 	panel.add_child(_text("GARAGE", 48, Color.WHITE))
 	panel.add_child(_text("DRESS THE RIDER  ·  PAINT THE BIKE", 13, ORANGE))
 	var tabs := HBoxContainer.new()
-	tabs.add_theme_constant_override("separation", 6)
+	tabs.add_theme_constant_override("separation", 4)
 	panel.add_child(tabs)
-	for i in 2:
-		var b := _button(["RIDER", "BIKE"][i], func() -> void:
+	for i in TAB_NAMES.size():
+		var b := _button(TAB_NAMES[i], func() -> void:
 			_design = ""
-			_show_tab(i), 18)
-		b.custom_minimum_size = Vector2(140, 38)
+			_show_tab(i), 15)
+		b.custom_minimum_size = Vector2(0, 38)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.alignment = HORIZONTAL_ALIGNMENT_CENTER
 		tabs.add_child(b)
 		_tabs.append(b)
 	_scroll = ScrollContainer.new()
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	panel.add_child(_scroll)
-	_list = VBoxContainer.new()
-	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_list.add_theme_constant_override("separation", 6)
-	_scroll.add_child(_list)
+	_tab_list = VBoxContainer.new()
+	_tab_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tab_list.add_theme_constant_override("separation", 6)
+	_scroll.add_child(_tab_list)
+	_list = _tab_list
 	var bottom := HBoxContainer.new()
 	bottom.add_theme_constant_override("separation", 8)
 	panel.add_child(bottom)
 	var done := _button("DONE", close, 20, true)
 	done.custom_minimum_size = Vector2(160, 44)
 	bottom.add_child(done)
-	var reset := _button("Reset tab", _reset_tab, 15)
-	reset.custom_minimum_size = Vector2(120, 44)
-	bottom.add_child(reset)
+	_reset_button = _button("Reset tab", _reset_tab, 15)
+	_reset_button.custom_minimum_size = Vector2(120, 44)
+	bottom.add_child(_reset_button)
 	var hint := _text("Drag the bike to turn it · wheel to zoom · Esc / (B) back", 12, Color(1, 1, 1, 0.5))
 	hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
 	hint.offset_left = -420
@@ -261,10 +282,17 @@ func _show_tab(i: int) -> void:
 	for k in _tabs.size():
 		_tabs[k].button_pressed = k == i
 		_style(_tabs[k], k == i)
+	_list = _tab_list
 	for c in _list.get_children():
 		_list.remove_child(c)
 		c.queue_free()
 	_kit_buttons.clear()
+	_open_palette = null
+	_status = null
+	if _reset_button:
+		_reset_button.visible = i in [RIDER, BIKE, DESIGN] and _design == ""
+		_reset_button.text = "Clear drawings" if i == DESIGN else "Reset tab"
+	_confirm_delete = 0
 	if _designer != null and _design == "":
 		_want_yaw = NAN        # leaving the designer: back to the slow turntable
 		_want_dist = 3.5
@@ -279,10 +307,13 @@ func _show_tab(i: int) -> void:
 		_want_dist = {"shirt": 1.7, "pants": 2.1, "helmet": 1.0}[_design]
 		_want_yaw = 0.55 if _design == "helmet" else 0.0
 		_pitch = 0.12
-	elif i == 0:
-		_build_rider()
 	else:
-		_build_bike()
+		match i:
+			RIDER: _build_rider()
+			BIKE: _build_bike()
+			DESIGN: _build_design()
+			UPLOAD: _build_upload()
+			OUTFITS: _build_outfits()
 	_scroll.scroll_vertical = 0
 	if not _kit_buttons.is_empty():
 		var first := _kit_buttons[0]
@@ -292,6 +323,14 @@ func _show_tab(i: int) -> void:
 
 
 func _reset_tab() -> void:
+	if _tab == OUTFITS or _tab == UPLOAD:
+		return
+	if _tab == DESIGN:
+		for layer: String in GarageLook.ART:
+			GarageLook.set_art(layer, null)
+		_changed()
+		_show_tab(_tab)
+		return
 	var keys := GarageLook.RIDER_KEYS if _tab == 0 else GarageLook.BIKE_KEYS
 	for k: String in keys:
 		_look[k] = GarageLook.DEFAULT[k]
@@ -306,51 +345,23 @@ func _reset_tab() -> void:
 # ------------------------------------------------------------------ rider tab
 
 func _build_rider() -> void:
-	_section("STOCK KITS")
-	_kits(GarageLook.KITS, "kit", func(i: int) -> void: GarageLook.use_kit(_look, i))
-	_section("DRAW YOUR OWN GEAR")
-	var name_row := HBoxContainer.new()
-	var nl := _text("Outfit name", 15, Color.WHITE)
-	nl.custom_minimum_size = Vector2(150, 0)
-	name_row.add_child(nl)
-	var name_edit := LineEdit.new()
-	name_edit.text = str(_look.get("name", "My outfit"))
-	name_edit.max_length = 40
-	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	name_edit.text_changed.connect(func(t: String) -> void: _look["name"] = t)
-	name_row.add_child(name_edit)
-	_list.add_child(name_row)
-	var paint_row := HBoxContainer.new()
-	paint_row.add_theme_constant_override("separation", 6)
-	var layers: Array = [["Shirt", "shirt"], ["Trousers", "pants"]]
-	if int(_look["helmet"]) == 0:
-		layers.append(["Helmet", "helmet"])
-	for pair: Array in layers:
-		var layer: String = pair[1]
-		var b := _button(pair[0] + ("  ●" if not GarageLook.art_blank(layer) else ""), func() -> void:
-			_design = layer
-			_show_tab(0), 15, true)
-		b.custom_minimum_size = Vector2(0, 38)
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		paint_row.add_child(b)
-	_list.add_child(paint_row)
-	_list.add_child(_text("Paint, fill, stickers and text over the colours below.", 12, Color(1, 1, 1, 0.55)))
-	_section("DESIGN YOUR OWN — TOP")
+	_kits("Stock kit", GarageLook.KITS, "kit", func(i: int) -> void: GarageLook.use_kit(_look, i))
+	_fold("TOP")
 	_choice("Style", "top_style", GarageLook.TOP_STYLES, true)
 	_choice("Pattern", "top_pattern", GarageLook.TOP_PATTERNS, true)
 	_colors("Main colour", "top_a", GarageLook.SWATCHES, true)
 	_colors("Second colour", "top_b", GarageLook.SWATCHES, true)
 	_colors("Accent colour", "top_c", GarageLook.SWATCHES, true)
-	_section("TROUSERS")
+	_fold("TROUSERS")
 	_choice("Pattern", "bottom_pattern", GarageLook.BOTTOM_PATTERNS, true)
 	_colors("Main colour", "bottom_a", GarageLook.SWATCHES, true)
 	_colors("Second colour", "bottom_b", GarageLook.SWATCHES, true)
 	_colors("Accent colour", "bottom_c", GarageLook.SWATCHES, true)
-	_section("GLOVES & SHOES")
+	_fold("GLOVES & SHOES")
 	_colors("Gloves", "gloves", GarageLook.SWATCHES, true)
 	_colors("Shoes", "shoes", GarageLook.SWATCHES, true)
 	_colors("Soles", "soles", GarageLook.SWATCHES, true)
-	_section("HELMET & GOGGLES")
+	_fold("HELMET & GOGGLES")
 	_choice("Helmet", "helmet", GarageLook.HELMETS, true)
 	if int(_look["helmet"]) == 0:
 		_paint_row("Shell", "fh_shell_on", "fh_shell", true)
@@ -363,41 +374,329 @@ func _build_rider() -> void:
 		_colors("Stripe & visor", "helmet_b", GarageLook.SWATCHES, true)
 	_colors("Goggle frame", "goggle", GarageLook.SWATCHES, true)
 	_colors("Lens", "lens", ["#08080a", "#c9a227", "#d8452a", "#2a7de1", "#7a3fc4", "#3fa34d", "#b9bcbf"], true)
-	_section("RIDER")
+	_fold("RIDER")
 	_colors("Skin tone", "skin", GarageLook.SKIN_TONES, true)
 	_colors("Hair", "hair", ["#2a1c14", "#5a3a22", "#9a6a3a", "#d8b26a", "#151515", "#8a8a8a", "#b8442a"], true)
+	_list = _tab_list
+	_section("RIDING STYLE")
+	var body := _button("Body position", func() -> void: body_requested.emit(), 15)
+	body.custom_minimum_size = Vector2(0, 40)
+	body.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	Icons.on_button(body, "chevron_right", 14)
+	body.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_list.add_child(body)
+	_list.add_child(_text("Whips, tables and how you stand on the bike.", 12, Color(1, 1, 1, 0.55)))
+
+
+# ------------------------------------------------------------------ design tab
+
+func _build_design() -> void:
+	_section("DRAW YOUR OWN GEAR")
+	_list.add_child(_wrap("Paint, fill, add stickers and text straight onto your gear. It goes over the colours from the Rider tab."))
+	_name_row()
+	var layers: Array = [["Shirt", "shirt"], ["Trousers", "pants"]]
+	if int(_look["helmet"]) == 0:
+		layers.append(["Helmet", "helmet"])
+	for pair: Array in layers:
+		var layer: String = pair[1]
+		var drawn := not GarageLook.art_blank(layer)
+		var b := _button("Draw on the %s%s" % [String(pair[0]).to_lower(), "   (drawn)" if drawn else ""], func() -> void:
+			_design = layer
+			_show_tab(_tab), 16, true)
+		b.custom_minimum_size = Vector2(0, 44)
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		_list.add_child(b)
+	if int(_look["helmet"]) != 0:
+		_list.add_child(_text("The open-face helmet can't be drawn on (pick the full face on the Rider tab).", 12, Color(1, 1, 1, 0.55)))
+
+
+func _name_row() -> void:
+	var name_row := HBoxContainer.new()
+	var nl := _text("Outfit name", 15, Color.WHITE)
+	nl.custom_minimum_size = Vector2(150, 0)
+	name_row.add_child(nl)
+	var name_edit := LineEdit.new()
+	name_edit.text = str(_look.get("name", "My outfit"))
+	name_edit.max_length = 40
+	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_edit.text_changed.connect(func(t: String) -> void: _look["name"] = t)
+	name_row.add_child(name_edit)
+	_list.add_child(name_row)
+
+
+# ------------------------------------------------------------------ upload tab
+
+func _build_upload() -> void:
+	_section("A PICTURE ON YOUR GEAR")
+	_list.add_child(_wrap("Pick a photo of a real shirt or trousers: it's cut out and fitted onto your rider. You can touch it up in the drawing tools after."))
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 6)
+	grid.add_theme_constant_override("v_separation", 6)
+	_list.add_child(grid)
+	for e: Array in [["Shirt front", "shirt", false], ["Shirt back", "shirt", true],
+			["Trousers front", "pants", false], ["Trousers back", "pants", true]]:
+		var layer: String = e[1]
+		var back_side: bool = e[2]
+		var b := _button("Photo on " + String(e[0]).to_lower(), func() -> void:
+			_design = layer
+			_show_tab(_tab)
+			if _designer:
+				_designer._pick_photo(back_side), 15)
+		b.custom_minimum_size = Vector2(0, 40)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.add_child(b)
+
+	_section("SHARE THIS OUTFIT")
+	if not Account.signed_in():
+		_list.add_child(_wrap("Sign in to share outfits: use the profile button at the top right of the home screen."))
+	else:
+		_list.add_child(_wrap("Everyone can find it under Outfits. You can update or delete it here later."))
+		_name_row()
+		var share := _button("Share outfit as %s" % Account.user_name, _share_outfit, 16, true)
+		share.custom_minimum_size = Vector2(0, 42)
+		_list.add_child(share)
+	_status = _text("", 14, ORANGE)
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_list.add_child(_status)
+	if Account.signed_in():
+		_section("YOUR SHARED OUTFITS")
+		var mine := VBoxContainer.new()
+		mine.add_theme_constant_override("separation", 6)
+		_list.add_child(mine)
+		_load_my_outfits(mine)
+
+
+func _outfit_payload() -> Dictionary:
+	GarageLook.save()
+	var outfit := GarageLook.export_outfit()
+	var tex := {}
+	var thumb := PackedByteArray()
+	for layer_name: String in outfit.textures:
+		tex[layer_name] = Marshalls.raw_to_base64(outfit.textures[layer_name])
+	if outfit.textures.has("shirt"):
+		var img := Image.new()
+		if img.load_png_from_buffer(outfit.textures.shirt) == OK:
+			img.resize(192, 96)
+			thumb = img.save_png_to_buffer()
+	if thumb.is_empty():
+		# no drawing: a swatch strip of the outfit's colours
+		var img := Image.create(192, 96, false, Image.FORMAT_RGB8)
+		var keys := ["top_a", "top_b", "top_c", "bottom_a", "helmet_a" if int(_look["helmet"]) == 1 else "fh_shell"]
+		for i in keys.size():
+			img.fill_rect(Rect2i(i * 192 / keys.size(), 0, 192 / keys.size() + 1, 96), GarageLook.col(_look, keys[i]))
+		thumb = img.save_png_to_buffer()
+	outfit.textures = tex
+	return {"name": str(outfit.name), "data": Marshalls.raw_to_base64(JSON.stringify(outfit).to_utf8_buffer()),
+		"thumb": Marshalls.raw_to_base64(thumb)}
+
+
+func _share_outfit() -> void:
+	var body := _outfit_payload()
+	body["kind"] = "outfit"
+	_say("Uploading…")
+	var r := await Account.request(self, HTTPClient.METHOD_POST, "/api/items", body)
+	if not r[0]:
+		_say(str(r[2].get("error", "upload failed")))
+		return
+	DisplayServer.clipboard_set(str(r[2].code))
+	_show_tab(UPLOAD)
+	_say("Shared “%s”! Code %s (copied): friends can type it in under Outfits." % [body.name, r[2].code])
+
+
+func _load_my_outfits(box: VBoxContainer) -> void:
+	var r := await Account.request(self, HTTPClient.METHOD_GET,
+		"/api/items?kind=outfit&owner=%s&limit=60" % Account.user_name.uri_encode())
+	if not is_instance_valid(box):
+		return
+	if not r[0]:
+		box.add_child(_text(str(r[2].get("error", "could not load")), 13, Color(1, 1, 1, 0.55)))
+		return
+	var items: Array = r[2].get("items", [])
+	if items.is_empty():
+		box.add_child(_text("Nothing shared yet.", 13, Color(1, 1, 1, 0.55)))
+	for it: Dictionary in items:
+		box.add_child(_outfit_row(it, true))
+
+
+func _update_outfit(it: Dictionary) -> void:
+	var body := _outfit_payload()
+	body.erase("name")
+	_say("Updating “%s”…" % it.name)
+	var r := await Account.request(self, HTTPClient.METHOD_POST, "/api/items/%d/update" % int(it.id), body)
+	_thumbs.erase(int(it.id))
+	if not r[0]:
+		_say(str(r[2].get("error", "update failed")))
+		return
+	_show_tab(UPLOAD)
+	_say("Updated “%s” with what you're wearing now." % it.name)
+
+
+func _delete_outfit(it: Dictionary, button: Button) -> void:
+	if _confirm_delete != int(it.id):
+		_confirm_delete = int(it.id)
+		button.text = "Sure?"
+		_say("Press Sure? to delete “%s” for everyone." % it.name)
+		return
+	var r := await Account.request(self, HTTPClient.METHOD_POST, "/api/items/%d/delete" % int(it.id), {})
+	if not r[0]:
+		_say(str(r[2].get("error", "delete failed")))
+		return
+	_show_tab(UPLOAD)
+	_say("Deleted “%s”." % it.name)
+
+
+# ------------------------------------------------------------------ outfits tab (community)
+
+func _build_outfits() -> void:
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 6)
+	var search := LineEdit.new()
+	search.placeholder_text = "Search outfits, riders or codes"
+	search.text = _outfit_search
+	search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	search.text_submitted.connect(func(t: String) -> void:
+		_outfit_search = t.strip_edges()
+		_show_tab(OUTFITS))
+	top.add_child(search)
+	var sort := OptionButton.new()
+	for e: String in ["Newest", "Most liked", "Most worn"]:
+		sort.add_item(e)
+	sort.select(["new", "top", "downloads"].find(_outfit_sort))
+	sort.item_selected.connect(func(i: int) -> void:
+		_outfit_sort = ["new", "top", "downloads"][i]
+		_show_tab(OUTFITS))
+	top.add_child(sort)
+	_list.add_child(top)
+	_status = _text("Loading…", 14, ORANGE)
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_list.add_child(_status)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	_list.add_child(box)
+	var q := "/api/items?kind=outfit&sort=%s&limit=40" % _outfit_sort
+	if _outfit_search != "":
+		q += "&q=" + _outfit_search.uri_encode()
+	var r := await Account.request(self, HTTPClient.METHOD_GET, q)
+	if not is_instance_valid(box):
+		return
+	if not r[0]:
+		_say(str(r[2].get("error", "could not load outfits")))
+		return
+	var items: Array = r[2].get("items", [])
+	_say("" if not items.is_empty() else "No outfits found. Share yours from the Upload tab!")
+	for it: Dictionary in items:
+		box.add_child(_outfit_row(it, false))
+
+
+func _outfit_row(it: Dictionary, mine: bool) -> Control:
+	var row := PanelContainer.new()
+	row.add_theme_stylebox_override("panel", _box(Color(0.12, 0.12, 0.13, 0.8), false))
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 8)
+	row.add_child(h)
+	var thumb := TextureRect.new()
+	thumb.custom_minimum_size = Vector2(72, 36)
+	thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	h.add_child(thumb)
+	if it.get("has_thumb", false):
+		_load_thumb(int(it.id), thumb)
+	var col := VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_theme_constant_override("separation", -2)
+	h.add_child(col)
+	var n := _text(str(it.name), 15, Color.WHITE)
+	n.clip_text = true
+	col.add_child(n)
+	if mine:
+		col.add_child(_text("code %s" % it.code, 12, Color(1, 1, 1, 0.55)))
+	else:
+		col.add_child(Icons.stats([["", "by %s" % it.author], ["heart", str(int(it.likes))]]))
+	if mine:
+		var upd := _button("Update", func() -> void: _update_outfit(it), 13)
+		upd.tooltip_text = "Replace it with what you're wearing now"
+		h.add_child(upd)
+		var del := _button("Delete", Callable(), 13)
+		del.pressed.connect(func() -> void: _delete_outfit(it, del))
+		h.add_child(del)
+		return row
+	var like := _button("", func() -> void:
+		var r := await Account.request(self, HTTPClient.METHOD_POST, "/api/items/%d/like" % int(it.id), {})
+		_say("Liked “%s”." % it.name if r[0] else str(r[2].get("error", ""))), 13)
+	Icons.on_button(like, "heart", 16)
+	like.tooltip_text = "Like"
+	h.add_child(like)
+	var wear := _button("Wear", func() -> void: _wear(it), 14, true)
+	h.add_child(wear)
+	return row
+
+
+func _wear(it: Dictionary) -> void:
+	_say("Getting “%s”…" % it.name)
+	var r := await Account.request(self, HTTPClient.METHOD_GET, "/api/items/%d" % int(it.id))
+	if not r[0]:
+		_say(str(r[2].get("error", "download failed")))
+		return
+	var parsed: Variant = JSON.parse_string(Marshalls.base64_to_raw(str(r[2].get("data", ""))).get_string_from_utf8())
+	if parsed is not Dictionary:
+		_say("That outfit could not be read.")
+		return
+	var tex := {}
+	var src: Dictionary = parsed.get("textures", {})
+	for layer_name: String in src:
+		tex[layer_name] = Marshalls.base64_to_raw(str(src[layer_name]))
+	parsed["textures"] = tex
+	GarageLook.import_outfit(parsed)
+	_look = GarageLook.get_look()
+	_changed()
+	_say("Wearing “%s” by %s. Tweak it on the Rider tab." % [it.name, it.author])
+
+
+func _load_thumb(id: int, target: TextureRect) -> void:
+	if _thumbs.has(id):
+		target.texture = _thumbs[id]
+		return
+	var r := await Account.request(self, HTTPClient.METHOD_GET, "/api/items/%d/thumb" % id, null, true)
+	if not r[0] or not is_instance_valid(target):
+		return
+	var img := Image.new()
+	if img.load_png_from_buffer(r[2]) == OK:
+		_thumbs[id] = ImageTexture.create_from_image(img)
+		target.texture = _thumbs[id]
+
+
+func _say(t: String) -> void:
+	if _status and is_instance_valid(_status):
+		_status.text = t
+
+
+func _wrap(t: String) -> Label:
+	var l := _text(t, 13, Color(1, 1, 1, 0.6))
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	return l
 
 
 # ------------------------------------------------------------------ bike tab
 
 func _build_bike() -> void:
-	_section("STOCK PAINT")
-	_kits(GarageLook.BIKE_KITS, "bike_kit", func(i: int) -> void: GarageLook.use_bike_kit(_look, i))
-	_section("CUSTOM PAINT")
+	_kits("Stock paint", GarageLook.BIKE_KITS, "bike_kit", func(i: int) -> void: GarageLook.use_bike_kit(_look, i))
+	_fold("CUSTOM PAINT", true)
 	_paint_row("Frame", "frame_on", "frame")
 	_paint_row("Frame accents", "accent_on", "accent")
 	_paint_row("Decals", "decal_on", "decal")
 	_paint_row("Fork & shock accents", "fork_on", "fork")
 	_choice("Finish", "finish", GarageLook.FINISHES, false)
+	_section("PARTS")
+	var hubs: Array = FreehubSynth.PROFILES.map(func(p: Dictionary) -> String: return str(p.name))
+	_choice("Rear hub", "hub", hubs, false, false)
+	_list.add_child(_text("High engagement: the loud, high-pitched buzz. Recorded BMX freewheel: a real hub recording.", 13, Color(1, 1, 1, 0.55)))
 
 
+## A colour that can be "stock" (from the kit) or custom: the row says which; the palette has
+## a Use stock button.
 func _paint_row(label: String, on_key: String, color_key: String, rider := false) -> void:
-	var head := HBoxContainer.new()
-	var l := _text(label, 15, Color.WHITE)
-	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(l)
-	var cb := CheckBox.new()
-	cb.text = "custom"
-	cb.button_pressed = bool(_look[on_key])
-	cb.toggled.connect(func(on: bool) -> void:
-		_look[on_key] = on
-		_look["kit" if rider else "bike_kit"] = -1
-		_changed())
-	head.add_child(cb)
-	_list.add_child(head)
-	_swatch_grid(color_key, GarageLook.SWATCHES, rider, func() -> void:
-		_look[on_key] = true
-		cb.set_pressed_no_signal(true))
+	_color_row(label, color_key, GarageLook.SWATCHES, rider, on_key)
 
 
 # ------------------------------------------------------------------ widgets
@@ -414,27 +713,66 @@ func _section(t: String) -> void:
 	_list.add_child(line)
 
 
-func _kits(kits: Array, key: String, use: Callable) -> void:
-	var grid := GridContainer.new()
-	grid.columns = 3
-	grid.add_theme_constant_override("h_separation", 6)
-	grid.add_theme_constant_override("v_separation", 6)
-	_list.add_child(grid)
-	for i in kits.size():
-		var b := _button(kits[i][0], func() -> void:
-			use.call(i)
-			_changed()
-			_show_tab(_tab), 14)
-		b.custom_minimum_size = Vector2(146, 36)
-		_style(b, int(_look[key]) == i)
-		grid.add_child(b)
-		_kit_buttons.append(b)
-	if int(_look[key]) < 0:
-		var note := _text("Custom design (edit below, or pick a kit to start from)", 12, Color(1, 1, 1, 0.55))
-		_list.add_child(note)
+## The stock kits as one dropdown ("Custom" shows when you've changed anything).
+func _kits(label: String, kits: Array, key: String, use: Callable) -> void:
+	var row := HBoxContainer.new()
+	var l := _text(label, 16, Color.WHITE)
+	l.custom_minimum_size = Vector2(150, 0)
+	row.add_child(l)
+	var ob := OptionButton.new()
+	ob.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ob.custom_minimum_size.y = 40
+	ob.add_theme_font_size_override("font_size", 16)
+	for k: Array in kits:
+		ob.add_item(k[0])
+	var current := int(_look[key])
+	if current < 0:
+		ob.add_item("Custom")
+		ob.select(kits.size())
+	else:
+		ob.select(clampi(current, 0, kits.size() - 1))
+	ob.item_selected.connect(func(i: int) -> void:
+		if i >= kits.size():
+			return
+		use.call(i)
+		_changed()
+		_show_tab(_tab))
+	row.add_child(ob)
+	_list.add_child(row)
+	_kit_buttons.append(ob)
+	var gap := Control.new()
+	gap.custom_minimum_size.y = 4
+	_list.add_child(gap)
 
 
-func _choice(label: String, key: String, items: Array, rider: bool) -> void:
+## A collapsible group of rows: a header you click to open or close; rows added after it
+## (until the next fold or _list = _tab_list) go inside.
+func _fold(title: String, open_default := false) -> void:
+	_list = _tab_list
+	var open: bool = _folds_open.get(title, open_default)
+	var head := Button.new()
+	head.custom_minimum_size = Vector2(0, 42)
+	head.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	head.text = title
+	Icons.on_button(head, "chevron_down" if open else "chevron_right", 14)
+	for c in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_focus_color"]:
+		head.add_theme_color_override(c, ORANGE)
+	head.add_theme_font_size_override("font_size", 15)
+	_style(head, false)
+	head.add_theme_color_override("font_color", ORANGE)
+	_tab_list.add_child(head)
+	var body := VBoxContainer.new()
+	body.add_theme_constant_override("separation", 6)
+	body.visible = open
+	_tab_list.add_child(body)
+	head.pressed.connect(func() -> void:
+		body.visible = not body.visible
+		_folds_open[title] = body.visible
+		head.icon = Icons.tex("chevron_down" if body.visible else "chevron_right", 28))
+	_list = body
+
+
+func _choice(label: String, key: String, items: Array, rider: bool, marks_kit := true) -> void:
 	var row := HBoxContainer.new()
 	var l := _text(label, 15, Color.WHITE)
 	l.custom_minimum_size = Vector2(150, 0)
@@ -446,12 +784,42 @@ func _choice(label: String, key: String, items: Array, rider: bool) -> void:
 	ob.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ob.item_selected.connect(func(i: int) -> void:
 		_look[key] = i
-		_look["kit" if rider else "bike_kit"] = -1
+		if marks_kit:
+			_look["kit" if rider else "bike_kit"] = -1
 		_changed()
+		if key == "hub":
+			_preview_hub(i)
 		if key == "helmet":
 			_show_tab(_tab))
 	row.add_child(ob)
 	_list.add_child(row)
+
+
+var _hub_preview: FreehubSynth
+var _hub_t := -1.0
+
+
+## Hear the hub: a coast-down from ~35 km/h over a couple of seconds.
+func _preview_hub(i: int) -> void:
+	if _hub_preview == null:
+		_hub_preview = FreehubSynth.new()
+		_hub_preview.unit_size = 40.0
+		_hub_preview.attenuation_model = AudioStreamPlayer3D.ATTENUATION_DISABLED
+		add_child(_hub_preview)
+	_hub_preview.use_profile(i)
+	_hub_t = 2.6
+
+
+func _tick_hub_preview(delta: float) -> void:
+	if _hub_preview == null or _hub_t < 0.0:
+		return
+	_hub_t -= delta
+	var cam := get_viewport().get_camera_3d()
+	if cam and _hub_preview.is_inside_tree():
+		_hub_preview.global_position = cam.global_position
+	var k := clampf(_hub_t / 2.6, 0.0, 1.0)
+	var omega := 28.0 * k             # rear wheel rad/s: ~35 km/h down to a stop
+	_hub_preview.set_state(_hub_preview.clicks(omega), 0.8 * smoothstep(0.0, 0.15, k))
 
 
 ## On/off row. inverted: the box shows "on" when the key is false (e.g. mud shown = not clean).
@@ -468,15 +836,88 @@ func _toggle(label: String, key: String, inverted: bool) -> void:
 
 
 func _colors(label: String, key: String, swatches: Array, rider: bool) -> void:
-	_list.add_child(_text(label, 15, Color.WHITE))
-	_swatch_grid(key, swatches, rider, Callable())
+	_color_row(label, key, swatches, rider, "")
 
 
-func _swatch_grid(key: String, swatches: Array, rider: bool, also: Callable) -> void:
+## One row: the label, the current colour and a chevron. Click it to open its palette
+## (closing any other), pick a swatch or any colour, and the row updates.
+func _color_row(label: String, key: String, swatches: Array, rider: bool, on_key: String) -> void:
+	var row := Button.new()
+	row.custom_minimum_size = Vector2(0, 40)
+	_style(row, false)
+	_list.add_child(row)
+	var h := HBoxContainer.new()
+	h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	h.offset_left = 12
+	h.offset_right = -10
+	h.add_theme_constant_override("separation", 10)
+	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(h)
+	var l := _text(label, 15, Color.WHITE)
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	h.add_child(l)
+	var note := _text("", 12, Color(1, 1, 1, 0.5))
+	note.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	h.add_child(note)
+	var chip := Panel.new()
+	chip.custom_minimum_size = Vector2(54, 24)
+	chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	h.add_child(chip)
+	var arrow := Icons.rect("chevron_right", 14, Color(1, 1, 1, 0.6))
+	h.add_child(arrow)
+	var palette := VBoxContainer.new()
+	palette.hide()
+	_list.add_child(palette)
+
+	var show_current := func() -> void:
+		var stock := on_key != "" and not bool(_look[on_key])
+		var c := GarageLook.col(_look, key)
+		var st := StyleBoxFlat.new()
+		st.bg_color = c
+		st.set_corner_radius_all(4)
+		st.set_border_width_all(1)
+		st.border_color = Color(1, 1, 1, 0.35)
+		chip.add_theme_stylebox_override("panel", st)
+		chip.modulate.a = 0.45 if stock else 1.0
+		note.text = "stock" if stock else ""
+	show_current.call()
+
+	row.pressed.connect(func() -> void:
+		var opening := not palette.visible
+		if _open_palette and is_instance_valid(_open_palette) and _open_palette != palette:
+			_open_palette.hide()
+			var other: TextureRect = _open_palette.get_meta("arrow")
+			if is_instance_valid(other):
+				other.texture = Icons.tex("chevron_right", 28)
+		if opening and palette.get_child_count() == 0:
+			if on_key != "":
+				var stock_b := _button("Use stock colour", func() -> void:
+					_look[on_key] = false
+					_look["kit" if rider else "bike_kit"] = -1
+					_changed()
+					show_current.call(), 13)
+				stock_b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+				palette.add_child(stock_b)
+			_swatch_grid(palette, key, swatches, rider, func() -> void:
+				if on_key != "":
+					_look[on_key] = true
+				show_current.call())
+			var pad := Control.new()
+			pad.custom_minimum_size.y = 4
+			palette.add_child(pad)
+		palette.visible = opening
+		arrow.texture = Icons.tex("chevron_down" if opening else "chevron_right", 28)
+		_open_palette = palette if opening else null)
+	palette.set_meta("arrow", arrow)
+
+
+func _swatch_grid(parent: Control, key: String, swatches: Array, rider: bool, also: Callable) -> void:
 	var flow := HFlowContainer.new()
 	flow.add_theme_constant_override("h_separation", 5)
 	flow.add_theme_constant_override("v_separation", 5)
-	_list.add_child(flow)
+	parent.add_child(flow)
 	var current := GarageLook.col(_look, key)
 	var buttons: Array[Button] = []
 	var picker := ColorPickerButton.new()
@@ -539,7 +980,8 @@ func _button(t: String, cb: Callable, size_px := 15, accent := false) -> Button:
 	var b := Button.new()
 	b.text = t
 	b.add_theme_font_size_override("font_size", size_px)
-	b.pressed.connect(cb)
+	if cb.is_valid():
+		b.pressed.connect(cb)
 	_style(b, accent)
 	return b
 

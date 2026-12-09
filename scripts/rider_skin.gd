@@ -65,6 +65,10 @@ static var _part := 0.0      # part id written to UV2.y (0 torso, 1 sleeve, 2 se
 
 var skeleton: Skeleton3D
 var mesh_instance: MeshInstance3D
+## Another rider (multiplayer): their own sleeves / helmet type, and materials of its own
+## (see for_other_rider). Empty for the player's rider, which follows the Garage.
+var own_style := {}
+var own_mats := {}           # material key -> this rider's copy ("helmet_fh": full-face paint)
 var _last_x := {}            # limb name -> last good bend axis
 var _bodies := {}            # ragdoll mode: name -> RigidBody3D
 var _half := {}              # ragdoll mode: name -> half segment length
@@ -109,6 +113,8 @@ static func rebuild_all() -> void:
 		if sk == null or not is_instance_valid(sk):
 			continue
 		live.append(w)
+		if not sk.own_style.is_empty():
+			continue            # another rider: keeps their own geometry
 		sk.mesh_instance.mesh = am
 		var old := sk.skeleton.get_node_or_null("Helmet")
 		if old:
@@ -117,6 +123,44 @@ static func rebuild_all() -> void:
 		if has_helmet_model():
 			sk._attach_helmet(rest_poses()[B.HEAD])
 	_skins = live
+
+
+## A rider for someone else (multiplayer): built with their sleeves / helmet type, and with
+## copies of every material so their colours don't change anyone else's (GarageLook.apply_rider_to
+## paints them). Not rebuilt when the player's own Garage geometry changes.
+static func for_other_rider(their_style: Dictionary) -> RiderSkin:
+	GarageLook.get_look()                    # loads the player's look first (it sets `style`)
+	var keep_style := style
+	var keep_mesh := _mesh
+	style = {"top_style": int(their_style.get("top_style", 0)), "helmet": int(their_style.get("helmet", 0))}
+	_mesh = null
+	var sk := RiderSkin.new()
+	sk.own_style = style
+	style = keep_style
+	_mesh = keep_mesh
+	var by_mat := {}
+	for key: String in _mats:
+		by_mat[_mats[key]] = key
+	var mesh := sk.mesh_instance.mesh
+	for i in mesh.get_surface_count():
+		var m := mesh.surface_get_material(i)
+		if m == null:
+			continue
+		var key: String = by_mat.get(m, "surface%d" % i)
+		if not sk.own_mats.has(key):
+			sk.own_mats[key] = m.duplicate()
+		sk.mesh_instance.set_surface_override_material(i, sk.own_mats[key])
+	var helmet := sk.skeleton.get_node_or_null("Helmet")
+	if helmet:
+		var hm := helmet_material()
+		for mi: MeshInstance3D in helmet.find_children("*", "MeshInstance3D", true, false):
+			for i in mi.mesh.get_surface_count():
+				if mi.get_surface_override_material(i) == hm:
+					if not sk.own_mats.has("helmet_fh"):
+						sk.own_mats["helmet_fh"] = hm.duplicate()
+					mi.set_surface_override_material(i, sk.own_mats["helmet_fh"])
+				mi.layers = 1       # the first-person camera hides only the player's own helmet
+	return sk
 
 
 ## Hang the helmet model on the head bone, scaled and centred on the head.

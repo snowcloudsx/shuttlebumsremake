@@ -25,6 +25,69 @@ const TEAL := Color("#4fd6c4")
 const TEXT := Color("#ececec")
 const DIM := Color("#9a9ea4")
 const PANEL := Color(0.045, 0.05, 0.06, 0.86)
+const VIDEO_FPS := 30
+const VIDEO_TAIL := 0.4                    # seconds held on the last frame before the file is closed
+## Browser side of "Download video": records the game canvas (and the game's sound, through the
+## tap that export_presets.cfg html/head_include puts on every connection to the speakers) with
+## MediaRecorder, then downloads the file. MP4 where the browser can encode it, else WebM.
+const VIDEO_JS := """
+window.mtbRec = window.mtbRec || (function () {
+	var R = { state: 'idle', ext: '', error: '', audio: false, rec: null, chunks: [], name: '', cancelled: false };
+	var TYPES = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+		'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus',
+		'video/webm;codecs=vp8,opus', 'video/webm'];
+	R.start = function (name, fps) {
+		try {
+			if (!window.MediaRecorder) { throw new Error('this browser cannot record video'); }
+			var canvas = document.getElementById('canvas') || document.querySelector('canvas');
+			var stream = canvas.captureStream(fps);
+			R.audio = false;
+			(window.__mtbAudioCtxs || []).forEach(function (ctx) {
+				if (R.audio || !ctx.__mtbTap || ctx.state === 'closed') { return; }
+				if (!ctx.__mtbOut) {
+					ctx.__mtbOut = ctx.createMediaStreamDestination();
+					ctx.__mtbTap.connect(ctx.__mtbOut);
+				}
+				ctx.__mtbOut.stream.getAudioTracks().forEach(function (t) { stream.addTrack(t); R.audio = true; });
+			});
+			var type = TYPES.find(function (t) { return MediaRecorder.isTypeSupported(t); }) || '';
+			R.ext = type.indexOf('mp4') >= 0 ? 'mp4' : 'webm';
+			R.rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 12000000, audioBitsPerSecond: 192000 });
+			R.chunks = [];
+			R.name = name;
+			R.cancelled = false;
+			R.rec.ondataavailable = function (e) { if (e.data && e.data.size) { R.chunks.push(e.data); } };
+			R.rec.onstop = function () {
+				stream.getVideoTracks().forEach(function (t) { t.stop(); });
+				if (!R.cancelled && R.chunks.length) {
+					var blob = new Blob(R.chunks, { type: (type || 'video/' + R.ext).split(';')[0] });
+					var a = document.createElement('a');
+					a.href = URL.createObjectURL(blob);
+					a.download = R.name + '.' + R.ext;
+					document.body.appendChild(a);
+					a.click();
+					a.remove();
+					setTimeout(function () { URL.revokeObjectURL(a.href); }, 60000);
+				}
+				R.chunks = [];
+				R.state = 'idle';
+			};
+			R.rec.start(1000);
+			R.state = 'recording';
+			return 'ok';
+		} catch (e) {
+			R.state = 'idle';
+			R.error = String(e && e.message || e);
+			return 'error';
+		}
+	};
+	R.stop = function (cancel) {
+		R.cancelled = !!cancel;
+		if (R.rec && R.rec.state !== 'inactive') { R.state = 'finishing'; R.rec.stop(); }
+	};
+	return R;
+})();
+"""
 const RideAudio := preload("res://scripts/ride_audio.gd")
 const TireDust := preload("res://scripts/tire_dust.gd")
 
@@ -128,6 +191,9 @@ var _trim := Vector2(-1, -1)
 var _last_event := Vector2i(-1, -1)        # run, frame of the last audio / dust event played
 var _scrub := 0.0
 var _hide_ui := false
+var _recording := false                    # "Download video" is playing the clip into the recorder
+var _rec_tail := 0.0
+var _rec_hide_was := false
 var _cam_continuous := false
 var _cam_pos := Vector3.ZERO
 var _cam_look := Vector3.ZERO
@@ -156,6 +222,7 @@ var _hints: HBoxContainer
 var _hint_sig := ""
 var _bar: TimelineBar
 var _state_label: Label
+var _state_icon: TextureRect
 var _state_rate: Label
 var _time_label: Label
 var _toast: Label
@@ -333,6 +400,8 @@ func _begin(ragdoll: Ragdoll, keep_edits := false) -> void:
 func close() -> void:
 	if not active:
 		return
+	if _recording:
+		_stop_video(true)
 	active = false
 	_end_visuals()
 	if is_instance_valid(_live_ragdoll):
@@ -412,7 +481,12 @@ func _process(delta: float) -> void:
 		return
 	_toast_t -= delta
 	_toast.modulate.a = clampf(_toast_t, 0.0, 1.0)
+	_toast.visible = not _recording
 	var span := _range()
+	if _recording and not _playing:
+		_rec_tail -= delta
+		if _rec_tail <= 0.0:
+			_stop_video(false)
 	if absf(_scrub) > 0.01:
 		_playing = false
 		_seek(clampf(_playhead + _scrub * delta * 3.0, span.x, span.y), true)
@@ -581,6 +655,13 @@ func _tripod_cam(subject: Vector3, heading: Vector3, side: Vector3) -> void:
 func _input(event: InputEvent) -> void:
 	if not active:
 		return
+	if _recording:
+		# while the video records, the only control is cancel
+		if _is(event, KEY_ESCAPE, JOY_BUTTON_B) or _is(event, KEY_NONE, JOY_BUTTON_START):
+			_stop_video(true)
+		if not event is InputEventMouseMotion:
+			get_viewport().set_input_as_handled()
+		return
 	if _saved.visible:
 		if _is(event, KEY_ESCAPE, JOY_BUTTON_B) or _is(event, KEY_NONE, JOY_BUTTON_START):
 			_saved.hide()
@@ -617,6 +698,8 @@ func _input(event: InputEvent) -> void:
 		_hide_ui = not _hide_ui
 	elif _is(event, KEY_P, JOY_BUTTON_INVALID):
 		_take_photo()
+	elif _is(event, KEY_V, JOY_BUTTON_INVALID):
+		_record_video()
 	elif _is(event, KEY_COMMA, JOY_BUTTON_INVALID):
 		_step_frame(-1)
 	elif _is(event, KEY_PERIOD, JOY_BUTTON_INVALID):
@@ -727,6 +810,7 @@ func _menu_actions() -> Array:
 		["Take a photo", func() -> void:
 			_menu.hide()
 			_take_photo()],
+		["Download video (MP4)", _record_video],
 		["Director mode", func() -> void:
 			_director = not _director
 			_open_menu()],
@@ -797,6 +881,61 @@ func _take_photo() -> void:
 	if OS.has_feature("web"):
 		JavaScriptBridge.download_buffer(img.save_png_to_buffer(), path.get_file(), "image/png")
 	_toast_show("Photo saved · %s" % (path.get_file() if OS.has_feature("web") else ProjectSettings.globalize_path(path)))
+
+
+# ================================================================== video download
+
+## Plays the trimmed range (or the whole timeline) from its start at the chosen speed, with
+## director cuts and slow motion, UI hidden, into the browser's recorder; at the end the file
+## downloads. Esc / Start cancels.
+func _record_video() -> void:
+	_menu.hide()
+	if _recording:
+		return
+	if not OS.has_feature("web"):
+		_toast_show("Video download works in the browser version of the game")
+		return
+	JavaScriptBridge.eval(VIDEO_JS, true)
+	_set_playing(false)
+	_scrub = 0.0
+	_seek(_range().x)
+	_rec_hide_was = _hide_ui
+	_hide_ui = true
+	_update_ui()
+	_toast.visible = false
+	# let a clean frame (no menu, no UI) reach the canvas before the first recorded frame
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	if not active:
+		return
+	var stamp := Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
+	var started: Variant = JavaScriptBridge.eval("window.mtbRec.start('mtb_replay_%s', %d)" % [stamp, VIDEO_FPS], true)
+	if str(started) != "ok":
+		_hide_ui = _rec_hide_was
+		_toast_show("Couldn't record video · %s" % str(JavaScriptBridge.eval("window.mtbRec.error", true)))
+		return
+	_recording = true
+	_rec_tail = VIDEO_TAIL
+	_set_playing(true)
+
+
+func _stop_video(cancel: bool) -> void:
+	if not _recording:
+		return
+	_recording = false
+	JavaScriptBridge.eval("window.mtbRec.stop(%s)" % ("true" if cancel else "false"), true)
+	_set_playing(false)
+	_hide_ui = _rec_hide_was
+	_toast.visible = true
+	if cancel:
+		_toast_show("Video cancelled")
+		return
+	var ext := str(JavaScriptBridge.eval("window.mtbRec.ext", true))
+	var sound := bool(JavaScriptBridge.eval("window.mtbRec.audio", true))
+	var note := "" if ext == "mp4" else " · this browser can't make MP4, saved as WebM"
+	if not sound:
+		note += " · no sound"
+	_toast_show("Video downloading (.%s)%s" % [ext, note])
 
 
 # ================================================================== saving clips
@@ -997,7 +1136,10 @@ func _update_ui() -> void:
 	_rate_pill.visible = rate < 0.999 or slow_now
 	_rate_label.text = ("Slow motion x%s" if slow_now else "Playback x%s") % _rate_text(rate)
 	_cam_label.text = "CAMERA  ·  %s" % String(CAMERAS[_camera_at(_playhead)]).to_upper()
-	_state_label.text = ("▶  PLAYING" if _playing else ("◀▶ SCRUBBING" if absf(_scrub) > 0.01 else "❚❚  PAUSED"))
+	var state := "PLAYING" if _playing else ("SCRUBBING" if absf(_scrub) > 0.01 else "PAUSED")
+	_state_label.text = state
+	if _state_icon:
+		_state_icon.texture = Icons.tex({"PLAYING": "play", "SCRUBBING": "scrub", "PAUSED": "pause"}[state], 32)
 	_state_rate.text = "x" + _rate_text(RATES[_rate_i])
 	_time_label.text = "%s  /  %s" % [_clock(_playhead), _clock(_total)]
 	_bar.playhead = _playhead
@@ -1024,8 +1166,8 @@ func _update_hints() -> void:
 		list = [["A", "Pause" if _playing else "Play"], ["LT RT", "Scrub"], ["D-pad", "Camera / speed"],
 			["X", "Cut"], ["Y", "Slow-mo"], ["L3 R3", "Trim"], ["View", "Hide UI"], ["Start", "Menu"]]
 	else:
-		list = [["Space", "Pause" if _playing else "Play"], ["← →", "Scrub"], ["C  ↑↓", "Camera / speed"],
-			["X", "Cut"], ["S", "Slow-mo"], ["[ ]", "Trim"], ["P", "Photo"], ["H", "Hide UI"], ["Esc", "Menu"]]
+		list = [["Space", "Pause" if _playing else "Play"], ["Left Right", "Scrub"], ["C  Up Down", "Camera / speed"],
+			["X", "Cut"], ["S", "Slow-mo"], ["[ ]", "Trim"], ["P", "Photo"], ["V", "Video"], ["H", "Hide UI"], ["Esc", "Menu"]]
 	var sig := str(list)
 	if sig == _hint_sig:
 		return
@@ -1144,8 +1286,13 @@ func _build_overlay() -> void:
 	panel.add_child(col)
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 22)
+	var state_box := HBoxContainer.new()
+	state_box.add_theme_constant_override("separation", 8)
+	top.add_child(state_box)
+	_state_icon = Icons.rect("play", 16, TEXT)
+	state_box.add_child(_state_icon)
 	_state_label = _label("", 16, TEXT)
-	top.add_child(_state_label)
+	state_box.add_child(_state_label)
 	_state_rate = _label("", 15, DIM)
 	_state_rate.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(_state_rate)

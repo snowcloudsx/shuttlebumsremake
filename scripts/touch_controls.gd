@@ -240,6 +240,11 @@ class _Pad extends Control:
 		var r := c._btn_radius(id)
 		draw_circle(p, r, TouchControls.COL_ACTIVE if c._held[id] else TouchControls.COL_BASE)
 		draw_arc(p, r, 0, TAU, 40, TouchControls.COL_RING, 2.0, true)
+		if text == "≡":           # no glyph for it in the UI font: draw the menu icon
+			var t := Icons.tex("menu", 64)
+			var side := r * 1.1
+			draw_texture_rect(t, Rect2(p - Vector2(side, side) * 0.5, Vector2(side, side)), false)
+			return
 		var font := get_theme_default_font()
 		var fs := int(r * (0.55 if id == "pop" else 0.9))
 		var sz := font.get_string_size(text, HORIZONTAL_ALIGNMENT_CENTER, -1, fs)

@@ -7,24 +7,24 @@ signal settings_changed
 signal replay_requested
 signal route_requested
 signal editor_requested
-signal community_requested
+signal community_requested(section: String)   # "maps" (Community Maps) or "profile" (profile button)
 signal ride_requested(rollers: bool)
 signal main_menu_requested
 signal park_requested(station: int)      # Settings > Physics test park (physics_park.gd)
+signal leaderboard_requested            # race.gd
+signal race_requested(on: bool)         # race mode on / off (main.gd)
+signal look_changed                     # the Garage closed: outfit / paint may be new (Net)
 
 const LANDING_EDGE := preload("res://scripts/landing_edge.gdshader")
 
-const RIDE_CONTROLS := "W / S (RT / LT) - pedal / brake\nA / D (left stick) - steer / lean\n"
-const CLASSIC_AIR := "A / D - spin in air\nArrows (right stick) - lean and whip\n"
-const BETA_AIR := "In air: A / D aims the fork, W / S dips / lifts the nose\nLeft / Right swings the rear, Up / Down tucks / drops it\n"
-const OTHER_CONTROLS := "Space (A) - hold to load, release to pop\nR (Y) - reset\nB (Select) - trail builder\nT (R3) - telemetry\nMenu (Start / Esc) settings"
+const HINTS_FOR := 10.0          # seconds the control hints stay up at the start of a run
 
 var settings := {
 	"cam_distance": 4.3, "cam_height": 1.6, "fov": 70.0,
 	"ride_motion": 0.8, "ride_volume": 0.8, "amb_volume": 0.7,
 	"steer_sens": 1.0, "whip_strength": 1.0, "pop_strength": 1.0,
 	"invert_lean": false, "show_controls": true, "show_telemetry": not OS.has_feature("web"),
-	"qe_whips": true, "beta_whip": false,
+	"qe_whips": true, "beta_whip": false, "ghost": true, "online": true, "show_riders": true,
 	"web_quality": 0,
 }
 
@@ -32,19 +32,27 @@ var settings := {
 var bike: Bike
 var map_name := ""
 
-var _controls: Label
+var _controls: HBoxContainer
+var _controls_t := 0.0
 var _crash: Label
 var _telemetry: Label
+var _telemetry_box: PanelContainer
 var _gauges: Gauges
 var _menu: PanelContainer
 var _pause_page: VBoxContainer
 var _settings_page: VBoxContainer
-var _run_summary: Label
+var _stats: Array[Label] = []     # time, top speed, distance, longest air
+var _pause_map: Label
 var _first_button: Button
 var _settings_button: Button
 var _settings_back: Button
 var _watch_replay: Button
 var _route_button: Button
+var _race_button: Button
+var _leaderboard_button: Button
+var _race_available := false
+var _race_active := false
+var _race_ranked := false
 var _main: MainMenu
 var _settings_from_main := false
 var _garage: Garage
@@ -79,14 +87,31 @@ func _ready() -> void:
 	if OS.has_feature("web"):
 		_impact_warmup = 3
 		_impact_screen.show()
-	_controls = _label("", 11)
-	_controls.position = Vector2(8, 6)
-	_controls.modulate = Color(1, 1, 1, 0.85)
+	# control hints: one row of key caps, bottom right, faded out a few seconds into a run
+	_controls = HBoxContainer.new()
+	_controls.add_theme_constant_override("separation", 6)
+	_controls.alignment = BoxContainer.ALIGNMENT_END
+	_controls.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_controls)
+	_controls.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	_controls.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_controls.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_controls.offset_right = -20
+	_controls.offset_bottom = -20
+	Input.joy_connection_changed.connect(func(_d: int, _c: bool) -> void: _apply_visibility())
+	# telemetry (debug readout), top left in a small dark box
+	_telemetry_box = PanelContainer.new()
+	var tb := StyleBoxFlat.new()
+	tb.bg_color = Color(0, 0, 0, 0.45)
+	tb.set_corner_radius_all(4)
+	tb.set_content_margin_all(8)
+	_telemetry_box.add_theme_stylebox_override("panel", tb)
+	_telemetry_box.position = Vector2(16, 16)
+	_telemetry_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_telemetry_box)
 	_telemetry = _label("", 12)
-	_telemetry.position = Vector2(8, 6)
 	_telemetry.add_theme_color_override("font_color", Color(0.85, 1.0, 0.85))
-	add_child(_telemetry)
+	_telemetry_box.add_child(_telemetry)
 	_gauges = Gauges.new()
 	add_child(_gauges)
 	var touch := DisplayServer.is_touchscreen_available() or OS.get_cmdline_user_args().has("--touch")
@@ -153,11 +178,15 @@ func _process(delta: float) -> void:
 		_gauges.rear_label = "REAR" if beta_air else "BODY"
 		_gauges.show_state(bike.speed * 3.6, bike.in_steer, bike.in_rear_whip if beta_air else bike.in_whip,
 			travel.x, travel.y, bike.is_crashed, bike.in_brake - bike.in_throttle, bike.in_pitch)
+	if _controls.visible:
+		if not get_tree().paused:
+			_controls_t += delta
+		var fade := clampf((HINTS_FOR - _controls_t) / 1.5, 0.0, 1.0)
+		_controls.modulate.a = 0.0 if _menu.visible else fade
 	_telemetry_delay -= delta
-	if not _telemetry.visible or _telemetry_delay > 0.0:
+	if not _telemetry_box.visible or _telemetry_delay > 0.0:
 		return
 	_telemetry_delay = 0.1
-	_telemetry.position.y = 6.0 + (_controls.size.y + 8.0 if _controls.visible else 0.0)
 	if bike == null or not is_instance_valid(bike):
 		_telemetry.text = "telemetry: no bike"
 		return
@@ -202,6 +231,12 @@ func main_menu_back() -> void:
 		_show_settings(false)
 
 
+## Main: leave the home screen for a ride started elsewhere (Join from Multiplayer / Friends).
+func leave_main_menu() -> void:
+	if is_main_menu_open():
+		_leave_main_menu()
+
+
 func _leave_main_menu() -> void:
 	_main.hide()
 	_menu.hide()
@@ -216,7 +251,7 @@ func _set_ride_hud(on: bool) -> void:
 	_apply_visibility()
 	if not on:
 		_controls.hide()
-		_telemetry.hide()
+		_telemetry_box.hide()
 
 
 func _build_main_menu() -> void:
@@ -228,12 +263,12 @@ func _build_main_menu() -> void:
 	_main.ride_pressed.connect(func() -> void:
 		_leave_main_menu()
 		ride_requested.emit(false))
-	_main.rollers_pressed.connect(func() -> void:
+	_main.race_pressed.connect(func() -> void:
 		_leave_main_menu()
-		ride_requested.emit(true))
-	_main.workshop_pressed.connect(func() -> void:
-		# main.gd's editor hook expects a menu to be open; it closes it via toggle_menu()
-		editor_requested.emit())
+		race_requested.emit(true))
+	_main.community_pressed.connect(func() -> void: community_requested.emit("maps"))
+	_main.multiplayer_pressed.connect(func() -> void: community_requested.emit("multiplayer"))
+	_main.profile_pressed.connect(func() -> void: community_requested.emit("profile"))
 	_main.settings_pressed.connect(func() -> void:
 		_settings_from_main = true
 		_main.set_interactive(false)
@@ -241,7 +276,6 @@ func _build_main_menu() -> void:
 		_show_settings(true))
 	_main.quit_pressed.connect(func() -> void: get_tree().quit())
 	_main.garage_pressed.connect(_open_garage)
-	_main.body_pressed.connect(_open_body_editor)
 
 
 func _open_garage() -> void:
@@ -251,13 +285,19 @@ func _open_garage() -> void:
 	_garage = Garage.new(bike)
 	add_child(_garage)
 	_garage.closed.connect(func() -> void:
+		look_changed.emit()
 		_garage.queue_free()
 		_garage = null
 		_main.open(_rollers_available)
 		_main.focus_row("GARAGE"))
+	_garage.body_requested.connect(func() -> void:
+		# Garage > Rider > Body position: swap the garage for the pose editor
+		_garage.queue_free()
+		_garage = null
+		_open_body_editor())
 
 
-## BODY POSITION (main menu): the pose editor over the frozen rider.
+## Body position (Garage > Rider): the pose editor over the frozen rider.
 func _open_body_editor() -> void:
 	if _body_editor or bike == null:
 		return
@@ -267,8 +307,7 @@ func _open_body_editor() -> void:
 	_body_editor.closed.connect(func() -> void:
 		_body_editor.queue_free()
 		_body_editor = null
-		_main.open(_rollers_available)
-		_main.focus_row("BODY POSITION"))
+		_open_garage())
 
 
 func show_landing(load: float) -> void:
@@ -276,6 +315,12 @@ func show_landing(load: float) -> void:
 	if _impact > 0.008 and float(settings["ride_motion"]) > 0.0:
 		_impact_material.set_shader_parameter("impact", _impact * float(settings["ride_motion"]))
 		_impact_screen.show()
+
+
+## After Community closes: the profile button's name / friends line may have changed.
+func refresh_profile() -> void:
+	if _main:
+		_main.update_profile()
 
 
 func set_replay_available(available: bool) -> void:
@@ -286,6 +331,17 @@ func set_roller_route(available: bool, selected: bool) -> void:
 	_rollers_available = available
 	_route_button.visible = available
 	_route_button.text = "Start main line" if selected else "Start roller line"
+
+
+## Main: whether this map has a track, whether race mode is on, and whether it has a leaderboard.
+func set_race(available: bool, active: bool, ranked: bool) -> void:
+	_race_available = available
+	_race_active = active
+	_race_ranked = ranked
+	_race_button.visible = available
+	_race_button.text = "Leave race mode" if active else "Race mode"
+	_leaderboard_button.visible = available and ranked
+	_main.set_race(available, ranked)
 
 
 func focus_replay() -> void:
@@ -308,6 +364,7 @@ func reset_run() -> void:
 	_top_speed = 0.0
 	_distance = 0.0
 	_longest_air = 0.0
+	_controls_t = 0.0
 
 
 func toggle_menu() -> void:
@@ -317,12 +374,16 @@ func toggle_menu() -> void:
 	_menu.visible = not _menu.visible
 	get_tree().paused = _menu.visible
 	if _menu.visible:
-		_run_summary.text = "Time  %02d:%02d     Top speed  %.0f km/h\nDistance  %.0f m     Longest air  %.2f s" % [
-			floori(_run_time / 60.0), int(_run_time) % 60, _top_speed, _distance, _longest_air]
+		_stats[0].text = "%d:%02d" % [floori(_run_time / 60.0), int(_run_time) % 60]
+		_stats[1].text = "%.0f" % _top_speed
+		_stats[2].text = "%.0f m" % _distance if _distance < 1000.0 else "%.1f km" % (_distance / 1000.0)
+		_stats[3].text = "%.1f s" % _longest_air
+		_pause_map.text = map_name.to_upper()
 		_show_settings(false)
 		_first_button.grab_focus()
 	else:
 		_save()
+		_controls_t = 0.0
 
 
 func _show_settings(open: bool) -> void:
@@ -343,118 +404,139 @@ func _show_settings(open: bool) -> void:
 
 func _build_menu() -> void:
 	_menu = PanelContainer.new()
-	_menu.custom_minimum_size = Vector2(380, 0)
+	_menu.theme = UiStyle.theme()
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(center)
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.08, 0.09, 0.12, 0.92)
-	sb.set_corner_radius_all(8)
-	sb.set_content_margin_all(16)
-	_menu.add_theme_stylebox_override("panel", sb)
 	center.add_child(_menu)
+
+	# ---- pause page: title, map, this run's numbers, then the actions
 	_pause_page = VBoxContainer.new()
-	_pause_page.add_theme_constant_override("separation", 8)
+	_pause_page.add_theme_constant_override("separation", 6)
+	_pause_page.custom_minimum_size = Vector2(440, 0)
 	_menu.add_child(_pause_page)
-	_pause_page.add_child(_label("Ride paused", 24))
-	_pause_page.add_child(_label(map_name, 16))
-	_run_summary = _label("", 15)
-	_pause_page.add_child(_run_summary)
-	var resume := Button.new()
-	resume.text = "Resume"
-	resume.pressed.connect(toggle_menu)
-	_pause_page.add_child(resume)
-	_first_button = resume
-	var reset := Button.new()
-	reset.text = "Restart run"
-	reset.pressed.connect(func() -> void:
+	_pause_page.add_child(UiStyle.label("PAUSED", 40, Color.WHITE))
+	_pause_map = UiStyle.label(map_name.to_upper(), 14, UiStyle.ORANGE)
+	_pause_page.add_child(_pause_map)
+	var stats := HBoxContainer.new()
+	stats.add_theme_constant_override("separation", 0)
+	for name: String in ["Time", "Top km/h", "Distance", "Longest air"]:
+		var cell := VBoxContainer.new()
+		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cell.add_theme_constant_override("separation", 0)
+		var v := UiStyle.label("-", 24, Color.WHITE)
+		cell.add_child(v)
+		cell.add_child(UiStyle.label(name.to_upper(), 11, UiStyle.DIM))
+		stats.add_child(cell)
+		_stats.append(v)
+	var stats_box := MarginContainer.new()
+	stats_box.add_theme_constant_override("margin_top", 14)
+	stats_box.add_theme_constant_override("margin_bottom", 14)
+	stats_box.add_child(stats)
+	_pause_page.add_child(stats_box)
+	_first_button = _menu_button(_pause_page, "Resume", toggle_menu)
+	_menu_button(_pause_page, "Restart run", func() -> void:
 		toggle_menu()
 		reset_requested.emit())
-	_pause_page.add_child(reset)
-	_watch_replay = Button.new()
-	_watch_replay.text = "Watch replay"
+	_watch_replay = _menu_button(_pause_page, "Watch replay", func() -> void: replay_requested.emit())
 	_watch_replay.disabled = true
-	_watch_replay.pressed.connect(func() -> void: replay_requested.emit())
-	_pause_page.add_child(_watch_replay)
-	_route_button = Button.new()
+	_route_button = _menu_button(_pause_page, "", func() -> void: route_requested.emit())
 	_route_button.hide()
-	_route_button.pressed.connect(func() -> void: route_requested.emit())
-	_pause_page.add_child(_route_button)
-	var edit := Button.new()
-	edit.text = "Trail Workshop"
-	edit.pressed.connect(func() -> void: editor_requested.emit())
-	_pause_page.add_child(edit)
-	var community := Button.new()
-	community.text = "Community maps & outfits"
-	community.pressed.connect(func() -> void: community_requested.emit())
-	_pause_page.add_child(community)
-	_settings_button = Button.new()
-	_settings_button.text = "Settings"
-	_settings_button.pressed.connect(_show_settings.bind(true))
-	_pause_page.add_child(_settings_button)
-	var to_main := Button.new()
-	to_main.text = "Main menu"
-	to_main.pressed.connect(func() -> void: main_menu_requested.emit())
-	_pause_page.add_child(to_main)
+	_race_button = _menu_button(_pause_page, "Race mode", func() -> void:
+		toggle_menu()
+		race_requested.emit(not _race_active))
+	_race_button.hide()
+	_leaderboard_button = _menu_button(_pause_page, "Leaderboard", func() -> void: leaderboard_requested.emit())
+	_leaderboard_button.hide()
+	_menu_button(_pause_page, "Trail Workshop", func() -> void: editor_requested.emit())
+	_menu_button(_pause_page, "Community maps", func() -> void: community_requested.emit("maps"))
+	_settings_button = _menu_button(_pause_page, "Settings", _show_settings.bind(true))
+	_menu_button(_pause_page, "Main menu", func() -> void: main_menu_requested.emit())
 	if OS.get_name() != "Web":
-		var quit := Button.new()
-		quit.text = "Quit"
-		quit.pressed.connect(func() -> void: get_tree().quit())
-		_pause_page.add_child(quit)
+		_menu_button(_pause_page, "Quit", func() -> void: get_tree().quit())
 
+	# ---- settings page: three columns of sections
 	_settings_page = VBoxContainer.new()
-	_settings_page.add_theme_constant_override("separation", 8)
+	_settings_page.add_theme_constant_override("separation", 10)
 	_menu.add_child(_settings_page)
-	_settings_page.add_child(_label("Settings", 22))
+	_settings_page.add_child(UiStyle.label("SETTINGS", 32, Color.WHITE))
 	# (the back button below returns to whichever menu opened settings)
 	var cols := HBoxContainer.new()
-	cols.add_theme_constant_override("separation", 28)
+	cols.add_theme_constant_override("separation", 40)
 	_settings_page.add_child(cols)
-	var left := VBoxContainer.new()
-	left.add_theme_constant_override("separation", 8)
-	left.custom_minimum_size = Vector2(380, 0)
-	cols.add_child(left)
-	var right := VBoxContainer.new()
-	right.add_theme_constant_override("separation", 8)
-	right.custom_minimum_size = Vector2(360, 0)
-	cols.add_child(right)
-	_build_graphics(right)
-	var third := VBoxContainer.new()
-	third.add_theme_constant_override("separation", 8)
-	third.custom_minimum_size = Vector2(340, 0)
-	cols.add_child(third)
-	_build_weather(third)
-	_slider(left, "Camera distance", "cam_distance", 2.5, 9.0, 0.1)
-	_slider(left, "Camera height", "cam_height", 0.5, 4.0, 0.1)
+	var left := _column(cols)
+	var mid := _column(cols)
+	var right := _column(cols)
+
+	left.add_child(UiStyle.section("Camera"))
+	_slider(left, "Distance", "cam_distance", 2.5, 9.0, 0.1)
+	_slider(left, "Height", "cam_height", 0.5, 4.0, 0.1)
 	_slider(left, "Field of view", "fov", 50.0, 100.0, 1.0)
-	if OS.has_feature("web"):
-		_add_web_quality(left)
 	_slider(left, "Camera motion", "ride_motion", 0.0, 1.0, 0.05)
+	left.add_child(UiStyle.section("Sound"))
 	_slider(left, "Ride volume", "ride_volume", 0.0, 1.0, 0.05)
-	_slider(left, "Ambience volume", "amb_volume", 0.0, 1.0, 0.05)
-	_slider(left, "Steering sensitivity", "steer_sens", 0.4, 1.6, 0.05)
+	_slider(left, "Ambience", "amb_volume", 0.0, 1.0, 0.05)
+	left.add_child(UiStyle.section("Riding"))
+	_slider(left, "Steering", "steer_sens", 0.4, 1.6, 0.05)
 	_slider(left, "Whip strength", "whip_strength", 0.4, 1.6, 0.05)
 	_slider(left, "Pop strength", "pop_strength", 0.5, 1.6, 0.05)
 	_check(left, "Invert lean (back / forward)", "invert_lean")
 	_check(left, "Q / E whips", "qe_whips")
 	_check(left, "Beta front / rear air controls", "beta_whip")
-	_check(left, "Show controls", "show_controls")
+	_check(left, "Show control hints", "show_controls")
+	_check(left, "Show ghost in timed runs", "ghost")
 	_check(left, "Show telemetry (T)", "show_telemetry")
-	_build_park(left)
+	left.add_child(UiStyle.section("Multiplayer"))
+	_check(left, "Ride online with others (signed in)", "online")
+	_check(left, "Show other riders", "show_riders")
+
+	_build_graphics(mid)
+	if OS.has_feature("web"):
+		_add_web_quality(mid)
+	_build_park(mid)
+
+	_build_weather(right)
+
+	var back_row := HBoxContainer.new()
+	back_row.alignment = BoxContainer.ALIGNMENT_END
 	_settings_back = Button.new()
 	_settings_back.text = "Back"
+	_settings_back.custom_minimum_size = Vector2(200, 40)
 	_settings_back.pressed.connect(_show_settings.bind(false))
-	_settings_page.add_child(_settings_back)
+	back_row.add_child(_settings_back)
+	_settings_page.add_child(back_row)
 	_settings_page.hide()
 	_menu.hide()
+
+
+func _column(parent: Control) -> VBoxContainer:
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	v.custom_minimum_size = Vector2(340, 0)
+	parent.add_child(v)
+	return v
+
+
+func _menu_button(parent: Control, text: String, cb: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.custom_minimum_size.y = 40
+	b.add_theme_font_size_override("font_size", 18)
+	b.mouse_entered.connect(func() -> void:
+		if not b.disabled:
+			b.grab_focus())
+	b.pressed.connect(cb)
+	parent.add_child(b)
+	return b
 
 
 # ------------------------------------------------------------------ physics test park
 # (third-claude; the park itself lives in physics_park.gd, main.gd spawns the rider there)
 
 func _build_park(parent: Control) -> void:
-	parent.add_child(_label("Physics test park", 18))
+	parent.add_child(UiStyle.section("Physics test park"))
 	var row := HBoxContainer.new()
 	var stations := OptionButton.new()
 	for t: String in PhysicsPark.station_titles():
@@ -485,7 +567,7 @@ func _go_park(station: int) -> void:
 
 func _add_web_quality(parent: Control) -> void:
 	var row := HBoxContainer.new()
-	row.add_child(_label("Web rendering", 14))
+	row.add_child(_row_label("Web rendering"))
 	var options := OptionButton.new()
 	for label in ["Performance", "Balanced", "Native resolution"]:
 		options.add_item(label)
@@ -506,7 +588,7 @@ var _gfx_scale: HSlider
 
 func _build_graphics(parent: Control) -> void:
 	var web := OS.has_feature("web")
-	parent.add_child(_label("Graphics", 18))
+	parent.add_child(UiStyle.section("Graphics"))
 	var presets: Array = Graphics.PRESETS.duplicate()
 	presets.append("Custom")
 	_option(parent, "Quality preset", "gfx_preset", presets, func(i: int) -> void:
@@ -546,10 +628,9 @@ func sync_camera_view() -> void:
 
 
 func _build_weather(parent: Control) -> void:
-	parent.add_child(_label("Weather", 18))
+	parent.add_child(UiStyle.section("Weather"))
 	var row := HBoxContainer.new()
-	var l := _label("Preset", 14)
-	l.custom_minimum_size = Vector2(130, 0)
+	var l := _row_label("Preset")
 	row.add_child(l)
 	_w_preset = OptionButton.new()
 	for p: String in Weather.PRESETS:
@@ -584,8 +665,7 @@ func _build_weather(parent: Control) -> void:
 		settings_changed.emit())
 	parent.add_child(_w_lightning)
 	var sky_row := HBoxContainer.new()
-	var sl := _label("Sky colour", 14)
-	sl.custom_minimum_size = Vector2(130, 0)
+	var sl := _row_label("Sky colour")
 	sky_row.add_child(sl)
 	var sky := OptionButton.new()
 	for c: String in Weather.SKY_COLOURS:
@@ -600,8 +680,7 @@ func _build_weather(parent: Control) -> void:
 	_w_slider(parent, "Sky colour strength", "w_sky_amt", 0.0, 1.0, 0.05, pct, false)
 
 	var view_row := HBoxContainer.new()
-	var vl := _label("Camera view (V)", 14)
-	vl.custom_minimum_size = Vector2(130, 0)
+	var vl := _row_label("Camera view (V)")
 	view_row.add_child(vl)
 	_view_option = OptionButton.new()
 	for n: String in ChaseCam.MODE_NAMES:
@@ -614,7 +693,7 @@ func _build_weather(parent: Control) -> void:
 	view_row.add_child(_view_option)
 	parent.add_child(view_row)
 
-	parent.add_child(_label("Editor camera", 18))
+	parent.add_child(UiStyle.section("Editor camera"))
 	_w_slider(parent, "Fly speed", "ed_fly_speed", 3.0, 60.0, 1.0,
 		func(v: float) -> String: return "%d m/s" % roundi(v), false)
 	_w_slider(parent, "Look sensitivity", "ed_look_sens", 0.3, 2.5, 0.05,
@@ -628,9 +707,7 @@ func _build_weather(parent: Control) -> void:
 func _w_slider(parent: Control, text: String, key: String, lo: float, hi: float, step: float,
 		fmt: Callable, weather: bool) -> void:
 	var row := HBoxContainer.new()
-	var l := _label(text, 14)
-	l.custom_minimum_size = Vector2(130, 0)
-	row.add_child(l)
+	row.add_child(_row_label(text))
 	var s := HSlider.new()
 	s.min_value = lo
 	s.max_value = hi
@@ -638,9 +715,7 @@ func _w_slider(parent: Control, text: String, key: String, lo: float, hi: float,
 	s.value = float(settings[key])
 	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var val := _label(fmt.call(float(settings[key])), 14)
-	val.custom_minimum_size = Vector2(62, 0)
-	val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	var val := _value_label(fmt.call(float(settings[key])))
 	s.value_changed.connect(func(x: float) -> void:
 		settings[key] = x
 		val.text = fmt.call(x)
@@ -677,9 +752,7 @@ func _refresh_graphics() -> void:
 
 func _option(parent: Control, text: String, key: String, items: Array, on_change: Callable) -> void:
 	var row := HBoxContainer.new()
-	var l := _label(text, 14)
-	l.custom_minimum_size = Vector2(150, 0)
-	row.add_child(l)
+	row.add_child(_row_label(text))
 	var ob := OptionButton.new()
 	for it: String in items:
 		ob.add_item(it)
@@ -696,9 +769,7 @@ func _option(parent: Control, text: String, key: String, items: Array, on_change
 
 func _slider(parent: Control, text: String, key: String, lo: float, hi: float, step: float, gfx := false) -> HSlider:
 	var row := HBoxContainer.new()
-	var l := _label(text, 14)
-	l.custom_minimum_size = Vector2(170, 0)
-	row.add_child(l)
+	row.add_child(_row_label(text))
 	var s := HSlider.new()
 	s.min_value = lo
 	s.max_value = hi
@@ -706,8 +777,7 @@ func _slider(parent: Control, text: String, key: String, lo: float, hi: float, s
 	s.value = settings[key]
 	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var val := _label("%.2f" % settings[key], 14)
-	val.custom_minimum_size = Vector2(44, 0)
+	var val := _value_label("%.2f" % settings[key])
 	s.value_changed.connect(func(x: float) -> void:
 		var changed := not is_equal_approx(float(settings[key]), x)
 		settings[key] = x
@@ -719,6 +789,19 @@ func _slider(parent: Control, text: String, key: String, lo: float, hi: float, s
 	row.add_child(val)
 	parent.add_child(row)
 	return s
+
+
+func _row_label(text: String) -> Label:
+	var l := UiStyle.label(text, 15)
+	l.custom_minimum_size = Vector2(140, 0)
+	return l
+
+
+func _value_label(text: String) -> Label:
+	var l := UiStyle.label(text, 14, UiStyle.DIM)
+	l.custom_minimum_size = Vector2(56, 0)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	return l
 
 
 func _check(parent: Control, text: String, key: String) -> void:
@@ -734,14 +817,37 @@ func _check(parent: Control, text: String, key: String) -> void:
 
 func _apply_visibility() -> void:
 	if _controls:
-		var air: String = BETA_AIR if settings["beta_whip"] else CLASSIC_AIR
-		var extra := "Q / E - classic whip\n" if bool(settings["qe_whips"]) else ""
-		_controls.text = RIDE_CONTROLS + air + extra + OTHER_CONTROLS
-		if OS.has_feature("web"):
-			_controls.text = "W/S pedal & brake  ·  A/D steer  ·  Space pop\n" + air + extra + "R reset  ·  B workshop  ·  Esc menu"
-		_controls.visible = settings["show_controls"]
-	if _telemetry:
-		_telemetry.visible = settings["show_telemetry"]
+		_build_hints()
+		var touch := DisplayServer.is_touchscreen_available() or OS.get_cmdline_user_args().has("--touch")
+		_controls.visible = settings["show_controls"] and not touch
+	if _telemetry_box:
+		_telemetry_box.visible = settings["show_telemetry"]
+
+
+## The key caps for the current input device and air-control scheme.
+func _build_hints() -> void:
+	for c in _controls.get_children():
+		_controls.remove_child(c)
+		c.queue_free()
+	var beta := bool(settings["beta_whip"])
+	var list: Array
+	if Input.get_connected_joypads().size() > 0:
+		list = [["RT LT", "Pedal / brake"], ["L stick", "Steer"], ["A", "Pop"],
+			["R stick", "Rear / pitch" if beta else "Lean / whip"], ["Y", "Reset"],
+			["Select", "Workshop"], ["Start", "Menu"]]
+	else:
+		list = [["W S", "Pedal / brake"], ["A D", "Steer"], ["Space", "Pop"],
+			["Arrows", "Rear / pitch" if beta else "Lean / whip"]]
+		if bool(settings["qe_whips"]):
+			list.append(["Q E", "Whip"])
+		list.append_array([["R", "Reset"], ["B", "Workshop"], ["Esc", "Menu"]])
+	for e: Array in list:
+		_controls.add_child(UiStyle.chip(e[0]))
+		var l := UiStyle.shadow(UiStyle.label(e[1], 13))
+		_controls.add_child(l)
+		var gap := Control.new()
+		gap.custom_minimum_size.x = 6
+		_controls.add_child(gap)
 
 
 func _save() -> void:

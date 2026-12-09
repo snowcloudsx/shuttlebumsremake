@@ -208,7 +208,10 @@ func mix_frame(frame: Frame, delta: float, rate: float) -> void:
 	var ratchet := 0.46 * speed_mix * (1.0 - drive)
 	# the hub clicks at engagement points × wheel revs; replays at other speeds scale the rate
 	_hub.global_position = frame.rear
-	_hub.set_state(FreehubSynth.clicks_for(frame.hub_rate) * rate, ratchet * volume * 1.6)
+	var hub := int(GarageLook.current.get("hub", 0))
+	if hub != _hub.profile:
+		_hub.use_profile(hub)
+	_hub.set_state(_hub.clicks(frame.hub_rate) * rate, ratchet * volume * 1.6)
 	_drive.global_position = frame.crank
 	_mix(_drive, 0.34 * drive * speed_mix, lerpf(0.75, 1.4, speed_mix) * playback_pitch, delta)
 	var wind_gain := smoothstep(3.3, 27.0, frame.speed)

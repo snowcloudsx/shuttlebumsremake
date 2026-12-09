@@ -941,6 +941,7 @@ const PAINT_SHADER := preload("res://scripts/garage_paint.gdshader")
 ## V10 material -> stock hue of its paint (frame red; fork/shock orange accents)
 const PAINTABLE := {"M_Frame": 0.0, "M_Fox40_1": 0.08, "M_FoxDHX2": 0.08}
 var _paint := {}          # material name -> ShaderMaterial
+const BIKE_KEYS_DEFAULTS := ["frame_on", "frame", "accent_on", "accent", "decal_on", "decal", "fork_on", "fork", "finish"]
 
 
 ## Garage bike look: frame paint / dark accents / decals / fork accents and finish.
@@ -948,8 +949,18 @@ var _paint := {}          # material name -> ShaderMaterial
 func apply_paint(look: Dictionary) -> void:
 	if _v10 == null:
 		return
+	paint_tree(_v10, look, _paint)
+
+
+## Paint every V10 surface under `root` (this bike, or another rider's copy of it) with its
+## own materials from `cache` (material name -> ShaderMaterial).
+static func paint_tree(root: Node, look: Dictionary, cache: Dictionary) -> void:
+	for k: String in BIKE_KEYS_DEFAULTS:
+		if not look.has(k):
+			look = look.duplicate()
+			look[k] = GarageLook.DEFAULT[k]
 	var finish: float = GarageLook.FINISH_ROUGH[clampi(int(look.get("finish", 0)), 0, 3)]
-	for mi: MeshInstance3D in _v10.find_children("*", "MeshInstance3D", true, false):
+	for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
 		if mi.mesh == null:
 			continue
 		for i in mi.mesh.get_surface_count():
@@ -959,7 +970,7 @@ func apply_paint(look: Dictionary) -> void:
 			var name_key := base.resource_name if base else ""
 			if not PAINTABLE.has(name_key):
 				continue
-			var sm := _paint_material(name_key, base as StandardMaterial3D)
+			var sm := _paint_material(cache, name_key, base as StandardMaterial3D)
 			var frame := name_key == "M_Frame"
 			var custom := false
 			if frame:
@@ -978,9 +989,9 @@ func apply_paint(look: Dictionary) -> void:
 			mi.set_surface_override_material(i, sm if custom else null)
 
 
-func _paint_material(key: String, base: StandardMaterial3D) -> ShaderMaterial:
-	if _paint.has(key):
-		return _paint[key]
+static func _paint_material(cache: Dictionary, key: String, base: StandardMaterial3D) -> ShaderMaterial:
+	if cache.has(key):
+		return cache[key]
 	var sm := ShaderMaterial.new()
 	sm.shader = PAINT_SHADER
 	if base:
@@ -994,7 +1005,7 @@ func _paint_material(key: String, base: StandardMaterial3D) -> ShaderMaterial:
 		sm.set_shader_parameter("normal_tex", base.normal_texture)
 		sm.set_shader_parameter("normal_depth", base.normal_scale)
 	sm.set_shader_parameter("ref_hue", PAINTABLE[key])
-	_paint[key] = sm
+	cache[key] = sm
 	return sm
 
 
@@ -1119,12 +1130,14 @@ func _batch_static_rig_parts() -> void:
 			var surface: SurfaceTool = by_material[material]
 			surface.append_from(source.mesh, i, relative)
 		source.hide()
+		source.set_meta("batch_hidden", true)
 	for anchor: Node3D in groups:
 		var combined := ArrayMesh.new()
 		for surface: SurfaceTool in groups[anchor].values():
 			surface.commit(combined)
 		var instance := MeshInstance3D.new()
 		instance.mesh = combined
+		instance.set_meta("batched", true)       # RemoteRider rebuilds from the originals
 		anchor.add_child(instance)
 
 

@@ -17,6 +17,9 @@ var build: BuildMode
 var ride_audio: RideAudio
 var replay: RideReplay
 var community: Community
+var race: Race
+var net: Net
+var net_hud: NetHud
 var touch: TouchControls
 var _touch_was_visible := false
 var _test_pad := Transform3D()
@@ -36,6 +39,7 @@ var features: Node3D
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	var joining := Net.pending_join != ""     # Join on a friend downloaded their map: ride straight in
 	if _web:
 		# MSAA, LOD, shadows and view distance come from the Graphics settings (Graphics.apply)
 		Engine.max_physics_steps_per_frame = 4
@@ -105,15 +109,24 @@ func _ready() -> void:
 		get_tree().paused = false
 		get_tree().reload_current_scene())
 	community.closed.connect(func() -> void:
+		if race:
+			race.refresh()      # a share or download can change which leaderboard this map has
+		if net:
+			net.refresh_map()   # sharing it makes it joinable by its id
 		hud.show()
+		hud.refresh_profile()
 		touch.visible = _touch_was_visible)
-	hud.community_requested.connect(func() -> void:
+	hud.community_requested.connect(func(section: String) -> void:
 		if build.active or community.visible:
 			return
 		_touch_was_visible = touch.visible
 		touch.hide()
 		hud.hide()
-		community.open())
+		if net:
+			community.current_map_key = str(net.map.get("key", ""))
+			community.current_map_name = str(net.map.get("name", ""))
+			community.net = net
+		community.open(section))
 	add_child(replay)
 	replay.closed.connect(_return_from_replay)
 	replay.edit_requested.connect(_edit_replay_location)
@@ -123,6 +136,26 @@ func _ready() -> void:
 	build.terrain = terrain
 	build.features = features
 	add_child(build)
+	race = Race.new()
+	add_child(race)
+	race.setup(terrain, bike, hud)
+	hud.leaderboard_requested.connect(race.open_leaderboard)
+	hud.race_requested.connect(_set_race_mode)
+	net = Net.new()
+	net.bike = bike
+	net.terrain = terrain
+	add_child(net)
+	net_hud = NetHud.new()
+	net_hud.net = net
+	net_hud.hud = hud
+	add_child(net_hud)
+	hud.look_changed.connect(net.look_changed)
+	community.join_requested.connect(func(rider: String) -> void:
+		if rider != "":
+			net.join(rider)
+		if hud.is_main_menu_open():
+			hud.leave_main_menu()
+			_start_ride(false))
 	build.exited.connect(_on_build_exited)
 	build.test_requested.connect(_start_editor_test)
 	if _auto and not args.has("--terrain"):
@@ -148,7 +181,9 @@ func _ready() -> void:
 	if _web:
 		bike.warmup_dust()
 		build.warmup_cursor(bike.global_position + Vector3.UP * 0.4)
-	if not _auto:
+	if joining and not _auto:
+		_start_ride(false)
+	elif not _auto:
 		_show_main_menu()
 
 
@@ -261,6 +296,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_enter_build()
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("menu") and not build.active:
+		_sync_race_menu()
 		hud.set_replay_available(replay.has_clip() and not build.active)
 		hud.set_roller_route(terrain.has_roller_line and not build.active, _use_rollers)
 		hud.toggle_menu()
@@ -287,6 +323,9 @@ func _apply_settings() -> void:
 	bike.whip_strength = s["whip_strength"]
 	bike.pop_strength = s["pop_strength"]
 	bike.beta_whip = bool(s["beta_whip"]) and not _auto
+	if net:
+		net.enabled = bool(s.get("online", true))
+		net.show_riders = bool(s.get("show_riders", true))
 	build.apply_camera_settings(s)
 	_apply_graphics()
 
@@ -322,6 +361,8 @@ func _physics_process(delta: float) -> void:
 	else:
 		hud.update_run(delta)
 		replay.record(delta, ragdoll)
+		race.show_ghost = bool(hud.settings.get("ghost", true))
+		race.tick(delta)
 		var inv := -1.0 if hud.settings["invert_lean"] else 1.0
 		bike.in_throttle = Input.get_action_strength("throttle")
 		bike.in_brake = Input.get_action_strength("brake")
@@ -332,8 +373,24 @@ func _physics_process(delta: float) -> void:
 		var extra_whip := Input.get_axis("whip_q", "whip_e") if hud.settings["qe_whips"] else 0.0
 		bike.in_whip = clampf(standard_whip + extra_whip, -1.0, 1.0)
 		bike.in_pop = Input.is_action_pressed("pop")
+		if net_hud.typing:
+			bike.in_throttle = 0.0      # typing a chat message: the keys are for the text box
+			bike.in_brake = 0.0
+			bike.in_steer = 0.0
+			bike.in_pitch = 0.0
+			bike.in_rear_whip = 0.0
+			bike.in_whip = 0.0
+			bike.in_pop = false
 	if bike.global_position.y < (-460.0 if _use_pad else -120.0):
 		reset_bike()
+
+
+## Multiplayer is on while you're out riding: not on the main menu (or the Garage behind it),
+## in the Workshop or watching a replay. The pause menu and Community keep you connected.
+func _process(_delta: float) -> void:
+	if net:
+		var riding := not hud.is_main_menu_open() and not build.active and not replay.active
+		net.want = riding and (not _auto or OS.get_cmdline_user_args().has("--online"))
 
 
 # ------------------------------------------------------------------ crash / reset
@@ -355,10 +412,14 @@ func reset_bike() -> void:
 	var spawn := terrain.roller_spawn_transform() if _use_rollers else terrain.spawn_transform()
 	if _use_pad:
 		bike.reset_to(_test_pad)
+	elif race != null and race.active:
+		bike.reset_to(race.spawn())
 	elif not _editor_start.is_empty():
 		bike.reset_to(_editor_start.spawn, _editor_start.velocity)
 	else:
 		bike.reset_to(spawn)
+	if race:
+		race.on_reset()
 	ride_audio.reset()
 	replay.clear()
 	hud.reset_run()
@@ -371,11 +432,33 @@ func reset_bike() -> void:
 func _show_main_menu() -> void:
 	_touch_was_visible = touch.visible
 	touch.hide()
+	race.leave()
+	_sync_race_menu()
 	hud.show_main_menu(terrain.has_roller_line)
+
+
+## Race mode (RACE on the main menu, Race mode in the pause menu): spawn behind the start gate
+## with the clock and ghost; off again is plain free riding.
+func _set_race_mode(on: bool) -> void:
+	touch.visible = _touch_was_visible
+	if on and race.has_track():
+		_use_rollers = false
+		_use_pad = false
+		_editor_start.clear()
+		race.enter()
+	else:
+		race.leave()
+	_sync_race_menu()
+	reset_bike()
+
+
+func _sync_race_menu() -> void:
+	hud.set_race(race.has_track(), race.active, bool(race.track.get("ranked", false)))
 
 
 ## Main menu > Ride / Roller line: fresh run on the chosen route.
 func _start_ride(rollers: bool) -> void:
+	race.leave()
 	touch.visible = _touch_was_visible
 	_use_rollers = rollers and terrain.has_roller_line
 	_editor_start.clear()
@@ -453,6 +536,7 @@ func _leave_editor() -> void:
 
 
 func _start_editor_test(spawn: Transform3D, speed: float) -> void:
+	race.leave()
 	_leave_editor()
 	_editor_start = {"spawn": spawn, "velocity": -spawn.basis.z * speed}
 	reset_bike()
@@ -460,6 +544,8 @@ func _start_editor_test(spawn: Transform3D, speed: float) -> void:
 
 func _on_build_exited() -> void:
 	_apply_graphics()   # distance-cull anything placed in the workshop
+	race.refresh()      # race gates may have moved; edits can make a track practice-only
+	net.refresh_map()   # an edited map is a different room
 	_leave_editor()
 	if bike.is_crashed:
 		reset_bike()
@@ -488,6 +574,7 @@ func _start_park(station: int) -> void:
 		park.build()
 		park.station_requested.connect(_start_park)
 	var start := park.spawn(station)
+	race.leave()
 	_editor_start = {"spawn": start["xf"], "velocity": start["vel"]}
 	reset_bike()
 

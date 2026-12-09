@@ -44,6 +44,7 @@ const DEFAULT := {
 	"skin": "#dba98a", "hair": "#2a1c14",
 	"bike_kit": 0, "frame_on": false, "frame": "#d52a1e", "accent_on": false, "accent": "#151618",
 	"decal_on": false, "decal": "#f2f2ef", "fork_on": false, "fork": "#f06a1d", "finish": 0,
+	"hub": 0,
 }
 
 ## Stock rider kits: name + the keys they set (everything else keeps its value).
@@ -105,7 +106,7 @@ const BIKE_KITS := [
 const RIDER_KEYS := ["name", "top_style", "top_pattern", "top_a", "top_b", "top_c", "bottom_pattern", "bottom_a",
 	"bottom_b", "bottom_c", "gloves", "shoes", "soles", "helmet", "helmet_a", "helmet_b", "lens", "goggle",
 	"skin", "hair", "fh_shell_on", "fh_shell", "fh_accent_on", "fh_accent", "fh_clean", "fh_stickers", "fh_finish"]
-const BIKE_KEYS := ["frame_on", "frame", "accent_on", "accent", "decal_on", "decal", "fork_on", "fork", "finish"]
+const BIKE_KEYS := ["frame_on", "frame", "accent_on", "accent", "decal_on", "decal", "fork_on", "fork", "finish", "hub"]
 
 static var current := {}
 static var art := {}        # layer -> Image (RGBA8)
@@ -242,7 +243,22 @@ static func apply_rider(look: Dictionary) -> void:
 	if want != RiderSkin.style:
 		RiderSkin.style = want
 		RiderSkin.rebuild_all()
-	var shirt := RiderSkin.mat("shirt") as ShaderMaterial
+	apply_rider_to(look, func(key: String) -> Material:
+		return RiderSkin.helmet_material() if key == "helmet_fh" else RiderSkin.mat(key), true)
+
+
+## Paint a look onto a set of rider materials: the shared ones (the player) or another rider's
+## own copies (RiderSkin.for_other_rider; `with_art` false: their drawings aren't sent).
+static func apply_rider_to(look: Dictionary, mat: Callable, with_art: bool) -> void:
+	for k: String in DEFAULT:
+		if not look.has(k) or typeof(look[k]) != typeof(DEFAULT[k]) and not (DEFAULT[k] is int and look[k] is float):
+			look = look.duplicate()
+			look[k] = DEFAULT[k]
+		elif DEFAULT[k] is String and k != "name" and not Color.html_is_valid(str(look[k])):
+			look = look.duplicate()
+			look[k] = DEFAULT[k]
+	var want := {"top_style": int(look["top_style"]), "helmet": int(look["helmet"])}
+	var shirt := mat.call("shirt") as ShaderMaterial
 	shirt.set_shader_parameter("pattern", int(look["top_pattern"]))
 	shirt.set_shader_parameter("color_a", col(look, "top_a"))
 	shirt.set_shader_parameter("color_b", col(look, "top_b"))
@@ -250,15 +266,22 @@ static func apply_rider(look: Dictionary) -> void:
 	shirt.set_shader_parameter("cuff_y", RiderSkin.WR_Y + 0.085 if want["top_style"] == 1 else RiderSkin.SH_Y - 0.145)
 	shirt.set_shader_parameter("roughness_value", 0.6 if want["top_style"] == 1 else 0.92)
 	for layer: String in ART:
-		var m := art_material(layer)
+		var m := mat.call("helmet_fh" if layer == "helmet" else layer) as ShaderMaterial
+		if m == null:
+			continue
 		var a: Dictionary = ART[layer]
+		if not with_art:
+			m.set_shader_parameter("has_art", false)
+			continue
 		if not art_tex.has(layer):
 			set_art(layer, null)
 		m.set_shader_parameter("art_tex", art_tex[layer])
 		m.set_shader_parameter("has_art", not art_blank(layer))
 		if not a.has("wrap"):
 			m.set_shader_parameter("art_rect", Vector3(a["xr"], a["y0"], a["y1"]))
-	var hm := RiderSkin.helmet_material()
+	var hm := mat.call("helmet_fh") as ShaderMaterial
+	if hm == null:
+		hm = ShaderMaterial.new()           # a half-shell rider has no full-face paint
 	hm.set_shader_parameter("swap_shell", bool(look["fh_shell_on"]))
 	hm.set_shader_parameter("shell", col(look, "fh_shell"))
 	hm.set_shader_parameter("swap_accent", bool(look["fh_accent_on"]))
@@ -266,14 +289,16 @@ static func apply_rider(look: Dictionary) -> void:
 	hm.set_shader_parameter("clean_mud", bool(look["fh_clean"]))
 	hm.set_shader_parameter("hide_stickers", not bool(look["fh_stickers"]))
 	hm.set_shader_parameter("finish", FINISH_ROUGH[clampi(int(look["fh_finish"]), 0, 3)])
-	var pants := RiderSkin.mat("pants") as ShaderMaterial
+	var pants := mat.call("pants") as ShaderMaterial
 	pants.set_shader_parameter("pattern", int(look["bottom_pattern"]))
 	pants.set_shader_parameter("color_a", col(look, "bottom_a"))
 	pants.set_shader_parameter("color_b", col(look, "bottom_b"))
 	pants.set_shader_parameter("color_c", col(look, "bottom_c"))
 	for pair: Array in [["glove", "gloves"], ["shoe", "shoes"], ["sole", "soles"], ["skin", "skin"],
 			["hair", "hair"], ["helmet", "helmet_a"], ["hstripe", "helmet_b"], ["stripe", "goggle"], ["lens", "lens"]]:
-		(RiderSkin.mat(pair[0]) as StandardMaterial3D).albedo_color = col(look, pair[1])
+		var sm := mat.call(pair[0]) as StandardMaterial3D
+		if sm:
+			sm.albedo_color = col(look, pair[1])
 
 
 static func apply_bike(bike: Node, look: Dictionary) -> void:
