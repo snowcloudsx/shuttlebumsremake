@@ -211,12 +211,15 @@ func _start_flag(spawns: Array, i: int) -> void:
 		_beam(_markers, tip, tip - h * 0.6 + side, 0.1, _flag)
 		_beam(_markers, tip, tip - h * 0.6 - side, 0.1, _flag)
 	var tag := Label3D.new()
-	tag.text = "%s\n%.0f km/h" % [BuildMode.start_name(spawns, i), float(s.get("speed", 0.0))]
+	var kmh := float(s.get("speed", 0.0))
+	tag.text = "%s · %s" % [BuildMode.start_name(spawns, i), "%.0f km/h" % kmh if kmh >= 1.0 else "standing"]
 	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	tag.fixed_size = true
-	tag.pixel_size = 0.0012
+	tag.pixel_size = 0.0008
 	tag.font_size = 26
-	tag.outline_size = 8
+	tag.outline_size = 10
+	tag.modulate = Color(1, 1, 1, 0.92)
+	tag.visibility_range_end = 220.0      # far flags keep their marker, not a label
 	tag.no_depth_test = true
 	tag.position = p + Vector3.UP * 1.65
 	_markers.add_child(tag)

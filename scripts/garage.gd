@@ -13,7 +13,7 @@ extends Control
 signal closed
 signal body_requested      # Rider > Body position (hud.gd swaps to the pose editor)
 
-const ORANGE := Color(0.95, 0.47, 0.16)
+const ORANGE := Color("#d4743c")       # clay (Loam palette, UiStyle)
 const PANEL_W := 500.0
 const TAB_NAMES := ["RIDER", "BIKE", "DESIGN", "UPLOAD", "OUTFITS"]
 enum { RIDER, BIKE, DESIGN, UPLOAD, OUTFITS }
@@ -214,10 +214,11 @@ func _unhandled_input(event: InputEvent) -> void:
 # ------------------------------------------------------------------ layout
 
 func _build_ui() -> void:
+	theme = UiStyle.theme()      # drop-downs, check boxes and sliders in the menus' style
 	var g := Gradient.new()
-	g.set_color(0, Color(0.03, 0.03, 0.04, 0.92))
-	g.set_color(1, Color(0.03, 0.03, 0.04, 0.0))
-	g.add_point(0.62, Color(0.03, 0.03, 0.04, 0.78))
+	g.set_color(0, Color(0.05, 0.035, 0.025, 0.92))
+	g.set_color(1, Color(0.05, 0.035, 0.025, 0.0))
+	g.add_point(0.62, Color(0.05, 0.035, 0.025, 0.78))
 	var gt := GradientTexture2D.new()
 	gt.gradient = g
 	gt.fill_to = Vector2(1, 0)
@@ -238,18 +239,22 @@ func _build_ui() -> void:
 	panel.add_theme_constant_override("separation", 10)
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(panel)
-	panel.add_child(_text("GARAGE", 48, Color.WHITE))
-	panel.add_child(_text("DRESS THE RIDER  ·  PAINT THE BIKE", 13, ORANGE))
+	var title := _text("GARAGE", 76, UiStyle.TEXT)
+	title.add_theme_font_override("font", UiStyle.heavy_font())
+	title.add_theme_constant_override("line_spacing", -14)
+	panel.add_child(title)
+	panel.add_child(_text("DRESS THE RIDER  ·  PAINT THE BIKE", 15, ORANGE))
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 4)
 	panel.add_child(tabs)
 	for i in TAB_NAMES.size():
 		var b := _button(TAB_NAMES[i], func() -> void:
 			_design = ""
-			_show_tab(i), 15)
-		b.custom_minimum_size = Vector2(0, 38)
+			_show_tab(i), 18)
+		b.custom_minimum_size = Vector2(0, 40)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.text = String(TAB_NAMES[i]).to_upper()
 		tabs.add_child(b)
 		_tabs.append(b)
 	_scroll = ScrollContainer.new()
@@ -264,12 +269,15 @@ func _build_ui() -> void:
 	var bottom := HBoxContainer.new()
 	bottom.add_theme_constant_override("separation", 8)
 	panel.add_child(bottom)
-	var done := _button("DONE", close, 20, true)
-	done.custom_minimum_size = Vector2(160, 44)
+	var done := _button("DONE", close, 26, true)
+	done.custom_minimum_size = Vector2(180, 50)
 	bottom.add_child(done)
-	_reset_button = _button("Reset tab", _reset_tab, 15)
-	_reset_button.custom_minimum_size = Vector2(120, 44)
+	_reset_button = _button("Reset tab", _reset_tab, 20)
+	_reset_button.custom_minimum_size = Vector2(140, 50)
+	_reset_button.theme_type_variation = "ButtonDark"
+	UiStyle.style_button(_reset_button, 20, true)
 	bottom.add_child(_reset_button)
+	UiStyle.add_pointer(panel)
 	var hint := _text("Drag the bike to turn it · wheel to zoom · Esc / (B) back", 12, Color(1, 1, 1, 0.5))
 	hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
 	hint.offset_left = -420
@@ -291,7 +299,7 @@ func _show_tab(i: int) -> void:
 	_status = null
 	if _reset_button:
 		_reset_button.visible = i in [RIDER, BIKE, DESIGN] and _design == ""
-		_reset_button.text = "Clear drawings" if i == DESIGN else "Reset tab"
+		_reset_button.text = "CLEAR DRAWINGS" if i == DESIGN else "RESET TAB"
 	_confirm_delete = 0
 	if _designer != null and _design == "":
 		_want_yaw = NAN        # leaving the designer: back to the slow turntable
@@ -591,7 +599,7 @@ func _build_outfits() -> void:
 
 func _outfit_row(it: Dictionary, mine: bool) -> Control:
 	var row := PanelContainer.new()
-	row.add_theme_stylebox_override("panel", _box(Color(0.12, 0.12, 0.13, 0.8), false))
+	row.add_theme_stylebox_override("panel", _box(Color(0.15, 0.115, 0.085, 0.8), false))
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 8)
 	row.add_child(h)
@@ -758,8 +766,12 @@ func _fold(title: String, open_default := false) -> void:
 	for c in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_focus_color"]:
 		head.add_theme_color_override(c, ORANGE)
 	head.add_theme_font_size_override("font_size", 15)
-	_style(head, false)
-	head.add_theme_color_override("font_color", ORANGE)
+	_row_style(head)
+	head.add_theme_font_override("font", UiStyle.bold_font())
+	head.add_theme_font_size_override("font_size", 19)
+	head.text = title.to_upper()
+	for c in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color"]:
+		head.add_theme_color_override(c, ORANGE)
 	_tab_list.add_child(head)
 	var body := VBoxContainer.new()
 	body.add_theme_constant_override("separation", 6)
@@ -844,7 +856,7 @@ func _colors(label: String, key: String, swatches: Array, rider: bool) -> void:
 func _color_row(label: String, key: String, swatches: Array, rider: bool, on_key: String) -> void:
 	var row := Button.new()
 	row.custom_minimum_size = Vector2(0, 40)
-	_style(row, false)
+	_row_style(row)
 	_list.add_child(row)
 	var h := HBoxContainer.new()
 	h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -986,11 +998,42 @@ func _button(t: String, cb: Callable, size_px := 15, accent := false) -> Button:
 	return b
 
 
+## Buttons: the menus' cream pill with bold condensed text; selected / main action = clay.
 func _style(b: Button, on: bool) -> void:
+	var face := ORANGE if on else UiStyle.CREAM
+	var ink := Color.WHITE if on else UiStyle.INK
+	b.add_theme_font_override("font", UiStyle.bold_font())
+	var ring := func(c: Color, border: bool) -> StyleBoxFlat:
+		var p := UiStyle.pill(c)
+		p.content_margin_left = 12
+		p.content_margin_right = 12
+		p.content_margin_top = 3
+		p.content_margin_bottom = 2
+		if border:
+			p.set_border_width_all(2)
+			p.border_width_bottom = 3
+			p.border_color = Color.WHITE if on else ORANGE
+		return p
+	b.add_theme_stylebox_override("normal", ring.call(face, false))
+	b.add_theme_stylebox_override("disabled", ring.call(Color(face, 0.35), false))
+	b.add_theme_stylebox_override("hover", ring.call(face.darkened(0.07), false))
+	b.add_theme_stylebox_override("pressed", ring.call(face.darkened(0.12), false))
+	b.add_theme_stylebox_override("hover_pressed", ring.call(face.darkened(0.12), false))
+	b.add_theme_stylebox_override("focus", ring.call(face, true))
+	for c in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color"]:
+		b.add_theme_color_override(c, ink)
+	for c in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_focus_color"]:
+		b.add_theme_color_override(c, ink)
+	b.add_theme_color_override("font_disabled_color", Color(ink, 0.4))
+
+
+## Setting rows that hold their own labels (colour rows, fold headers): dark row, clay bar on hover.
+func _row_style(b: Button) -> void:
+	var on := false
 	for st in ["normal", "disabled"]:
-		b.add_theme_stylebox_override(st, _box(Color(0.62, 0.33, 0.15, 0.9) if on else Color(0.12, 0.12, 0.13, 0.8), on))
+		b.add_theme_stylebox_override(st, _box(Color(0.55, 0.29, 0.14, 0.9) if on else Color(0.15, 0.115, 0.085, 0.8), on))
 	# selected = filled orange; hover / keyboard focus = outlined, so they don't look selected
-	var hover := _box(Color(0.62, 0.33, 0.15, 0.9) if on else Color(0.2, 0.2, 0.22, 0.9), true)
+	var hover := _box(Color(0.55, 0.29, 0.14, 0.9) if on else Color(0.23, 0.18, 0.14, 0.9), true)
 	for st in ["hover", "pressed", "hover_pressed"]:
 		b.add_theme_stylebox_override(st, hover)
 	var focus := StyleBoxFlat.new()

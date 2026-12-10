@@ -8,7 +8,7 @@ extends RefCounted
 ## itself is only steered ~5–10°. Shared by the live ChaseCam and the replay camera.
 
 const HFOV := 130.0              # rendered HFOV; the barrel pass squeezes the sides so it reads like a ~100° action cam whose bottom edge still reaches the bars
-const FISHEYE := 0.3            # barrel strength of the post pass
+const FISHEYE := 0.3            # default barrel strength of the post pass (Settings > Helmet cam fisheye)
 const LOOK_DIST := 5.0           # metres ahead on the ground the head looks at
 const MAX_ROLL := deg_to_rad(10.0)
 const NECK_YAW := deg_to_rad(75.0)
@@ -155,7 +155,24 @@ static func _ground(terrain: Node, p: Vector3, fallback: float) -> float:
 static func vfov(cam: Camera3D) -> float:
 	var s := cam.get_viewport().get_visible_rect().size
 	var aspect := s.x / maxf(s.y, 1.0)
-	return rad_to_deg(2.0 * atan(tan(deg_to_rad(HFOV * 0.5)) / maxf(aspect, 0.3)))
+	return rad_to_deg(2.0 * atan(tan(deg_to_rad(hfov() * 0.5)) / maxf(aspect, 0.3)))
+
+
+## The player's fisheye strength (0 = none). The rendered width goes with it: the barrel pass
+## squeezes a wide render back to an action-cam look, so no fisheye means a plain 100° view
+## (HFOV at the default strength).
+static var fisheye := FISHEYE
+
+
+static func hfov() -> float:
+	return clampf(100.0 + 100.0 * fisheye, 100.0, 140.0)
+
+
+## Keep a fisheye pass in step with the setting (call while it is shown).
+static func sync_fisheye(mi: MeshInstance3D) -> void:
+	var m := mi.material_override as ShaderMaterial
+	if m and not is_equal_approx(float(m.get_shader_parameter("strength")), fisheye):
+		m.set_shader_parameter("strength", fisheye)
 
 
 ## A full-screen barrel-distortion pass parented to cam (show it only in head views).
@@ -167,7 +184,7 @@ static func make_fisheye(cam: Camera3D) -> MeshInstance3D:
 	mi.mesh = q
 	var m := ShaderMaterial.new()
 	m.shader = FISHEYE_SHADER
-	m.set_shader_parameter("strength", FISHEYE)
+	m.set_shader_parameter("strength", fisheye)
 	m.render_priority = Material.RENDER_PRIORITY_MAX
 	mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

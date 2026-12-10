@@ -12,8 +12,9 @@ const WorkshopPanel := preload("res://scripts/editor_panel.gd")
 const Features := preload("res://scripts/editor_features.gd")
 const TOOL_NAMES := ["Raise", "Lower", "Smooth", "Flatten", "Grade brush", "Erase paint",
 	"Roughen", "Paint", "Clear area", "Restore", "Draw trail", "Shape lip", "Build gap",
-	"Place object", "Timber deck", "Save start", "Berm"]
-const TOOL_CATEGORIES := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 1]
+	"Place object", "Timber deck", "Save start", "Berm", "Race gate", "Blocks"]
+const TOOL_CATEGORIES := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 1, 2, 1]
+const BlockSculpt := preload("res://scripts/block_sculpt.gd")
 
 var terrain: Terrain
 var features: Features
@@ -78,6 +79,7 @@ var _analysis_t := 0.0
 var _readout_t := 0.0
 var _cursor_point := Vector3.INF
 var _cursor_radius := 0.0
+var _cursor_w := 0.0                 # ring width it was drawn with (follows the camera distance)
 var _cursor_mode := -1
 var _save_t := -1.0
 var _message := ""
@@ -98,7 +100,13 @@ var _field := {
 	"roller_h": 0.0, "roller_gap": 7.0, "contours": true, "lip_drag": true,
 	"gate": 0, "gate_width": 16.0,
 	"bowl": false, "fence": true,     # Berm tool as a tall bank wall (day2video4) + brick wall / fence on top
+	# Blocks tool (block_sculpt.gd)
+	"block_h": 0.25, "block_brush": 0, "block_mode": 0, "block_smooth": 0.0,
 }
+var blocks: BlockSculpt
+var _block_target := {}
+var _block_level := 0.0
+var _block_done := {}
 var _ghost: Node3D          # see-through preview of dirt kickers / landings while drafting
 var _brush: MeshInstance3D
 var _overlay_material := StandardMaterial3D.new()
@@ -124,10 +132,21 @@ func _ready() -> void:
 	cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(cam)
 	_brush = _overlay_mesh(_brush_im)
+	# the brush ring is drawn over everything: on bumpy ground or a big brush parts of a ring
+	# that hugs the ground sink under it and the cursor seemed to vanish
+	var ring_mat := _overlay_material.duplicate() as StandardMaterial3D
+	ring_mat.no_depth_test = true
+	ring_mat.render_priority = 2
+	ring_mat.disable_fog = true
+	_brush.material_override = ring_mat
 	_route = _overlay_mesh(_route_im)
 	tracer = TraceLine.new()
 	tracer.terrain = terrain
 	add_child(tracer)
+	blocks = BlockSculpt.new()
+	blocks.terrain = terrain
+	blocks.step = _field["block_h"]
+	add_child(blocks)
 	_load_draft()
 	_ui = WorkshopPanel.new()
 	_ui.editor = self
@@ -256,6 +275,7 @@ func _set_active(on: bool) -> void:
 	_brush.visible = on
 	terrain.set_contours(0.55 if on and bool(_field["contours"]) else 0.0)
 	_route.visible = on
+	blocks.visible = on
 	if _ghost:
 		_ghost.visible = on
 	_ui.visible = on
@@ -280,7 +300,9 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventJoypadMotion:
-		if absf(event.axis_value) > 0.25:
+		# a real push of a stick or trigger switches the cursor to the screen centre; a drifting
+		# stick (or any joystick-like device) mustn't steal it from the mouse
+		if absf(event.axis_value) > 0.6:
 			_use_center = true
 		return
 	if event is not InputEventJoypadButton or not event.is_pressed():
@@ -321,7 +343,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				if event.pressed:
 					var direction := 1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0
 					if event.ctrl_pressed:
-						set_field("radius", clampf(radius * pow(1.12, direction), 1.5, 40.0))
+						set_field("radius", clampf(radius * pow(1.12, direction), 1.0, 40.0))
 					elif cam_mode == Cam.FLY:
 						_fly_pos += _look_dir() * direction * fly_speed * 0.12
 					elif cam_mode == Cam.WALK:
@@ -376,6 +398,8 @@ func select_tool(index: int) -> void:
 		return
 	_finish_edit()
 	_tool_strength[_strength_key(tool)] = strength
+	if tool != index:
+		_message = ""                   # the last tool's hint (e.g. a gap's speed) isn't about this one
 	tool = index as Terrain.Tool
 	if not _jump_tool():
 		selected_jump = -1
@@ -417,6 +441,7 @@ func tool_help() -> String:
 		Terrain.Tool.OBJECT: return "Click or press RT to place. Shift or LT removes a nearby object."
 		Terrain.Tool.SPAWN: return "Click to place a start flag facing the camera, with the run-in speed. Click a flag again to re-aim it and set its speed; Shift or LT removes one. Riders pick flags with G (D-pad down)."
 		Terrain.Tool.GATE: return _gate_help()
+		Terrain.Tool.BLOCKS: return "Click to stack blocks (Shift removes, Alt = quarter-height blocks). Build the rough shape of a lip or bump step by step, then press Enter to smooth it into the ground."
 		Terrain.Tool.CLEAR: return "Remove paint and scenery from an area."
 		Terrain.Tool.RESTORE: return "Restore the original ground shape and surface under the brush."
 		Terrain.Tool.ROUGHEN: return "Add texture to the ground. Shift or LT smooths it."
@@ -433,6 +458,7 @@ func visible_fields() -> Array:
 		Terrain.Tool.OBJECT: return ["prop_type", "scale", "rotation"]
 		Terrain.Tool.SPAWN: return []
 		Terrain.Tool.GATE: return ["gate_width"]
+		Terrain.Tool.BLOCKS: return ["block_mode", "block_brush", "block_h", "block_smooth", "surface"]
 		Terrain.Tool.PAINT: return ["radius", "strength", "edge", "surface", "contours"]
 	return ["radius", "strength", "edge", "contours"]
 
@@ -498,6 +524,10 @@ func set_field(key: String, value: Variant) -> void:
 			_field[key] = value
 			if int(value) == 2 and absf(float(_field["bank"])) < 12.0:
 				_field["bank"] = 40.0
+		"block_h":
+			_field[key] = value
+			blocks.step = float(value)
+			blocks.load_data(blocks.to_data())     # redraw the layers at the new block height
 		_: _field[key] = value
 	_dirty_preview = true
 	_ui.sync()
@@ -519,6 +549,8 @@ func _load_draft() -> void:
 		_deck_banks.resize(points.size())
 	selected_point = points.size() - 1
 	last_start = terrain.editor_data.get("last_start", {}).duplicate()
+	if blocks:
+		blocks.load_data(terrain.editor_data.get("blocks", {}))
 
 
 func _store_draft() -> void:
@@ -530,6 +562,12 @@ func _store_draft() -> void:
 		drafts[key] = points.duplicate()
 	if not drafts.is_empty() or terrain.editor_data.has("drafts"):
 		terrain.editor_data["drafts"] = drafts
+	if blocks:
+		var bd := blocks.to_data()
+		if bd.is_empty():
+			terrain.editor_data.erase("blocks")
+		else:
+			terrain.editor_data["blocks"] = bd
 	if _draft_tool == Terrain.Tool.WOOD:
 		if _deck_banks.is_empty():
 			terrain.editor_data.erase("draft_banks")
@@ -647,6 +685,13 @@ func reset_map() -> void:
 
 
 func clear_draft() -> void:
+	if tool == Terrain.Tool.BLOCKS:
+		if not blocks.is_empty():
+			_begin_edit()
+			blocks.clear()
+			_finish_edit()
+			_message = "Blocks cleared."
+		return
 	if not points.is_empty():
 		_begin_edit()
 		points.clear()
@@ -663,6 +708,13 @@ func next_point() -> void:
 
 
 func remove_point() -> void:
+	if tool == Terrain.Tool.BLOCKS:
+		if not _block_target.is_empty():
+			_begin_edit()
+			var k: int = _block_target.index
+			blocks.set_top(k, blocks.top(k) - _block_step())
+			_finish_edit()
+		return
 	if selected_jump >= 0 and points.is_empty():
 		_delete_jump()
 		return
@@ -677,6 +729,8 @@ func remove_point() -> void:
 
 
 func can_build() -> bool:
+	if tool == Terrain.Tool.BLOCKS:
+		return not blocks.is_empty()
 	var needed := 3 if tool in [Terrain.Tool.JUMP, Terrain.Tool.BERM] else 2
 	if not is_drafting() or points.size() < needed:
 		return false
@@ -839,6 +893,9 @@ func _draft_start() -> Dictionary:
 
 
 func commit_draft() -> void:
+	if tool == Terrain.Tool.BLOCKS:
+		_bake_blocks()
+		return
 	if not can_build():
 		if is_drafting():
 			_message = "Add more points with room between them."
@@ -1406,6 +1463,12 @@ func _process(delta: float) -> void:
 		_painting = false
 	if _rotating and not (Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE)):
 		_rotating = false
+	if tool == Terrain.Tool.BLOCKS and not over_panel:
+		_block_target = blocks.pick(cam.project_ray_origin(pointer), cam.project_ray_normal(pointer), _hit)
+	else:
+		_block_target = {}
+	blocks.show_target(_block_target if active else {}, int(_field["block_brush"]) + 1, _block_step(),
+		Input.is_action_pressed("build_invert"))
 	var controller := _use_center and Input.is_action_pressed("build_apply")
 	var painting := not _panel_focus and (_painting or controller) and not over_panel and _hit != null
 	if painting:
@@ -1446,6 +1509,8 @@ func _process(delta: float) -> void:
 					remove_point()
 				else:
 					_set_point(hit)
+			elif tool == Terrain.Tool.BLOCKS:
+				_block_start(reverse)
 			elif tool == Terrain.Tool.GATE:
 				_place_gate(hit, reverse)
 			elif tool in [Terrain.Tool.OBJECT, Terrain.Tool.SPAWN]:
@@ -1462,6 +1527,8 @@ func _process(delta: float) -> void:
 			elif _moving_point and selected_point >= 0:
 				points[selected_point] = _dragged_point(_grab_point, hit)
 				_dirty_preview = true
+		elif tool == Terrain.Tool.BLOCKS:
+			_block_stroke(reverse)
 		elif tool not in [Terrain.Tool.OBJECT, Terrain.Tool.SPAWN, Terrain.Tool.GATE]:
 			_paint(hit, reverse, delta)
 	elif _was_painting:
@@ -1487,6 +1554,64 @@ func _process(delta: float) -> void:
 	if _readout_t <= 0.0:
 		_ui.update_readout(_hit, _message, _use_center, not _rewind.is_empty())
 		_readout_t = 0.083
+
+
+# ------------------------------------------------------------------ Blocks tool
+
+func _block_step() -> float:
+	return float(_field["block_h"]) * (FINE if Input.is_key_pressed(KEY_ALT) else 1.0)
+
+
+## A click: Stack adds a block on every column it touches (one each per stroke); Level fills
+## every column it touches up to the height the first click made. Shift / LT removes blocks.
+func _block_start(reverse: bool) -> void:
+	_block_done.clear()
+	if _block_target.is_empty():
+		return
+	var k: int = _block_target.index
+	if _block_target.face == "side" and blocks.top(k) < float(_block_target.level) - 0.001:
+		_block_level = float(_block_target.level)
+	else:
+		_block_level = blocks.top(k) + _block_step()
+	_block_stroke(reverse)
+
+
+func _block_stroke(reverse: bool) -> void:
+	if _block_target.is_empty():
+		return
+	var s := _block_step()
+	var level_mode := int(_field["block_mode"]) == 1
+	for k in BlockSculpt.brush(_block_target.index, int(_field["block_brush"]) + 1):
+		if _block_done.has(k):
+			continue
+		_block_done[k] = true
+		if reverse:
+			blocks.set_top(k, blocks.top(k) - s)
+		elif level_mode:
+			if blocks.top(k) < _block_level - 0.001:
+				blocks.set_top(k, _block_level)
+		elif _block_target.face == "side" and blocks.top(k) < float(_block_target.level) - 0.001:
+			blocks.set_top(k, float(_block_target.level))
+		else:
+			blocks.set_top(k, blocks.top(k) + s)
+	var t: int = _block_target.index
+	var h := blocks.height_of(t)
+	_message = "Column %.2f m high (%d block%s) · %d columns · Enter smooths them into the ground" % [
+		h, ceili(h / maxf(blocks.step, 0.01) - 0.001), "" if ceili(h / maxf(blocks.step, 0.01) - 0.001) == 1 else "s",
+		blocks.cols.size()]
+	_ui.sync()
+
+
+func _bake_blocks() -> void:
+	if blocks.is_empty():
+		_message = "Place some blocks first, then Enter smooths them into the ground."
+		return
+	_finish_edit()
+	_begin_edit()
+	var n := blocks.bake(float(_field["block_smooth"]), _surface())
+	_finish_edit()
+	_message = "Smoothed into the ground (%d points changed). Ctrl+Z undoes it." % n
+	_ui.sync()
 
 
 func _dragged_point(original: Vector3, hit: Vector3) -> Vector3:
@@ -1539,7 +1664,7 @@ func _move_camera(delta: float) -> void:
 		var size := Input.get_axis("build_smaller", "build_bigger")
 		var power := Input.get_axis("build_weaker", "build_stronger")
 		if absf(size) > 0.0 or absf(power) > 0.0:
-			radius = clampf(radius * exp(size * 1.2 * delta), 1.5, 40.0)
+			radius = clampf(radius * exp(size * 1.2 * delta), 1.0, 40.0)
 			strength = clampf(strength * exp(power * 1.2 * delta), 0.3, 20.0)
 			_ui.sync()
 	focus.x = clampf(focus.x, -Terrain.HALF, Terrain.HALF)
@@ -1579,7 +1704,7 @@ func _move_fly(delta: float) -> void:
 		var size := Input.get_axis("build_smaller", "build_bigger")
 		var power := Input.get_axis("build_weaker", "build_stronger")
 		if absf(size) > 0.0 or absf(power) > 0.0:
-			radius = clampf(radius * exp(size * 1.2 * delta), 1.5, 40.0)
+			radius = clampf(radius * exp(size * 1.2 * delta), 1.0, 40.0)
 			strength = clampf(strength * exp(power * 1.2 * delta), 0.3, 20.0)
 			_ui.sync()
 	_fly_pos.x = clampf(_fly_pos.x, -Terrain.HALF, Terrain.HALF)
@@ -1599,22 +1724,31 @@ func _joy_look() -> bool:
 
 
 func _draw_cursor(visible_cursor: bool) -> void:
+	if tool == Terrain.Tool.BLOCKS:
+		visible_cursor = false               # the block outline (BlockSculpt.show_target) is the cursor
 	if not visible_cursor or _hit == null:
 		if _brush_im.get_surface_count() > 0:
 			_brush_im.clear_surfaces()
 			_cursor_point = Vector3.INF
 		return
 	var center: Vector3 = _hit
-	# brushes never act on less than 2.6 m (Terrain.apply_brush), so the cursor shows that
-	var extent := maxf(radius, 2.6) if tool < Terrain.Tool.PATH else (float(_field["width"]) * 0.5 if is_drafting() else 1.2)
+	# the reach Terrain.apply_brush really uses (small brushes still reach the next grid points)
+	var reach := maxf(radius, 1.0)
+	reach += 0.5 * (1.0 - smoothstep(1.0, 2.6, reach))
+	var extent := reach if tool < Terrain.Tool.PATH else (float(_field["width"]) * 0.5 if is_drafting() else 1.2)
+	var ring_w := snappedf(_ring_width(center), 0.01)
 	if (not _was_painting and _cursor_point.distance_squared_to(center) < 0.0025
-			and is_equal_approx(extent, _cursor_radius) and _cursor_mode == tool):
+			and is_equal_approx(extent, _cursor_radius) and _cursor_mode == tool and is_equal_approx(ring_w, _cursor_w)):
 		return
+	_cursor_w = ring_w
 	_cursor_point = center
 	_cursor_radius = extent
 	_cursor_mode = tool
 	_brush_im.clear_surfaces()
-	var color := Color("#8fffe0") if is_drafting() else Color("#e1a4ff")
+	var color := Color("#8fffe0") if is_drafting() else Color("#ffd27a")
+	if tool < Terrain.Tool.PATH:
+		_disc(center, extent, Color(color, 0.10))
+		_disc(center, maxf(_ring_width(center) * 1.6, 0.12), Color(color, 0.95))     # centre dot
 	_ring(center, extent, color)
 	if tool < Terrain.Tool.PATH:
 		# inner ring: where the brush works at full strength (the falloff is outside it)
@@ -1627,14 +1761,49 @@ func _draw_cursor(visible_cursor: bool) -> void:
 			_ring(Vector3(center.x, _flat_h, center.z), extent * 0.98, Color("#ffd166"), true)
 
 
+## The brush ring: a band a few pixels wide (it scales with the camera distance) with a dark
+## edge under it, so it reads over grass, dirt and the contour lines alike.
 func _ring(center: Vector3, r: float, color: Color, level := false) -> void:
-	_brush_im.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
-	for segment in 65:
-		var angle := TAU * segment / 64.0
+	var w := _ring_width(center)
+	# thin dark edges either side of the bright band (not under it: draw order isn't guaranteed)
+	var dark := Color(0.05, 0.03, 0.02, 0.5 * color.a)
+	_band(center, r - w * 0.7, w * 0.4, dark, level)
+	_band(center, r + w * 0.7, w * 0.4, dark, level)
+	_band(center, r, w, color, level)
+
+
+func _ring_width(center: Vector3) -> float:
+	return clampf(cam.global_position.distance_to(center) * 0.0065, 0.06, 2.0)
+
+
+func _band(center: Vector3, r: float, w: float, color: Color, level: bool) -> void:
+	_brush_im.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	var segments := clampi(int(r * 6.0), 48, 160)
+	for segment in segments + 1:
+		var angle := TAU * segment / float(segments)
+		var dir := Vector3(cos(angle), 0.0, sin(angle))
+		for side: float in [-0.5, 0.5]:
+			var p := center + dir * maxf(r + side * w, 0.0)
+			p.y = center.y if level else terrain.get_height(p.x, p.z) + 0.15
+			_brush_im.surface_set_color(color)
+			_brush_im.surface_add_vertex(p)
+	_brush_im.surface_end()
+
+
+func _disc(center: Vector3, r: float, color: Color) -> void:
+	_brush_im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	var segments := clampi(int(r * 4.0), 24, 96)
+	var mid := Vector3(center.x, terrain.get_height(center.x, center.z) + 0.15, center.z)
+	var prev := Vector3.ZERO
+	for segment in segments + 1:
+		var angle := TAU * segment / float(segments)
 		var p := center + Vector3(cos(angle), 0.0, sin(angle)) * r
-		p.y = center.y if level else terrain.get_height(p.x, p.z) + 0.15
-		_brush_im.surface_set_color(color)
-		_brush_im.surface_add_vertex(p)
+		p.y = terrain.get_height(p.x, p.z) + 0.15
+		if segment > 0:
+			for v: Vector3 in [mid, prev, p]:
+				_brush_im.surface_set_color(color)
+				_brush_im.surface_add_vertex(v)
+		prev = p
 	_brush_im.surface_end()
 
 

@@ -71,11 +71,12 @@ func build() -> void:
 	_rng.seed = SEED
 	_big_rng.seed = SEED + 1
 	var loop := _loop_line()
-	var ridge := _ridge_line()
-	_big_gardens(loop, false)
-	_big_gardens(ridge, true)
-	_scatter_line(loop, true)
-	_scatter_line(ridge, false)
+	if terrain.style != Terrain.Style.RIDGELANDS:     # open grass ridges: a clean dirt line
+		var ridge := _ridge_line()
+		_big_gardens(loop, false)
+		_big_gardens(ridge, true)
+		_scatter_line(loop, true)
+		_scatter_line(ridge, false)
 	_keys = _chunks.keys()
 	var n := 0
 	for key: Vector2i in _keys:
@@ -99,7 +100,7 @@ func _loop_line() -> Dictionary:
 		tang[k] = (pts[mini(k + 1, m - 1)] - pts[maxi(k - 1, 0)]).normalized()
 	var half := PackedFloat32Array()
 	half.resize(m)
-	half.fill(Terrain.TRAIL_W * 0.5)
+	half.fill(terrain.trail_w * 0.5)
 	var keep_out: Array = []
 	var hard: Array = []         # big gardens only avoid jumps and properly bermed turns
 	for jd: Array in terrain._jumps:

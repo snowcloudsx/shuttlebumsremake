@@ -54,14 +54,15 @@ func build() -> void:
 	var skip: Array = []
 	for jd: Array in terrain._jumps:
 		skip.append(Vector2(float(jd[0]) - TrailGround.BEFORE, float(jd[0]) + TrailGround.AFTER))
-	_scatter(pts, Terrain.TRAIL_W * 0.5, skip, rng)
-	# the ridge descent
-	var ridge := PackedVector2Array()
-	var s := 0.0
-	while s <= 182.0:
-		ridge.append(Vector2(Terrain.RIDGE_START.x, Terrain.RIDGE_START.y - s))
-		s += Terrain.DS
-	_scatter(ridge, 5.0, [], rng)
+	_scatter(pts, terrain.trail_w * 0.5, skip, rng)
+	# the ridge descent (Green Hills only)
+	if terrain._has_ridge:
+		var ridge := PackedVector2Array()
+		var s := 0.0
+		while s <= 182.0:
+			ridge.append(Vector2(Terrain.RIDGE_START.x, Terrain.RIDGE_START.y - s))
+			s += Terrain.DS
+		_scatter(ridge, 5.0, [], rng)
 	_keys = _chunks.keys()
 	var n := 0
 	for key: Vector2i in _keys:

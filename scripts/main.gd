@@ -41,7 +41,8 @@ var features: Node3D
 
 
 func _ready() -> void:
-	if Updater.boot(get_tree()):
+	var render_job := _arg_after("--render-replay")    # a desktop replay video render (RideReplay)
+	if render_job == "" and Updater.boot(get_tree()):
 		process_mode = Node.PROCESS_MODE_DISABLED     # restarting into a downloaded update
 		return
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -68,6 +69,7 @@ func _ready() -> void:
 	terrain.process_mode = Node.PROCESS_MODE_PAUSABLE
 	var t0 := Time.get_ticks_msec()
 	terrain.generate(1337)
+	map_name = terrain.map_title()
 	print("terrain generated in %d ms" % (Time.get_ticks_msec() - t0))
 	add_child(terrain)
 	features = EditorFeatures.new()
@@ -176,7 +178,8 @@ func _ready() -> void:
 			hud.leave_main_menu()
 			_start_ride(false))
 	build.exited.connect(_on_build_exited)
-	add_child(Updater.new())                  # desktop auto-update (Settings > Auto-update)
+	if render_job == "":
+		add_child(Updater.new())              # desktop auto-update (Settings > Auto-update)
 	var co := CoEdit.ensure(get_tree())       # Workshop co-editing (lives across scene reloads)
 	co.attach(terrain, build)
 	build.test_requested.connect(_start_editor_test)
@@ -213,7 +216,9 @@ func _ready() -> void:
 	if _web:
 		bike.warmup_dust()
 		build.warmup_cursor(bike.global_position + Vector3.UP * 0.4)
-	if CoEdit.instance.resume and not _auto:
+	if render_job != "":
+		_render_replay(render_job)
+	elif CoEdit.instance.resume and not _auto:
 		# back from loading a co-editing session's map: straight into the Workshop
 		CoEdit.instance.resume = false
 		_start_ride(false)
@@ -222,6 +227,36 @@ func _ready() -> void:
 		_start_ride(false)
 	elif not _auto:
 		_show_main_menu()
+
+
+func _arg_after(flag: String) -> String:
+	var args := OS.get_cmdline_user_args()
+	var i := args.find(flag)
+	return args[i + 1] if i >= 0 and args.size() > i + 1 else ""
+
+
+## This copy of the game was started by the replay's "Save video" (Movie Maker mode) to render
+## a clip: no menus or updates, Ultra graphics if asked (not saved to your settings), then the
+## replay records the job and quits.
+func _render_replay(job: String) -> void:
+	hud.hide()
+	touch.hide()
+	var cfg := ConfigFile.new()
+	cfg.load(job.get_basename() + ".cfg")
+	var s: Dictionary = hud.settings.duplicate()
+	var ultra := bool(cfg.get_value("render", "ultra", true))
+	if ultra:
+		Graphics.use_preset(s, Graphics.PRESETS.size() - 1)
+	s["gfx_vsync"] = false
+	s["gfx_fps"] = 0
+	var cull: Array[Node] = [features]
+	Graphics.apply(self, s, cam, terrain, cull, false)
+	weather.apply(hud.settings)
+	bike.set_contact_shadow(not Graphics.shadows_on(s))
+	if ultra:
+		RenderingServer.directional_shadow_atlas_set_size(8192, true)   # crisper sun shadows at 4K
+	get_tree().paused = true                   # like watching a replay from the pause menu
+	replay.render_job(job)
 
 
 func _setup_env() -> void:
@@ -454,6 +489,7 @@ func _apply_settings() -> void:
 	cam.height = s["cam_height"]
 	cam.base_fov = s["fov"]
 	cam.ride_motion = s["ride_motion"]
+	HeadCam.fisheye = float(s.get("fisheye", HeadCam.FISHEYE))
 	if int(s.get("cam_mode", 0)) != cam.mode:
 		cam.set_mode(int(s.get("cam_mode", 0)))
 	ride_audio.volume = s["ride_volume"]
@@ -548,6 +584,7 @@ func _on_crash(reason: String) -> void:
 	ragdoll.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(ragdoll)
 	ragdoll.build(bike.rider, bike.linear_velocity, bike.angular_velocity, bike.global_transform * Bike.RIDER_COM)
+	cam.crash_focus = ragdoll.bodies.get("torso")      # the camera follows the rider, not the bike
 	if _auto:
 		_st["crash_t"] = _auto_t
 
@@ -556,6 +593,7 @@ func reset_bike() -> void:
 	if ragdoll:
 		ragdoll.queue_free()
 		ragdoll = null
+	cam.crash_focus = null
 	var spawn := terrain.roller_spawn_transform() if _use_rollers else terrain.spawn_transform()
 	if _use_pad:
 		bike.reset_to(_test_pad)

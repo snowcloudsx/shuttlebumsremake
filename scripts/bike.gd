@@ -90,6 +90,7 @@ const RIDER_INERTIA := Vector3(16, 11, 13)
 const BIKE_MASS := 14.0
 const BIKE_COM := Vector3(0, 0.12, 0.0)
 const BIKE_INERTIA := Vector3(1.6, 1.4, 1.2)
+const RIDERLESS_SCALE := BIKE_MASS / (BIKE_MASS + RIDER_MASS)   # suspension rates once the rider is off
 
 # tunables (settings menu)
 var steer_sensitivity := 1.0
@@ -169,6 +170,12 @@ var terrain: Terrain
 ## (RiderBody). Off = the old rigid pose.
 var use_rider_body := true
 var _rider_body := RiderBody.new()
+## The rider frame the body was last stepped against: the bike's transform one tick ahead. The
+## node itself only reaches it when the physics server syncs at the start of the next tick, so
+## measuring the body against global_transform put the rider (and the first-person eye) one
+## tick of travel ahead of the bike: ~0.3 m forward at 70 km/h.
+var _body_frame := Transform3D()
+var _body_frame_ok := false
 ## Body pose (BodyPoses) the rider is blending toward, smoothed; pose_target is this tick's blend.
 var body_pose := {}
 var _pose_target := {}
@@ -241,7 +248,7 @@ func _set_rider_physics(on: bool) -> void:
 	# model does the grip, so they must not add their own Coulomb friction (it would snag
 	# the wheels on every hard compression). A riderless bike slides and tumbles with friction.
 	if physics_material_override:
-		physics_material_override.friction = 0.1 if on else 0.7
+		physics_material_override.friction = 0.1 if on else 0.45
 	center_of_mass = RIDER_COM if on else BIKE_COM
 	inertia = RIDER_INERTIA if on else BIKE_INERTIA
 
@@ -394,6 +401,8 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 	# crossed-up landing assist: armed at the first touchdown after real air time
 	if ctrl and since_ground > 0.25 and _land_assist <= 0.0:
 		_land_assist = -1.0                  # armed: starts on contact
+	if not ctrl:
+		_land_assist = 0.0                   # the landing assists are the rider's arms and legs
 	_land_k = 0.0
 	if _land_assist > 0.0:
 		_land_assist = maxf(_land_assist - dt, 0.0)
@@ -435,6 +444,12 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		n_ground += 1
 		var p: Vector3 = hit.position
 		var n: Vector3 = hit.normal
+		if not ctrl and up.dot(n) < 0.45:
+			# riderless and on its side: the wheel feeler grazes the ground and would read a
+			# huge compression. The frame / wheel collision shapes slide and tumble it instead.
+			grounded[wi] = false
+			n_ground -= 1
+			continue
 		nsum += n
 		var d := origin.distance_to(p)
 		var x := RAY_LEN - d
@@ -454,8 +469,12 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			landing_load = maxf(landing_load, normal_speed * lerpf(1.12, 0.72, matched_landing))
 			landing_normal_speed = maxf(landing_normal_speed, normal_speed)
 		var fs := K_SPRING * x + (compression_damping if x_dot > 0.0 else C_REB) * x_dot
-		if x > 0.18:
+		if ctrl and x > 0.18:
 			fs += 120000.0 * (x - 0.18)
+		if not ctrl:
+			# a riderless bike: the same spring / damping ratio scaled to its own weight (the
+			# rates for bike + rider fired the 14 kg bike off at 7 g), capped below a catapult
+			fs = minf(fs * RIDERLESS_SCALE, BIKE_MASS * 9.81 * 6.0)
 		peak_impact = maxf(peak_impact, x_dot)
 		var bo := x > 0.2
 		if bo and not _bottomed[wi]:
@@ -756,7 +775,12 @@ func _do_crash(reason: String) -> void:
 	_torso_shape.disabled = true
 	_head_shape.disabled = true
 	crashed.emit(reason)
-	# the rider is gone: what is left is a light bike with a low centre of mass
+	# the rider is gone: what is left is a light bike with a low centre of mass. The body's
+	# velocity is its centre of mass's: move it to the bike's own (spinning bodies move
+	# differently at the frame than at the rider's chest)
+	var old_com := global_transform.basis * center_of_mass
+	var new_com := global_transform.basis * BIKE_COM
+	linear_velocity += angular_velocity.cross(new_com - old_com)
 	_set_rider_physics(false)
 	rider.visible = false
 
@@ -765,6 +789,7 @@ func reset_to(xf: Transform3D, initial_velocity := Vector3.ZERO) -> void:
 	is_crashed = false
 	slide = 0.0
 	_rider_body = RiderBody.new()
+	_body_frame_ok = false
 	_set_rider_physics(true)
 	_torso_shape.disabled = false
 	_head_shape.disabled = false
@@ -830,12 +855,14 @@ func _physics_process(delta: float) -> void:
 	travel = travel.normalized() if travel.length() > 2.0 else Vector3.ZERO
 	var air_pose := _pose_state == "air" or _pose_state == "tuck"
 	var roll_w := smoothstep(0.05, 0.6, absf(_pose_stick.x)) if air_pose and BodyPoses.use_whips_in_air else 0.0
+	_body_frame = frame
+	_body_frame_ok = true
 	_rider_body.step(delta, frame, rest, point_vel, angular_velocity, travel, since_ground > 0.08,
 		_pose_rel(body_pose, signf(lean) if absf(lean) > 0.02 else signf(_pose_stick.x)), roll_w)
 	# the limbs set the limits: hands on the grips, feet on the pedals
 	var cb := _rider_body.local_basis(frame)
 	var pel := rest + _rider_body.local_offset(frame, rest)
-	var reached := rider.reach_pelvis(pel, cb)
+	var reached := rider.clear_bike(rider.reach_pelvis(pel, cb), cb)
 	if reached.distance_squared_to(pel) > 0.000001:
 		_rider_body.apply_reach(frame, reached, point_vel)
 
@@ -930,6 +957,7 @@ func end_preview() -> void:
 	_preview_id = ""
 	freeze = _preview_freeze
 	_rider_body = RiderBody.new()
+	_body_frame_ok = false
 
 
 func is_previewing() -> bool:
@@ -956,6 +984,7 @@ func _update_preview() -> void:
 	var rest := rider.rest_pelvis() + _pose_offset(p, frame_rel)
 	var reached := rider.reach_pelvis(rest, rel)
 	_rider_body.hold(frame, reached, rel)
+	_body_frame_ok = false
 	_crank = deg_to_rad(float(p["cranks"]))
 	_apply_body_to_rider()
 	rider.update_pose()
@@ -966,7 +995,7 @@ func _update_preview() -> void:
 func _apply_body_to_rider() -> void:
 	rider.body_on = use_rider_body and _rider_body.is_primed() and not is_crashed
 	if rider.body_on:
-		var frame := global_transform * rider.transform
+		var frame := _body_frame if _body_frame_ok else global_transform * rider.transform
 		var rest := rider.rest_pelvis()
 		rider.body_offset = _rider_body.local_offset(frame, rest)
 		rider.body_basis = _rider_body.local_basis(frame)

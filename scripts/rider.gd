@@ -120,6 +120,33 @@ func _torso_dir(cb: Basis) -> Vector3:
 
 ## Moves a pelvis position until both hands reach the grips and both feet the pedals.
 ## Leaves some elbow bend so full-lock air poses don't straighten the arms.
+## Keeps the body out of the bike (rider frame = bike frame): the seat bones stay above the
+## saddle and the rear tyre unless the hips are hung off to the side, and the chest can't fold
+## down onto the bars (shoulders at least SHOULDER_TO_GRIP from the grips).
+const SEAT_CLEAR := 0.10              # seat bones below the pelvis point
+const SADDLE_TOP := 0.42              # Bike.V10_SADDLE.y
+const SHOULDER_TO_GRIP := 0.25
+func clear_bike(pel: Vector3, cb: Basis) -> Vector3:
+	var floor_y := -INF
+	if pel.z > -0.30 and pel.z < 0.45:
+		floor_y = SADDLE_TOP + SEAT_CLEAR - (0.04 if pel.z < 0.05 else 0.0)   # saddle / top tube
+	var dz := pel.z - 0.58                                                     # rear tyre (hub z, R 0.36)
+	if absf(dz) < 0.36 + SEAT_CLEAR:
+		floor_y = maxf(floor_y, sqrt(maxf(0.0, pow(0.36 + SEAT_CLEAR, 2.0) - dz * dz)))
+	# hung off to the side in a corner: the hips can go lower beside the bike
+	floor_y -= smoothstep(0.14, 0.32, absf(pel.x)) * 0.6
+	if pel.y < floor_y:
+		pel.y = floor_y
+	var tdir := _torso_dir(cb)
+	var side_v := cb * Vector3.RIGHT
+	for side: float in [-1.0, 1.0]:
+		var shoulder := pel + tdir * (L_TORSO - 0.06) + side_v * 0.19 * side
+		var to := shoulder - _grip(side)
+		if to.length() < SHOULDER_TO_GRIP:
+			pel += to.normalized() * (SHOULDER_TO_GRIP - to.length()) if to.length() > 0.001 else Vector3(0, 0.02, 0.02)
+	return pel
+
+
 func reach_pelvis(pel: Vector3, cb: Basis) -> Vector3:
 	var tdir := _torso_dir(cb)
 	var side_v := cb * Vector3.RIGHT
@@ -153,7 +180,7 @@ func update_pose() -> void:
 	_pose_pending = true
 	var cb := upper_basis()
 	var pel := rest_pelvis() + (body_offset if body_on else Vector3.ZERO)
-	pel = reach_pelvis(pel, cb)
+	pel = clear_bike(reach_pelvis(pel, cb), cb)
 	var tdir := _torso_dir(cb)
 	var side_v := cb * Vector3.RIGHT
 	var neck := pel + tdir * L_TORSO

@@ -1,19 +1,20 @@
 extends CanvasLayer
-## Map editor UI, laid out like the reference video (inspiration/editor/Download(10).mp4):
-## a "MAP EDITOR" panel on the left with a numbered tool list, brush rows with - / +
-## and a ground readout; a rewind banner at the top; button prompts bottom-right; and
+## Map editor UI (Loam style): a toolbar across the top (WORKSHOP, category tabs, undo / redo /
+## camera / save, and the group's tools as cream pills), the selected tool's settings in a card on
+## the right with test ride / back to ride under it, key prompts bottom-left, a rewind banner; and
 ## flight labels ("0.6 s air · 0.2 m to flat", red "crash: ...") pinned to the predicted
 ## line in the world. Input and editing state live in BuildMode (`editor`).
 
 const Lines := preload("res://scripts/editor_lines.gd")
-const ORANGE := Color("#f08a3c")
+const ORANGE := Color("#d4743c")       # clay (Loam palette, UiStyle)
 const RED := Color("#ff4b3e")
-const SELECTED_BG := Color(0.47, 0.23, 0.09, 0.95)
-const PANEL_BG := Color(0.055, 0.06, 0.07, 0.88)
-const TEXT := Color("#e8e8e8")
-const DIM := Color("#8e9297")
-const CHIP_BG := Color(0.22, 0.23, 0.25, 0.92)
+const SELECTED_BG := Color(0.42, 0.22, 0.11, 0.95)
+const PANEL_BG := Color(0.07, 0.055, 0.042, 0.9)
+const TEXT := Color("#efe7da")
+const DIM := Color("#a39a8c")
+const CHIP_BG := Color(0.24, 0.19, 0.15, 0.92)
 const T := Terrain.Tool
+const SIDE_W := 318.0
 
 ## [hotkey, caption, tool]. Several entries can share a tool (they preset its fields).
 const ITEMS := [
@@ -21,23 +22,31 @@ const ITEMS := [
 	["2", "Smooth", T.SMOOTH],
 	["3", "Flatten", T.FLATTEN],
 	["4", "Trail", T.PATH],
-	["5", "Shape (lips)", T.LIP],
-	["6", "Kicker (dirt or wood)", T.LIP],
-	["7", "Roughen / pinch", T.ROUGHEN],
+	["5", "Shape lips", T.LIP],
+	["6", "Kicker", T.LIP],
+	["7", "Roughen", T.ROUGHEN],
 	["8", "Paint", T.PAINT],
 	["9", "Trail paint", T.PAINT],
 	["0", "Clear", T.CLEAR],
-	["R", "Restore (original)", T.RESTORE],
-	["I", "Place (rocks, trees...)", T.OBJECT],
-	["N", "North Shore (wood)", T.WOOD],
+	["R", "Restore", T.RESTORE],
+	["I", "Place objects", T.OBJECT],
+	["N", "North Shore", T.WOOD],
 	["", "Gap jump", T.JUMP],
 	["", "Berm", T.BERM],
 	["", "Bank wall", T.BERM],
 	["", "Erase paint", T.ERASE],
 	["", "Start flags", T.SPAWN],
 	["", "Race start", T.GATE],
-	["", "Race checkpoint", T.GATE],
+	["", "Checkpoint", T.GATE],
 	["", "Race finish", T.GATE],
+	["", "Blocks", T.BLOCKS],
+]
+## The tool list in groups (ITEMS indices): what each tool is for reads at a glance.
+const GROUPS := [
+	["GROUND", [0, 1, 2, 6, 9, 10]],
+	["TRAILS & JUMPS", [3, 4, 5, 21, 13, 14, 15, 12]],
+	["PAINT", [7, 8, 16]],
+	["OBJECTS & RIDING", [11, 17, 18, 19, 20]],
 ]
 const ITEM_KEYS := {KEY_1: 0, KEY_2: 1, KEY_3: 2, KEY_4: 3, KEY_5: 4, KEY_6: 5, KEY_7: 6,
 	KEY_8: 7, KEY_9: 8, KEY_0: 9, KEY_R: 10, KEY_I: 11, KEY_N: 12}
@@ -46,7 +55,7 @@ const ALIASES := {T.LOWER: T.RAISE, T.TRAIL: T.FLATTEN}
 
 ## key -> [caption, min, max, step, format]
 const NUMBERS := {
-	"radius": ["Size", 1.5, 40.0, 0.5, "%.1f m"],
+	"radius": ["Size", 1.0, 40.0, 0.5, "%.1f m"],
 	"strength": ["Strength", 0.3, 20.0, 1.0, ""],
 	"width": ["Width", 2.0, 14.0, 0.25, "%.2f m"],
 	"depth": ["Trail cut", -2.0, 5.0, 0.1, "%.1f m"],
@@ -69,6 +78,8 @@ const NUMBERS := {
 	"point_bank": ["Point bank", -65.0, 65.0, 1.0, "%.0f°"],
 	"run_in": ["Run-in speed", 0.0, 90.0, 1.0, "%.0f km/h"],
 	"gate_width": ["Gate width", 6.0, 40.0, 1.0, "%.0f m"],
+	"block_h": ["Block height", 0.05, 1.0, 0.05, "%.2f m"],
+	"block_smooth": ["Extra rounding", 0.0, 4.0, 0.5, "%.1f m"],
 }
 const PICKS := {
 	"surface": ["Surface", ["packed sand", "packed dirt", "loose dirt", "grass", "keep"]],
@@ -76,6 +87,8 @@ const PICKS := {
 	"wood_style": ["Style", ["deck", "ladder", "wall ride"]],
 	"prop_type": ["Object", ["boulder", "pine", "log", "marker"]],
 	"gate": ["Gate", ["start", "checkpoint", "finish"]],
+	"block_brush": ["Brush", ["1×1", "2×2", "3×3"]],
+	"block_mode": ["Mode", ["stack", "level"]],
 }
 const CHECKS := {
 	"supports": "Supports", "blend_ends": "Blend ends",
@@ -83,7 +96,7 @@ const CHECKS := {
 }
 const EDGES := [0.9, 0.55, 0.2]
 const EDGE_NAMES := ["soft", "medium", "hard"]
-const ROW_ORDER := ["lip_drag", "radius", "strength", "mode", "edge", "surface", "kicker", "width", "depth",
+const ROW_ORDER := ["lip_drag", "block_mode", "block_brush", "block_h", "block_smooth", "radius", "strength", "mode", "edge", "surface", "kicker", "width", "depth",
 	"smoothing", "max_grade", "berm", "roller_h", "roller_gap", "wall", "fence", "rise", "lip_angle", "top", "cut", "lift", "bank",
 	"gap", "wood_style", "supports", "blend_ends", "prop_type", "scale", "rotation",
 	"point_lift", "point_bank", "run_in", "gate", "gate_width", "show_profile", "show_grade", "contours"]
@@ -119,8 +132,15 @@ var _item := 0
 var _item_buttons: Array[Button] = []
 var _rows := {}
 var _values := {}
-var _camera_label: Label
+var _bar: PanelContainer              # top toolbar (tabs + tool strip)
+var _strip: HFlowContainer
+var _tabs: Array[Button] = []
+var _group_last := {}
+var _side: VBoxContainer               # right column (settings card + actions)
+var _tool_title: Label
 var _ground: Label
+var _help: Label
+var _test_head: Label
 var _draft_note: Label
 var _commit: Button
 var _remove: Button
@@ -175,115 +195,203 @@ func _ready() -> void:
 # ------------------------------------------------------------------ layout
 
 func _build_tool_panel() -> void:
-	var panel := _panel()
-	panel.position = Vector2(16, 14)
+	# ---- top toolbar: WORKSHOP, category tabs, undo / redo / camera / save; the tools strip below
+	_bar = _panel()
+	_bar.anchor_right = 1.0
+	_bar.offset_left = 16
+	_bar.offset_right = -16
+	_bar.offset_top = 12
+	var bar_col := VBoxContainer.new()
+	bar_col.add_theme_constant_override("separation", 8)
+	_bar.add_child(bar_col)
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 6)
+	bar_col.add_child(top)
+	var title := _label("WORKSHOP", 30, TEXT)
+	title.add_theme_font_override("font", UiStyle.heavy_font())
+	title.add_theme_constant_override("line_spacing", -6)
+	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	top.add_child(title)
+	var title_gap := Control.new()
+	title_gap.custom_minimum_size.x = 14
+	top.add_child(title_gap)
+	for g in GROUPS.size():
+		var tab := _pill_button(top, GROUPS[g][0], 18)
+		tab.custom_minimum_size.y = 36
+		tab.pressed.connect(_show_group.bind(g))
+		_tabs.append(tab)
+	var fill := Control.new()
+	fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(fill)
+	_undo = _pill_button(top, "UNDO", 17, editor.undo_edit)
+	_redo = _pill_button(top, "REDO", 17, editor.redo_edit)
+	_camera = _pill_button(top, "CAMERA", 17, editor.switch_camera)
+	_pill_button(top, "SAVE", 17, editor.save_now)
+	_strip = HFlowContainer.new()
+	_strip.add_theme_constant_override("h_separation", 6)
+	_strip.add_theme_constant_override("v_separation", 6)
+	bar_col.add_child(_strip)
+	_item_buttons.resize(ITEMS.size())
+	for group: Array in GROUPS:
+		for i: int in group[1]:
+			_add_item(_strip, i)
+
+	# ---- right column: the selected tool's settings, then test ride / back to ride
+	_side = VBoxContainer.new()
+	_side.anchor_left = 1.0
+	_side.anchor_right = 1.0
+	_side.anchor_bottom = 1.0
+	_side.offset_left = -16 - SIDE_W
+	_side.offset_right = -16
+	_side.offset_bottom = -14
+	_side.add_theme_constant_override("separation", 10)
+	_side.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_side)
+	var panel := _panel(_side)
 	var scroller := ScrollContainer.new()
 	scroller.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroller.follow_focus = true
-	scroller.custom_minimum_size.x = 276
 	panel.add_child(scroller)
 	var col := VBoxContainer.new()
 	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	col.add_theme_constant_override("separation", 1)
+	col.add_theme_constant_override("separation", 3)
 	scroller.add_child(col)
-
-	var head := HBoxContainer.new()
-	head.add_theme_constant_override("separation", 7)
-	var bar := ColorRect.new()
-	bar.color = ORANGE
-	bar.custom_minimum_size = Vector2(3, 22)
-	head.add_child(bar)
-	head.add_child(_label("MAP EDITOR", 21, TEXT))
-	col.add_child(head)
-	_camera_label = _label("camera: fly", 11, DIM)
-	var cam_row := MarginContainer.new()
-	cam_row.add_theme_constant_override("margin_left", 11)
-	cam_row.add_theme_constant_override("margin_bottom", 6)
-	cam_row.add_child(_camera_label)
-	col.add_child(cam_row)
-
-	var hover := StyleBoxFlat.new()
-	hover.bg_color = Color(1, 1, 1, 0.08)
-	hover.set_corner_radius_all(3)
-	hover.content_margin_left = 8
-	for i in ITEMS.size():
-		var index := i
-		var b := Button.new()
-		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.custom_minimum_size.y = 21
-		b.add_theme_font_size_override("font_size", 13)
-		for state in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color"]:
-			b.add_theme_color_override(state, TEXT)
-		var key: String = ITEMS[i][0]
-		b.text = "%s    %s" % [key if key != "" else "·", ITEMS[i][1]]
-		b.pressed.connect(func() -> void: select_item(index))
-		b.add_theme_stylebox_override("focus", hover)
-		b.add_theme_stylebox_override("hover", hover)
-		col.add_child(b)
-		_item_buttons.append(b)
-
-	var gap := Control.new()
-	gap.custom_minimum_size.y = 8
-	col.add_child(gap)
+	_tool_title = _label("", 26, TEXT)
+	_tool_title.add_theme_font_override("font", UiStyle.heavy_font())
+	col.add_child(_tool_title)
+	var strata := ColorRect.new()
+	strata.color = ORANGE
+	strata.custom_minimum_size = Vector2(54, 3)
+	strata.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	col.add_child(strata)
+	_help = _label("", 12, DIM)
+	_help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_help.custom_minimum_size.x = SIDE_W - 30
+	var help_box := MarginContainer.new()
+	help_box.add_theme_constant_override("margin_top", 6)
+	help_box.add_theme_constant_override("margin_bottom", 8)
+	help_box.add_child(_help)
+	col.add_child(help_box)
 	for key: String in ROW_ORDER:
 		_add_row(col, key)
-
 	_ground = _label("", 11, DIM)
 	var ground_box := MarginContainer.new()
 	ground_box.add_theme_constant_override("margin_top", 6)
 	ground_box.add_child(_ground)
 	col.add_child(ground_box)
-
 	_flags_box = VBoxContainer.new()
-	_flags_box.add_theme_constant_override("separation", 2)
+	_flags_box.add_theme_constant_override("separation", 4)
 	col.add_child(_flags_box)
-
-	_draft_note = _label("", 11, DIM)
-	col.add_child(_draft_note)
+	_draft_note = _label("", 12, DIM)
+	var note_box := MarginContainer.new()
+	note_box.add_theme_constant_override("margin_top", 6)
+	note_box.add_child(_draft_note)
+	col.add_child(note_box)
 	var draft := _flow(col)
-	_commit = _small(draft, "Build", editor.commit_draft, true)
-	_remove = _small(draft, "Remove point", editor.remove_point)
-	_next = _small(draft, "Next point", editor.next_point)
-	_clear = _small(draft, "Clear draft", editor.clear_draft)
+	_commit = _small(draft, "BUILD", editor.commit_draft, true)
+	_remove = _small(draft, "REMOVE POINT", editor.remove_point)
+	_next = _small(draft, "NEXT POINT", editor.next_point)
+	_clear = _small(draft, "CLEAR DRAFT", editor.clear_draft)
 
-	var sep := HSeparator.new()
-	sep.add_theme_constant_override("separation", 10)
-	col.add_child(sep)
-	var tools := _flow(col)
-	_undo = _small(tools, "Undo", editor.undo_edit)
-	_redo = _small(tools, "Redo", editor.redo_edit)
-	_small(tools, "Test ride", editor.test_cursor)
-	_last = _small(tools, "Test last", editor.test_last)
-	_spawn = _small(tools, "Start flags…", editor.test_spawn)
-	_trace = _small(tools, "Trace rides: off", editor.toggle_trace)
-	_trace_clear = _small(tools, "Clear line", editor.clear_trace)
-	_camera = _small(tools, "Camera", editor.switch_camera)
-	_small(tools, "Save", editor.save_now)
-	_small(tools, "Reset…", _confirm_reset)
-	_small(tools, "Back to ride", editor.exit, true)
+	var spacer := Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_side.add_child(spacer)
+	var actions := _panel(_side)
+	var acol := VBoxContainer.new()
+	acol.add_theme_constant_override("separation", 6)
+	actions.add_child(acol)
+	_test_head = _label("TEST RIDE", 13, ORANGE)
+	_test_head.add_theme_font_override("font", UiStyle.bold_font())
+	acol.add_child(_test_head)
+	var test_row := _flow(acol)
+	_small(test_row, "FROM HERE", editor.test_cursor, true)
+	_last = _small(test_row, "LAST START", editor.test_last)
+	_spawn = _small(test_row, "START FLAGS…", editor.test_spawn)
+	_trace = _small(test_row, "TRACE: OFF", editor.toggle_trace)
+	_trace_clear = _small(test_row, "CLEAR LINE", editor.clear_trace)
+	var map_row := HBoxContainer.new()
+	map_row.add_theme_constant_override("separation", 6)
+	acol.add_child(map_row)
+	var reset := _small(map_row, "RESET MAP…", _confirm_reset)
+	_paint_button(reset, UiStyle.BTN_DARK, UiStyle.CREAM)
+	var back := _pill_button(map_row, "BACK TO RIDE", 20, editor.exit)
+	back.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_paint_button(back, ORANGE, Color.WHITE)
 
-	# the panel hugs its content but scrolls instead of running under the prompt bar
+	# the settings card hugs its rows but scrolls instead of running into the buttons below
 	var fit := func() -> void:
-		var room := get_viewport().get_visible_rect().size.y - 14.0 - 70.0
-		scroller.custom_minimum_size.y = minf(col.get_combined_minimum_size().y, room)
-		panel.reset_size()
+		var room := _side.size.y - actions.get_combined_minimum_size().y - 10.0 - 22.0
+		scroller.custom_minimum_size.y = maxf(minf(col.get_combined_minimum_size().y, room), 80.0)
 	col.minimum_size_changed.connect(fit)
-	get_viewport().size_changed.connect(fit)
+	_side.resized.connect(fit)
+	# everything else starts under the toolbar (it grows if the tools wrap on a narrow window)
+	_bar.resized.connect(_layout)
+	get_viewport().size_changed.connect(_layout)
+	_layout.call_deferred()
 	fit.call_deferred()
+
+
+func _layout() -> void:
+	var below := _bar.position.y + _bar.size.y + 10.0
+	_side.offset_top = below
+	if _banner:
+		_banner.offset_top = below
+	if _hint:
+		_hint.offset_top = below + 54.0
+
+
+## The category tabs: show that group's tools (and pick the one last used there).
+func _show_group(g: int) -> void:
+	var items: Array = GROUPS[g][1]
+	select_item(_group_last.get(g, items[0]))
+
+
+func _group_of(i: int) -> int:
+	for g in GROUPS.size():
+		if i in GROUPS[g][1]:
+			return g
+	return 0
+
+
+func _add_item(parent: Control, i: int) -> void:
+	var b := _pill_button(parent, String(ITEMS[i][1]).to_upper(), 16)
+	b.custom_minimum_size.y = 30
+	var key: String = ITEMS[i][0]
+	if key != "":
+		# the hotkey, small in the corner like a key cap
+		b.tooltip_text = "Hotkey %s" % key
+		for st in ["normal", "hover", "focus", "pressed", "hover_pressed"]:
+			var box := b.get_theme_stylebox(st) as StyleBoxFlat
+			box.content_margin_left = 24
+		var k := _label(key, 14, Color(UiStyle.INK, 0.55))
+		k.add_theme_font_override("font", UiStyle.bold_font())
+		k.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+		k.offset_left = 10
+		k.offset_bottom = -2
+		k.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		k.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b.add_child(k)
+		b.set_meta("key_label", k)
+	b.pressed.connect(func() -> void: select_item(i))
+	_item_buttons[i] = b
 
 
 func _add_row(parent: Control, key: String) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 4)
-	var caption := _label(_caption(key), 12, TEXT)
+	var caption := _label(_caption(key), 14, TEXT)
 	caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	caption.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(caption)
 	var value := Button.new()
 	value.flat = true
 	value.alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	value.custom_minimum_size = Vector2(110, 19)
-	value.add_theme_font_size_override("font_size", 12)
-	value.add_theme_color_override("font_color", TEXT)
+	value.custom_minimum_size = Vector2(104, 26)
+	value.add_theme_font_override("font", UiStyle.bold_font())
+	value.add_theme_font_size_override("font_size", 17)
+	for c in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color"]:
+		value.add_theme_color_override(c, TEXT)
 	value.set_meta("field", key)
 	value.pressed.connect(func() -> void:
 		_step(key, 1)
@@ -292,19 +400,21 @@ func _add_row(parent: Control, key: String) -> void:
 		if not _focus_mode:
 			value.release_focus())
 	var focus_box := StyleBoxFlat.new()
-	focus_box.bg_color = Color(ORANGE, 0.28)
-	focus_box.set_corner_radius_all(3)
+	focus_box.bg_color = Color(ORANGE, 0.35)
+	focus_box.set_corner_radius_all(5)
+	focus_box.content_margin_right = 6
 	value.add_theme_stylebox_override("focus", focus_box)
+	value.add_theme_stylebox_override("hover", focus_box)
 	row.add_child(value)
 	for d: int in [-1, 1]:
-		var b := Button.new()
-		b.text = "−" if d < 0 else "+"
+		var b := _pill_button(row, "−" if d < 0 else "+", 18)
 		b.focus_mode = Control.FOCUS_NONE
-		b.custom_minimum_size = Vector2(19, 17)
-		b.add_theme_font_size_override("font_size", 11)
-		b.add_theme_stylebox_override("normal", _chip_box())
+		b.custom_minimum_size = Vector2(28, 26)
+		for st in ["normal", "hover", "focus", "pressed", "hover_pressed"]:
+			var box := b.get_theme_stylebox(st) as StyleBoxFlat
+			box.content_margin_left = 0
+			box.content_margin_right = 0
 		b.pressed.connect(func() -> void: _step(key, d))
-		row.add_child(b)
 	parent.add_child(row)
 	_rows[key] = row
 	_values[key] = value
@@ -315,7 +425,7 @@ func _build_banner() -> void:
 	_banner.anchor_left = 0.5
 	_banner.anchor_right = 0.5
 	_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_banner.offset_top = 10
+	_banner.offset_top = 130
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 1)
 	_banner.add_child(col)
@@ -333,21 +443,18 @@ func _build_banner() -> void:
 	_hint.anchor_right = 0.5
 	_hint.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_hint.offset_top = 64
+	_hint.offset_top = 184
 	add_child(_hint)
 
 
 func _build_prompts() -> void:
 	_prompts = HBoxContainer.new()
 	_prompts.add_theme_constant_override("separation", 6)
-	_prompts.anchor_left = 1.0
-	_prompts.anchor_right = 1.0
 	_prompts.anchor_top = 1.0
 	_prompts.anchor_bottom = 1.0
-	_prompts.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_prompts.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_prompts.offset_right = -18
-	_prompts.offset_bottom = -12
+	_prompts.offset_left = 18
+	_prompts.offset_bottom = -14
 	add_child(_prompts)
 
 
@@ -386,12 +493,12 @@ func select_item(index: int) -> void:
 	var caption: String = ITEMS[index][1]
 	if caption == "Trail paint":
 		editor.set_field("surface", 1)
-	elif caption.begins_with("Race "):
-		editor.set_field("gate", ["Race start", "Race checkpoint", "Race finish"].find(caption))
-	elif caption == "Shape (lips)":
+	elif caption.begins_with("Race ") or caption == "Checkpoint":
+		editor.set_field("gate", ["Race start", "Checkpoint", "Race finish"].find(caption))
+	elif caption == "Shape lips":
 		editor.set_field("kicker", 0)
 	# jumps, landings and berms come out as pale packed sand like a dirt-jump park (day2video3)
-	if caption in ["Shape (lips)", "Kicker (dirt or wood)", "Gap jump", "Berm"]:
+	if caption in ["Shape lips", "Kicker", "Gap jump", "Berm", "Blocks"]:
 		editor.set_field("surface", 0)
 	if caption == "Berm":
 		editor.set_field("bowl", false)
@@ -415,21 +522,28 @@ func sync() -> void:
 			if ITEMS[i][2] == _canonical(tool):
 				_item = i
 				break
+	var group := _group_of(_item)
+	_group_last[group] = _item
 	for i in _item_buttons.size():
 		var on := i == _item
-		var box := StyleBoxFlat.new()
-		box.bg_color = SELECTED_BG if on else Color(0, 0, 0, 0)
-		box.border_color = ORANGE
-		box.border_width_left = 3 if on else 0
-		box.set_corner_radius_all(3)
-		box.content_margin_left = 8
-		_item_buttons[i].add_theme_stylebox_override("normal", box)
-		_item_buttons[i].add_theme_stylebox_override("pressed", box)
-	_camera_label.text = "camera: " + editor.camera_name()
+		var b := _item_buttons[i]
+		b.visible = i in GROUPS[group][1]
+		if not b.has_meta("on") or b.get_meta("on") != on:
+			b.set_meta("on", on)
+			_paint_button(b, ORANGE if on else UiStyle.CREAM, Color.WHITE if on else UiStyle.INK)
+			if b.has_meta("key_label"):
+				(b.get_meta("key_label") as Label).add_theme_color_override("font_color",
+					Color(1, 1, 1, 0.7) if on else Color(UiStyle.INK, 0.55))
+	for g in _tabs.size():
+		var on := g == group
+		if not _tabs[g].has_meta("on") or _tabs[g].get_meta("on") != on:
+			_tabs[g].set_meta("on", on)
+			_paint_button(_tabs[g], ORANGE if on else UiStyle.BTN_DARK, Color.WHITE if on else UiStyle.CREAM)
+	_tool_title.text = String(ITEMS[_item][1]).to_upper()
 	var shown: Array = editor.visible_fields().duplicate()
 	if _canonical(tool) == T.FLATTEN:
 		shown.insert(2, "mode")
-	if ITEMS[_item][1] == "Shape (lips)":
+	if ITEMS[_item][1] == "Shape lips":
 		shown.erase("kicker")
 	var drafting: bool = editor.is_drafting()
 	if drafting:
@@ -444,20 +558,32 @@ func sync() -> void:
 		if key in shown:
 			_values[key].text = _value_text(key)
 	(_rows["strength"].get_child(0) as Label).text = "Speed" if tool in [T.RAISE, T.LOWER] else "Strength"
-	_commit.visible = drafting
+	_commit.visible = drafting and not editor.points.is_empty()
 	_commit.disabled = not editor.can_build()
 	_remove.visible = drafting and not editor.points.is_empty()
 	_next.visible = _remove.visible
 	_clear.visible = _remove.visible
 	_draft_note.visible = _remove.visible
-	_draft_note.text = "%d points · point %s" % [editor.points.size(),
+	var n: int = editor.points.size()
+	_draft_note.text = "%d point%s · editing point %s" % [n, "" if n == 1 else "s",
 		str(editor.selected_point + 1) if editor.selected_point >= 0 else "–"]
+	_help.text = editor.tool_help()
+	_commit.text = "BUILD"
+	_clear.text = "CLEAR DRAFT"
+	if tool == T.BLOCKS:
+		var cols: int = editor.blocks.cols.size()
+		_commit.visible = cols > 0
+		_commit.text = "SMOOTH INTO GROUND"
+		_clear.visible = cols > 0
+		_clear.text = "CLEAR BLOCKS"
+		_draft_note.visible = cols > 0
+		_draft_note.text = "%d column%s of blocks" % [cols, "" if cols == 1 else "s"]
 	_undo.disabled = not editor.can_undo()
 	_redo.disabled = not editor.can_redo()
 	_last.disabled = editor.last_start.is_empty()
-	_trace.text = "Trace rides: %s" % ("on" if editor.trace_on else "off")
-	_trace_clear.disabled = not editor.tracer.has_kept()
-	_camera.text = "Camera: " + editor.camera_name()
+	_trace.text = "TRACE: %s" % ("ON" if editor.trace_on else "OFF")
+	_trace_clear.visible = editor.tracer.has_kept()
+	_camera.text = "CAMERA: " + editor.camera_name().to_upper()
 	_sync_flags(tool == T.SPAWN)
 	_prompt_sig = ""
 	_update_prompts()
@@ -476,7 +602,7 @@ func _sync_flags(show: bool) -> void:
 	for c in _flags_box.get_children():
 		_flags_box.remove_child(c)
 		c.queue_free()
-	var head := _label("START FLAGS  %d / 24" % spawns.size(), 11, DIM)
+	var head := _label("START FLAGS  %d / 24" % spawns.size(), 12, DIM)
 	_flags_box.add_child(head)
 	if spawns.is_empty():
 		var none := _label("None yet: click the ground to place one.", 11, DIM)
@@ -492,10 +618,9 @@ func _sync_flags(show: bool) -> void:
 		name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name_l.clip_text = true
 		row.add_child(name_l)
-		_small(row, "Ride", func() -> void: editor.ride_start(index))
-		var del := _small(row, "Delete", func() -> void: editor.delete_start(index))
-		del.add_theme_color_override("font_color", Color("#ff8a80"))
-		del.add_theme_color_override("font_hover_color", Color("#ffb3ab"))
+		_small(row, "RIDE", func() -> void: editor.ride_start(index), true)
+		var del := _small(row, "DELETE", func() -> void: editor.delete_start(index))
+		_paint_button(del, UiStyle.BTN_DARK, Color("#ff9a8f"))
 		_flags_box.add_child(row)
 
 
@@ -516,12 +641,14 @@ func update_readout(hit: Variant, message: String, controller: bool, rewind: boo
 
 
 func update_profile(analysis: Dictionary) -> void:
-	_flights = analysis.get("flights", [])
 	_profile_panel.visible = analysis.has("length") and editor.field_value("show_profile") \
 		and editor.is_drafting()
+	# flight labels only belong to the line on screen (not a line tool's leftovers)
+	_flights = analysis.get("flights", []) if editor.is_drafting() and editor.points.size() >= 2 else []
 	if not _profile_panel.visible:
 		return
-	_summary.text = "%.0f m route · %+.1f m drop · %.0f km/h peak" % [analysis.length, analysis.drop, analysis.speed]
+	var last_built: bool = editor.points.size() < 2
+	_summary.text = ("Last built line · " if last_built else "") + "%.0f m route · %+.1f m drop · %.0f km/h peak" % [analysis.length, analysis.drop, analysis.speed]
 	if analysis.air > 0.0:
 		_summary.text += " · %.2f s longest air at %.0f km/h" % [analysis.air, analysis.takeoff]
 	if not String(analysis.outcome).is_empty():
@@ -601,7 +728,8 @@ func _place_flight_labels() -> void:
 		crash.visible = crash.text != ""
 		box.reset_size()
 		box.position = cam.unproject_position(top) - Vector2(box.size.x * 0.5, box.size.y)
-		box.visible = true
+		var screen := get_viewport().get_visible_rect().grow(-8.0)
+		box.visible = screen.encloses(Rect2(box.position, box.size))
 	for i in range(used, _flight_root.get_child_count()):
 		_flight_root.get_child(i).visible = false
 
@@ -642,7 +770,10 @@ func _update_prompts() -> void:
 	else:
 		list = [["LMB", "Raise" if raise else "Use"], ["Shift", "Lower" if raise else "Opposite"],
 			["1-0", "Tool"], ["Ctrl Z", "Undo"], ["Tab", "Camera"], ["F5", "Test"], ["B", "Ride"]]
-		if editor.is_drafting():
+		if editor.tool == T.BLOCKS:
+			list = [["LMB", "Add"], ["Shift", "Remove"], ["Alt", "Fine"], ["Enter", "Smooth in"], ["1-0", "Tool"],
+				["Ctrl Z", "Undo"], ["Tab", "Camera"], ["F5", "Test"], ["B", "Ride"]]
+		elif editor.is_drafting():
 			list.insert(2, ["Enter", "Build"])
 		elif editor.tool < T.PATH:
 			list.insert(2, ["Alt", "Pick height" if editor.tool in [T.FLATTEN, T.TRAIL] else "Fine"])
@@ -691,6 +822,8 @@ func _value_text(key: String) -> String:
 	if NUMBERS.has(key):
 		if key == "roller_h" and float(v) <= 0.0:
 			return "off"
+		if key == "block_smooth" and float(v) <= 0.0:
+			return "off"
 		if key == "max_grade" and float(v) <= 0.0:
 			return "off"
 		return NUMBERS[key][4] % v
@@ -727,18 +860,60 @@ func _step(key: String, direction: int) -> void:
 
 # ------------------------------------------------------------------ widgets
 
-func _panel() -> PanelContainer:
+func _panel(parent: Node = self) -> PanelContainer:
 	var panel := PanelContainer.new()
 	var style := StyleBoxFlat.new()
 	style.bg_color = PANEL_BG
-	style.set_corner_radius_all(6)
-	style.content_margin_left = 12
-	style.content_margin_right = 12
-	style.content_margin_top = 9
-	style.content_margin_bottom = 10
+	style.set_corner_radius_all(10)
+	style.content_margin_left = 14
+	style.content_margin_right = 14
+	style.content_margin_top = 10
+	style.content_margin_bottom = 12
 	panel.add_theme_stylebox_override("panel", style)
-	add_child(panel)
+	parent.add_child(panel)
 	return panel
+
+
+## A cream pill button with bold condensed caps (the menus' look); `action` is optional.
+func _pill_button(parent: Control, caption: String, size_px: int, action := Callable()) -> Button:
+	var b := Button.new()
+	b.text = caption
+	b.add_theme_font_override("font", UiStyle.bold_font())
+	b.add_theme_font_size_override("font_size", size_px)
+	_paint_button(b, UiStyle.CREAM, UiStyle.INK)
+	if action.is_valid():
+		b.pressed.connect(action)
+	parent.add_child(b)
+	return b
+
+
+## Face + text colour for a pill button; hover darkens a touch, focus (controller) gets a ring.
+func _paint_button(b: Button, face: Color, ink: Color) -> void:
+	var margin_l := 12.0
+	var old := b.get_theme_stylebox("normal") as StyleBoxFlat
+	if b.has_theme_stylebox_override("normal") and old:
+		margin_l = old.content_margin_left
+	var make := func(c: Color, ring: bool) -> StyleBoxFlat:
+		var s := UiStyle.pill(c)
+		s.set_corner_radius_all(6)
+		s.content_margin_left = margin_l
+		s.content_margin_right = 12
+		s.content_margin_top = 2
+		s.content_margin_bottom = 2
+		if ring:
+			s.set_border_width_all(2)
+			s.border_width_bottom = 3
+			s.border_color = Color.WHITE if c == ORANGE else ORANGE
+		return s
+	b.add_theme_stylebox_override("normal", make.call(face, false))
+	b.add_theme_stylebox_override("pressed", make.call(face.darkened(0.12), false))
+	b.add_theme_stylebox_override("hover", make.call(face.darkened(0.07) if face.v > 0.5 else face.lightened(0.12), false))
+	b.add_theme_stylebox_override("hover_pressed", make.call(face.darkened(0.12), false))
+	b.add_theme_stylebox_override("focus", make.call(face, true))
+	b.add_theme_stylebox_override("disabled", make.call(Color(face, 0.35), false))
+	for c in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color"]:
+		b.add_theme_color_override(c, ink)
+	b.add_theme_color_override("font_disabled_color", Color(ink, 0.35))
 
 
 func _label(caption: String, size: int, color: Color) -> Label:
@@ -795,17 +970,10 @@ func _owns(c: Node) -> bool:
 
 
 func _small(parent: Control, caption: String, action: Callable, accent := false) -> Button:
-	var b := Button.new()
-	b.text = caption
-	b.add_theme_font_size_override("font_size", 11)
-	b.custom_minimum_size.y = 22
-	var box := _chip_box()
+	var b := _pill_button(parent, caption, 15, action)
+	b.custom_minimum_size.y = 28
 	if accent:
-		box.bg_color = SELECTED_BG
-		box.border_color = ORANGE
-	b.add_theme_stylebox_override("normal", box)
-	b.pressed.connect(action)
-	parent.add_child(b)
+		_paint_button(b, ORANGE, Color.WHITE)
 	return b
 
 

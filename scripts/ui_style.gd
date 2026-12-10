@@ -1,15 +1,78 @@
 class_name UiStyle
 ## Shared look for the menus (pause, settings): the main menu's style as a Theme.
-## Dark translucent rows; the hovered / focused row turns orange with an accent bar on the left.
+## Loam palette: dark soil-brown panels, warm cream text, a clay accent (the hovered / focused row
+## turns clay with an accent bar on the left) and moss green for the odd highlight.
 
-const ORANGE := Color(0.95, 0.47, 0.16)
-const ROW := Color(0.10, 0.10, 0.11, 0.55)
-const ROW_ON := Color(0.62, 0.33, 0.15, 0.85)
-const PANEL := Color(0.045, 0.05, 0.06, 0.92)
-const TEXT := Color(0.93, 0.93, 0.93)
-const DIM := Color(1, 1, 1, 0.55)
+const ORANGE := Color("#d4743c")              # clay (the accent; name kept for the callers)
+const MOSS := Color("#9fbf63")
+const SOIL := Color(0.07, 0.055, 0.042)
+const ROW := Color(0.15, 0.115, 0.085, 0.6)
+const ROW_ON := Color(0.55, 0.29, 0.14, 0.88)
+const PANEL := Color(0.07, 0.055, 0.042, 0.92)
+const TEXT := Color("#efe7da")
+const DIM := Color(0.94, 0.89, 0.80, 0.55)
+const CREAM := Color("#efe7da")               # button face
+const INK := Color("#2b211a")                 # text on cream
+const BTN_DARK := Color(0.17, 0.13, 0.10, 0.96)   # secondary buttons (Main menu, Quit, Back)
+const UiPointer := preload("res://scripts/ui_pointer.gd")
 
 static var _theme: Theme
+static var _bold: Font
+static var _heavy: Font
+
+
+## Barlow Condensed (SIL OFL, assets/fonts): Bold for buttons, ExtraBold for headings.
+static func bold_font() -> Font:
+	if _bold == null:
+		_bold = load("res://assets/fonts/BarlowCondensed-Bold.ttf")
+	return _bold
+
+
+static func heavy_font() -> Font:
+	if _heavy == null:
+		_heavy = load("res://assets/fonts/BarlowCondensed-ExtraBold.ttf")
+	return _heavy
+
+
+## A solid rounded button face with a darker lip along the bottom.
+static func pill(c: Color) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = c
+	s.set_corner_radius_all(7)
+	s.border_width_bottom = 3
+	s.border_color = c.darkened(0.28)
+	s.content_margin_left = 16
+	s.content_margin_right = 16
+	s.content_margin_top = 6
+	s.content_margin_bottom = 5
+	return s
+
+
+## Cream button with dark condensed text; clay when hovered / focused. dark: the secondary look.
+static func style_button(b: Button, size_px := 22, dark := false) -> void:
+	var face := BTN_DARK if dark else CREAM
+	var text := CREAM if dark else INK
+	b.add_theme_font_override("font", bold_font())
+	b.add_theme_font_size_override("font_size", size_px)
+	b.add_theme_stylebox_override("normal", pill(face))
+	b.add_theme_stylebox_override("disabled", pill(Color(face, 0.3)))
+	for st in ["hover", "focus", "pressed", "hover_pressed"]:
+		b.add_theme_stylebox_override(st, pill(ORANGE))
+	b.add_theme_color_override("font_color", text)
+	for c in ["font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color"]:
+		b.add_theme_color_override(c, Color.WHITE)
+	b.add_theme_color_override("font_disabled_color", Color(text, 0.4))
+
+
+## A pointer arrow for this menu (see ui_pointer.gd).
+static func add_pointer(menu: Control) -> void:
+	menu.add_child(UiPointer.new())
+
+
+static func heading(text: String, size_px: int, color := CREAM) -> Label:
+	var l := label(text, size_px, color)
+	l.add_theme_font_override("font", heavy_font())
+	return l
 
 
 static func theme() -> Theme:
@@ -19,15 +82,22 @@ static func theme() -> Theme:
 	t.default_font_size = 16
 	t.set_color("font_color", "Label", TEXT)
 
-	for type in ["Button", "OptionButton"]:
-		t.set_stylebox("normal", type, box(ROW))
-		t.set_stylebox("disabled", type, box(Color(ROW, 0.3)))
+	# buttons: cream faces, dark condensed text, clay when hovered / focused ("ButtonDark" variation:
+	# the secondary look for Back / Main menu / Quit)
+	for type in ["Button", "OptionButton", "ButtonDark"]:
+		var face := BTN_DARK if type == "ButtonDark" else CREAM
+		var ink := CREAM if type == "ButtonDark" else INK
+		t.set_stylebox("normal", type, pill(face))
+		t.set_stylebox("disabled", type, pill(Color(face, 0.3)))
 		for st in ["hover", "focus", "pressed", "hover_pressed"]:
-			t.set_stylebox(st, type, box(ROW_ON, true))
-		for c in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color",
-				"font_hover_pressed_color"]:
+			t.set_stylebox(st, type, pill(ORANGE))
+		t.set_color("font_color", type, ink)
+		for c in ["font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color"]:
 			t.set_color(c, type, Color.WHITE)
-		t.set_color("font_disabled_color", type, Color(1, 1, 1, 0.3))
+		t.set_color("font_disabled_color", type, Color(ink, 0.4))
+		t.set_font("font", type, bold_font())
+		t.set_font_size("font_size", type, 19)
+	t.set_type_variation("ButtonDark", "Button")
 	t.set_constant("arrow_margin", "OptionButton", 10)
 
 	# check boxes: no box, just the tick and text; focus gets the orange bar like the rows
@@ -44,6 +114,7 @@ static func theme() -> Theme:
 			"font_hover_pressed_color"]:
 		t.set_color(c, "CheckBox", TEXT)
 	t.set_font_size("font_size", "CheckBox", 15)
+	t.set_font("font", "CheckBox", ThemeDB.fallback_font)   # plain text like the slider labels
 	t.set_constant("h_separation", "CheckBox", 10)
 	t.set_icon("unchecked", "CheckBox", _check_icon(false, 1.0))
 	t.set_icon("checked", "CheckBox", _check_icon(true, 1.0))
@@ -71,7 +142,7 @@ static func theme() -> Theme:
 
 	# drop-down lists
 	var pop := StyleBoxFlat.new()
-	pop.bg_color = Color(0.07, 0.075, 0.09, 0.98)
+	pop.bg_color = Color(0.085, 0.066, 0.05, 0.98)
 	pop.set_corner_radius_all(4)
 	pop.set_content_margin_all(4)
 	t.set_stylebox("panel", "PopupMenu", pop)
@@ -126,7 +197,7 @@ static func section(text: String) -> VBoxContainer:
 	v.add_child(gap)
 	v.add_child(label(text.to_upper(), 13, ORANGE))
 	var line := ColorRect.new()
-	line.color = Color(1, 1, 1, 0.1)
+	line.color = Color(0.94, 0.89, 0.80, 0.12)
 	line.custom_minimum_size.y = 1
 	v.add_child(line)
 	return v
@@ -136,8 +207,8 @@ static func section(text: String) -> VBoxContainer:
 static func chip(text: String) -> PanelContainer:
 	var p := PanelContainer.new()
 	var b := StyleBoxFlat.new()
-	b.bg_color = Color(0.22, 0.23, 0.25, 0.92)
-	b.border_color = Color(1, 1, 1, 0.3)
+	b.bg_color = Color(0.24, 0.19, 0.15, 0.92)
+	b.border_color = Color(0.94, 0.89, 0.80, 0.3)
 	b.set_border_width_all(1)
 	b.set_corner_radius_all(3)
 	b.content_margin_left = 5

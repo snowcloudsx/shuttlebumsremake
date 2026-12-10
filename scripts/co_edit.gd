@@ -612,14 +612,14 @@ func _build_ui() -> void:
 	_ui = PanelContainer.new()
 	_ui.theme = UiStyle.theme()
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.055, 0.06, 0.07, 0.88)
-	style.set_corner_radius_all(6)
-	style.set_content_margin_all(10)
+	style.bg_color = Color(0.07, 0.055, 0.042, 0.9)
+	style.set_corner_radius_all(10)
+	style.set_content_margin_all(12)
 	_ui.add_theme_stylebox_override("panel", style)
-	_ui.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_ui.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_ui.offset_right = -16
-	_ui.offset_top = 14
+	# top-left under the Workshop toolbar (its settings card is on the right)
+	_ui.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_ui.offset_left = 16
+	_ui.offset_top = 128
 	_ui.custom_minimum_size.x = 240
 	add_child(_ui)
 	_ui_box = VBoxContainer.new()

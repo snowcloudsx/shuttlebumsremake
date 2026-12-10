@@ -43,7 +43,21 @@ const DIRT := Color(0.66, 0.50, 0.38)
 const DIRT_DARK := Color(0.50, 0.37, 0.25)
 const LOAM := Color(0.27, 0.23, 0.18)       # dark grey-brown loam round the trail (day2video3 #9)
 
-enum Tool { RAISE, LOWER, SMOOTH, FLATTEN, TRAIL, ERASE, ROUGHEN, PAINT, CLEAR, RESTORE, PATH, LIP, JUMP, OBJECT, WOOD, SPAWN, BERM, GATE }
+enum Tool { RAISE, LOWER, SMOOTH, FLATTEN, TRAIL, ERASE, ROUGHEN, PAINT, CLEAR, RESTORE, PATH, LIP, JUMP, OBJECT, WOOD, SPAWN, BERM, GATE, BLOCKS }
+
+## Map styles. The style travels in the save file (flag STYLE_FLAG), so shared / co-edited /
+## backed-up maps load on the right ground; the other style's edits wait in user://maps.
+enum Style { GREEN_HILLS, RIDGELANDS }
+const STYLE_NAMES := ["Green Hills", "Ridgelands"]
+const STYLE_KEYS := ["green_hills", "ridgelands"]
+const STYLE_FLAG := 8
+# Ridgelands palette: warm olive grass, orange sandy dirt
+const R_GRASS := Color(0.36, 0.50, 0.10)
+const R_GRASS_DARK := Color(0.26, 0.40, 0.07)
+const R_DIRT := Color(0.80, 0.53, 0.28)
+const R_DIRT_DARK := Color(0.64, 0.40, 0.19)
+const R_LOAM := Color(0.52, 0.38, 0.22)
+const MAP_STASH := "user://maps/%s.bin"
 
 ## Trail control points (x, z), run through a Catmull-Rom spline.
 const TRAIL_CTRL := [
@@ -73,6 +87,10 @@ var web_rendering := OS.has_feature("web")
 var _chunk_size := CHUNK
 
 var _spawn_h := 0.0
+var style: int = Style.GREEN_HILLS
+var trail_w := TRAIL_W                    # Ridgelands: narrow ridge singletrack
+var _r_ridge := FastNoiseLite.new()
+var _r_warp := FastNoiseLite.new()
 var _has_ridge := true
 var has_roller_line := false
 var editor_data: Dictionary = {}
@@ -100,25 +118,33 @@ func generate(sd: int) -> void:
 	pm.friction = 0.9
 	pm.bounce = 0.0
 	physics_material_override = pm
+	style = saved_style()
 	_init_noise(sd)
 	_spawn_h = _raw_height(SPAWN.x, SPAWN.y)
 	heights.resize(N * N)
 	dirt.resize(N * N)
 	dirt.fill(0.0)
 	_coln.resize(N * N)
+	var ridgelands := style == Style.RIDGELANDS
+	trail_w = 4.5 if ridgelands else TRAIL_W
 	for j in N:
 		var z := float(j) - HALF
 		for i in N:
 			var x := float(i) - HALF
-			heights[j * N + i] = _base_height(x, z)
+			heights[j * N + i] = 0.0 if ridgelands else _base_height(x, z)
 			_coln[j * N + i] = _n_col.get_noise_2d(x, z)
-	_carve_trail()
+	if ridgelands:
+		_ridgelands_heights(sd)
+		_carve_trail(_plan_ridge_trail(), 120.0, 60.0, 30, true)
+	else:
+		_carve_trail(TRAIL_CTRL)
 	var green_heights := heights.duplicate()
 	var green_dirt := dirt.duplicate()
-	_carve_ridge()
+	if not ridgelands:
+		_carve_ridge()
 	_original_heights = heights.duplicate()
 	_original_dirt = dirt.duplicate()
-	_has_ridge = true
+	_has_ridge = not ridgelands
 	has_roller_line = false
 	editor_data = {}
 	_modified.clear()
@@ -126,7 +152,7 @@ func generate(sd: int) -> void:
 	_loaded_dense = false
 	if _load_edits(green_heights, green_dirt):
 		print("terrain: loaded saved trail edits")
-	else:
+	elif not ridgelands:
 		_carve_rollers()
 	if not _has_ridge:
 		_original_heights = green_heights
@@ -186,15 +212,168 @@ func _base_height(x: float, z: float) -> float:
 	return lerpf(h, _spawn_h + _n_small.get_noise_2d(x, z) * 0.2, w * 0.9)
 
 
+# ---------------------------------------------------------------- Ridgelands
+
+## Tall, rounded grass hills joined by long ridgelines: ridged noise (crests where the noise
+## crosses zero), domain-warped so the ridges wander, blurred so the tops are round.
+const RIDGE_RELIEF := 78.0
+
+func _ridgelands_heights(sd: int) -> void:
+	_r_ridge.seed = sd + 11
+	_r_ridge.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_r_ridge.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	_r_ridge.frequency = 0.0036
+	_r_ridge.fractal_octaves = 2
+	_r_ridge.fractal_gain = 0.35
+	_r_warp.seed = sd + 12
+	_r_warp.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_r_warp.fractal_type = FastNoiseLite.FRACTAL_FBM
+	_r_warp.frequency = 0.004
+	_r_warp.fractal_octaves = 2
+	var lo := INF
+	var hi := -INF
+	for j in N:
+		var z := float(j) - HALF
+		for i in N:
+			var x := float(i) - HALF
+			var wx := x + _r_warp.get_noise_2d(x, z) * 40.0
+			var wz := z + _r_warp.get_noise_2d(x + 517.0, z - 211.0) * 40.0
+			var h := _r_ridge.get_noise_2d(wx, wz) + 0.45 * _n_big.get_noise_2d(x, z)
+			heights[j * N + i] = h
+			lo = minf(lo, h)
+			hi = maxf(hi, h)
+	for k in N * N:
+		var t := clampf((heights[k] - lo) / maxf(hi - lo, 0.001), 0.0, 1.0)   # (float32 rounding can dip below lo)
+		heights[k] = pow(t, 1.5) * RIDGE_RELIEF
+	heights = _blur2d(heights, N, 4, 2)
+	for j in N:
+		var z := float(j) - HALF
+		for i in N:
+			var x := float(i) - HALF
+			heights[j * N + i] += _n_mid.get_noise_2d(x, z) * 1.2 + _n_small.get_noise_2d(x, z) * 0.25
+
+
+## Box blur of a w*w grid (r cells, `passes` times), sliding sums so it's O(cells).
+static func _blur2d(a: PackedFloat32Array, w: int, r: int, passes: int) -> PackedFloat32Array:
+	var tmp := PackedFloat32Array()
+	tmp.resize(w * w)
+	var inv := 1.0 / float(2 * r + 1)
+	for _p in passes:
+		for j in w:
+			var row := j * w
+			var acc := 0.0
+			for d in range(-r, r + 1):
+				acc += a[row + clampi(d, 0, w - 1)]
+			for i in w:
+				tmp[row + i] = acc * inv
+				acc += a[row + mini(i + r + 1, w - 1)] - a[row + maxi(i - r, 0)]
+		for i in w:
+			var acc := 0.0
+			for d in range(-r, r + 1):
+				acc += tmp[clampi(d, 0, w - 1) * w + i]
+			for j in w:
+				a[j * w + i] = acc * inv
+				acc += tmp[mini(j + r + 1, w - 1) * w + i] - tmp[maxi(j - r, 0) * w + i]
+	return a
+
+
+## A* over a 4 m grid that likes ridge crests and going downhill: from the highest summit to a
+## low point far away. Returns control points for the trail spline.
+class RidgePlanner extends AStar2D:
+	var h := PackedFloat32Array()
+	var crest := PackedFloat32Array()
+
+	func _compute_cost(a: int, b: int) -> float:
+		var d := get_point_position(a).distance_to(get_point_position(b))
+		var grade := (h[b] - h[a]) / d
+		var c := d * (1.0 + 2.5 * (1.0 - crest[b]))     # likes crests, but will contour round knobs
+		if grade > 0.0:
+			c += d * grade * 120.0                                # climbing
+		else:
+			c += d * 200.0 * pow(maxf(-grade - 0.22, 0.0), 2.0)   # steeper than ~12 deg
+		return c
+
+	func _estimate_cost(a: int, b: int) -> float:
+		return get_point_position(a).distance_to(get_point_position(b))
+
+
+func _plan_ridge_trail() -> Array:
+	const C := 4                      # grid step (m)
+	var w := (N - 1) / C + 1          # 129
+	var pl := RidgePlanner.new()
+	pl.h.resize(w * w)
+	for cj in w:
+		for ci in w:
+			pl.h[cj * w + ci] = heights[cj * C * N + ci * C]
+	# crest: how far a cell stands above its 20 m surroundings, 0..1
+	var blur := _blur2d(pl.h.duplicate(), w, 5, 2)
+	pl.crest.resize(w * w)
+	for k in w * w:
+		pl.crest[k] = clampf((pl.h[k] - blur[k]) / 3.0, 0.0, 1.0)
+	var margin := 12                  # cells (48 m) off the map edge
+	var start := -1
+	for cj in range(margin, w - margin):
+		for ci in range(margin, w - margin):
+			var k := cj * w + ci
+			pl.add_point(k, Vector2(ci * C, cj * C))
+			if start < 0 or pl.h[k] > pl.h[start]:
+				start = k
+	for cj in range(margin, w - margin):
+		for ci in range(margin, w - margin):
+			var k := cj * w + ci
+			for o: Vector2i in [Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1), Vector2i(-1, 1)]:
+				var x := ci + o.x
+				var y := cj + o.y
+				if x >= margin and y >= margin and x < w - margin and y < w - margin:
+					pl.connect_points(k, y * w + x)
+	var sp := pl.get_point_position(start)
+	# end candidates: the lowest ground in each 64 m block far enough away; keep the route that
+	# climbs least (a trail that has to cross a valley to reach its end climbs out of it)
+	var best_in := {}
+	for k: int in pl.get_point_ids():
+		var pos := pl.get_point_position(k)
+		if pos.distance_to(sp) < 260.0:
+			continue
+		var cell := Vector2i(int(pos.x / 64.0), int(pos.y / 64.0))
+		if not best_in.has(cell) or pl.h[k] < pl.h[best_in[cell]]:
+			best_in[cell] = k
+	var cands: Array = best_in.values()
+	cands.sort_custom(func(a: int, b: int) -> bool: return pl.h[a] < pl.h[b])
+	var path := PackedVector2Array()
+	var best_score := INF
+	for goal: int in cands.slice(0, 8):
+		var ids := pl.get_id_path(start, goal)
+		var climb := 0.0
+		for k in range(1, ids.size()):
+			climb += maxf(pl.h[ids[k]] - pl.h[ids[k - 1]], 0.0)
+		var drop := pl.h[start] - pl.h[goal]
+		var score := climb * 4.0 - drop - ids.size() * C * 0.05
+		if score < best_score:
+			best_score = score
+			path = pl.get_point_path(start, goal)
+	# every other grid point, relaxed so the 4 m grid's zig-zags go
+	var pts: Array[Vector2] = []
+	for k in range(0, path.size(), 2):
+		pts.append(path[k] - Vector2(HALF, HALF))
+	if path.size() > 0 and (path.size() - 1) % 2 != 0:
+		pts.append(path[path.size() - 1] - Vector2(HALF, HALF))
+	for _p in 4:
+		var nx := pts.duplicate()
+		for k in range(1, pts.size() - 1):
+			nx[k] = pts[k] * 0.5 + (pts[k - 1] + pts[k + 1]) * 0.25
+		pts = nx
+	print("ridgelands: trail %d pts" % pts.size())
+	return pts
+
+
 static func _cr(p0: Vector2, p1: Vector2, p2: Vector2, p3: Vector2, t: float) -> Vector2:
 	var t2 := t * t
 	var t3 := t2 * t
 	return 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
 
 
-func _sample_trail() -> void:
+func _sample_trail(c: Array) -> void:
 	var dense := PackedVector2Array()
-	var c: Array = TRAIL_CTRL
 	for k in c.size() - 1:
 		var p0: Vector2 = c[maxi(k - 1, 0)]
 		var p1: Vector2 = c[k]
@@ -241,8 +420,10 @@ func _jump_h(s: float) -> float:
 	return 0.0
 
 
-func _carve_trail() -> void:
-	_sample_trail()
+## `jump_gap`: metres between generated jumps; `smooth_r`: how far (samples) the trail's height is
+## averaged, i.e. how much it cuts humps and fills dips.
+func _carve_trail(ctrl: Array, jump_gap := 55.0, first_jump := 45.0, smooth_r := 24, flow := false) -> void:
+	_sample_trail(ctrl)
 	var m := _trail.size()
 	var tang := PackedVector2Array()
 	tang.resize(m)
@@ -259,9 +440,11 @@ func _carve_trail() -> void:
 	ht.resize(m)
 	for k in m:
 		ht[k] = get_height(_trail[k].x, _trail[k].y)
-	ht = _smooth(ht, 24, 3)
+	ht = _smooth(ht, smooth_r, 3)
+	if flow:
+		ht = _flow_profile(ht)
 	_jumps.clear()
-	var s := 45.0
+	var s := first_jump
 	var jt := 0
 	while s < m * DS - 40.0:
 		var straight := true
@@ -272,7 +455,7 @@ func _carve_trail() -> void:
 		if straight:
 			_jumps.append([s, jt % 2])
 			jt += 1
-			s += 55.0
+			s += jump_gap
 		else:
 			s += 6.0
 	var best_d := PackedFloat32Array()
@@ -305,7 +488,8 @@ func _carve_trail() -> void:
 					best_d[idx] = d2
 					best_k[idx] = k
 					best_lat[idx] = dx * nrm.x + dz * nrm.y
-	var core := TRAIL_W * 0.5
+	var core := trail_w * 0.5
+	var dirt_edge := 2.5 if trail_w >= TRAIL_W else 1.0      # Ridgelands: a crisp narrow ribbon
 	var ri := core + 7.0
 	for idx in N * N:
 		var k := best_k[idx]
@@ -325,7 +509,49 @@ func _carve_trail() -> void:
 		var blend := 1.0 - smoothstep(core + 0.5, ri, al)
 		heights[idx] = lerpf(heights[idx], target, blend)
 		# soft ~2.5-3 m ramp: the ground shader cuts a crisp edge at dirt ~0.56 (a steep ramp follows the 1 m triangles)
-		dirt[idx] = 1.0 - smoothstep(core - 0.5, core + 2.5, al)
+		dirt[idx] = 1.0 - smoothstep(core - 0.5, core + dirt_edge, al)
+
+
+## Ridgelands trail heights: never uphill, and the drop gathered into steeper rolls so there are
+## long flat runs between them.
+const FLOW_SEG := 48.0          # m per flat + roll
+const FLOW_FLAT := 0.6          # share of each segment that's (nearly) flat, at most
+const FLOW_MAX := 0.38          # steepest grade in a roll
+const FLOW_DEV := 3.5           # most the trail may sit above / below the (smoothed) ground
+static func _flow_profile(ht: PackedFloat32Array) -> PackedFloat32Array:
+	var m := ht.size()
+	if m < 4:
+		return ht
+	# monotone: halfway between "cut every hump" (running min) and "fill every dip" (running max
+	# from the bottom), so it stays near the ground
+	var lo := ht.duplicate()
+	var hi := ht.duplicate()
+	for k in range(1, m):
+		lo[k] = minf(lo[k], lo[k - 1])
+	for k in range(m - 2, -1, -1):
+		hi[k] = maxf(hi[k], hi[k + 1])
+	var mono := PackedFloat32Array()
+	mono.resize(m)
+	for k in m:
+		mono[k] = 0.5 * (lo[k] + hi[k])
+	# terraces: each segment keeps its start / end height, but its drop happens in the last part
+	var seg := int(FLOW_SEG / DS)
+	var out := mono.duplicate()
+	var a := 0
+	while a < m - 1:
+		var b := mini(a + seg, m - 1)
+		if m - 1 - b < seg / 2:
+			b = m - 1
+		var drop := mono[a] - mono[b]
+		var length := float(b - a) * DS
+		# the roll: steep enough to gather the drop, never past ~FLOW_MAX at its steepest
+		var roll := clampf(drop * 1.5 / FLOW_MAX / maxf(length, 1.0), 1.0 - FLOW_FLAT, 1.0)
+		for k in range(a, b + 1):
+			var u := float(k - a) / float(maxi(b - a, 1))
+			var f := u if roll >= 0.999 else 0.1 * u + 0.9 * smoothstep(1.0 - roll, 1.0, u)
+			out[k] = clampf(mono[a] - drop * f, ht[k] - FLOW_DEV, ht[k] + FLOW_DEV)
+		a = b
+	return _smooth(out, 6, 2)      # round the lips of the rolls
 
 
 static func _smooth(a: PackedFloat32Array, r: int, passes: int) -> PackedFloat32Array:
@@ -448,6 +674,11 @@ static func _ridge_height(s: float) -> float:
 
 
 func spawn_transform() -> Transform3D:
+	if style == Style.RIDGELANDS and _trail.size() > 30:
+		var a := _trail[6]
+		var d := _trail[30] - a
+		var b := Basis.looking_at(Vector3(d.x, 0.0, d.y).normalized(), Vector3.UP)
+		return Transform3D(b, Vector3(a.x, get_height(a.x, a.y), a.y))
 	var p := RIDGE_START - Vector2(0.0, 2.0) if _has_ridge else SPAWN
 	return Transform3D(Basis(), Vector3(p.x, get_height(p.x, p.y), p.y))
 
@@ -492,9 +723,11 @@ func _roller_area_clear(saved_heights: PackedFloat32Array, saved_dirt: PackedFlo
 ## Apply one brush step. strength is metres per second at the brush centre.
 func apply_brush(center: Vector3, radius: float, strength: float, tool: int, dt: float, flat_h := 0.0,
 		edge := 1.0, paint := 1.0, reverse := false) -> void:
-	# a 1 m grid can't hold a brush smaller than ~2 m: below that the centre vertex outruns its
-	# neighbours and every dab is a spike. Keep the footprint at least 2.6 m.
-	radius = maxf(radius, 2.6)
+	# On a 1 m grid a brush has to reach the four neighbours of the vertex under it or every dab is
+	# a spike. Small sizes (down to 1 m) keep shrinking, but the falloff reaches out to at least
+	# 1.5 m so the neighbours always take part: a 1 m dab is a soft bump about 3 m across.
+	radius = maxf(radius, 1.0)
+	radius += 0.5 * (1.0 - smoothstep(1.0, 2.6, radius))
 	var i0 := maxi(int(floor(center.x - radius + HALF)), 1)
 	var i1 := mini(int(ceil(center.x + radius + HALF)), N - 2)
 	var j0 := maxi(int(floor(center.z - radius + HALF)), 1)
@@ -870,7 +1103,8 @@ func save_edits() -> bool:
 		return false
 	f.store_32(SAVE_VERSION)
 	f.store_32(N)
-	f.store_8(int(_has_ridge) | (int(has_roller_line) << 1) | (0 if _sparse_save else DENSE_SAVE))
+	f.store_8(int(_has_ridge) | (int(has_roller_line) << 1) | (0 if _sparse_save else DENSE_SAVE)
+		| (STYLE_FLAG if style == Style.RIDGELANDS else 0))
 	if _sparse_save:
 		var bytes := PackedByteArray()
 		bytes.resize(_modified.size() * 12)
@@ -971,8 +1205,61 @@ func _track_modified(index: int, value: Vector2) -> void:
 
 
 static func clear_saved_edits() -> void:
+	var st := saved_style()
 	if FileAccess.file_exists(SAVE_PATH):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE_PATH))
+	if st != Style.GREEN_HILLS:
+		_write_blank(st)         # a reset keeps you on the same map
+
+
+func map_title() -> String:
+	return STYLE_NAMES[style]
+
+
+## Which ground the current save is for (no save = Green Hills).
+static func saved_style() -> int:
+	if not FileAccess.file_exists(SAVE_PATH):
+		return Style.GREEN_HILLS
+	var f := FileAccess.open_compressed(SAVE_PATH, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
+	if f == null or f.get_length() < 9:
+		return Style.GREEN_HILLS
+	var version := f.get_32()
+	if f.get_32() != N or version < ROLLER_SAVE:
+		return Style.GREEN_HILLS
+	return Style.RIDGELANDS if (f.get_8() & STYLE_FLAG) != 0 else Style.GREEN_HILLS
+
+
+## Puts the current map's save aside and brings back the other style's (or a fresh one).
+## Reload the scene afterwards.
+static func switch_style(to: int) -> void:
+	var from := saved_style()
+	if from == to:
+		return
+	DirAccess.make_dir_recursive_absolute("user://maps")
+	var live := ProjectSettings.globalize_path(SAVE_PATH)
+	var mine := ProjectSettings.globalize_path(MAP_STASH % STYLE_KEYS[from])
+	var theirs := ProjectSettings.globalize_path(MAP_STASH % STYLE_KEYS[to])
+	if FileAccess.file_exists(mine):
+		DirAccess.remove_absolute(mine)
+	if FileAccess.file_exists(live):
+		DirAccess.rename_absolute(live, mine)
+	if FileAccess.file_exists(theirs):
+		DirAccess.rename_absolute(theirs, live)
+	elif to != Style.GREEN_HILLS:
+		_write_blank(to)
+
+
+## An empty (no edits) save that only says which ground it's on.
+static func _write_blank(st: int) -> void:
+	var f := FileAccess.open_compressed(SAVE_PATH, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
+	if f == null:
+		return
+	f.store_32(SAVE_VERSION)
+	f.store_32(N)
+	f.store_8(STYLE_FLAG if st == Style.RIDGELANDS else 0)
+	f.store_32(0)
+	f.store_var({})
+	f.close()
 
 
 # ---------------------------------------------------------------- build
@@ -980,7 +1267,7 @@ static func clear_saved_edits() -> void:
 func _vertex_color(idx: int, nrm: Vector3) -> Color:
 	var v := _coln[idx]
 	var slope := clampf((1.0 - nrm.y) * 4.0, 0.0, 1.0)
-	var g := GRASS.lerp(GRASS_DARK, clampf(0.35 + v * 0.6 + slope * 0.3, 0.0, 1.0) * 0.6)
+	var g := (R_GRASS if style == Style.RIDGELANDS else GRASS).lerp(R_GRASS_DARK if style == Style.RIDGELANDS else GRASS_DARK, clampf(0.35 + v * 0.6 + slope * 0.3, 0.0, 1.0) * 0.6)
 	# the dirt is mixed in per pixel by terrain_ground.gdshader (UV = dirt, noise)
 	return g
 
@@ -1033,9 +1320,10 @@ func _build_mesh() -> void:
 			0.52: _grid_indices(_chunk_size, 8)}
 	_mat = ShaderMaterial.new()
 	_mat.shader = preload("res://scripts/terrain_ground.gdshader")
-	_mat.set_shader_parameter("dirt_color", DIRT)
-	_mat.set_shader_parameter("dirt_dark", DIRT_DARK)
-	_mat.set_shader_parameter("loam_color", LOAM)
+	var rl := style == Style.RIDGELANDS
+	_mat.set_shader_parameter("dirt_color", R_DIRT if rl else DIRT)
+	_mat.set_shader_parameter("dirt_dark", R_DIRT_DARK if rl else DIRT_DARK)
+	_mat.set_shader_parameter("loam_color", R_LOAM if rl else LOAM)
 	for cj in range(0, N - 1, _chunk_size):
 		for ci in range(0, N - 1, _chunk_size):
 			var mi := MeshInstance3D.new()

@@ -20,7 +20,7 @@ const LANDING_EDGE := preload("res://scripts/landing_edge.gdshader")
 const HINTS_FOR := 10.0          # seconds the control hints stay up at the start of a run
 
 var settings := {
-	"cam_distance": 4.3, "cam_height": 1.6, "fov": 70.0,
+	"cam_distance": 4.3, "cam_height": 1.6, "fov": 70.0, "fisheye": 0.3,
 	"ride_motion": 0.8, "ride_volume": 0.8, "amb_volume": 0.7,
 	"steer_sens": 1.0, "whip_strength": 1.0, "pop_strength": 1.0,
 	"invert_lean": false, "show_controls": true, "show_telemetry": not OS.has_feature("web"),
@@ -446,7 +446,7 @@ func _build_menu() -> void:
 	_pause_page.add_theme_constant_override("separation", 6)
 	_pause_page.custom_minimum_size = Vector2(440, 0)
 	_menu.add_child(_pause_page)
-	_pause_page.add_child(UiStyle.label("PAUSED", 40, Color.WHITE))
+	_pause_page.add_child(UiStyle.heading("PAUSED", 46))
 	_pause_map = UiStyle.label(map_name.to_upper(), 14, UiStyle.ORANGE)
 	_pause_page.add_child(_pause_map)
 	var stats := HBoxContainer.new()
@@ -482,15 +482,16 @@ func _build_menu() -> void:
 	_menu_button(_pause_page, "Trail Workshop", func() -> void: editor_requested.emit())
 	_menu_button(_pause_page, "Community maps", func() -> void: community_requested.emit("maps"))
 	_settings_button = _menu_button(_pause_page, "Settings", _show_settings.bind(true))
-	_menu_button(_pause_page, "Main menu", func() -> void: main_menu_requested.emit())
+	_menu_button(_pause_page, "Main menu", func() -> void: main_menu_requested.emit()).theme_type_variation = "ButtonDark"
 	if OS.get_name() != "Web":
-		_menu_button(_pause_page, "Quit", func() -> void: get_tree().quit())
+		_menu_button(_pause_page, "Quit", func() -> void: get_tree().quit()).theme_type_variation = "ButtonDark"
+	UiStyle.add_pointer(_menu)
 
 	# ---- settings page: three columns of sections
 	_settings_page = VBoxContainer.new()
 	_settings_page.add_theme_constant_override("separation", 10)
 	_menu.add_child(_settings_page)
-	_settings_page.add_child(UiStyle.label("SETTINGS", 32, Color.WHITE))
+	_settings_page.add_child(UiStyle.heading("SETTINGS", 38))
 	# (the back button below returns to whichever menu opened settings)
 	var cols := HBoxContainer.new()
 	cols.add_theme_constant_override("separation", 40)
@@ -504,6 +505,7 @@ func _build_menu() -> void:
 	_slider(left, "Height", "cam_height", 0.5, 4.0, 0.1)
 	_slider(left, "Field of view", "fov", 50.0, 100.0, 1.0)
 	_slider(left, "Camera motion", "ride_motion", 0.0, 1.0, 0.05)
+	_slider(left, "Helmet cam fisheye", "fisheye", 0.0, 0.4, 0.05)
 	left.add_child(UiStyle.section("Sound"))
 	_slider(left, "Ride volume", "ride_volume", 0.0, 1.0, 0.05)
 	_slider(left, "Ambience", "amb_volume", 0.0, 1.0, 0.05)
@@ -534,7 +536,7 @@ func _build_menu() -> void:
 	var back_row := HBoxContainer.new()
 	back_row.alignment = BoxContainer.ALIGNMENT_END
 	_settings_back = Button.new()
-	_settings_back.text = "Back"
+	_settings_back.text = "BACK"
 	_settings_back.custom_minimum_size = Vector2(200, 40)
 	_settings_back.pressed.connect(_show_settings.bind(false))
 	back_row.add_child(_settings_back)
@@ -553,10 +555,9 @@ func _column(parent: Control) -> VBoxContainer:
 
 func _menu_button(parent: Control, text: String, cb: Callable) -> Button:
 	var b := Button.new()
-	b.text = text
-	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	b.custom_minimum_size.y = 40
-	b.add_theme_font_size_override("font_size", 18)
+	b.text = text.to_upper()
+	b.custom_minimum_size.y = 44
+	b.add_theme_font_size_override("font_size", 23)
 	b.mouse_entered.connect(func() -> void:
 		if not b.disabled:
 			b.grab_focus())

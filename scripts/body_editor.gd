@@ -7,7 +7,7 @@ extends Control
 
 signal closed
 
-const ORANGE := Color(0.95, 0.47, 0.16)
+const ORANGE := Color("#d4743c")       # clay (Loam palette, UiStyle)
 const LOOK_BLUE := Color(0.35, 0.65, 0.98)
 const PANEL_W := 440.0
 const BG := Color(0.09, 0.09, 0.10, 0.94)

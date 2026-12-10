@@ -1,6 +1,6 @@
 class_name MainMenu
 extends Control
-## Title screen shown at launch (and from Pause > Main menu): big title top-left, orange map
+## Title screen shown at launch (and from Pause > Main menu): the LOAM wordmark top-left, clay map
 ## name, and rows (RIDE, MULTIPLAYER, COMMUNITY MAPS, GARAGE, SETTINGS; RACE appears under RIDE when
 ## the map has a track). Top right: your profile button (account, friends, your posts).
 ## Roller line and Trail Workshop are in the pause menu; Body position is in the Garage.
@@ -15,7 +15,7 @@ signal garage_pressed
 signal settings_pressed
 signal quit_pressed
 
-const ORANGE := Color(0.95, 0.47, 0.16)
+const ORANGE := Color("#d4743c")       # clay (Loam palette, UiStyle)
 const ROW_W := 420.0
 
 var map_name := "Green Hills"
@@ -37,9 +37,9 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	# dark gradient on the left so the menu reads over the world
 	var g := Gradient.new()
-	g.set_color(0, Color(0.03, 0.03, 0.04, 0.88))
-	g.set_color(1, Color(0.03, 0.03, 0.04, 0.0))
-	g.add_point(0.45, Color(0.03, 0.03, 0.04, 0.7))
+	g.set_color(0, Color(0.05, 0.035, 0.025, 0.9))
+	g.set_color(1, Color(0.05, 0.035, 0.025, 0.0))
+	g.add_point(0.45, Color(0.05, 0.035, 0.025, 0.72))
 	var gt := GradientTexture2D.new()
 	gt.gradient = g
 	gt.fill_from = Vector2(0, 0)
@@ -56,27 +56,34 @@ func _ready() -> void:
 	col.position = Vector2(64, 60)
 	col.add_theme_constant_override("separation", 0)
 	add_child(col)
-	var title := _text("MTB SIM", 64, Color.WHITE)
-	col.add_child(title)
+	col.add_child(_wordmark())
 	var sub := _text(map_name.to_upper(), 15, ORANGE)
 	col.add_child(sub)
 	var gap := Control.new()
 	gap.custom_minimum_size = Vector2(0, 26)
 	col.add_child(gap)
 	_list = VBoxContainer.new()
-	_list.add_theme_constant_override("separation", 6)
+	_list.add_theme_constant_override("separation", 8)
 	col.add_child(_list)
 	_row("RIDE", "free ride", func() -> void: ride_pressed.emit())
 	_race = _row("RACE", "timed run", func() -> void: race_pressed.emit())
 	_race.hide()
 	_row("MULTIPLAYER", "ride with others online", func() -> void: multiplayer_pressed.emit())
 	_row("COMMUNITY MAPS", "ride other people's trails", func() -> void: community_pressed.emit())
+	# the generated ground: Green Hills or Ridgelands (your edits on each are kept separately)
+	var cur := Terrain.saved_style()
+	var other := 1 - cur
+	_row("MAP: " + String(Terrain.STYLE_NAMES[cur]).to_upper(), "switch to " + String(Terrain.STYLE_NAMES[other]),
+		func() -> void:
+			Terrain.switch_style(other)
+			get_tree().reload_current_scene())
 	_row("GARAGE", "kit, paint, outfits", func() -> void: garage_pressed.emit())
 	_row("SETTINGS", "", func() -> void: settings_pressed.emit())
 	if OS.get_name() != "Web":
 		_row("QUIT", "", func() -> void: quit_pressed.emit())
+	UiStyle.add_pointer(_list)
 	_build_profile_button()
-	var hint := _text("Enter / (A)  select      Arrows / D-pad  move", 12, Color(1, 1, 1, 0.45))
+	var hint := _text("Enter / (A)  select      Arrows / D-pad  move", 12, Color(UiStyle.DIM, 0.45))
 	hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
 	hint.offset_left = 64
 	hint.offset_top = -48
@@ -102,9 +109,9 @@ func _build_profile_button() -> void:
 	_pfp.focus_mode = Control.FOCUS_ALL
 	_pfp.tooltip_text = "Your profile: friends, your maps and outfits, account"
 	for st in ["normal", "disabled"]:
-		_pfp.add_theme_stylebox_override(st, _pill(Color(0.10, 0.10, 0.11, 0.6), false))
+		_pfp.add_theme_stylebox_override(st, _pill(UiStyle.ROW, false))
 	for st in ["hover", "focus", "pressed", "hover_pressed"]:
-		_pfp.add_theme_stylebox_override(st, _pill(Color(0.18, 0.18, 0.2, 0.85), true))
+		_pfp.add_theme_stylebox_override(st, _pill(Color(0.23, 0.18, 0.14, 0.88), true))
 	_pfp.pressed.connect(func() -> void: profile_pressed.emit())
 	add_child(_pfp)
 	var h := HBoxContainer.new()
@@ -131,7 +138,7 @@ func _build_profile_button() -> void:
 	_pfp_dot = Icons.rect("dot", 9, Color("#5fd38d"))
 	_pfp_dot.hide()
 	online_row.add_child(_pfp_dot)
-	_pfp_online = _text("", 12, Color(1, 1, 1, 0.55))
+	_pfp_online = _text("", 12, UiStyle.DIM)
 	_pfp_online.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	online_row.add_child(_pfp_online)
 	var avatar := Panel.new()
@@ -188,7 +195,7 @@ func update_profile() -> void:
 	if waiting > 0:
 		bits.append("%d request%s" % [waiting, "" if waiting == 1 else "s"])
 	_pfp_online.text = "  ·  ".join(bits) if not bits.is_empty() else "profile & friends"
-	_pfp_online.add_theme_color_override("font_color", Color("#5fd38d") if online > 0 else Color(1, 1, 1, 0.55))
+	_pfp_online.add_theme_color_override("font_color", Color("#5fd38d") if online > 0 else UiStyle.DIM)
 	_pfp_dot.visible = online > 0
 
 
@@ -225,6 +232,31 @@ func set_interactive(on: bool) -> void:
 	_pfp.modulate.a = 1.0 if on else 0.35
 
 
+## The title: LOAM in wide-spaced heavy capitals over three thin soil layers (moss, clay, loam).
+func _wordmark() -> Control:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
+	var title := _text("LOAM", 104, UiStyle.TEXT)
+	title.add_theme_font_override("font", UiStyle.heavy_font())
+	title.add_theme_constant_override("line_spacing", -18)
+	title.add_theme_constant_override("shadow_offset_y", 3)
+	box.add_child(title)
+	var strata := VBoxContainer.new()
+	strata.add_theme_constant_override("separation", 2)
+	for band: Array in [[UiStyle.MOSS, 4.0, 250.0], [ORANGE, 3.0, 214.0], [Color(0.36, 0.25, 0.17), 3.0, 168.0]]:
+		var r := ColorRect.new()
+		r.color = band[0]
+		r.custom_minimum_size = Vector2(band[2], band[1])
+		r.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		strata.add_child(r)
+	box.add_child(strata)
+	var pad := Control.new()
+	pad.custom_minimum_size.y = 8
+	box.add_child(pad)
+	return box
+
+
 func _text(t: String, size_px: int, c: Color) -> Label:
 	var l := Label.new()
 	l.text = t
@@ -239,20 +271,17 @@ func _text(t: String, size_px: int, c: Color) -> Label:
 
 func _row(label: String, hint: String, cb: Callable) -> Button:
 	var b := Button.new()
-	b.custom_minimum_size = Vector2(ROW_W, 42)
+	b.custom_minimum_size = Vector2(ROW_W, 50)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	b.text = "  " + label
-	b.add_theme_font_size_override("font_size", 22)
-	for st in ["normal", "disabled"]:
-		b.add_theme_stylebox_override(st, _box(Color(0.10, 0.10, 0.11, 0.55), false))
-	for st in ["hover", "focus", "pressed", "hover_pressed"]:
-		b.add_theme_stylebox_override(st, _box(Color(0.62, 0.33, 0.15, 0.85), true))
-	for c in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color"]:
-		b.add_theme_color_override(c, Color.WHITE)
+	b.text = label
+	UiStyle.style_button(b, 28, label == "QUIT")
 	b.mouse_entered.connect(b.grab_focus)
 	b.pressed.connect(cb)
 	if hint != "":
-		var h := _text(hint, 13, Color(1, 1, 1, 0.55))
+		var h := _text(hint, 14, Color(UiStyle.INK, 0.6))
+		h.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0))
+		b.focus_entered.connect(func() -> void: h.add_theme_color_override("font_color", Color(1, 1, 1, 0.85)))
+		b.focus_exited.connect(func() -> void: h.add_theme_color_override("font_color", Color(UiStyle.INK, 0.6)))
 		h.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		h.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)

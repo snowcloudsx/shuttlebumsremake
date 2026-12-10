@@ -36,7 +36,7 @@ func build() -> void:
 	_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var pts: PackedVector2Array = terrain._trail
 	var n := pts.size()
-	var half := Terrain.TRAIL_W * 0.5
+	var half := terrain.trail_w * 0.5
 	var total := (n - 1) * Terrain.DS
 	# rope lines along both sides of every jump section (lip run-in to past the landing)
 	for jd: Array in terrain._jumps:

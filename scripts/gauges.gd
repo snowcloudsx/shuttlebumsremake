@@ -4,7 +4,7 @@ extends Control
 ## dot, thin F / R suspension bars, and a red CRASH tag above the speed.
 ## Reusable: drive it with show_state() from live riding or from replay data.
 
-const ORANGE := Color(0.98, 0.45, 0.12)
+const ORANGE := Color("#de7a3e")       # clay (Loam palette)
 const DIAL_BG := Color(0.12, 0.12, 0.13, 0.75)
 const DIAL_RIM := Color(1, 1, 1, 0.18)
 const BAR_BG := Color(1, 1, 1, 0.16)

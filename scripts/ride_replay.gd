@@ -14,8 +14,10 @@ extends Node3D
 ## into a moving one). The timeline marks every jump and crash of the runs (with a speed
 ## graph); J / L hop between them. Trim, loop, photos, an automatic edit, a jump-stats card,
 ## the riding line in 3D, cinematic bars, a handheld feel, and clips saved to user://replays
-## (zstd). Videos: the browser records the canvas with MediaRecorder; the desktop game plays the
-## clip frame by frame into a Motion-JPEG .avi with sound (AviWriter) in Videos/MTB Sim.
+## (zstd). Videos: the browser records the canvas with MediaRecorder; the desktop game renders the
+## clip in a second copy of the game (Movie Maker mode: a fixed 60 fps clock with the sound mixed in
+## step, however slow each frame is) at up to 4K with Ultra graphics, into a Motion-JPEG .avi with
+## sound (AviWriter), saved where the player picks (Videos/Loam by default).
 
 const STEP := 1.0 / 30.0
 const SESSION_FRAMES := 30 * 600          # about 10 minutes across all runs
@@ -32,14 +34,19 @@ const CAM_KEYS := 8
 const CAM_FREE := 9
 const RAMP := 0.3                          # s slow motion takes to ease in and out
 const BARS_ASPECT := 2.39                  # cinematic bars
-const VIDEO_DIR := "MTB Sim"              # desktop videos: <Videos>/MTB Sim
-const ORANGE := Color("#f08a3c")
+const VIDEO_DIR := "Loam"                 # desktop videos: <Videos>/Loam
+const ORANGE := Color("#d4743c")           # clay (Loam palette, UiStyle)
 const TEAL := Color("#4fd6c4")
-const TEXT := Color("#ececec")
-const DIM := Color("#9a9ea4")
-const PANEL := Color(0.045, 0.05, 0.06, 0.86)
+const TEXT := Color("#efe7da")
+const DIM := Color("#a39a8c")
+const PANEL := Color(0.07, 0.055, 0.042, 0.86)
 const VIDEO_FPS := 30
 const VIDEO_TAIL := 0.4                    # seconds held on the last frame before the file is closed
+const RENDER_FPS := 60                     # desktop videos
+const RENDER_SIZES := [Vector2i(3840, 2160), Vector2i(2560, 1440), Vector2i(1920, 1080)]
+const RENDER_NAMES := ["4K", "1440p", "1080p"]
+const RENDER_MB := [0.6, 0.3, 0.18]        # rough MB per frame at each size (for the size estimate)
+const RENDER_DIR := "user://render"        # job clip + options, progress, result
 ## Browser side of "Download video": records the game canvas (and the game's sound, through the
 ## tap that export_presets.cfg html/head_include puts on every connection to the speakers) with
 ## MediaRecorder, then downloads the file. MP4 where the browser can encode it, else WebM.
@@ -261,6 +268,22 @@ var _rec_desktop := false
 var _rec_audio := PackedVector2Array()
 var _rec_samples := 0
 var _menu_page := "main"
+var _video_fps := VIDEO_FPS
+var _enc: Array = []                       # JPEG encodes in flight on worker threads, in frame order
+var _render_size := 0                      # RENDER_SIZES index
+var _render_ultra := true
+var _render_pid := -1                      # the rendering copy of the game (desktop)
+var _render_out := ""
+var _render_label := ""
+var _render_t0 := 0
+var _render_fps_was := 0
+var _render_child := false                 # this copy of the game is the one rendering
+var _render_total := 0
+var _render_box: PanelContainer
+var _render_title: Label
+var _render_bar: ProgressBar
+var _render_info: Label
+var _render_buttons: HBoxContainer
 
 # --- visuals
 var _visual_parts: Array[Node3D] = []
@@ -475,6 +498,9 @@ func close() -> void:
 		return
 	if _recording:
 		_stop_video(true)
+	if _render_pid >= 0:
+		_cancel_render()
+	_render_box.hide()
 	if _free_look:
 		_free_look = false
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -520,9 +546,13 @@ func _current_run() -> int:
 
 
 func _effective_rate() -> float:
+	return _rate_at(_playhead)
+
+
+func _rate_at(t: float) -> float:
 	var r: float = RATES[_rate_i]
 	if _director:
-		r *= lerpf(1.0, SLOW_RATE, _slow_weight(_playhead))
+		r *= lerpf(1.0, SLOW_RATE, _slow_weight(t))
 	return r
 
 
@@ -556,6 +586,11 @@ func _camera_at(t: float) -> int:
 # ================================================================== per frame
 
 func _process(delta: float) -> void:
+	# free look ends when the right button is up, even if its release never reached us
+	# (alt-tab, a menu took the event): otherwise the pointer stayed hidden
+	if _free_look and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+		_free_look = false
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	# release old runs a little at a time so restarting never hitches
 	if not _retired.is_empty():
 		var clip: Array = _retired[0]
@@ -565,13 +600,15 @@ func _process(delta: float) -> void:
 			_retired.pop_front()
 	if not active:
 		return
+	if _render_pid >= 0:
+		_poll_render()
 	_toast_t -= delta
 	_toast.modulate.a = clampf(_toast_t, 0.0, 1.0)
 	_toast.visible = not _recording
 	var span := _range()
 	if _recording and _rec_desktop:
 		_capture_video_frame()
-		delta = 1.0 / VIDEO_FPS          # the video's own clock: smooth however slow the PC renders
+		delta = 1.0 / _video_fps         # the video's own clock: smooth however slow the PC renders
 	if _recording and not _playing:
 		_rec_tail -= delta
 		if _rec_tail <= 0.0:
@@ -653,7 +690,9 @@ func _place_camera(mode: int, crashed: bool, delta: float) -> void:
 	_subject = subject
 	var onboard := mode in [3, 4]
 	_camera.set_meta("onboard", 1.0 if onboard else 0.0)
-	_fisheye.visible = onboard
+	_fisheye.visible = onboard and HeadCam.fisheye > 0.001
+	if onboard:
+		HeadCam.sync_fisheye(_fisheye)
 	_camera.set_cull_mask_value(20, not onboard)
 	if not onboard:
 		_head.reset()
@@ -877,6 +916,14 @@ func _line_lift(frames: Array[Frame]) -> float:
 func _input(event: InputEvent) -> void:
 	if not active:
 		return
+	if _render_box.visible:
+		if _render_pid >= 0 and (_is(event, KEY_ESCAPE, JOY_BUTTON_B) or _is(event, KEY_NONE, JOY_BUTTON_START)):
+			_cancel_render()
+			get_viewport().set_input_as_handled()
+		elif _render_pid < 0 and _is(event, KEY_ESCAPE, JOY_BUTTON_B):
+			_render_box.hide()
+			get_viewport().set_input_as_handled()
+		return
 	if _recording:
 		# while the video records, the only control is cancel
 		if _is(event, KEY_ESCAPE, JOY_BUTTON_B) or _is(event, KEY_NONE, JOY_BUTTON_START):
@@ -1084,7 +1131,7 @@ func _open_menu(page := "main", focus := "") -> void:
 	# header: title on the left, what's loaded on the right
 	var head := HBoxContainer.new()
 	var at := _locate(_playhead)
-	head.add_child(_label("REPLAY" if page == "main" else "CLEAR EDITS", 24, TEXT))
+	head.add_child(_label({"main": "REPLAY", "clear": "CLEAR EDITS", "video": "SAVE VIDEO"}.get(page, "REPLAY"), 24, TEXT))
 	var info := _label("%s   ·   run %d of %d   ·   %s / %s" % [_viewing_saved if _viewing_saved != "" else
 		(map_name if map_name != "" else "Ride"), at.x + 1, _view_runs.size(), _clock(_playhead), _clock(_total)], 13, DIM)
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1093,7 +1140,9 @@ func _open_menu(page := "main", focus := "") -> void:
 	if page == "main":
 		head.add_child(info)
 	_menu_box.add_child(head)
-	if page == "clear":
+	if page == "video":
+		_build_video_page(add)
+	elif page == "clear":
 		_menu.custom_minimum_size.x = 440
 		var col := VBoxContainer.new()
 		col.add_theme_constant_override("separation", 4)
@@ -1173,8 +1222,11 @@ func _open_menu(page := "main", focus := "") -> void:
 		add.call(right, "Take a photo", func() -> void:
 			_menu.hide()
 			_take_photo(), "photo")
-		var web := OS.has_feature("web")
-		add.call(right, "Download video (MP4)" if web else "Save video (.avi with sound)", _record_video, "video")
+		if OS.has_feature("web"):
+			add.call(right, "Download video (MP4)", _record_video, "video")
+		else:
+			add.call(right, "Save video  ·  %s %d fps…" % [RENDER_NAMES[_render_size], RENDER_FPS],
+				func() -> void: _open_menu("video"), "video")
 		add.call(right, "Saved replays…", _show_saved, "saved")
 		var foot := HBoxContainer.new()
 		foot.add_theme_constant_override("separation", 18)
@@ -1258,13 +1310,13 @@ func _take_photo() -> void:
 
 ## Plays the trimmed range (or the whole timeline) from its start at the chosen speed, with
 ## director cuts and slow motion, UI hidden, into the browser's recorder; at the end the file
-## downloads. Esc / Start cancels.
+## downloads. Esc / Start cancels. (Desktop: the Save video page renders it instead.)
 func _record_video() -> void:
 	_menu.hide()
 	if _recording:
 		return
 	if not OS.has_feature("web"):
-		_record_desktop()
+		_open_menu("video")
 		return
 	JavaScriptBridge.eval(VIDEO_JS, true)
 	_set_playing(false)
@@ -1295,12 +1347,255 @@ static func video_dir() -> String:
 	return movies.path_join(VIDEO_DIR) if movies != "" else ProjectSettings.globalize_path("user://videos")
 
 
-## Desktop: plays the trimmed range (or the whole timeline) on the video's own 30 fps clock,
-## so it's smooth however long each frame takes to grab, and writes every frame plus the
-## game's sound (a capture on the Master bus) into an .avi. Esc / B cancels.
-func _record_desktop() -> void:
+# ------------------------------------------------------------------ desktop: render page
+
+func _build_video_page(add: Callable) -> void:
+	_menu.custom_minimum_size.x = 500
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 4)
+	_menu_box.add_child(col)
+	var span := _range()
+	var frames := _count_render_frames(RENDER_FPS)
+	var gb := frames * float(RENDER_MB[_render_size]) / 1024.0
+	var what := "the trimmed part" if _trim.x >= 0.0 else "the whole timeline"
+	var info := _label("Renders %s (%s, %s with slow motion) at %d fps with sound, as an .avi, in a second "
+		% [what, _clock(span.y - span.x), _clock(frames / float(RENDER_FPS)), RENDER_FPS]
+		+ "window. It runs slower than real time, so every frame is perfect. About %s." % _size_text(gb), 13, DIM)
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.custom_minimum_size.x = 460
+	col.add_child(info)
+	col.add_child(_section("QUALITY"))
+	add.call(col, "Resolution  ·  %s (%dx%d)" % [RENDER_NAMES[_render_size], RENDER_SIZES[_render_size].x,
+		RENDER_SIZES[_render_size].y], func() -> void:
+		_render_size = (_render_size + 1) % RENDER_SIZES.size()
+		_open_menu("video", "res"), "res")
+	add.call(col, "Ultra graphics  ·  %s" % ("On" if _render_ultra else "Off (your settings)"), func() -> void:
+		_render_ultra = not _render_ultra
+		_open_menu("video", "ultra"), "ultra")
+	col.add_child(_section("SAVE"))
+	add.call(col, "Render and save as…", _choose_video_path, "go")
+	add.call(col, "Open videos folder", func() -> void:
+		DirAccess.make_dir_recursive_absolute(video_dir())
+		OS.shell_open(video_dir()), "folder")
+	_menu_box.add_child(_gap(6))
+	add.call(col, "Back", func() -> void: _open_menu("main", "video"), "back")
+
+
+func _size_text(gb: float) -> String:
+	return "%.1f GB" % gb if gb >= 1.0 else "%d MB" % maxi(1, roundi(gb * 1024.0))
+
+
+## Frames the video will have: the range played at the chosen speed with slow motion, plus the tail.
+func _count_render_frames(fps: int) -> int:
+	var span := _range()
+	var t := span.x
+	var n := 0
+	while t < span.y and n < 2_000_000:
+		t += _rate_at(t) / fps
+		n += 1
+	return n + ceili(VIDEO_TAIL * fps) + 1
+
+
+## A file picker (the system's own on desktop); `done` gets the chosen path. Without native
+## dialogs a save goes straight to `dir`.
+func _pick_file(title: String, dir: String, file_name: String, save: bool, filter: String, done: Callable) -> void:
+	if DisplayServer.has_feature(DisplayServer.FEATURE_NATIVE_DIALOG_FILE):
+		DisplayServer.file_dialog_show(title, dir, file_name, false,
+			DisplayServer.FILE_DIALOG_MODE_SAVE_FILE if save else DisplayServer.FILE_DIALOG_MODE_OPEN_FILE,
+			PackedStringArray([filter]), func(ok: bool, paths: PackedStringArray, _filter: int) -> void:
+				if ok and not paths.is_empty():
+					done.call_deferred(paths[0]))
+	elif save:
+		done.call(dir.path_join(file_name))
+
+
+func _choose_video_path() -> void:
 	var dir := video_dir()
 	DirAccess.make_dir_recursive_absolute(dir)
+	var stamp := Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
+	_menu.hide()
+	_pick_file("Save replay video", dir, "mtb_replay_%s_%s.avi" % [stamp, RENDER_NAMES[_render_size]], true,
+		"*.avi;AVI video", func(path: String) -> void:
+			if not path.get_extension().to_lower() == "avi":
+				path += ".avi"
+			_start_render(path))
+
+
+## Writes the clip (trimmed range, edits, camera) and the view options to RENDER_DIR, then starts
+## a second copy of the game in Movie Maker mode (--write-movie: fixed 60 fps, sound mixed frame by
+## frame) that renders it at the chosen size into `out` (main.gd --render-replay -> render_job).
+func _start_render(out: String) -> void:
+	if _render_pid >= 0 or not active:
+		return
+	DirAccess.make_dir_recursive_absolute(RENDER_DIR)
+	for f in ["progress.txt", "result.txt", "movie_scratch.avi"]:
+		DirAccess.remove_absolute(RENDER_DIR.path_join(f))
+	var data := _clip_data()
+	if data.is_empty() or not _write_clip(RENDER_DIR.path_join("job" + FILE_EXT), data):
+		_toast_show("Couldn't prepare the video")
+		return
+	var cfg := ConfigFile.new()
+	var size: Vector2i = RENDER_SIZES[_render_size]
+	cfg.set_value("render", "out", out)
+	cfg.set_value("render", "size", size)
+	cfg.set_value("render", "fps", RENDER_FPS)
+	cfg.set_value("render", "ultra", _render_ultra)
+	cfg.set_value("view", "bars", _bars)
+	cfg.set_value("view", "handheld", _handheld)
+	cfg.set_value("view", "stats", _video_stats)
+	cfg.set_value("view", "line", _show_line)
+	cfg.set_value("view", "director", _director)
+	cfg.set_value("view", "rate", _rate_i)
+	cfg.set_value("view", "camera", _camera_i)
+	cfg.set_value("view", "free_xf", _free_xf)
+	cfg.set_value("view", "free_fov", _free_fov)
+	cfg.save(RENDER_DIR.path_join("job.cfg"))
+	var args := PackedStringArray()
+	if OS.has_feature("editor"):
+		args.append_array(["--path", ProjectSettings.globalize_path("res://")])
+	args.append_array(["--write-movie", ProjectSettings.globalize_path(RENDER_DIR.path_join("movie_scratch.avi")),
+		"--fixed-fps", str(RENDER_FPS), "--disable-vsync", "--windowed", "--resolution", "960x540",
+		"--", "--render-replay", ProjectSettings.globalize_path(RENDER_DIR.path_join("job" + FILE_EXT))])
+	_render_pid = OS.create_process(OS.get_executable_path(), args)
+	if _render_pid <= 0:
+		_render_pid = -1
+		_toast_show("Couldn't start the video render")
+		return
+	_render_out = out
+	_render_label = "%s %d fps%s" % [RENDER_NAMES[_render_size], RENDER_FPS, " · Ultra" if _render_ultra else ""]
+	_render_t0 = Time.get_ticks_msec()
+	_render_total = _count_render_frames(RENDER_FPS)
+	_render_fps_was = Engine.max_fps
+	Engine.max_fps = 20                    # leave the GPU to the render
+	_set_playing(false)
+	_show_render_box()
+
+
+func _show_render_box() -> void:
+	_render_box.show()
+	_render_title.text = "Rendering video · %s" % _render_label
+	_render_bar.value = 0.0
+	_render_info.text = "Starting…"
+	for c in _render_buttons.get_children():
+		c.queue_free()
+	var cancel := _menu_button("Cancel  (Esc)")
+	cancel.pressed.connect(_cancel_render)
+	_render_buttons.add_child(cancel)
+	cancel.grab_focus.call_deferred()
+
+
+func _poll_render() -> void:
+	var done := 0
+	var prog := FileAccess.get_file_as_string(RENDER_DIR.path_join("progress.txt")).split(" ")
+	if prog.size() >= 2:
+		done = int(prog[0])
+		_render_total = maxi(int(prog[1]), 1)
+	var secs := (Time.get_ticks_msec() - _render_t0) / 1000.0
+	var k := clampf(done / float(maxi(_render_total, 1)), 0.0, 1.0)
+	_render_bar.value = k * 100.0
+	if done > 0:
+		var left := secs / k * (1.0 - k) if k > 0.01 else 0.0
+		_render_info.text = "Frame %d of %d  ·  %s elapsed  ·  about %s left" % [done, _render_total,
+			_clock_short(secs), _clock_short(left)]
+	if OS.is_process_running(_render_pid):
+		return
+	_render_pid = -1
+	Engine.max_fps = _render_fps_was
+	DirAccess.remove_absolute(RENDER_DIR.path_join("movie_scratch.avi"))
+	var result := FileAccess.get_file_as_string(RENDER_DIR.path_join("result.txt")).strip_edges()
+	for c in _render_buttons.get_children():
+		c.queue_free()
+	var close_b := _menu_button("Close")
+	close_b.pressed.connect(_render_box.hide)
+	if result.begins_with("ok") and FileAccess.file_exists(_render_out):
+		_render_title.text = "Video saved · %s" % _render_label
+		_render_bar.value = 100.0
+		var mb := FileAccess.open(_render_out, FileAccess.READ)
+		var size := mb.get_length() / 1048576.0 if mb else 0.0
+		_render_info.text = "%s\n%s  ·  took %s" % [_render_out, _size_text(size / 1024.0), _clock_short(secs)]
+		var show_b := _menu_button("Show in folder")
+		var out := _render_out
+		show_b.pressed.connect(func() -> void: OS.shell_show_in_file_manager(out))
+		var play_b := _menu_button("Play it")
+		play_b.pressed.connect(func() -> void: OS.shell_open(out))
+		_render_buttons.add_child(show_b)
+		_render_buttons.add_child(play_b)
+		show_b.grab_focus.call_deferred()
+	else:
+		_render_title.text = "Video not saved"
+		_render_info.text = result.trim_prefix("error: ") if result != "" else "The render stopped before it finished."
+		close_b.grab_focus.call_deferred()
+	_render_buttons.add_child(close_b)
+
+
+func _cancel_render() -> void:
+	if _render_pid < 0:
+		_render_box.hide()
+		return
+	OS.kill(_render_pid)
+	_render_pid = -1
+	Engine.max_fps = _render_fps_was
+	DirAccess.remove_absolute(_render_out)
+	DirAccess.remove_absolute(RENDER_DIR.path_join("movie_scratch.avi"))
+	_render_box.hide()
+	_toast_show("Video cancelled")
+
+
+static func _clock_short(seconds: float) -> String:
+	var s := maxi(0, roundi(seconds))
+	return "%d:%02d" % [s / 60, s % 60]
+
+
+# ------------------------------------------------------------------ desktop: the rendering copy
+
+## The rendering copy of the game (main.gd, --render-replay): loads the job clip and its view
+## options, renders at the chosen size (the window stays small: the viewport is scaled), records
+## from the start of the clip and quits when it's written. Movie Maker mode keeps the clock at a
+## fixed 60 fps and mixes the sound frame by frame, so a slow 4K frame never desyncs anything.
+func render_job(job: String) -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(job.get_basename() + ".cfg")
+	_render_child = true
+	if not open_saved(job, null):
+		_render_result("error: couldn't read the replay clip")
+		get_tree().quit()
+		return
+	_bars = bool(cfg.get_value("view", "bars", false))
+	_handheld = bool(cfg.get_value("view", "handheld", true))
+	_video_stats = bool(cfg.get_value("view", "stats", false))
+	_show_line = bool(cfg.get_value("view", "line", false))
+	_director = bool(cfg.get_value("view", "director", true))
+	_rate_i = int(cfg.get_value("view", "rate", 0))
+	_camera_i = int(cfg.get_value("view", "camera", _camera_i))
+	_free_xf = cfg.get_value("view", "free_xf", _free_xf)
+	_free_fov = float(cfg.get_value("view", "free_fov", _free_fov))
+	_video_fps = int(cfg.get_value("render", "fps", RENDER_FPS))
+	var size: Vector2i = cfg.get_value("render", "size", RENDER_SIZES[0])
+	var win := get_window()
+	win.title = "Loam · rendering video (%dx%d, %d fps) · Esc cancels" % [size.x, size.y, _video_fps]
+	win.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
+	win.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_IGNORE
+	win.content_scale_size = size          # (content_scale_factor would shrink the render here)
+	# the jump card sized as it looks at 1080p
+	var k := size.y / 1080.0
+	_card.scale = Vector2(k, k)
+	_card.offset_right *= k
+	_card.offset_top *= k
+	_render_total = _count_render_frames(_video_fps)
+	_record_desktop(String(cfg.get_value("render", "out", "")))
+
+
+func _render_result(text: String) -> void:
+	var f := FileAccess.open(RENDER_DIR.path_join("result.txt"), FileAccess.WRITE)
+	if f:
+		f.store_string(text)
+
+
+## Desktop recording: plays the trimmed range (or the whole timeline) on the video's own clock, so
+## it's smooth however long each frame takes, and writes every frame plus the game's sound (a
+## capture on the Master bus) into an .avi. Esc / B cancels.
+func _record_desktop(out: String) -> void:
+	DirAccess.make_dir_recursive_absolute(out.get_base_dir())
 	_set_playing(false)
 	_scrub = 0.0
 	_seek(_range().x)
@@ -1313,22 +1608,24 @@ func _record_desktop() -> void:
 	if not active:
 		return
 	var tex := get_viewport().get_texture()
-	var stamp := Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
 	_avi = AviWriter.new()
-	if not _avi.open(dir.path_join("mtb_replay_%s.avi" % stamp), tex.get_width(), tex.get_height(), VIDEO_FPS,
-			int(AudioServer.get_mix_rate())):
+	if out == "" or not _avi.open(out, tex.get_width(), tex.get_height(), _video_fps, int(AudioServer.get_mix_rate())):
 		_avi = null
 		_hide_ui = _rec_hide_was
 		_toast.visible = true
-		_toast_show("Couldn't create the video file in %s" % dir)
+		if _render_child:
+			_render_result("error: couldn't create %s" % out)
+			get_tree().quit()
 		return
 	_avi_cap = AudioEffectCapture.new()
 	_avi_cap.buffer_length = 2.0
 	AudioServer.add_bus_effect(0, _avi_cap)
 	_rec_audio = PackedVector2Array()
 	_rec_samples = 0
-	_avi_fps_was = Engine.max_fps
-	Engine.max_fps = VIDEO_FPS          # keeps the live sound in step with the video clock
+	_enc.clear()
+	if not _render_child:
+		_avi_fps_was = Engine.max_fps
+		Engine.max_fps = _video_fps       # keeps the live sound in step with the video clock
 	_recording = true
 	_rec_desktop = true
 	_rec_tail = VIDEO_TAIL
@@ -1336,13 +1633,14 @@ func _record_desktop() -> void:
 
 
 ## One video frame: what's on screen now, and the sound since the last one (kept in a small
-## buffer so frame-time jitter doesn't click).
+## buffer so frame-time jitter doesn't click). The JPEG is encoded on a worker thread; frames
+## are written in order as their encodes finish.
 func _capture_video_frame() -> void:
 	if _avi == null:
 		return
 	var img := get_viewport().get_texture().get_image()
 	var rate := AudioServer.get_mix_rate()
-	var need := int(roundf(rate * (_avi.frames() + 1) / VIDEO_FPS)) - _rec_samples
+	var need := int(roundf(rate * (_avi.frames() + _enc.size() + 1) / _video_fps)) - _rec_samples
 	var avail := _avi_cap.get_frames_available()
 	if avail > 0:
 		_rec_audio.append_array(_avi_cap.get_buffer(avail))
@@ -1351,10 +1649,27 @@ func _capture_video_frame() -> void:
 	var sound := _rec_audio.slice(0, need)
 	_rec_audio = _rec_audio.slice(mini(need, _rec_audio.size()))
 	sound.resize(need)
-	_avi.add_frame(img.save_jpg_to_buffer(0.9), sound)
 	_rec_samples += need
-	if _avi.bytes() > 3_900_000_000:
-		_stop_video(false)
+	var job := {"img": img, "sound": sound, "jpg": PackedByteArray()}
+	var quality := 0.92 if img.get_height() > 1200 else 0.9
+	job["task"] = WorkerThreadPool.add_task(func() -> void:
+		job["jpg"] = (job["img"] as Image).save_jpg_to_buffer(quality)
+		job["img"] = null)
+	_enc.append(job)
+	_drain_encodes(clampi(OS.get_processor_count() - 2, 2, 10))
+	if _render_child and (_avi.frames() + _enc.size()) % 10 == 0:
+		var f := FileAccess.open(RENDER_DIR.path_join("progress.txt"), FileAccess.WRITE)
+		if f:
+			f.store_string("%d %d" % [_avi.frames() + _enc.size(), _render_total])
+
+
+## Writes finished encodes in frame order; waits for the oldest while more than `keep` are queued.
+func _drain_encodes(keep: int) -> void:
+	while not _enc.is_empty() and (_enc.size() > keep or WorkerThreadPool.is_task_completed(_enc[0].task)):
+		var job: Dictionary = _enc.pop_front()
+		WorkerThreadPool.wait_for_task_completion(job.task)
+		if _avi:
+			_avi.add_frame(job.jpg, job.sound)
 
 
 func _stop_video(cancel: bool) -> void:
@@ -1366,20 +1681,31 @@ func _stop_video(cancel: bool) -> void:
 	_toast.visible = true
 	if _rec_desktop:
 		_rec_desktop = false
-		Engine.max_fps = _avi_fps_was
+		if not _render_child:
+			Engine.max_fps = _avi_fps_was
 		for i in AudioServer.get_bus_effect_count(0):
 			if AudioServer.get_bus_effect(0, i) == _avi_cap:
 				AudioServer.remove_bus_effect(0, i)
 				break
 		_avi_cap = null
 		var avi := _avi
+		if cancel:
+			_avi = null                    # drained encodes are dropped
+		_drain_encodes(0)
 		_avi = null
 		if cancel:
 			avi.discard()
 			_toast_show("Video cancelled")
+			if _render_child:
+				_render_result("error: cancelled")
+				get_tree().quit()
 			return
 		avi.close()
-		_toast_show("Video saved · %s  (%s)" % [avi.path, _clock(avi.frames() / float(VIDEO_FPS))])
+		if _render_child:
+			_render_result("ok %d" % avi.frames())
+			get_tree().quit()
+			return
+		_toast_show("Video saved · %s  (%s)" % [avi.path, _clock(avi.frames() / float(_video_fps))])
 		return
 	JavaScriptBridge.eval("window.mtbRec.stop(%s)" % ("true" if cancel else "false"), true)
 	if cancel:
@@ -1398,6 +1724,29 @@ func _stop_video(cancel: bool) -> void:
 ## Saves the trimmed range (or everything on the timeline) with its cuts, slow motion and
 ## camera, compressed, to user://replays.
 func _save_clip() -> void:
+	var data := _clip_data()
+	if data.is_empty():
+		_toast_show("Nothing to save")
+		return
+	DirAccess.make_dir_recursive_absolute(SAVE_DIR)
+	var path := "%s/%s%s" % [SAVE_DIR, String(data.date).replace(":", "-").replace("T", "_"), FILE_EXT]
+	if not _write_clip(path, data):
+		_toast_show("Could not save the clip")
+		return
+	_toast_show("Clip saved · %s (%s)" % [data.title, _clock(data.length)])
+
+
+func _write_clip(path: String, data: Dictionary) -> bool:
+	var f := FileAccess.open_compressed(path, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
+	if f == null:
+		return false
+	f.store_var(data)
+	f.close()
+	return true
+
+
+## The trimmed range (or the whole timeline) as a clip file's contents; {} when there's nothing.
+func _clip_data() -> Dictionary:
 	var span := _range()
 	var runs: Array = []
 	var new_starts: Array[float] = []
@@ -1419,8 +1768,7 @@ func _save_clip() -> void:
 		new_starts.append(offset - (t0 + i0 * STEP))
 		offset += (i1 - i0) * STEP + STEP
 	if runs.is_empty():
-		_toast_show("Nothing to save")
-		return
+		return {}
 	# re-time the markers onto the saved clip's own timeline (only the first kept run's
 	# shift is exact for multi-run clips; markers inside later runs move with their run)
 	var shift := new_starts[0]
@@ -1435,17 +1783,9 @@ func _save_clip() -> void:
 			return c)
 	var stamp := Time.get_datetime_string_from_system()
 	var title := "%s · %s" % [map_name if map_name != "" else "Ride", stamp.replace("T", " ").substr(0, 16)]
-	var data := {"version": FILE_VERSION, "title": title, "map": map_name, "date": stamp,
-		"runs": runs, "cuts": cuts, "slow": slow, "keys": keys, "camera": _camera_i if _camera_i != CAM_FREE else 0, "length": offset - STEP}
-	DirAccess.make_dir_recursive_absolute(SAVE_DIR)
-	var path := "%s/%s%s" % [SAVE_DIR, stamp.replace(":", "-").replace("T", "_"), FILE_EXT]
-	var f := FileAccess.open_compressed(path, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
-	if f == null:
-		_toast_show("Could not save the clip")
-		return
-	f.store_var(data)
-	f.close()
-	_toast_show("Clip saved · %s (%s)" % [title, _clock(offset - STEP)])
+	var camera := _camera_i if _camera_i != CAM_FREE else 0
+	return {"version": FILE_VERSION, "title": title, "map": map_name, "date": stamp,
+		"runs": runs, "cuts": cuts, "slow": slow, "keys": keys, "camera": camera, "length": offset - STEP}
 
 
 static func list_saved() -> Array:
@@ -1570,16 +1910,58 @@ func _show_saved() -> void:
 			_saved.hide()
 			open_saved(path, _live_ragdoll))
 		row.add_child(open_b)
+		var exp := _menu_button("Download" if OS.has_feature("web") else "Export…")
+		exp.tooltip_text = "Save a copy of this clip file to share it (open it with Import… in Saved replays)"
+		exp.pressed.connect(func() -> void: _export_clip(path, String(head.get("title", ""))))
+		row.add_child(exp)
 		var del := _menu_button("Delete")
 		del.pressed.connect(func() -> void:
 			DirAccess.remove_absolute(path)
 			_show_saved())
 		row.add_child(del)
 		_saved_list.add_child(row)
+	if not OS.has_feature("web"):
+		var imp := _menu_button("Import a clip file…")
+		imp.pressed.connect(_import_clip)
+		_saved_list.add_child(imp)
 	_saved.show()
 	var first := _saved_list.get_child(0) if _saved_list.get_child_count() > 0 else null
 	if first is HBoxContainer:
 		(first.get_child(0) as Button).grab_focus.call_deferred()
+
+
+## Saved replays > Export / Download: the clip file itself, to keep or send to a friend.
+func _export_clip(path: String, title: String) -> void:
+	var file_name := (title if title != "" else path.get_file().get_basename()).validate_filename().replace(" ", "_") + FILE_EXT
+	if OS.has_feature("web"):
+		JavaScriptBridge.download_buffer(FileAccess.get_file_as_bytes(path), file_name, "application/octet-stream")
+		_toast_show("Clip downloading · %s" % file_name)
+		return
+	_pick_file("Export replay clip", OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS), file_name, true,
+		"*%s;MTB replay clip" % FILE_EXT, func(to: String) -> void:
+			if to.get_extension() != FILE_EXT.trim_prefix("."):
+				to += FILE_EXT
+			var err := DirAccess.copy_absolute(ProjectSettings.globalize_path(path), to)
+			_toast_show("Clip exported · %s" % to if err == OK else "Couldn't export the clip")
+			if err == OK:
+				OS.shell_show_in_file_manager(to))
+
+
+func _import_clip() -> void:
+	_pick_file("Import replay clip", OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS), "", false,
+		"*%s;MTB replay clip" % FILE_EXT, func(from: String) -> void:
+			if read_header(from).is_empty():
+				_toast_show("That isn't a replay clip")
+				return
+			DirAccess.make_dir_recursive_absolute(SAVE_DIR)
+			var to := ProjectSettings.globalize_path(SAVE_DIR).path_join(from.get_file())
+			if FileAccess.file_exists(to):
+				to = to.get_basename() + "_%d" % (Time.get_unix_time_from_system() as int) + FILE_EXT
+			if DirAccess.copy_absolute(from, to) != OK:
+				_toast_show("Couldn't import the clip")
+				return
+			_toast_show("Clip imported")
+			_show_saved())
 
 
 # ================================================================== UI
@@ -1664,6 +2046,7 @@ func _update_card() -> void:
 	_card.visible = show
 	if not show:
 		return
+	_card.pivot_offset = Vector2(_card.size.x, 0.0)    # scaled (4K video) from its top-right corner
 	var jumps := _shots.events.filter(func(x: Dictionary) -> bool: return x.kind == "jump")
 	_card_title.text = "JUMP %d OF %d" % [jumps.find(e) + 1, jumps.size()]
 	_card_body.text = "AIR  %.2f s     HEIGHT  %.1f m     DISTANCE  %.0f m     LANDED  %.0f km/h" % [
@@ -1857,6 +2240,7 @@ func _build_overlay() -> void:
 	_menu_box.add_theme_constant_override("separation", 6)
 	_menu.add_child(_menu_box)
 	_overlay.add_child(_menu)
+	UiStyle.add_pointer(_menu)
 	_menu.hide()
 
 	_saved = _center_panel(640)
@@ -1879,6 +2263,34 @@ func _build_overlay() -> void:
 	scol.add_child(back)
 	_overlay.add_child(_saved)
 	_saved.hide()
+
+	_render_box = _center_panel(560)
+	var rcol := VBoxContainer.new()
+	rcol.add_theme_constant_override("separation", 8)
+	_render_box.add_child(rcol)
+	_render_title = _label("Rendering video", 20, TEXT)
+	rcol.add_child(_render_title)
+	_render_bar = ProgressBar.new()
+	_render_bar.custom_minimum_size = Vector2(520, 14)
+	_render_bar.show_percentage = false
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(1, 1, 1, 0.12)
+	bg.set_corner_radius_all(4)
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = ORANGE
+	fill.set_corner_radius_all(4)
+	_render_bar.add_theme_stylebox_override("background", bg)
+	_render_bar.add_theme_stylebox_override("fill", fill)
+	rcol.add_child(_render_bar)
+	_render_info = _label("", 13, DIM)
+	_render_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_render_info.custom_minimum_size.x = 520
+	rcol.add_child(_render_info)
+	_render_buttons = HBoxContainer.new()
+	_render_buttons.add_theme_constant_override("separation", 8)
+	rcol.add_child(_render_buttons)
+	_overlay.add_child(_render_box)
+	_render_box.hide()
 	_overlay.hide()
 
 
@@ -1903,20 +2315,8 @@ func _menu_button(text: String) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	b.custom_minimum_size.y = 32
-	b.add_theme_font_size_override("font_size", 15)
-	var normal := StyleBoxFlat.new()
-	normal.bg_color = Color(1, 1, 1, 0.06)
-	normal.set_corner_radius_all(4)
-	normal.content_margin_left = 12
-	var hot := normal.duplicate() as StyleBoxFlat
-	hot.bg_color = Color(0.55, 0.27, 0.10, 0.95)
-	hot.border_color = ORANGE
-	hot.border_width_left = 3
-	b.add_theme_stylebox_override("normal", normal)
-	b.add_theme_stylebox_override("hover", hot)
-	b.add_theme_stylebox_override("focus", hot)
-	b.add_theme_stylebox_override("pressed", hot)
+	b.custom_minimum_size.y = 34
+	UiStyle.style_button(b, 18, text in ["Exit replay", "Back", "Back  ·  menu"])
 	return b
 
 

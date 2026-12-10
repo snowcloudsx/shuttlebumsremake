@@ -101,7 +101,7 @@ func build() -> void:
 # ---------------------------------------------------------------- sand overlay
 
 func _make_section(pts: PackedVector2Array, tang: PackedVector2Array, s0: float, s1: float) -> Dictionary:
-	var half := Terrain.TRAIL_W * 0.5
+	var half := terrain.trail_w * 0.5
 	var reach := half + LOAM_OUT
 	var gather := reach + 1.5      # past the fade, so edge triangles are whole
 	var rad := ceili(gather) + 1
@@ -224,7 +224,9 @@ func tree_points() -> Array:
 
 func _scatter_plants(sec: Dictionary, pts: PackedVector2Array, tang: PackedVector2Array, s0: float, s1: float,
 		rng: RandomNumberGenerator) -> void:
-	var half := Terrain.TRAIL_W * 0.5
+	if terrain.style == Terrain.Style.RIDGELANDS:
+		return                   # open grass ridges: no pines or scrub
+	var half := terrain.trail_w * 0.5
 	var plants: Array = sec["plants"]
 	for side: float in [-1.0, 1.0]:
 		# small pines, set back from the line

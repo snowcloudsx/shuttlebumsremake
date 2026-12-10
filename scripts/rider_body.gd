@@ -73,7 +73,11 @@ func step(dt: float, frame: Transform3D, rest_local: Vector3, point_vel: Vector3
 		return
 	# ---- position: anisotropic spring-damper toward the riding position, in the rider frame
 	var w := FREQ * TAU
-	var e := fb.transposed() * (frame * rest_local - pos)
+	# frame is where the bike will be after this tick and pos is where the body is before it:
+	# compare like with like (the target as of now), or at steady speed the body settles one
+	# tick of travel ahead of the bike (the rider - and the first-person eye - crept forward
+	# with speed)
+	var e := fb.transposed() * (frame * rest_local - point_vel * dt - pos)
 	var vr := fb.transposed() * (vel - point_vel)
 	var a := Vector3(w.x * w.x * e.x - 2.0 * ZETA * w.x * vr.x,
 		w.y * w.y * e.y - 2.0 * ZETA * w.y * vr.y,

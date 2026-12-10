@@ -70,8 +70,23 @@ func snap() -> void:
 
 
 func _target() -> Vector3:
+	if _crash_focus():
+		return crash_focus.get_global_transform_interpolated().origin
 	var xf := bike.get_global_transform_interpolated()
 	return xf * (Vector3(0, 0.45, 0) if not bike.is_crashed else Vector3(0, 0.1, 0))
+
+
+## After a crash the camera follows the rider's body (the ragdoll torso), not the empty bike.
+var crash_focus: RigidBody3D
+
+
+func _crash_focus() -> bool:
+	return bike.is_crashed and crash_focus != null and is_instance_valid(crash_focus) and crash_focus.is_inside_tree()
+
+
+## What the camera follows moves at this velocity (the bike, or the rider once they've come off).
+func _subject_velocity() -> Vector3:
+	return crash_focus.linear_velocity if _crash_focus() else bike.linear_velocity
 
 
 func _bike_fwd() -> Vector3:
@@ -123,7 +138,9 @@ func _process(delta: float) -> void:
 	var onboard := mode in [Mode.HELMET, Mode.CHIN] and not bike.is_crashed
 	set_meta("onboard", 1.0 if onboard else 0.0)
 	if _fisheye:
-		_fisheye.visible = onboard
+		_fisheye.visible = onboard and HeadCam.fisheye > 0.001
+		if onboard:
+			HeadCam.sync_fisheye(_fisheye)
 	set_cull_mask_value(20, not onboard)
 	if not onboard:
 		_head.reset()
@@ -137,7 +154,7 @@ func _process(delta: float) -> void:
 		_point_of_view(delta, mode == Mode.HELMET)
 		return
 	var t := _target()
-	var lv := bike.linear_velocity
+	var lv := _subject_velocity()
 	var hv := Vector3(lv.x, 0, lv.z)
 	var want_dir := _heading
 	if hv.length() > 1.5 and (bike.is_crashed or hv.normalized().dot(_bike_fwd()) > -0.2):
@@ -219,8 +236,9 @@ func _point_of_view(delta: float, helmet: bool) -> void:
 ## the trail ahead of the rider, so the rider sits in the lower middle of the frame.
 func _high(delta: float) -> void:
 	var t := _target()
-	var hv := Vector3(bike.linear_velocity.x, 0, bike.linear_velocity.z)
-	var want_dir := hv.normalized() if hv.length() > 1.5 and hv.normalized().dot(_bike_fwd()) > -0.2 else _bike_fwd()
+	var sv := _subject_velocity()
+	var hv := Vector3(sv.x, 0, sv.z)
+	var want_dir := hv.normalized() if hv.length() > 1.5 and (bike.is_crashed or hv.normalized().dot(_bike_fwd()) > -0.2) else _bike_fwd()
 	var h := _heading.lerp(want_dir, 1.0 - exp(-2.2 * delta))
 	if h.length() > 0.05:
 		_heading = h.normalized()
@@ -239,7 +257,9 @@ func _high(delta: float) -> void:
 func _drone(delta: float) -> void:
 	var xf := bike.get_global_transform_interpolated()
 	var target := xf.origin + Vector3.UP * (0.9 if not bike.is_crashed else 0.3)
-	var vel := bike.linear_velocity
+	if _crash_focus():
+		target = _target()
+	var vel := _subject_velocity()
 	var hv := Vector3(vel.x, 0, vel.z)
 	var dir := hv.normalized() if hv.length() > 1.0 else _bike_fwd()
 	var side := dir.cross(Vector3.UP).normalized() * _drone_side

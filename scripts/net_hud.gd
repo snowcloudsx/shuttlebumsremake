@@ -95,7 +95,7 @@ func _ready() -> void:
 
 func _panel(alpha: float, pad: int) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.07, 0.08, 0.09, alpha)
+	sb.bg_color = Color(0.07, 0.055, 0.042, alpha)
 	sb.set_corner_radius_all(8)
 	sb.content_margin_left = pad
 	sb.content_margin_right = pad
