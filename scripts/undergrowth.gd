@@ -29,6 +29,8 @@ var _keys: Array = []
 var _mat: StandardMaterial3D
 var _poll_i := 0
 var _poll_t := 0.0
+var _seen_serial := -1
+var _pass_left := 0
 
 
 static func create(t: Terrain) -> Undergrowth:
@@ -47,6 +49,8 @@ func build() -> void:
 	_mat.vertex_color_is_srgb = true
 	_mat.roughness = 0.95
 	_mat.cull_mode = BaseMaterial3D.CULL_DISABLED     # thin fronds are seen from both sides
+	if terrain.style == Terrain.Style.BADLANDS:
+		return                   # bare clay: MapScenery puts the odd juniper out there instead
 	var rng := RandomNumberGenerator.new()
 	rng.seed = SEED
 	# loop trail, minus the jump sections (TrailGround plants those)
@@ -128,7 +132,9 @@ func _build_chunk(key: Vector2i) -> void:
 		rng.seed = it["seed"]
 		var p: Vector2 = it["p"]
 		var base := Vector3(p.x, terrain.get_height(p.x, p.y), p.y)
-		if it["fern"]:
+		if terrain.style == Terrain.Style.RIDGELANDS:
+			tuft(g, rng, base, float(it["size"]) * 0.9)     # open grass ridges: tall grass clumps
+		elif it["fern"]:
 			fern(g, rng, base, it["size"])
 		else:
 			TrailGround.bush(g, rng, base, float(it["size"]) * 0.8)
@@ -142,6 +148,23 @@ func _build_chunk(key: Vector2i) -> void:
 		add_child(node)
 		c["node"] = node
 	node.mesh = g.mesh(_mat)
+
+
+## A clump of tall grass: 10-16 thin blades leaning out from one spot, dark at the root.
+static func tuft(g: TrailRocks.Geo, rng: RandomNumberGenerator, base: Vector3, size: float) -> void:
+	var tint := Color(0.47, 0.57, 0.16).lerp(Color(0.70, 0.67, 0.30), rng.randf() * rng.randf())
+	for b in rng.randi_range(18, 28):
+		var a := rng.randf() * TAU
+		var out := Vector3(cos(a), 0.0, sin(a))
+		var side := Vector3(-out.z, 0.0, out.x) * size * rng.randf_range(0.02, 0.035)
+		var root := base + out * rng.randf_range(0.0, 0.14) * size - Vector3.UP * 0.05
+		var tip := root + Vector3.UP * size * rng.randf_range(0.45, 0.9) + out * size * rng.randf_range(0.08, 0.32)
+		var nrm := (Vector3.UP + out * 0.5).normalized()
+		var c0 := tint.darkened(0.22)
+		var c1 := tint.lightened(rng.randf_range(0.0, 0.2))
+		c0.a = 1.0
+		c1.a = 1.0
+		g.tri(root - side, tip, root + side, nrm, nrm, nrm, c0, c1, c0)
 
 
 ## A fern: 6-9 arching fronds from one crown, each a tapering strip that rises then droops.
@@ -182,10 +205,18 @@ static func fern(g: TrailRocks.Geo, rng: RandomNumberGenerator, base: Vector3, s
 func _process(delta: float) -> void:
 	if _keys.is_empty():
 		return
+	# riding never moves the ground: only re-check (one full pass) after an edit / load
+	if terrain.edit_serial != _seen_serial:
+		_seen_serial = terrain.edit_serial
+		_pass_left = _keys.size()
+	if _pass_left <= 0:
+		_poll_t = 0.0
+		return
 	var interval := POLL / _keys.size()
 	_poll_t = minf(_poll_t + delta, POLL)
-	while _poll_t >= interval:
+	while _poll_t >= interval and _pass_left > 0:
 		_poll_t -= interval
+		_pass_left -= 1
 		var key: Vector2i = _keys[_poll_i % _keys.size()]
 		_poll_i += 1
 		var c: Dictionary = _chunks[key]

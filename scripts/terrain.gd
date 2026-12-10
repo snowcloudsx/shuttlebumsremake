@@ -43,20 +43,32 @@ const DIRT := Color(0.66, 0.50, 0.38)
 const DIRT_DARK := Color(0.50, 0.37, 0.25)
 const LOAM := Color(0.27, 0.23, 0.18)       # dark grey-brown loam round the trail (day2video3 #9)
 
-enum Tool { RAISE, LOWER, SMOOTH, FLATTEN, TRAIL, ERASE, ROUGHEN, PAINT, CLEAR, RESTORE, PATH, LIP, JUMP, OBJECT, WOOD, SPAWN, BERM, GATE, BLOCKS }
+enum Tool { RAISE, LOWER, SMOOTH, FLATTEN, TRAIL, ERASE, ROUGHEN, PAINT, CLEAR, RESTORE, PATH, LIP, JUMP, OBJECT, WOOD, SPAWN, BERM, GATE, BLOCKS, FREERIDE }
 
 ## Map styles. The style travels in the save file (flag STYLE_FLAG), so shared / co-edited /
 ## backed-up maps load on the right ground; the other style's edits wait in user://maps.
-enum Style { GREEN_HILLS, RIDGELANDS }
-const STYLE_NAMES := ["Green Hills", "Ridgelands"]
-const STYLE_KEYS := ["green_hills", "ridgelands"]
-const STYLE_FLAG := 8
+enum Style { GREEN_HILLS, RIDGELANDS, BADLANDS, FOREST }
+const STYLE_NAMES := ["Green Hills", "Ridgelands", "Badlands", "Forest"]
+const STYLE_KEYS := ["green_hills", "ridgelands", "badlands", "forest"]
+const STYLE_FLAG := 8          # the style is stored as (style << 3) in the save's flags byte (8 = Ridgelands)
+# Badlands palette: pale clay in bands, grey and tan strata, orange dust stains
+const B_CREAM := Color(0.87, 0.83, 0.74)
+const B_GREY := Color(0.60, 0.59, 0.57)
+const B_TAN := Color(0.82, 0.68, 0.52)
+const B_STAIN := Color(0.80, 0.56, 0.34)
+# Forest floor: needles, moss, heather, dry grass, rock, lake shore
+const F_NEEDLES := Color(0.31, 0.26, 0.18)
+const F_MOSS := Color(0.22, 0.32, 0.12)
+const F_HEATHER := Color(0.42, 0.30, 0.35)
+const F_DRY := Color(0.56, 0.51, 0.30)
+const F_ROCK := Color(0.42, 0.41, 0.38)
+const F_SHORE := Color(0.60, 0.55, 0.44)
 # Ridgelands palette: warm olive grass, orange sandy dirt
-const R_GRASS := Color(0.36, 0.50, 0.10)
-const R_GRASS_DARK := Color(0.26, 0.40, 0.07)
+const R_GRASS := Color(0.46, 0.55, 0.15)
+const R_GRASS_DARK := Color(0.19, 0.31, 0.07)
 const R_DIRT := Color(0.80, 0.53, 0.28)
 const R_DIRT_DARK := Color(0.64, 0.40, 0.19)
-const R_LOAM := Color(0.52, 0.38, 0.22)
+const R_LOAM := Color(0.70, 0.47, 0.26)        # no dark band: grass runs right up to the dirt
 const MAP_STASH := "user://maps/%s.bin"
 
 ## Trail control points (x, z), run through a Catmull-Rom spline.
@@ -89,6 +101,12 @@ var _chunk_size := CHUNK
 var _spawn_h := 0.0
 var style: int = Style.GREEN_HILLS
 var trail_w := TRAIL_W                    # Ridgelands: narrow ridge singletrack
+## Forest: the lake's surface height (MapScenery draws the water); -1e9 = no water.
+var water_level := -1e9
+const BAD_RELIEF := 48.0
+var _b_lo := 0.0
+var _b_hi := 1.0
+var _b_sub := FastNoiseLite.new()
 var _r_ridge := FastNoiseLite.new()
 var _r_warp := FastNoiseLite.new()
 var _has_ridge := true
@@ -126,25 +144,36 @@ func generate(sd: int) -> void:
 	dirt.fill(0.0)
 	_coln.resize(N * N)
 	var ridgelands := style == Style.RIDGELANDS
-	trail_w = 4.5 if ridgelands else TRAIL_W
+	# Ridgelands / Badlands / Forest: generated ground with a planned trail (no fixed loop)
+	var planned := style != Style.GREEN_HILLS
+	trail_w = [TRAIL_W, 2.6, 2.4, 2.8][style]
+	water_level = -1e9
 	for j in N:
 		var z := float(j) - HALF
 		for i in N:
 			var x := float(i) - HALF
-			heights[j * N + i] = 0.0 if ridgelands else _base_height(x, z)
+			heights[j * N + i] = 0.0 if planned else _base_height(x, z)
 			_coln[j * N + i] = _n_col.get_noise_2d(x, z)
 	if ridgelands:
 		_ridgelands_heights(sd)
-		_carve_trail(_plan_ridge_trail(), 120.0, 60.0, 30, true)
+		_extra_trails()
+		_carve_trail(_plan_ridge_trail(0, 2.5, 400.0), 120.0, 60.0, 30, true)
+	elif style == Style.BADLANDS:
+		_badlands_heights(sd)
+		# a spine line from the top: no jumps, the Workshop's freeride tools are for building
+		_carve_trail(_plan_ridge_trail(0, 4.0, 300.0), 1e9, 1e9, 8)
+	elif style == Style.FOREST:
+		_forest_heights(sd)
+		_carve_trail(_plan_ridge_trail(0, 0.8, 320.0), 1e9, 1e9, 16)
 	else:
 		_carve_trail(TRAIL_CTRL)
 	var green_heights := heights.duplicate()
 	var green_dirt := dirt.duplicate()
-	if not ridgelands:
+	if not planned:
 		_carve_ridge()
 	_original_heights = heights.duplicate()
 	_original_dirt = dirt.duplicate()
-	_has_ridge = not ridgelands
+	_has_ridge = not planned
 	has_roller_line = false
 	editor_data = {}
 	_modified.clear()
@@ -152,7 +181,7 @@ func generate(sd: int) -> void:
 	_loaded_dense = false
 	if _load_edits(green_heights, green_dirt):
 		print("terrain: loaded saved trail edits")
-	elif not ridgelands:
+	elif not planned:
 		_carve_rollers()
 	if not _has_ridge:
 		_original_heights = green_heights
@@ -212,45 +241,250 @@ func _base_height(x: float, z: float) -> float:
 	return lerpf(h, _spawn_h + _n_small.get_noise_2d(x, z) * 0.2, w * 0.9)
 
 
+# ---------------------------------------------------------------- Badlands
+
+## Bare clay badlands (videos 16 / 17): sharp ridged spines and knife-edge crests over broad flat
+## washes, faint terraces (strata), and fluted faces where rain cuts grooves down the fall line.
+## No edge falloff: MapScenery carries the same ground on out to the horizon (far_height).
+func _badlands_setup(sd: int) -> void:
+	_r_ridge.seed = sd + 21
+	_r_ridge.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_r_ridge.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	_r_ridge.frequency = 0.0055
+	_r_ridge.fractal_octaves = 1
+	_r_warp.seed = sd + 22
+	_r_warp.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_r_warp.fractal_type = FastNoiseLite.FRACTAL_FBM
+	_r_warp.frequency = 0.004
+	_r_warp.fractal_octaves = 2
+	_b_sub.seed = sd + 23
+	_b_sub.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_b_sub.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	_b_sub.frequency = 0.02
+	_b_sub.fractal_octaves = 1
+
+
+func _badlands_raw(x: float, z: float) -> float:
+	var wx := x + _r_warp.get_noise_2d(x, z) * 45.0
+	var wz := z + _r_warp.get_noise_2d(x + 517.0, z - 211.0) * 45.0
+	var main := _r_ridge.get_noise_2d(wx, wz)
+	# side spines only on the flanks, none on the wash floors or the very crest
+	var flank := smoothstep(-0.5, 0.4, main) * (1.0 - smoothstep(0.85, 1.0, main))
+	return main + 0.3 * flank * _b_sub.get_noise_2d(wx, wz) + 0.3 * _n_big.get_noise_2d(x, z)
+
+
+## 0..1 noise -> height: squared (sharp tops, wide flat washes) with soft terrace steps.
+func _badlands_shape(t: float) -> float:
+	var s := pow(clampf(t, 0.0, 1.15), 1.5)
+	var st := s * 9.0
+	var terr := (floorf(st) + smoothstep(0.25, 0.75, st - floorf(st))) / 9.0
+	return lerpf(s, terr, 0.35) * BAD_RELIEF
+
+
+func _badlands_heights(sd: int) -> void:
+	_badlands_setup(sd)
+	var lo := INF
+	var hi := -INF
+	for j in N:
+		var z := float(j) - HALF
+		for i in N:
+			var h := _badlands_raw(float(i) - HALF, z)
+			heights[j * N + i] = h
+			lo = minf(lo, h)
+			hi = maxf(hi, h)
+	_b_lo = lo
+	_b_hi = maxf(hi, lo + 0.001)
+	for k in N * N:
+		heights[k] = _badlands_shape((heights[k] - _b_lo) / (_b_hi - _b_lo))
+	heights = _blur2d(heights, N, 2, 2)      # rounded hummocks; the spines stay as crisp ridges
+	# flutes: ribs and grooves running straight down the steep faces
+	var src := heights.duplicate()
+	var flute := FastNoiseLite.new()
+	flute.seed = sd + 24
+	flute.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	flute.frequency = 1.0
+	flute.fractal_octaves = 1
+	for j in range(1, N - 1):
+		for i in range(1, N - 1):
+			var k := j * N + i
+			var gx := src[k + 1] - src[k - 1]
+			var gz := src[k + N] - src[k - N]
+			var slope := sqrt(gx * gx + gz * gz) * 0.5
+			if slope < 0.45:
+				continue
+			var dn := Vector2(gx, gz) / (slope * 2.0)
+			var q := Vector2(float(i), float(j))
+			var along := q.dot(dn)
+			var across := q.dot(Vector2(-dn.y, dn.x))
+			var rib := 1.0 - absf(flute.get_noise_2d(along * 0.05, across * 0.42))
+			heights[k] += (rib - 0.62) * 1.1 * smoothstep(0.45, 1.3, slope)
+	for j in N:
+		var z := float(j) - HALF
+		for i in N:
+			heights[j * N + i] += _n_small.get_noise_2d(float(i) - HALF, z) * 0.12
+
+
+static func badlands_color(y: float, v: float, slope: float) -> Color:
+	var band := y / 6.5 + v * 0.8
+	var f := band - floorf(band)
+	var c := B_CREAM
+	c = c.lerp(B_GREY, smoothstep(0.0, 0.1, f) * (1.0 - smoothstep(0.22, 0.34, f)) * 0.85)
+	c = c.lerp(B_TAN, smoothstep(0.6, 0.68, f) * (1.0 - smoothstep(0.8, 0.9, f)) * 0.7)
+	c = c.lerp(B_STAIN, smoothstep(0.35, 0.75, v) * (1.0 - slope) * 0.35)
+	return c.lerp(B_GREY.darkened(0.15), slope * 0.25)
+
+
+# ---------------------------------------------------------------- Forest
+
+## Pine-forested hills falling east to a lake (videos 14 / 15): rolling ridges and spurs, the
+## lowest fifth of the ground is under water, with a steepened shore. The trail is planned from
+## the top summit down towards the water (it never enters it).
+func _forest_setup(sd: int) -> void:
+	_r_ridge.seed = sd + 31
+	_r_ridge.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_r_ridge.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	_r_ridge.frequency = 0.006
+	_r_ridge.fractal_octaves = 2
+
+
+func _forest_raw(x: float, z: float) -> float:
+	var h := _n_big.get_noise_2d(x * 0.8, z * 0.8) * 24.0
+	h += _r_ridge.get_noise_2d(x, z) * 9.0
+	h += _n_mid.get_noise_2d(x, z) * 2.0
+	# high ground in the west, falling away east to the lake
+	h += 50.0 * (1.0 - smoothstep(-280.0, 320.0, x + z * 0.35))
+	return h
+
+
+func _forest_shore(h: float) -> float:
+	var d := water_level + 1.0 - h
+	return h - d * 0.8 if d > 0.0 else h
+
+
+func _forest_heights(sd: int) -> void:
+	_forest_setup(sd)
+	for j in N:
+		var z := float(j) - HALF
+		for i in N:
+			heights[j * N + i] = _forest_raw(float(i) - HALF, z)
+	var sorted := heights.duplicate()
+	sorted.sort()
+	water_level = sorted[int(sorted.size() * 0.2)]
+	for k in N * N:
+		heights[k] = _forest_shore(heights[k])
+	for j in N:
+		var z := float(j) - HALF
+		for i in N:
+			heights[j * N + i] += _n_small.get_noise_2d(float(i) - HALF, z) * 0.25
+
+
+func forest_color(y: float, v: float, v2: float, slope: float) -> Color:
+	var c := F_NEEDLES.lerp(F_MOSS, smoothstep(-0.55, 0.3, v))
+	c = c.lerp(F_HEATHER, smoothstep(0.4, 0.7, v2) * 0.35)
+	c = c.lerp(F_DRY, smoothstep(0.35, 0.7, -v2) * 0.55)
+	c = c.lerp(F_ROCK, smoothstep(0.55, 0.9, slope) * 0.6)
+	if y < water_level + 1.6:
+		c = c.lerp(F_SHORE, smoothstep(water_level + 1.6, water_level + 0.4, y))
+		if y < water_level:
+			c = c.lerp(F_SHORE.darkened(0.45), smoothstep(water_level, water_level - 3.0, y))
+	return c
+
+
+## Ground beyond the map edge for the distant scenery (MapScenery's vista ring).
+func far_height(x: float, z: float) -> float:
+	match style:
+		Style.BADLANDS:
+			return _badlands_shape((_badlands_raw(x, z) - _b_lo) / (_b_hi - _b_lo))
+		Style.FOREST:
+			return _forest_shore(_forest_raw(x, z))
+	return 0.0
+
+
 # ---------------------------------------------------------------- Ridgelands
 
-## Tall, rounded grass hills joined by long ridgelines: ridged noise (crests where the noise
-## crosses zero), domain-warped so the ridges wander, blurred so the tops are round.
-const RIDGE_RELIEF := 78.0
+## Big sweeping grass ridges: one broad ridged-noise layer for the main ridgelines, a finer one
+## for the spurs (and the gullies between them) running down their flanks, domain-warped so they
+## wander, lightly blurred so crests stay defined but round. Steep faces get bare dirt scars.
+const RIDGE_RELIEF := 95.0
 
 func _ridgelands_heights(sd: int) -> void:
 	_r_ridge.seed = sd + 11
 	_r_ridge.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	_r_ridge.fractal_type = FastNoiseLite.FRACTAL_RIDGED
-	_r_ridge.frequency = 0.0036
-	_r_ridge.fractal_octaves = 2
-	_r_ridge.fractal_gain = 0.35
+	_r_ridge.frequency = 0.0027
+	_r_ridge.fractal_octaves = 1
 	_r_warp.seed = sd + 12
 	_r_warp.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	_r_warp.fractal_type = FastNoiseLite.FRACTAL_FBM
-	_r_warp.frequency = 0.004
+	_r_warp.frequency = 0.0035
 	_r_warp.fractal_octaves = 2
+	var spur := FastNoiseLite.new()
+	spur.seed = sd + 13
+	spur.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	spur.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	spur.frequency = 0.0095
+	spur.fractal_octaves = 2
 	var lo := INF
 	var hi := -INF
 	for j in N:
 		var z := float(j) - HALF
 		for i in N:
 			var x := float(i) - HALF
-			var wx := x + _r_warp.get_noise_2d(x, z) * 40.0
-			var wz := z + _r_warp.get_noise_2d(x + 517.0, z - 211.0) * 40.0
-			var h := _r_ridge.get_noise_2d(wx, wz) + 0.45 * _n_big.get_noise_2d(x, z)
+			var wx := x + _r_warp.get_noise_2d(x, z) * 60.0
+			var wz := z + _r_warp.get_noise_2d(x + 517.0, z - 211.0) * 60.0
+			var main := _r_ridge.get_noise_2d(wx, wz)
+			# spurs only on the flanks: strongest part-way down, none on the valley floors
+			var flank := smoothstep(-0.6, 0.2, main) * (1.0 - smoothstep(0.75, 1.0, main))
+			var h := main + 0.28 * flank * spur.get_noise_2d(wx, wz) + 0.35 * _n_big.get_noise_2d(x, z)
 			heights[j * N + i] = h
 			lo = minf(lo, h)
 			hi = maxf(hi, h)
 	for k in N * N:
 		var t := clampf((heights[k] - lo) / maxf(hi - lo, 0.001), 0.0, 1.0)   # (float32 rounding can dip below lo)
-		heights[k] = pow(t, 1.5) * RIDGE_RELIEF
-	heights = _blur2d(heights, N, 4, 2)
+		heights[k] = pow(t, 1.3) * RIDGE_RELIEF
+	heights = _blur2d(heights, N, 2, 2)
+	# the map edge: ease the ground down so the hills fall away into the haze instead of ending
+	# in a cut-off cliff
+	for j in N:
+		for i in N:
+			var e := mini(mini(i, j), mini(N - 1 - i, N - 1 - j))
+			var k := smoothstep(0.0, 70.0, float(e))
+			heights[j * N + i] = lerpf(heights[j * N + i] * 0.35, heights[j * N + i], k)
 	for j in N:
 		var z := float(j) - HALF
 		for i in N:
 			var x := float(i) - HALF
-			heights[j * N + i] += _n_mid.get_noise_2d(x, z) * 1.2 + _n_small.get_noise_2d(x, z) * 0.25
+			heights[j * N + i] += _n_mid.get_noise_2d(x, z) * 0.9 + _n_small.get_noise_2d(x, z) * 0.25
+	# bare scars where the grass can't hold on: the steepest faces, in patches
+	var scar := FastNoiseLite.new()
+	scar.seed = sd + 14
+	scar.frequency = 0.03
+	scar.fractal_octaves = 3
+	for j in range(1, N - 1):
+		for i in range(1, N - 1):
+			var k := j * N + i
+			var gx := heights[k + 1] - heights[k - 1]
+			var gz := heights[k + N] - heights[k - N]
+			var slope := sqrt(gx * gx + gz * gz) * 0.5
+			# streaks run down the fall line: sample the patch noise stretched along the slope
+			var dn := Vector2(gx, gz).normalized() if slope > 0.01 else Vector2.RIGHT
+			var q := Vector2(float(i), float(j))
+			var along := q.dot(dn) * 0.25
+			var across := q.dot(Vector2(-dn.y, dn.x))
+			var patch := smoothstep(0.3, 0.6, scar.get_noise_2d(along, across))
+			dirt[k] = smoothstep(0.8, 1.15, slope) * patch * 0.8
+
+
+## Thin trails straight down the spines of the other peaks (the main one is carved after).
+func _extra_trails() -> void:
+	var keep_w := trail_w
+	trail_w = 2.0
+	for peak in range(1, 5):
+		var c := _plan_ridge_trail(peak, 8.0, 150.0)
+		if c.size() >= 6:
+			_carve_trail(c, 1e9, 1e9, 10)
+	trail_w = keep_w
+	_jumps.clear()
 
 
 ## Box blur of a w*w grid (r cells, `passes` times), sliding sums so it's O(cells).
@@ -282,11 +516,12 @@ static func _blur2d(a: PackedFloat32Array, w: int, r: int, passes: int) -> Packe
 class RidgePlanner extends AStar2D:
 	var h := PackedFloat32Array()
 	var crest := PackedFloat32Array()
+	var crest_w := 2.5
 
 	func _compute_cost(a: int, b: int) -> float:
 		var d := get_point_position(a).distance_to(get_point_position(b))
 		var grade := (h[b] - h[a]) / d
-		var c := d * (1.0 + 2.5 * (1.0 - crest[b]))     # likes crests, but will contour round knobs
+		var c := d * (1.0 + crest_w * (1.0 - crest[b]))  # likes crests (low weight: contours round knobs)
 		if grade > 0.0:
 			c += d * grade * 120.0                                # climbing
 		else:
@@ -297,10 +532,12 @@ class RidgePlanner extends AStar2D:
 		return get_point_position(a).distance_to(get_point_position(b))
 
 
-func _plan_ridge_trail() -> Array:
+## `peak`: which summit to start from (0 = highest; others are local tops >= 110 m apart).
+func _plan_ridge_trail(peak := 0, crest_w := 2.5, min_dist := 260.0) -> Array:
 	const C := 4                      # grid step (m)
 	var w := (N - 1) / C + 1          # 129
 	var pl := RidgePlanner.new()
+	pl.crest_w = crest_w
 	pl.h.resize(w * w)
 	for cj in w:
 		for ci in w:
@@ -311,20 +548,38 @@ func _plan_ridge_trail() -> Array:
 	for k in w * w:
 		pl.crest[k] = clampf((pl.h[k] - blur[k]) / 3.0, 0.0, 1.0)
 	var margin := 12                  # cells (48 m) off the map edge
-	var start := -1
+	var cells: Array[int] = []
 	for cj in range(margin, w - margin):
 		for ci in range(margin, w - margin):
 			var k := cj * w + ci
+			if pl.h[k] < water_level + 1.0:
+				continue                  # Forest: keep the trail out of the lake
 			pl.add_point(k, Vector2(ci * C, cj * C))
-			if start < 0 or pl.h[k] > pl.h[start]:
-				start = k
+			cells.append(k)
+	cells.sort_custom(func(a: int, b: int) -> bool: return pl.h[a] > pl.h[b])
+	var peaks: Array[int] = []
+	for k in cells:
+		if peaks.size() > peak:
+			break
+		var far := true
+		for q in peaks:
+			if pl.get_point_position(q).distance_to(pl.get_point_position(k)) < 110.0:
+				far = false
+				break
+		if far:
+			peaks.append(k)
+	if peaks.size() <= peak:
+		return []
+	var start: int = peaks[peak]
 	for cj in range(margin, w - margin):
 		for ci in range(margin, w - margin):
 			var k := cj * w + ci
+			if not pl.has_point(k):
+				continue
 			for o: Vector2i in [Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1), Vector2i(-1, 1)]:
 				var x := ci + o.x
 				var y := cj + o.y
-				if x >= margin and y >= margin and x < w - margin and y < w - margin:
+				if x >= margin and y >= margin and x < w - margin and y < w - margin and pl.has_point(y * w + x):
 					pl.connect_points(k, y * w + x)
 	var sp := pl.get_point_position(start)
 	# end candidates: the lowest ground in each 64 m block far enough away; keep the route that
@@ -332,7 +587,7 @@ func _plan_ridge_trail() -> Array:
 	var best_in := {}
 	for k: int in pl.get_point_ids():
 		var pos := pl.get_point_position(k)
-		if pos.distance_to(sp) < 260.0:
+		if pos.distance_to(sp) < min_dist:
 			continue
 		var cell := Vector2i(int(pos.x / 64.0), int(pos.y / 64.0))
 		if not best_in.has(cell) or pl.h[k] < pl.h[best_in[cell]]:
@@ -362,7 +617,7 @@ func _plan_ridge_trail() -> Array:
 		for k in range(1, pts.size() - 1):
 			nx[k] = pts[k] * 0.5 + (pts[k - 1] + pts[k + 1]) * 0.25
 		pts = nx
-	print("ridgelands: trail %d pts" % pts.size())
+	print("ridgelands: trail from peak %d, %d pts" % [peak, pts.size()])
 	return pts
 
 
@@ -489,14 +744,17 @@ func _carve_trail(ctrl: Array, jump_gap := 55.0, first_jump := 45.0, smooth_r :=
 					best_k[idx] = k
 					best_lat[idx] = dx * nrm.x + dz * nrm.y
 	var core := trail_w * 0.5
-	var dirt_edge := 2.5 if trail_w >= TRAIL_W else 1.0      # Ridgelands: a crisp narrow ribbon
+	var dirt_edge := 2.5 if trail_w >= TRAIL_W else 0.5      # Ridgelands: a crisp narrow ribbon
 	var ri := core + 7.0
+	var banks := PackedInt32Array()
 	for idx in N * N:
 		var k := best_k[idx]
 		if k < 0:
 			continue
 		var lat := best_lat[idx]
 		var al := absf(lat)
+		if (k == 0 or k == m - 1) and (style == Style.BADLANDS or style == Style.FOREST):
+			al = sqrt(best_d[idx])       # past the ends: real distance, not the sideways offset
 		if al > ri:
 			continue
 		var kc := curv[k]
@@ -509,7 +767,31 @@ func _carve_trail(ctrl: Array, jump_gap := 55.0, first_jump := 45.0, smooth_r :=
 		var blend := 1.0 - smoothstep(core + 0.5, ri, al)
 		heights[idx] = lerpf(heights[idx], target, blend)
 		# soft ~2.5-3 m ramp: the ground shader cuts a crisp edge at dirt ~0.56 (a steep ramp follows the 1 m triangles)
-		dirt[idx] = 1.0 - smoothstep(core - 0.5, core + dirt_edge, al)
+		dirt[idx] = maxf(dirt[idx], 1.0 - smoothstep(core - 0.5, core + dirt_edge, al))   # (keeps any scars)
+		if al > core + 0.3:
+			banks.append(idx)
+	if style == Style.BADLANDS or style == Style.FOREST:
+		_limit_banks(banks)
+
+
+## Where the trail passes close to itself at another height (a switchback under its own start)
+## the cells beside each pass are shaped to different levels: soften those walls to <= 45 deg.
+## Only the banks move, never the tread. (New maps only: Green Hills / Ridgelands saves are
+## diffs against their generator, which must not change.)
+func _limit_banks(banks: PackedInt32Array) -> void:
+	for _pass in 12:
+		for idx in banks:
+			var i := idx % N
+			var j := idx / N
+			if i < 1 or j < 1 or i > N - 2 or j > N - 2:
+				continue
+			var lo := minf(minf(heights[idx - 1], heights[idx + 1]), minf(heights[idx - N], heights[idx + N]))
+			var hi := maxf(maxf(heights[idx - 1], heights[idx + 1]), maxf(heights[idx - N], heights[idx + N]))
+			var h := heights[idx]
+			if hi - 1.0 > lo + 1.0:
+				heights[idx] = 0.5 * (lo + hi)
+			else:
+				heights[idx] = clampf(h, hi - 1.0, lo + 1.0)
 
 
 ## Ridgelands trail heights: never uphill, and the drop gathered into steeper rolls so there are
@@ -674,7 +956,7 @@ static func _ridge_height(s: float) -> float:
 
 
 func spawn_transform() -> Transform3D:
-	if style == Style.RIDGELANDS and _trail.size() > 30:
+	if style != Style.GREEN_HILLS and _trail.size() > 30:
 		var a := _trail[6]
 		var d := _trail[30] - a
 		var b := Basis.looking_at(Vector3(d.x, 0.0, d.y).normalized(), Vector3.UP)
@@ -801,6 +1083,174 @@ func apply_brush(center: Vector3, radius: float, strength: float, tool: int, dt:
 			_set_vertex(idx, Vector2(h, d))
 
 
+var _dry := false
+## Goes up whenever the ground changes (an edit, a co-editor's change, a map load / reset).
+## Scenery that hides items on edited ground only re-checks after it moves, not every frame.
+var edit_serial := 0
+
+## Runs `build` (any mix of brushes / build_* / set_cell) as a rehearsal: returns the patch it
+## would make ({index: Vector4(old h, old dirt, new h, new dirt)}) and leaves the ground, undo,
+## saving, co-editing and the meshes exactly as they were. Editor previews use it so a preview is
+## always the real result, not a stand-in shape.
+func dry_run(build: Callable) -> Dictionary:
+	var keep_patch := _patch
+	var keep_editing := _editing
+	_patch = {}
+	_editing = true
+	_dry = true
+	build.call()
+	_dry = false
+	var out := _patch
+	for index: int in out:
+		var c: Vector4 = out[index]
+		heights[index] = c.x
+		dirt[index] = c.y
+	_patch = keep_patch
+	_editing = keep_editing
+	return out
+
+
+## See-through preview of a dry_run patch, coloured by the change at each corner: raised ground
+## warm, dug ground blue, fading out where the ground barely moves. [0] is the whole new surface
+## (depth tested), [1] just the dug part again, to be drawn faintly through the hill.
+func patch_mesh(patch: Dictionary) -> Array[ArrayMesh]:
+	var cells := {}
+	for index: int in patch:
+		var c: Vector4 = patch[index]
+		if absf(c.z - c.x) < 0.03:
+			continue
+		var i := index % N
+		var j := index / N
+		for dj in [-1, 0]:
+			for di in [-1, 0]:
+				if i + di >= 0 and j + dj >= 0 and i + di < N - 1 and j + dj < N - 1:
+					cells[(j + dj) * N + i + di] = true
+	var all := SurfaceTool.new()
+	var dug := SurfaceTool.new()
+	all.begin(Mesh.PRIMITIVE_TRIANGLES)
+	dug.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n_dug := 0
+	for cell: int in cells:
+		var corners := [cell, cell + 1, cell + N + 1, cell + N]
+		var v: Array[Vector3] = []
+		var col: Array[Color] = []
+		var lowest := 0.0
+		for k: int in corners:
+			var h := heights[k]
+			var dh := 0.0
+			if patch.has(k):
+				var c: Vector4 = patch[k]
+				h = c.z
+				dh = c.z - c.x
+			lowest = minf(lowest, dh)
+			var warm := Color(0.98, 0.6, 0.28)
+			var cool := Color(0.4, 0.68, 0.98)
+			var cc := warm.lerp(cool, smoothstep(0.05, -0.15, dh))
+			cc.a = 0.6 * clampf(absf(dh) / 0.35, 0.12, 1.0)
+			v.append(Vector3(float(k % N) - HALF, h + 0.05, float(k / N) - HALF))
+			col.append(cc)
+		for q: int in [0, 1, 2, 0, 2, 3]:
+			all.set_color(col[q])
+			all.add_vertex(v[q])
+		if lowest < -0.1:
+			n_dug += 1
+			for q: int in [0, 1, 2, 0, 2, 3]:
+				var cq := col[q]
+				cq.a *= 0.5
+				dug.set_color(cq)
+				dug.add_vertex(v[q])
+	var out: Array[ArrayMesh] = [null, null]
+	if not cells.is_empty():
+		all.generate_normals()
+		out[0] = all.commit()
+	if n_dug > 0:
+		dug.generate_normals()
+		out[1] = dug.commit()
+	return out
+
+
+## Trail polish: irons the short bumps out of a built trail without touching its shape. Each cell
+## near the line is averaged with the ground up to 6 m ahead of and behind it ALONG the trail
+## (never across it, so berms, crowns and shoulders keep their cross-section), and the average
+## ignores ground that is much higher or lower (a lip edge, a knuckle, a drop), so features stay
+## crisp. `skip` points (jump records) keep a 7 m circle untouched. strength 0..1. keep_tread > 0:
+## the middle that wide is already exact (a drawn trail's own profile, with its rollers): only
+## the shoulders are ironed.
+func polish_line(line: PackedVector3Array, width: float, strength := 1.0, skip: Array = [], keep_tread := 0.0) -> void:
+	if line.size() < 2 or strength <= 0.0:
+		return
+	var pts := PackedVector2Array([Vector2(line[0].x, line[0].z)])
+	for k in range(1, line.size()):
+		var a := Vector2(line[k - 1].x, line[k - 1].z)
+		var b := Vector2(line[k].x, line[k].z)
+		var n := maxi(1, ceili(a.distance_to(b) / 0.5))
+		for m in range(1, n + 1):
+			pts.append(a.lerp(b, float(m) / n))
+	var count := pts.size()
+	if count < 3:
+		return
+	var tang := PackedVector2Array()
+	tang.resize(count)
+	for k in count:
+		var t := pts[mini(k + 2, count - 1)] - pts[maxi(k - 2, 0)]
+		tang[k] = t.normalized() if t.length_squared() > 1e-6 else Vector2.RIGHT
+	var core := width * 0.5 + 1.0
+	var reach := core + 2.5
+	# nearest line sample for every cell in reach
+	var near := {}
+	for k in count:
+		var p := pts[k]
+		for j in range(maxi(1, floori(p.y - reach + HALF)), mini(N - 2, ceili(p.y + reach + HALF)) + 1):
+			for i in range(maxi(1, floori(p.x - reach + HALF)), mini(N - 2, ceili(p.x + reach + HALF)) + 1):
+				var d := Vector2(i - HALF, j - HALF).distance_to(p)
+				if d > reach:
+					continue
+				var idx := j * N + i
+				var best: Vector2 = near.get(idx, Vector2(1e9, -1))
+				if d < best.x:
+					near[idx] = Vector2(d, k)
+	var keep := []
+	for s: Variant in skip:
+		if s is Vector3:
+			keep.append(Vector2(s.x, s.z))
+	const SIGMA_H := 0.8         # height step that counts as a feature edge, not a bump
+	const SIGMA_D := 2.6         # along-trail reach of the average
+	for _pass in 2:
+		var src := heights.duplicate()
+		for idx: int in near:
+			var nb: Vector2 = near[idx]
+			var x := float(idx % N) - HALF
+			var z := float(idx / N) - HALF
+			var w_all := strength * (1.0 - smoothstep(core, reach, nb.x))
+			if keep_tread > 0.0:
+				w_all *= smoothstep(keep_tread * 0.5 - 0.5, keep_tread * 0.5 + 0.5, nb.x)
+			for q: Vector2 in keep:
+				w_all *= smoothstep(5.0, 7.0, q.distance_to(Vector2(x, z)))
+			if w_all <= 0.001:
+				continue
+			var t: Vector2 = tang[int(nb.y)]
+			var h0 := src[idx]
+			var acc := h0
+			var wsum := 1.0
+			for step in range(1, 13):
+				var d := step * 0.5
+				var wd := exp(-d * d / (2.0 * SIGMA_D * SIGMA_D))
+				for sgn: float in [-1.0, 1.0]:
+					var fx := clampf(x + t.x * d * sgn + HALF, 0.0, N - 1.001)
+					var fz := clampf(z + t.y * d * sgn + HALF, 0.0, N - 1.001)
+					var si := int(fx)
+					var sj := int(fz)
+					var tx := fx - si
+					var sk := sj * N + si
+					var h := lerpf(lerpf(src[sk], src[sk + 1], tx), lerpf(src[sk + N], src[sk + N + 1], tx), fz - sj)
+					var dh := h - h0
+					var w := wd * exp(-dh * dh / (2.0 * SIGMA_H * SIGMA_H))
+					acc += h * w
+					wsum += w
+			var target := acc / wsum
+			_set_vertex(idx, Vector2(lerpf(h0, target, w_all), dirt[idx]))
+
+
 func begin_edit() -> void:
 	_patch = {}
 	_editing = true
@@ -845,6 +1295,12 @@ func _set_vertex(index: int, value: Vector2) -> void:
 	var before := Vector2(heights[index], dirt[index])
 	if before.is_equal_approx(value):
 		return
+	if _dry:      # preview: record and write (later steps of the build read it), nothing else
+		var was: Vector4 = _patch.get(index, Vector4(before.x, before.y, before.x, before.y))
+		_patch[index] = Vector4(was.x, was.y, value.x, value.y)
+		heights[index] = value.x
+		dirt[index] = value.y
+		return
 	if net_collect and not _remote:
 		net_changes[index] = true
 	if _editing and not _remote:     # a collaborator's change is not part of your undo step
@@ -852,6 +1308,7 @@ func _set_vertex(index: int, value: Vector2) -> void:
 		_patch[index] = Vector4(change.x, change.y, value.x, value.y)
 	heights[index] = value.x
 	dirt[index] = value.y
+	edit_serial += 1
 	if _sparse_save:
 		if _original_heights[index] == heights[index] and _original_dirt[index] == dirt[index]:
 			_modified.erase(index)
@@ -1104,7 +1561,7 @@ func save_edits() -> bool:
 	f.store_32(SAVE_VERSION)
 	f.store_32(N)
 	f.store_8(int(_has_ridge) | (int(has_roller_line) << 1) | (0 if _sparse_save else DENSE_SAVE)
-		| (STYLE_FLAG if style == Style.RIDGELANDS else 0))
+		| (style << 3))
 	if _sparse_save:
 		var bytes := PackedByteArray()
 		bytes.resize(_modified.size() * 12)
@@ -1226,7 +1683,7 @@ static func saved_style() -> int:
 	var version := f.get_32()
 	if f.get_32() != N or version < ROLLER_SAVE:
 		return Style.GREEN_HILLS
-	return Style.RIDGELANDS if (f.get_8() & STYLE_FLAG) != 0 else Style.GREEN_HILLS
+	return clampi((f.get_8() >> 3) & 3, 0, Style.size() - 1)
 
 
 ## Puts the current map's save aside and brings back the other style's (or a fresh one).
@@ -1256,7 +1713,7 @@ static func _write_blank(st: int) -> void:
 		return
 	f.store_32(SAVE_VERSION)
 	f.store_32(N)
-	f.store_8(STYLE_FLAG if st == Style.RIDGELANDS else 0)
+	f.store_8(st << 3)
 	f.store_32(0)
 	f.store_var({})
 	f.close()
@@ -1267,7 +1724,16 @@ static func _write_blank(st: int) -> void:
 func _vertex_color(idx: int, nrm: Vector3) -> Color:
 	var v := _coln[idx]
 	var slope := clampf((1.0 - nrm.y) * 4.0, 0.0, 1.0)
-	var g := (R_GRASS if style == Style.RIDGELANDS else GRASS).lerp(R_GRASS_DARK if style == Style.RIDGELANDS else GRASS_DARK, clampf(0.35 + v * 0.6 + slope * 0.3, 0.0, 1.0) * 0.6)
+	if style == Style.RIDGELANDS:
+		# olive grass, darker in the gullies and on steep shaded faces, patchy
+		return R_GRASS.lerp(R_GRASS_DARK, clampf(0.3 + v * 0.8 + slope * 0.45, 0.0, 1.0) * 0.85)
+	if style == Style.BADLANDS:
+		return badlands_color(heights[idx], v, slope)
+	if style == Style.FOREST:
+		var x := float(idx % N) - HALF
+		var z := float(idx / N) - HALF
+		return forest_color(heights[idx], v, _n_mid.get_noise_2d(x * 1.7 + 91.0, z * 1.7 - 33.0), slope)
+	var g := GRASS.lerp(GRASS_DARK, clampf(0.35 + v * 0.6 + slope * 0.3, 0.0, 1.0) * 0.6)
 	# the dirt is mixed in per pixel by terrain_ground.gdshader (UV = dirt, noise)
 	return g
 
@@ -1314,6 +1780,7 @@ func _chunk_mesh(ci: int, cj: int) -> ArrayMesh:
 
 
 func _build_mesh() -> void:
+	edit_serial += 1
 	_grid = _grid_indices(_chunk_size, 1)
 	if true:   # all platforms; Graphics' "Level of detail" sets viewport.mesh_lod_threshold
 		_lods = {0.07: _grid_indices(_chunk_size, 2), 0.22: _grid_indices(_chunk_size, 4),
@@ -1324,6 +1791,16 @@ func _build_mesh() -> void:
 	_mat.set_shader_parameter("dirt_color", R_DIRT if rl else DIRT)
 	_mat.set_shader_parameter("dirt_dark", R_DIRT_DARK if rl else DIRT_DARK)
 	_mat.set_shader_parameter("loam_color", R_LOAM if rl else LOAM)
+	if style == Style.BADLANDS:
+		# ridden clay: a warm dusty line, no dark loam band (the verge is clay too)
+		_mat.set_shader_parameter("dirt_color", Color(0.70, 0.56, 0.43))
+		_mat.set_shader_parameter("dirt_dark", Color(0.56, 0.44, 0.33))
+		_mat.set_shader_parameter("loam_color", Color(0.74, 0.66, 0.55))
+	elif style == Style.FOREST:
+		_mat.set_shader_parameter("dirt_color", Color(0.45, 0.35, 0.25))
+		_mat.set_shader_parameter("dirt_dark", Color(0.32, 0.24, 0.17))
+		_mat.set_shader_parameter("loam_color", Color(0.22, 0.17, 0.12))
+	_mat.set_shader_parameter("ground_kind", [0, 0, 1, 2][style])
 	for cj in range(0, N - 1, _chunk_size):
 		for ci in range(0, N - 1, _chunk_size):
 			var mi := MeshInstance3D.new()

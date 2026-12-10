@@ -1161,8 +1161,8 @@ func _build_visual() -> void:
 	_fix_stanchions()
 	for mi: MeshInstance3D in _v10.find_children("*", "MeshInstance3D", true, false):
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	if OS.has_feature("web"):
-		_batch_static_rig_parts()
+	# one draw per material per moving part instead of ~170 (each also drawn into both shadow splits)
+	_batch_static_rig_parts()
 	GarageLook.apply_all(self)
 
 

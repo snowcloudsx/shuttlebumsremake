@@ -70,6 +70,7 @@ func _ready() -> void:
 	var t0 := Time.get_ticks_msec()
 	terrain.generate(1337)
 	map_name = terrain.map_title()
+	Weather.map_mood = terrain.style        # 0 Green Hills, 1 Ridgelands, 2 Badlands, 3 Forest
 	print("terrain generated in %d ms" % (Time.get_ticks_msec() - t0))
 	add_child(terrain)
 	features = EditorFeatures.new()
@@ -80,7 +81,10 @@ func _ready() -> void:
 	var trail_ground := TrailGround.create(terrain)   # sandy jump sections, scrub + pines (day2video3)
 	add_child(trail_ground)
 	add_child(Undergrowth.create(terrain))              # ferns / bushes beside the trails (day2video2)
+	var scenery := MapScenery.create(terrain)          # Forest trees + lake / Badlands junipers, vista ring
+	add_child(scenery)
 	canopy = CanopyLight.create(terrain, weather, trail_ground)   # dappled light under trees (day2video4)
+	canopy.scenery = scenery
 	add_child(canopy)
 	bike = Bike.new()
 	bike.terrain = terrain

@@ -12,8 +12,9 @@ const WorkshopPanel := preload("res://scripts/editor_panel.gd")
 const Features := preload("res://scripts/editor_features.gd")
 const TOOL_NAMES := ["Raise", "Lower", "Smooth", "Flatten", "Grade brush", "Erase paint",
 	"Roughen", "Paint", "Clear area", "Restore", "Draw trail", "Shape lip", "Build gap",
-	"Place object", "Timber deck", "Save start", "Berm", "Race gate", "Blocks"]
-const TOOL_CATEGORIES := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 1, 2, 1]
+	"Place object", "Timber deck", "Save start", "Berm", "Race gate", "Blocks", "Freeride"]
+const TOOL_CATEGORIES := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 1, 2, 1, 1]
+const Shapes := preload("res://scripts/freeride_shapes.gd")
 const BlockSculpt := preload("res://scripts/block_sculpt.gd")
 
 var terrain: Terrain
@@ -99,9 +100,13 @@ var _field := {
 	"show_profile": true, "show_grade": true, "lip_angle": 32.0, "wall": 2.0,
 	"roller_h": 0.0, "roller_gap": 7.0, "contours": true, "lip_drag": true,
 	"gate": 0, "gate_width": 16.0,
+	"polish": true,                   # iron short bumps out along a built trail / berm / run-in
 	"bowl": false, "fence": true,     # Berm tool as a tall bank wall (day2video4) + brick wall / fence on top
 	# Blocks tool (block_sculpt.gd)
 	"block_h": 0.25, "block_brush": 0, "block_mode": 0, "block_smooth": 0.0,
+	# Freeride tool (freeride_shapes.gd): spine / chute / drop / bench / hip
+	"fr_shape": 0, "fr_h": 3.0, "fr_top": 1.2, "fr_side": 50.0, "fr_depth": 2.0,
+	"hip_angle": 35.0, "hip_gap": 6.0, "drop_landing": true,
 }
 var blocks: BlockSculpt
 var _block_target := {}
@@ -425,7 +430,36 @@ func category() -> int:
 
 
 func is_drafting() -> bool:
-	return tool in [Terrain.Tool.PATH, Terrain.Tool.LIP, Terrain.Tool.JUMP, Terrain.Tool.WOOD, Terrain.Tool.BERM]
+	return tool in [Terrain.Tool.PATH, Terrain.Tool.LIP, Terrain.Tool.JUMP, Terrain.Tool.WOOD, Terrain.Tool.BERM, Terrain.Tool.FREERIDE]
+
+
+func fr_shape() -> int:
+	return int(_field["fr_shape"])
+
+
+## Freeride hip: a dirt kicker + landing pair like a gap jump, turned (TerrainJumps).
+func _is_hip() -> bool:
+	return _draft_tool == Terrain.Tool.FREERIDE and fr_shape() == Shapes.Shape.HIP
+
+
+## Two-click freeride shapes (run-in, then the lip / edge); the others take a line of points.
+func _fr_two_click() -> bool:
+	return fr_shape() in [Shapes.Shape.DROP, Shapes.Shape.HIP]
+
+
+func _fr_item() -> Dictionary:
+	return {"shape": fr_shape(), "points": points, "height": float(_field["fr_h"]), "top": float(_field["fr_top"]),
+		"width": float(_field["width"]), "depth": float(_field["fr_depth"]), "side": float(_field["fr_side"])}
+
+
+func _fr_help() -> String:
+	match fr_shape():
+		Shapes.Shape.SPINE: return "Click along the ridge line (2 or more points), then Build. A sharp-topped spine rises out of the ground along it; set its height, top width and how steep the sides are."
+		Shapes.Shape.CHUTE: return "Click from the top of the roll-in down the face (2 or more points). It digs a channel with steep walls; set depth, floor width and wall steepness."
+		Shapes.Shape.DROP: return "Click where you ride in from, then the edge of the drop. A level deck builds up to a sharp edge; Landing adds a ramp below it."
+		Shapes.Shape.BENCH: return "Click along a steep face (2 or more points). It cuts a flat shelf into the hill and fills the downhill side, like a trail traversing a cliff."
+		Shapes.Shape.HIP: return "Click where you ride in from, then the lip. The landing is set off to the side by the Turn angle (negative = left). Check the orange flight line."
+	return ""
 
 
 func tool_help() -> String:
@@ -441,6 +475,7 @@ func tool_help() -> String:
 		Terrain.Tool.OBJECT: return "Click or press RT to place. Shift or LT removes a nearby object."
 		Terrain.Tool.SPAWN: return "Click to place a start flag facing the camera, with the run-in speed. Click a flag again to re-aim it and set its speed; Shift or LT removes one. Riders pick flags with G (D-pad down)."
 		Terrain.Tool.GATE: return _gate_help()
+		Terrain.Tool.FREERIDE: return _fr_help()
 		Terrain.Tool.BLOCKS: return "Click to stack blocks (Shift removes, Alt = quarter-height blocks). Build the rough shape of a lip or bump step by step, then press Enter to smooth it into the ground."
 		Terrain.Tool.CLEAR: return "Remove paint and scenery from an area."
 		Terrain.Tool.RESTORE: return "Restore the original ground shape and surface under the brush."
@@ -450,15 +485,22 @@ func tool_help() -> String:
 
 func visible_fields() -> Array:
 	match tool:
-		Terrain.Tool.PATH: return ["width", "depth", "smoothing", "max_grade", "berm", "roller_h", "roller_gap", "surface"]
+		Terrain.Tool.PATH: return ["width", "depth", "smoothing", "max_grade", "berm", "roller_h", "roller_gap", "polish", "surface"]
 		Terrain.Tool.LIP: return ["lip_drag", "width", "rise", "lip_angle", "top", "surface", "kicker"]
-		Terrain.Tool.JUMP: return ["width", "rise", "lip_angle", "top", "surface"]
-		Terrain.Tool.BERM: return ["wall", "fence", "surface"] if bool(_field["bowl"]) else ["width", "wall", "surface"]
+		Terrain.Tool.JUMP: return ["width", "rise", "lip_angle", "top", "polish", "surface"]
+		Terrain.Tool.BERM: return ["wall", "fence", "polish", "surface"] if bool(_field["bowl"]) else ["width", "wall", "polish", "surface"]
 		Terrain.Tool.WOOD: return ["width", "lift", "bank", "gap", "wood_style", "supports", "blend_ends", "point_lift", "point_bank"]
 		Terrain.Tool.OBJECT: return ["prop_type", "scale", "rotation"]
 		Terrain.Tool.SPAWN: return []
 		Terrain.Tool.GATE: return ["gate_width"]
 		Terrain.Tool.BLOCKS: return ["block_mode", "block_brush", "block_h", "block_smooth", "surface"]
+		Terrain.Tool.FREERIDE:
+			match fr_shape():
+				Shapes.Shape.SPINE: return ["fr_h", "fr_top", "fr_side", "surface"]
+				Shapes.Shape.CHUTE: return ["fr_depth", "width", "fr_side", "surface"]
+				Shapes.Shape.DROP: return ["fr_h", "width", "fr_side", "drop_landing", "surface"]
+				Shapes.Shape.BENCH: return ["width", "fr_side", "surface"]
+				Shapes.Shape.HIP: return ["width", "rise", "lip_angle", "hip_angle", "hip_gap", "surface"]
 		Terrain.Tool.PAINT: return ["radius", "strength", "edge", "surface", "contours"]
 	return ["radius", "strength", "edge", "contours"]
 
@@ -524,6 +566,11 @@ func set_field(key: String, value: Variant) -> void:
 			_field[key] = value
 			if int(value) == 2 and absf(float(_field["bank"])) < 12.0:
 				_field["bank"] = 40.0
+		"fr_shape":
+			_field[key] = value
+			if tool == Terrain.Tool.FREERIDE and _fr_two_click() and points.size() > 2:
+				points.resize(2)          # drop / hip take two clicks; keep the first two of a line
+				selected_point = 1
 		"block_h":
 			_field[key] = value
 			blocks.step = float(value)
@@ -735,7 +782,8 @@ func can_build() -> bool:
 	if not is_drafting() or points.size() < needed:
 		return false
 	for i in range(1, points.size()):
-		if _flat(points[i]).distance_to(_flat(points[i - 1])) < (3.0 if tool in [Terrain.Tool.JUMP, Terrain.Tool.LIP, Terrain.Tool.BERM] else 1.0):
+		var two := tool in [Terrain.Tool.JUMP, Terrain.Tool.LIP, Terrain.Tool.BERM] or (tool == Terrain.Tool.FREERIDE and _fr_two_click())
+		if _flat(points[i]).distance_to(_flat(points[i - 1])) < (3.0 if two else 1.0):
 			return false
 	return true
 
@@ -753,6 +801,10 @@ func _make_sketch() -> PackedVector3Array:
 			return _berm_line()
 		Terrain.Tool.WOOD:
 			return Lines.spline(points)
+		Terrain.Tool.FREERIDE:
+			if _is_hip():
+				return _dirt_line()
+			return Shapes.centre(terrain, _fr_item())
 	return PackedVector3Array()
 
 
@@ -793,6 +845,18 @@ func _dirt_items() -> Array:
 		return []
 	var forward := (_flat(points[1]) - _flat(points[0])).normalized()
 	var angle: float = _field["lip_angle"]
+	if _is_hip():
+		# kicker turned half the hip angle, landing set off along it and facing the full turn
+		var turn := deg_to_rad(-float(_field["hip_angle"]))      # + = right
+		var kick := forward.rotated(Vector3.UP, turn * 0.5)
+		var lip := TerrainJumps.snap_point(points[1])
+		var knuckle := TerrainJumps.snap_point(lip + kick * float(_field["hip_gap"]))
+		knuckle.y = terrain.get_height(knuckle.x, knuckle.z)
+		return [{"kind": "dirt", "role": "kicker", "point": lip, "forward": kick,
+			"height": float(_field["rise"]), "angle": angle, "width": float(_field["width"]), "deck": 0.0},
+			{"kind": "dirt", "role": "landing", "point": knuckle, "forward": forward.rotated(Vector3.UP, turn),
+			"height": float(_field["rise"]) * 0.85, "angle": minf(angle + 4.0, 50.0),
+			"width": float(_field["width"]) + 0.8, "deck": 1.5}]
 	var items := [{"kind": "dirt", "role": "kicker", "point": TerrainJumps.snap_point(points[1]), "forward": forward,
 		"height": float(_field["rise"]), "angle": angle, "width": float(_field["width"]), "deck": float(_field["top"])}]
 	if _draft_tool == Terrain.Tool.JUMP and points.size() >= 3:
@@ -855,9 +919,14 @@ func _update_ghost() -> void:
 	if _ghost == null:
 		_ghost = Node3D.new()
 		add_child(_ghost)
+	if active and _draft_tool in [Terrain.Tool.PATH, Terrain.Tool.BERM] and tool == _draft_tool:
+		_ground_ghost()
+		return
+	_ghost_key = ""
 	for c in _ghost.get_children():
 		c.queue_free()
-	if not active or not (_draft_tool in [Terrain.Tool.LIP, Terrain.Tool.JUMP]) or (_draft_tool == Terrain.Tool.LIP and int(_field["kicker"]) == 1):
+	var shape_ghost := _draft_tool == Terrain.Tool.FREERIDE and not _is_hip()
+	if not active or not (_draft_tool in [Terrain.Tool.LIP, Terrain.Tool.JUMP] or _is_hip() or shape_ghost) or (_draft_tool == Terrain.Tool.LIP and int(_field["kicker"]) == 1):
 		return
 	var ghost_mat := StandardMaterial3D.new()
 	ghost_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -865,12 +934,69 @@ func _update_ghost() -> void:
 	ghost_mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
 	ghost_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	ghost_mat.no_depth_test = false
+	if shape_ghost:
+		if points.size() < 2:
+			return
+		var mesh := Shapes.preview_mesh(terrain, _fr_item())
+		if mesh:
+			var smi := MeshInstance3D.new()
+			smi.mesh = mesh
+			smi.material_override = ghost_mat
+			if fr_shape() in [Shapes.Shape.CHUTE, Shapes.Shape.BENCH]:
+				# dug ground sits under today's surface: draw it through the ground, cool blue
+				var cut_mat := ghost_mat.duplicate() as StandardMaterial3D
+				cut_mat.no_depth_test = true
+				cut_mat.albedo_color = Color(0.45, 0.7, 0.95, 0.45)
+				smi.material_override = cut_mat
+			smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_ghost.add_child(smi)
+		if fr_shape() == Shapes.Shape.DROP and bool(_field["drop_landing"]):
+			var lmi := MeshInstance3D.new()
+			lmi.mesh = TerrainJumps.preview_mesh(terrain, _drop_landing())
+			lmi.material_override = ghost_mat
+			lmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_ghost.add_child(lmi)
+		return
 	# exactly the ground TerrainJumps.stamp will build (not a stand-in shape)
 	var ghost_items := [_lip_item] if not _lip_item.is_empty() else _dirt_items()
 	for item: Dictionary in ghost_items:
 		var mi := MeshInstance3D.new()
 		mi.mesh = TerrainJumps.preview_mesh(terrain, item)
 		mi.material_override = ghost_mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_ghost.add_child(mi)
+
+
+var _ghost_key := ""
+
+## Draw trail / Berm / Bank wall: rehearse the real build on the ground (Terrain.dry_run) and show
+## the result see-through: new / raised ground warm, ground dug below today's surface blue.
+## While a point is being dragged the polish pass is left out (it is the slow part).
+func _ground_ghost() -> void:
+	var polish := not _moving_point
+	var key := "%d|%s|%s|%s|%s" % [tool, str(points), str(_field), polish, terrain.editor_data.get("jumps", []).size()]
+	if key == _ghost_key:
+		return
+	_ghost_key = key
+	for c in _ghost.get_children():
+		c.queue_free()
+	if not can_build():
+		return
+	var line := _make_sketch()
+	var patch := terrain.dry_run(func() -> void: _build_line_ground(line, polish))
+	var meshes := terrain.patch_mesh(patch)
+	var fill_mat := StandardMaterial3D.new()
+	fill_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fill_mat.vertex_color_use_as_albedo = true
+	fill_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var cut_mat := fill_mat.duplicate() as StandardMaterial3D
+	cut_mat.no_depth_test = true
+	for k in 2:
+		if meshes[k] == null:
+			continue
+		var mi := MeshInstance3D.new()
+		mi.mesh = meshes[k]
+		mi.material_override = fill_mat if k == 0 else cut_mat
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_ghost.add_child(mi)
 
@@ -888,7 +1014,7 @@ func _kicker_anchors() -> PackedVector3Array:
 
 func _draft_start() -> Dictionary:
 	var direction := (_flat(points[1]) - _flat(points[0])).normalized()
-	var approach := 7.0 if _draft_tool in [Terrain.Tool.LIP, Terrain.Tool.JUMP] else 2.0
+	var approach := 7.0 if _draft_tool in [Terrain.Tool.LIP, Terrain.Tool.JUMP] or _is_hip() else 2.0
 	return {"point": points[0] - direction * approach, "heading": direction}
 
 
@@ -904,28 +1030,39 @@ func commit_draft() -> void:
 	_begin_edit()
 	var line := _make_sketch()
 	var kicker := tool == Terrain.Tool.LIP and int(_field["kicker"]) == 1
-	var dirt := tool == Terrain.Tool.JUMP or (tool == Terrain.Tool.LIP and not kicker)
-	if dirt:
+	var dirt := tool == Terrain.Tool.JUMP or (tool == Terrain.Tool.LIP and not kicker) or _is_hip()
+	if tool == Terrain.Tool.FREERIDE and not dirt:
+		if fr_shape() == Shapes.Shape.DROP and bool(_field["drop_landing"]):
+			# landing first: the drop deck is laid over it (max), never the other way round
+			var recs: Array = terrain.editor_data.get("jumps", [])
+			recs.append(TerrainJumps.stamp(terrain, _drop_landing(), _surface()))
+			terrain.editor_data["jumps"] = recs
+		Shapes.apply(terrain, _fr_item(), _surface())
+	elif dirt:
 		# pack and paint the run-in ground, then dig / pile the kicker (and landing) INTO the
 		# terrain: afterwards it is plain ground that every brush can refine (TerrainJumps)
 		var items := _dirt_items()
 		var ground := line.duplicate()
 		for i in ground.size():
 			ground[i].y = terrain.get_height(ground[i].x, ground[i].z)
+		if bool(_field["polish"]):
+			ground = _even_heights(ground, 5.0)
 		terrain.build_corridor(ground, float(_field["width"]) + 1.0, _surface(), 0.0)
+		if bool(_field["polish"]):
+			terrain.polish_line(ground, float(_field["width"]) + 1.0, 1.0, _jump_points())
 		var recs: Array = terrain.editor_data.get("jumps", [])
 		for item: Dictionary in items:
 			recs.append(TerrainJumps.stamp(terrain, item, _surface()))
 		terrain.editor_data["jumps"] = recs
 	elif tool == Terrain.Tool.BERM and bool(_field["bowl"]):
-		var fence := BankWall.build(terrain, line, float(_field["wall"]), _surface())
+		var fence := _build_line_ground(line, true)
 		if bool(_field["fence"]) and fence.size() >= 2:
 			var objects: Array = terrain.editor_data.get("objects", [])
 			objects.append({"kind": "bankfence", "points": fence})
 			terrain.editor_data["objects"] = objects
 			features.rebuild()
 	elif tool == Terrain.Tool.BERM:
-		terrain.build_berm(line, _field["width"], _field["wall"], _berm_turn(), _surface())
+		_build_line_ground(line, true)
 	elif tool == Terrain.Tool.WOOD or kicker:
 		var objects: Array = terrain.editor_data.get("objects", [])
 		if objects.size() >= 150:
@@ -948,7 +1085,7 @@ func commit_draft() -> void:
 		terrain.editor_data["objects"] = objects
 		features.rebuild()
 	else:
-		terrain.build_corridor(line, _field["width"], _surface(), _field["berm"] if tool == Terrain.Tool.PATH else 0.0)
+		_build_line_ground(line, true)
 	last_start = _draft_start()
 	terrain.editor_data["last_start"] = last_start
 	terrain.editor_data["last_line"] = line
@@ -959,6 +1096,70 @@ func commit_draft() -> void:
 	selected_point = -1
 	_finish_edit()
 	_message = "Feature built. F6 tests the run-in."
+
+
+## The ground part of a Draw trail / Berm / Bank wall build (shared by Build and the preview,
+## so the preview is exactly what Build makes). Returns the bank wall's deck line (fence).
+func _build_line_ground(line: PackedVector3Array, polish: bool) -> PackedVector3Array:
+	var fence := PackedVector3Array()
+	var reach := float(_field["width"])
+	if tool == Terrain.Tool.BERM and bool(_field["bowl"]):
+		fence = BankWall.build(terrain, line, float(_field["wall"]), _surface())
+		reach = float(_field["wall"]) * 3.0 + 4.0
+	elif tool == Terrain.Tool.BERM:
+		terrain.build_berm(line, _field["width"], _field["wall"], _berm_turn(), _surface())
+		reach = float(_field["width"]) + float(_field["wall"]) * 2.0
+	else:
+		terrain.build_corridor(line, _field["width"], _surface(), _field["berm"] if tool == Terrain.Tool.PATH else 0.0)
+	if polish and bool(_field["polish"]) and tool in [Terrain.Tool.PATH, Terrain.Tool.BERM]:
+		# a drawn trail's tread is its own (smoothed, rollered) profile already: iron the shoulders
+		var tread := float(_field["width"]) if tool == Terrain.Tool.PATH else 0.0
+		terrain.polish_line(line, reach, 1.0, _jump_points(), tread)
+	return fence
+
+
+## Heights along a line averaged over +-radius metres (by distance along it): a run-in laid on
+## the raw ground copies every bump; this keeps its rise and fall but irons the bumps out.
+static func _even_heights(line: PackedVector3Array, radius: float) -> PackedVector3Array:
+	var n := line.size()
+	if n < 3:
+		return line
+	var s := PackedFloat32Array([0.0])
+	for k in range(1, n):
+		s.append(s[k - 1] + Vector2(line[k].x - line[k - 1].x, line[k].z - line[k - 1].z).length())
+	var out := line.duplicate()
+	for k in n:
+		var r := minf(radius, minf(s[k], s[n - 1] - s[k]))   # shrinks at the ends: they stay put
+		var acc := 0.0
+		var wsum := 0.0
+		for q in n:
+			var d := absf(s[q] - s[k])
+			if d > r:
+				continue
+			var w := 1.0 - d / (r + 0.01)
+			acc += line[q].y * w
+			wsum += w
+		out[k].y = acc / wsum if wsum > 0.0 else line[k].y
+	return out
+
+
+## Where jumps were built (polish leaves the ground around them alone).
+func _jump_points() -> Array:
+	var out := []
+	for rec: Variant in terrain.editor_data.get("jumps", []):
+		if rec is Dictionary and rec.has("point"):
+			out.append(rec["point"])
+	return out
+
+
+## The ramp under a freeride drop: knuckle a little past the edge, about half the drop high.
+func _drop_landing() -> Dictionary:
+	var forward := (_flat(points[1]) - _flat(points[0])).normalized()
+	var h := float(_field["fr_h"])
+	var knuckle := TerrainJumps.snap_point(points[1] + forward * (1.0 + h * 0.45))
+	knuckle.y = terrain.get_height(knuckle.x, knuckle.z)
+	return {"kind": "dirt", "role": "landing", "point": knuckle, "forward": forward,
+		"height": clampf(h * 0.5, 0.4, 4.0), "angle": 30.0, "width": float(_field["width"]) + 1.0, "deck": 0.0}
 
 
 func _build_deck_approach(anchor: Vector3, outward: Vector3) -> void:
@@ -984,7 +1185,7 @@ func _set_point(hit: Vector3) -> void:
 		_grab_point = points[nearest]
 		_ui.sync()
 		return
-	var maximum := 3 if tool in [Terrain.Tool.JUMP, Terrain.Tool.BERM] else (2 if tool == Terrain.Tool.LIP else (16 if tool == Terrain.Tool.WOOD else 40))
+	var maximum := 3 if tool in [Terrain.Tool.JUMP, Terrain.Tool.BERM] else (2 if tool == Terrain.Tool.LIP or (tool == Terrain.Tool.FREERIDE and _fr_two_click()) else (16 if tool == Terrain.Tool.WOOD else 40))
 	if points.size() >= maximum:
 		_message = "Draft is full. Drag a point or build this feature."
 		return
@@ -1816,7 +2017,7 @@ func _update_preview() -> void:
 	var width: float = _field["width"]
 	if draft:
 		start = _draft_start()
-		deck = _draft_tool in [Terrain.Tool.WOOD, Terrain.Tool.LIP, Terrain.Tool.JUMP]
+		deck = _draft_tool in [Terrain.Tool.WOOD, Terrain.Tool.LIP, Terrain.Tool.JUMP, Terrain.Tool.FREERIDE]
 	elif is_drafting():
 		# the last built line stays up for checking, but only while a line tool is out
 		var built: PackedVector3Array = terrain.editor_data.get("last_line", PackedVector3Array())

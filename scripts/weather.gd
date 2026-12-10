@@ -54,6 +54,9 @@ var sun: DirectionalLight3D
 var time := 14.0
 var _s := defaults()
 var _sky_mat: ShaderMaterial
+## Per-map look on top of the chosen weather: 0 = none (Green Hills), 1 = Ridgelands,
+## 2 = Badlands (hard bright sun, pale haze, long views), 3 = Forest (warm low light, lake haze).
+static var map_mood := 0
 var _fog_begin := 280.0
 var _fog_end := 520.0
 var _rain: GPUParticles3D
@@ -200,6 +203,25 @@ func _update(delta: float) -> void:
 		var amt := float(_s["w_sky_amt"]) * (1.0 - gloom * 0.6)
 		top = top.lerp(t * lerpf(0.35, 0.8, day), amt * 0.8)
 		horizon = horizon.lerp(t.lightened(0.35) * lerpf(0.4, 1.0, day), amt * 0.6)
+	if map_mood == 1:
+		# Ridgelands: a dark slate sky over sunlit hills, warm low light, blue haze on the distance
+		top = top.lerp(Color(0.15, 0.17, 0.28), 0.9 * day)
+		horizon = horizon.lerp(Color(0.58, 0.63, 0.72), 0.7 * day)
+		warm = warm.lerp(Color(1.0, 0.84, 0.6), 0.55 * day)
+		sun.light_color = warm if not is_moon else sun.light_color
+		sun.light_energy *= 1.15
+	elif map_mood == 2:
+		top = top.lerp(Color(0.30, 0.50, 0.80), 0.8 * day)
+		horizon = horizon.lerp(Color(0.88, 0.85, 0.80), 0.75 * day)
+		warm = warm.lerp(Color(1.0, 0.91, 0.76), 0.5 * day)
+		sun.light_color = warm if not is_moon else sun.light_color
+		sun.light_energy *= 1.3
+	elif map_mood == 3:
+		top = top.lerp(Color(0.28, 0.37, 0.56), 0.7 * day)
+		horizon = horizon.lerp(Color(0.96, 0.78, 0.58), 0.6 * day)
+		warm = warm.lerp(Color(1.0, 0.74, 0.48), 0.6 * day)
+		sun.light_color = warm if not is_moon else sun.light_color
+		sun.light_energy *= 1.1
 	var fog_col := horizon.lerp(grey, 0.3 * fog)
 
 	# --- wind: slow gusts; clouds drift with it
@@ -239,6 +261,13 @@ func _update(delta: float) -> void:
 	env.fog_depth_begin = lerpf(_fog_begin, 3.0, fog)
 	env.fog_depth_end = lerpf(_fog_end, 70.0, pow(fog, 0.6))
 	env.fog_sky_affect = fog * 0.5
+	if map_mood == 1:
+		env.fog_depth_begin = minf(env.fog_depth_begin, 70.0)
+		env.fog_depth_end = minf(env.fog_depth_end, 620.0)
+	elif map_mood >= 2:
+		# long views: the haze starts early and thickens slowly out to the view distance, so
+		# the vista ring fades into it instead of stopping at a line
+		env.fog_depth_begin = minf(env.fog_depth_begin, _fog_end * 0.4)
 
 	# --- precipitation drift with the wind
 	var slant := Vector3(_wind_dir.x, 0.0, _wind_dir.y) * w

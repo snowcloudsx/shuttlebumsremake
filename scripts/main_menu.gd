@@ -70,9 +70,10 @@ func _ready() -> void:
 	_race.hide()
 	_row("MULTIPLAYER", "ride with others online", func() -> void: multiplayer_pressed.emit())
 	_row("COMMUNITY MAPS", "ride other people's trails", func() -> void: community_pressed.emit())
-	# the generated ground: Green Hills or Ridgelands (your edits on each are kept separately)
+	# the generated ground: Green Hills, Ridgelands, Badlands or Forest (your edits on each are kept
+	# separately); the row steps to the next one
 	var cur := Terrain.saved_style()
-	var other := 1 - cur
+	var other := (cur + 1) % Terrain.STYLE_NAMES.size()
 	_row("MAP: " + String(Terrain.STYLE_NAMES[cur]).to_upper(), "switch to " + String(Terrain.STYLE_NAMES[other]),
 		func() -> void:
 			Terrain.switch_style(other)

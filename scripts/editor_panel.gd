@@ -40,11 +40,19 @@ const ITEMS := [
 	["", "Checkpoint", T.GATE],
 	["", "Race finish", T.GATE],
 	["", "Blocks", T.BLOCKS],
+	["", "Spine", T.FREERIDE],
+	["", "Chute", T.FREERIDE],
+	["", "Drop", T.FREERIDE],
+	["", "Hip", T.FREERIDE],
+	["", "Bench", T.FREERIDE],
 ]
+## Freeride item captions -> FreerideShapes.Shape (ITEMS share the FREERIDE tool).
+const FREERIDE_ITEMS := {"Spine": 0, "Chute": 1, "Drop": 2, "Bench": 3, "Hip": 4}
 ## The tool list in groups (ITEMS indices): what each tool is for reads at a glance.
 const GROUPS := [
 	["GROUND", [0, 1, 2, 6, 9, 10]],
 	["TRAILS & JUMPS", [3, 4, 5, 21, 13, 14, 15, 12]],
+	["FREERIDE", [22, 23, 24, 25, 26]],
 	["PAINT", [7, 8, 16]],
 	["OBJECTS & RIDING", [11, 17, 18, 19, 20]],
 ]
@@ -80,6 +88,12 @@ const NUMBERS := {
 	"gate_width": ["Gate width", 6.0, 40.0, 1.0, "%.0f m"],
 	"block_h": ["Block height", 0.05, 1.0, 0.05, "%.2f m"],
 	"block_smooth": ["Extra rounding", 0.0, 4.0, 0.5, "%.1f m"],
+	"fr_h": ["Height", 0.5, 20.0, 0.25, "%.2f m"],
+	"fr_top": ["Top width", 0.5, 6.0, 0.25, "%.2f m"],
+	"fr_side": ["Side steepness", 25.0, 80.0, 1.0, "%.0f°"],
+	"fr_depth": ["Depth", 0.5, 10.0, 0.25, "%.2f m"],
+	"hip_angle": ["Turn", -90.0, 90.0, 5.0, "%.0f°"],
+	"hip_gap": ["Gap", 2.0, 20.0, 0.5, "%.1f m"],
 }
 const PICKS := {
 	"surface": ["Surface", ["packed sand", "packed dirt", "loose dirt", "grass", "keep"]],
@@ -92,12 +106,13 @@ const PICKS := {
 }
 const CHECKS := {
 	"supports": "Supports", "blend_ends": "Blend ends",
-	"show_profile": "Profile", "show_grade": "Grade colours", "contours": "Contours", "lip_drag": "Draw by dragging", "fence": "Wall + fence",
+	"show_profile": "Profile", "show_grade": "Grade colours", "contours": "Contours", "lip_drag": "Draw by dragging", "fence": "Wall + fence", "drop_landing": "Landing ramp",
+	"polish": "Polish",
 }
 const EDGES := [0.9, 0.55, 0.2]
 const EDGE_NAMES := ["soft", "medium", "hard"]
 const ROW_ORDER := ["lip_drag", "block_mode", "block_brush", "block_h", "block_smooth", "radius", "strength", "mode", "edge", "surface", "kicker", "width", "depth",
-	"smoothing", "max_grade", "berm", "roller_h", "roller_gap", "wall", "fence", "rise", "lip_angle", "top", "cut", "lift", "bank",
+	"smoothing", "max_grade", "berm", "roller_h", "roller_gap", "polish", "wall", "fence", "fr_h", "fr_depth", "fr_top", "fr_side", "drop_landing", "rise", "lip_angle", "hip_angle", "hip_gap", "top", "cut", "lift", "bank",
 	"gap", "wood_style", "supports", "blend_ends", "prop_type", "scale", "rotation",
 	"point_lift", "point_bank", "run_in", "gate", "gate_width", "show_profile", "show_grade", "contours"]
 
@@ -500,6 +515,9 @@ func select_item(index: int) -> void:
 	# jumps, landings and berms come out as pale packed sand like a dirt-jump park (day2video3)
 	if caption in ["Shape lips", "Kicker", "Gap jump", "Berm", "Blocks"]:
 		editor.set_field("surface", 0)
+	if FREERIDE_ITEMS.has(caption):
+		editor.set_field("fr_shape", FREERIDE_ITEMS[caption])
+		editor.set_field("surface", 1 if caption in ["Bench", "Hip", "Drop"] else 4)
 	if caption == "Berm":
 		editor.set_field("bowl", false)
 	elif caption == "Bank wall":
@@ -517,7 +535,9 @@ func sync() -> void:
 	if editor == null or _item_buttons.is_empty():
 		return
 	var tool: int = editor.tool
-	if ITEMS[_item][2] != _canonical(tool):
+	if tool == T.FREERIDE:
+		_item = ITEMS.size() - 5 + [0, 1, 2, 4, 3][editor.fr_shape()]
+	elif ITEMS[_item][2] != _canonical(tool):
 		for i in ITEMS.size():
 			if ITEMS[i][2] == _canonical(tool):
 				_item = i

@@ -20,6 +20,10 @@ var _poll := 0.0
 var _sig := -1
 
 
+## MapScenery (Forest): its trees shade the ground too.
+var scenery: Node
+
+
 static func create(t: Terrain, w: Weather, tg: Node) -> CanopyLight:
 	var c := CanopyLight.new()
 	c.name = "CanopyLight"
@@ -52,6 +56,8 @@ func _trees() -> Array:
 	var out: Array = []
 	if trail_ground and trail_ground.has_method("tree_points"):
 		out.append_array(trail_ground.tree_points())
+	if scenery and scenery.has_method("tree_points"):
+		out.append_array(scenery.tree_points())
 	for item: Dictionary in terrain.editor_data.get("objects", []):
 		if item.get("kind", "") == "prop" and int(item.get("type", 0)) == 1:
 			var p: Vector3 = item["point"]

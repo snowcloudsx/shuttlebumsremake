@@ -59,6 +59,8 @@ var _sand_mat: ShaderMaterial
 var _plant_mat: Material
 var _poll_i := 0
 var _poll_t := 0.0
+var _seen_serial := -1
+var _pass_left := 0
 
 
 static func create(t: Terrain) -> TrailGround:
@@ -224,8 +226,8 @@ func tree_points() -> Array:
 
 func _scatter_plants(sec: Dictionary, pts: PackedVector2Array, tang: PackedVector2Array, s0: float, s1: float,
 		rng: RandomNumberGenerator) -> void:
-	if terrain.style == Terrain.Style.RIDGELANDS:
-		return                   # open grass ridges: no pines or scrub
+	if terrain.style in [Terrain.Style.RIDGELANDS, Terrain.Style.BADLANDS]:
+		return                   # open grass ridges / bare clay: no pines or scrub
 	var half := terrain.trail_w * 0.5
 	var plants: Array = sec["plants"]
 	for side: float in [-1.0, 1.0]:
@@ -404,10 +406,18 @@ static func _blob(g: TrailRocks.Geo, rng: RandomNumberGenerator, o: Vector3, r: 
 func _process(delta: float) -> void:
 	if _sections.is_empty():
 		return
+	# riding never moves the ground: only re-check (one full pass) after an edit / load
+	if terrain.edit_serial != _seen_serial:
+		_seen_serial = terrain.edit_serial
+		_pass_left = _sections.size()
+	if _pass_left <= 0:
+		_poll_t = 0.0
+		return
 	var interval := POLL / _sections.size()
 	_poll_t = minf(_poll_t + delta, POLL)
-	while _poll_t >= interval:
+	while _poll_t >= interval and _pass_left > 0:
 		_poll_t -= interval
+		_pass_left -= 1
 		var sec: Dictionary = _sections[_poll_i % _sections.size()]
 		_poll_i += 1
 		# sand: re-mesh when any of its vertices moved

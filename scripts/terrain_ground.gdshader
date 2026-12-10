@@ -28,8 +28,11 @@ uniform float canopy_time = 0.0;
 uniform float canopy_wind = 0.4;
 uniform float contour_alpha = 0.0;
 uniform float contour_step = 0.5;
+// map ground: 0 grass (Green Hills / Ridgelands), 1 badlands clay, 2 forest floor
+uniform int ground_kind = 0;
 varying float world_y;
 varying vec2 world_xz;
+varying vec3 world_n;
 
 float hash12(vec2 p) {
 	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -70,6 +73,24 @@ void vertex() {
 	vec4 w = MODEL_MATRIX * vec4(VERTEX, 1.0);
 	world_y = w.y;
 	world_xz = w.xz;
+	world_n = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
+
+// distance to the nearest edge of a jittered cell pattern (0 on a crack), cells ~1/scale m
+float cracks(vec2 p) {
+	vec2 c = floor(p);
+	vec2 f = fract(p);
+	float d1 = 8.0;
+	float d2 = 8.0;
+	for (int j = -1; j <= 1; j++) {
+		for (int i = -1; i <= 1; i++) {
+			vec2 o = vec2(float(i), float(j));
+			vec2 r = o + vec2(hash12(c + o), hash12(c + o + 19.7)) * 0.8 + 0.1 - f;
+			float d = dot(r, r);
+			if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) { d2 = d; }
+		}
+	}
+	return sqrt(d2) - sqrt(d1);
 }
 
 void fragment() {
@@ -84,6 +105,33 @@ void fragment() {
 	float fade_fine = 1.0 - smoothstep(0.02, 0.08, mpp);   // ~5-10 cm grain, pebbles
 	// grass: soft large-scale mottling
 	grass *= 0.9 + 0.2 * fbm(wp * 0.21);
+	float flat_g = smoothstep(0.75, 0.95, world_n.y);
+	if (ground_kind == 1) {
+		// badlands clay: thin strata lines, rain streaks down the steep faces, cracked mud on flats
+		float strata = rnoise(vec2(world_y * 2.6, fbm(wp * 0.05) * 3.0), 0.0);
+		grass *= 0.95 + 0.08 * strata;
+		vec2 hn = world_n.xz;
+		float hl = length(hn);
+		vec2 dn = hl > 0.05 ? hn / hl : vec2(1.0, 0.0);
+		float across = dot(wp, vec2(-dn.y, dn.x));
+		float streak = fbm(vec2(across * 1.6, world_y * 0.12));
+		grass *= mix(1.0, 0.88 + 0.22 * streak, (1.0 - flat_g) * fade_mid);
+		// warp the lattice so the plates are irregular, and only crack where the patch noise says
+		vec2 cw = wp * 2.6 + vec2(fbm(wp * 0.9), fbm(wp * 0.9 + 7.3)) * 1.2;
+		float cr = cracks(cw);
+		float where = smoothstep(0.35, 0.6, fbm(wp * 0.08 + vec2(3.0, 11.0)));
+		float crack = (1.0 - smoothstep(0.0, 0.05 + 0.04 * (1.0 - fade_fine), cr)) * flat_g * fade_fine * where;
+		grass = mix(grass, grass * 0.74, crack * 0.6);
+		grass *= 1.0 + 0.04 * (1.0 - smoothstep(0.0, 0.25, cr)) * flat_g * where;   // cupped plates catch light
+	} else if (ground_kind == 2) {
+		// forest floor: needle litter grain, dark twigs and pale specks
+		float g1 = mix(0.5, rnoise(wp * 9.0, 1.2), fade_fine);
+		grass *= 0.86 + 0.28 * g1;
+		float twig = pebbles(wp * vec2(1.0, 3.0) + 7.1, 3.0, 0.25) * fade_fine;
+		grass = mix(grass, grass * 0.55, twig * 0.6);
+		float speck = pebbles(wp + vec2(3.3, 1.9), 6.0, 0.08) * fade_fine;
+		grass = mix(grass, vec3(0.62, 0.58, 0.48), speck * 0.5);
+	}
 	vec3 col = grass;
 	// near 0 the field is exactly zero on whole triangles: keep every transition at mid values
 	if (dd > 0.001) {

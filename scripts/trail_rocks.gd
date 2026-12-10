@@ -46,6 +46,8 @@ var _chunks := {}            # Vector2i -> Dictionary (items, valid, big, small,
 var _keys: Array = []
 var _poll_i := 0
 var _poll_t := 0.0
+var _seen_serial := -1
+var _pass_left := 0
 var _mat: StandardMaterial3D
 var _rng := RandomNumberGenerator.new()
 var _big_rng := RandomNumberGenerator.new()   # own stream, so the small gardens keep their places
@@ -71,12 +73,15 @@ func build() -> void:
 	_rng.seed = SEED
 	_big_rng.seed = SEED + 1
 	var loop := _loop_line()
-	if terrain.style != Terrain.Style.RIDGELANDS:     # open grass ridges: a clean dirt line
+	if terrain.style == Terrain.Style.GREEN_HILLS:    # Ridgelands / Badlands: a clean line
 		var ridge := _ridge_line()
 		_big_gardens(loop, false)
 		_big_gardens(ridge, true)
 		_scatter_line(loop, true)
 		_scatter_line(ridge, false)
+	elif terrain.style == Terrain.Style.FOREST:      # rock gardens and stones on the singletrack
+		_big_gardens(loop, false)
+		_scatter_line(loop, true)
 	_keys = _chunks.keys()
 	var n := 0
 	for key: Vector2i in _keys:
@@ -462,11 +467,19 @@ func _validity(items: Array) -> PackedByteArray:
 func _process(delta: float) -> void:
 	if _keys.is_empty():
 		return
+	# riding never moves the ground: only re-check (one full pass) after an edit / load
+	if terrain.edit_serial != _seen_serial:
+		_seen_serial = terrain.edit_serial
+		_pass_left = _keys.size()
+	if _pass_left <= 0:
+		_poll_t = 0.0
+		return
 	# one full pass over all chunks every POLL seconds
 	var interval := POLL / _keys.size()
 	_poll_t = minf(_poll_t + delta, POLL)
-	while _poll_t >= interval:
+	while _poll_t >= interval and _pass_left > 0:
 		_poll_t -= interval
+		_pass_left -= 1
 		var key: Vector2i = _keys[_poll_i % _keys.size()]
 		_poll_i += 1
 		var c: Dictionary = _chunks[key]
