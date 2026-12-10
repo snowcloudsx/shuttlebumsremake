@@ -45,7 +45,12 @@ const DEFAULT := {
 	"bike_kit": 0, "frame_on": false, "frame": "#d52a1e", "accent_on": false, "accent": "#151618",
 	"decal_on": false, "decal": "#f2f2ef", "fork_on": false, "fork": "#f06a1d", "finish": 0,
 	"hub": 0,
+	# suspension tuning, % of stock (Garage > Bike > Suspension); not part of paint kits
+	"fork_spring": 100, "fork_comp": 100, "fork_reb": 100, "fork_bottom": 100,
+	"shock_spring": 100, "shock_comp": 100, "shock_reb": 100, "shock_bottom": 100,
 }
+const SUSPENSION_KEYS := ["fork_spring", "fork_comp", "fork_reb", "fork_bottom",
+	"shock_spring", "shock_comp", "shock_reb", "shock_bottom"]
 
 ## Stock rider kits: name + the keys they set (everything else keeps its value).
 const KITS := [
@@ -340,6 +345,8 @@ static func apply_rider_to(look: Dictionary, mat: Callable, with_art: bool, othe
 static func apply_bike(bike: Node, look: Dictionary) -> void:
 	if bike and bike.has_method("apply_paint"):
 		bike.apply_paint(look)
+	if bike and bike.has_method("apply_suspension"):
+		bike.apply_suspension(look)
 
 
 static func apply_all(bike: Node) -> void:

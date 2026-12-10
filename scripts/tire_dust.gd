@@ -38,6 +38,9 @@ static var _puff: QuadMesh
 static var _clod: QuadMesh
 var _roost: Array[CPUParticles3D] = []
 var _bursts: Array[CPUParticles3D] = []
+## Settings > Graphics "Dust roosts": off = no rear-tyre spray or big roost cloud (the small
+## rolling / landing dust stays).
+static var roost_enabled := true
 var _spray: CPUParticles3D           # rear-tyre clods
 var _spray_dust: CPUParticles3D      # the dust cloud that goes with them
 var _cloud: CPUParticles3D           # big lingering roost cloud on hard fast carves (day2video4)
@@ -141,10 +144,10 @@ func clear() -> void:
 ## Hard rear-wheel scrub (a loaded berm, a skid) throws clods up and out with a dust cloud.
 func _show_roost(sample: Sample, active: bool) -> void:
 	var dry := sample.strength * lerpf(0.1, 1.0, sample.dirt)
-	var on := active and dry > ROOST_MIN
+	var on := active and roost_enabled and dry > ROOST_MIN
 	_spray.emitting = on
 	_spray_dust.emitting = on
-	_show_cloud(sample, dry, active)
+	_show_cloud(sample, dry, active and roost_enabled)
 	if not on:
 		return
 	var k := smoothstep(ROOST_MIN, 0.9, dry)

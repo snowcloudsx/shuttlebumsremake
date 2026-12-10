@@ -49,6 +49,28 @@ const RAY_LEN := SUSP_UP + SUSP_DOWN + R
 const K_SPRING := 12000.0
 const C_COMP := 750.0
 const C_REB := 950.0
+const K_BOTTOM := 120000.0         # bottom-out bumper past BOTTOM_X of travel
+const BOTTOM_X := 0.18
+
+## Garage suspension tuning, per wheel (0 = rear shock, 1 = fork): multipliers on the stock
+## spring, compression / rebound damping and bottom-out resistance.
+var susp_spring := PackedFloat32Array([1.0, 1.0])
+var susp_comp := PackedFloat32Array([1.0, 1.0])
+var susp_reb := PackedFloat32Array([1.0, 1.0])
+var susp_bottom := PackedFloat32Array([1.0, 1.0])
+## How hard a bottomed-out landing can be before it throws you off (x the stock limit): a firmer
+## spring and more bottom-out resistance take more, a soft setup less.
+var susp_capacity := PackedFloat32Array([1.0, 1.0])
+
+
+func apply_suspension(look: Dictionary) -> void:
+	for wi in 2:
+		var p := "fork_" if wi == 1 else "shock_"
+		susp_spring[wi] = clampf(float(look.get(p + "spring", 100)) / 100.0, 0.5, 2.0)
+		susp_comp[wi] = clampf(float(look.get(p + "comp", 100)) / 100.0, 0.25, 3.0)
+		susp_reb[wi] = clampf(float(look.get(p + "reb", 100)) / 100.0, 0.25, 3.0)
+		susp_bottom[wi] = clampf(float(look.get(p + "bottom", 100)) / 100.0, 0.25, 4.0)
+		susp_capacity[wi] = pow(0.4 * susp_spring[wi] + 0.6 * susp_bottom[wi], 0.35)
 const K_LAT := 3200.0
 const MU := 1.05
 const LEAN_FLAT := 36.0         # deg, ground lean cap on flat ground (grip limit with margin)
@@ -459,7 +481,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		compression_speed = maxf(compression_speed, x_dot)
 		var normal_speed := maxf(-vc.dot(n), 0.0)
 		var matched_landing := 0.0
-		var compression_damping := C_COMP
+		var compression_damping := C_COMP * susp_comp[wi]
 		if landing_contact:
 			var grade := smoothstep(0.05, 0.40, -fwd.y)
 			var alignment := smoothstep(0.65, 0.97, up.dot(n))
@@ -468,9 +490,11 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			compression_damping += 500.0 * matched_landing * smoothstep(0.02, 0.13, x)
 			landing_load = maxf(landing_load, normal_speed * lerpf(1.12, 0.72, matched_landing))
 			landing_normal_speed = maxf(landing_normal_speed, normal_speed)
-		var fs := K_SPRING * x + (compression_damping if x_dot > 0.0 else C_REB) * x_dot
-		if ctrl and x > 0.18:
-			fs += 120000.0 * (x - 0.18)
+		var fs := K_SPRING * susp_spring[wi] * x + (compression_damping if x_dot > 0.0 else C_REB * susp_reb[wi]) * x_dot
+		# bottom-out resistance: a firmer bumper that also starts a little earlier in the travel
+		var bottom_x := BOTTOM_X - 0.03 * clampf(susp_bottom[wi] - 1.0, 0.0, 1.0)
+		if ctrl and x > bottom_x:
+			fs += K_BOTTOM * susp_bottom[wi] * (x - bottom_x)
 		if not ctrl:
 			# a riderless bike: the same spring / damping ratio scaled to its own weight (the
 			# rates for bike + rider fired the 14 kg bike off at 7 g), capped below a catapult
@@ -483,7 +507,8 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			bottomed_on_landing = true
 			var peak_normal := maxf(_landing_normal_speed if _landing_window > 0.0 else 0.0, landing_normal_speed)
 			landing_load = maxf(landing_load, peak_normal * 0.85 + 1.0)
-			harsh_bottom_out = harsh_bottom_out or (peak_normal > lerpf(10.4, 14.0, matched_landing)
+			# (was 10.4 / 14.0 m/s: big flat landings threw you off too readily)
+			harsh_bottom_out = harsh_bottom_out or (peak_normal > lerpf(15.0, 18.0, matched_landing) * susp_capacity[wi]
 				and (matched_landing < 0.35 or absf(fwd.dot(n)) > 0.45))
 		_bottomed[wi] = bo
 		fs = maxf(fs, 0.0)

@@ -490,6 +490,7 @@ func _apply_settings() -> void:
 	cam.base_fov = s["fov"]
 	cam.ride_motion = s["ride_motion"]
 	HeadCam.fisheye = float(s.get("fisheye", HeadCam.FISHEYE))
+	Bike.TireDust.roost_enabled = bool(s.get("dust_roost", true))
 	if int(s.get("cam_mode", 0)) != cam.mode:
 		cam.set_mode(int(s.get("cam_mode", 0)))
 	ride_audio.volume = s["ride_volume"]

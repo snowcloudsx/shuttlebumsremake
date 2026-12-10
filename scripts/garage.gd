@@ -699,6 +699,62 @@ func _build_bike() -> void:
 	var hubs: Array = FreehubSynth.PROFILES.map(func(p: Dictionary) -> String: return str(p.name))
 	_choice("Rear hub", "hub", hubs, false, false)
 	_list.add_child(_text("High engagement: the loud, high-pitched buzz. Recorded BMX freewheel: a real hub recording.", 13, Color(1, 1, 1, 0.55)))
+	_build_suspension()
+
+
+# ------------------------------------------------------------------ suspension tuning
+
+## [key suffix, label, min %, max %, help]
+const SUSP_ROWS := [
+	["spring", "Spring rate", 50, 200, "Firmer = less sag, harder to bottom out; softer = more grip and comfort."],
+	["comp", "Compression", 25, 300, "Slows the squish: more holds you up on big hits, too much feels harsh."],
+	["reb", "Rebound", 25, 300, "Slows the spring back: less = poppy, more = calm but packs down."],
+	["bottom", "Bottom-out", 25, 400, "The end-stroke ramp: more saves heavy landings from bottoming out (and crashing)."],
+]
+
+func _build_suspension() -> void:
+	_fold("SUSPENSION")
+	_list.add_child(_wrap("Tune the fork and shock (100% = stock). Heavy flat landings crash when the suspension bottoms out: more Bottom-out or Spring helps."))
+	for end: Array in [["fork_", "FORK (FRONT)"], ["shock_", "SHOCK (REAR)"]]:
+		_list.add_child(_text(end[1], 14, ORANGE))
+		for r: Array in SUSP_ROWS:
+			_tune_row(r[1], end[0] + r[0], r[2], r[3], r[4])
+	var reset := Button.new()
+	reset.text = "RESET SUSPENSION TO STOCK"
+	UiStyle.style_button(reset, 16, true)
+	reset.custom_minimum_size.y = 40
+	reset.pressed.connect(func() -> void:
+		for k: String in GarageLook.SUSPENSION_KEYS:
+			_look[k] = 100
+		_changed()
+		_show_tab(_tab))
+	_list.add_child(reset)
+
+
+func _tune_row(label: String, key: String, lo: int, hi: int, help: String) -> void:
+	var row := HBoxContainer.new()
+	row.tooltip_text = help
+	var l := _text(label, 15, Color.WHITE)
+	l.custom_minimum_size = Vector2(130, 0)
+	row.add_child(l)
+	var s := HSlider.new()
+	s.min_value = lo
+	s.max_value = hi
+	s.step = 5
+	s.value = float(_look.get(key, 100))
+	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	s.tooltip_text = help
+	row.add_child(s)
+	var v := _text("%d%%" % int(s.value), 15, Color.WHITE)
+	v.custom_minimum_size = Vector2(56, 0)
+	v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	row.add_child(v)
+	s.value_changed.connect(func(x: float) -> void:
+		_look[key] = int(x)
+		v.text = "%d%%" % int(x)
+		_changed())
+	_list.add_child(row)
 
 
 ## A colour that can be "stock" (from the kit) or custom: the row says which; the palette has

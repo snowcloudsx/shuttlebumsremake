@@ -25,7 +25,7 @@ var settings := {
 	"steer_sens": 1.0, "whip_strength": 1.0, "pop_strength": 1.0,
 	"invert_lean": false, "show_controls": true, "show_telemetry": not OS.has_feature("web"),
 	"qe_whips": true, "beta_whip": false, "ghost": true, "online": true, "show_riders": true,
-	"web_quality": 0, "vibration": true, "auto_update": true,
+	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true,
 }
 
 ## True while the player is using a controller (last input came from a pad): the key hints
@@ -633,6 +633,7 @@ func _build_graphics(parent: Control) -> void:
 		_gfx_scale = _slider(parent, "Render scale", "gfx_scale", 0.5, 1.0, 0.05, true)
 	_option(parent, "Anti-aliasing", "gfx_aa", Graphics.AA, _gfx_custom)
 	_option(parent, "View distance", "gfx_view", Graphics.VIEW, _gfx_custom)
+	_check(parent, "Dust roosts (spray off the rear tyre in hard turns)", "dust_roost")
 	_option(parent, "Level of detail", "gfx_lod", Graphics.LOD, _gfx_custom)
 	_option(parent, "Shadows", "gfx_shadows", Graphics.SHADOWS, _gfx_custom)
 	if not web:
