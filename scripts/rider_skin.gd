@@ -44,6 +44,7 @@ const SHIRT := Color(0.94, 0.94, 0.93)
 const PANTS := Color(0.07, 0.07, 0.08)
 const SKIN := Color(0.86, 0.66, 0.52)
 const GLOVE := Color(0.06, 0.06, 0.06)
+const CUFF := Color(0.58, 0.60, 0.66)     # the grey gauntlet cuff of the glove (Download(14))
 const HELMET := Color(0.95, 0.95, 0.96)
 const STRIPE := Color(0.04, 0.04, 0.05)
 const LENS := Color(0.03, 0.03, 0.04)
@@ -556,6 +557,7 @@ static func mat(key: String) -> Material:
 		"pants": m.albedo_color = PANTS; m.roughness = 0.9
 		"skin": m.albedo_color = SKIN; m.roughness = 0.6
 		"glove": m.albedo_color = GLOVE; m.roughness = 0.7
+		"cuff": m.albedo_color = CUFF; m.roughness = 0.8
 		"helmet": m.albedo_color = HELMET; m.roughness = 0.3; m.metallic_specular = 0.7
 		"stripe": m.albedo_color = STRIPE; m.roughness = 0.5
 		"hstripe": m.albedo_color = STRIPE; m.roughness = 0.4
@@ -688,6 +690,99 @@ static func _smooth_rings(rings: Array, subdiv: int) -> Array:
 			out.append(row)
 	out.append(full[full.size() - 1])
 	return out
+
+
+## A riding glove gripping the bar (Download(14) first-person shots): four fingers curled over
+## the grip, knuckles on top and fingertips tucked under, the back of the hand and palm, a thumb
+## wrapping underneath from the inside, and a flared grey gauntlet cuff over the wrist.
+## Rest space: the hand bone sits at the wrist (SH_X * s, WR_Y), the forearm runs up (+Y), the
+## bar runs across (X) just below the wrist, knuckles face -Z. Inside = toward the stem (-s).
+const GRIP_R := 0.0165            # bar + grip radius the fingers wrap round
+static func _glove(st: SurfaceTool, st_cuff: SurfaceTool, s: float) -> void:
+	var wh := func(p: Vector3) -> Array: return _w_hand(p, s)
+	var wa := func(p: Vector3) -> Array: return _w_arm(p, s)
+	var cx := SH_X * s
+	# Where the grip really is, measured in this bone's rest space while riding: 5.9 cm below the
+	# wrist and 2.8 cm off the forearm line, and the bar runs ~40 deg across the hand (the arms
+	# come at the bars at an angle), not straight across.
+	var g := Vector3(cx, WR_Y - 0.059, 0.028)
+	var ax := Vector3(0.757, 0.06 * s, 0.65 * s).normalized()          # bar axis
+	var up := (Vector3.UP - ax * ax.dot(Vector3.UP)).normalized()       # from the bar toward the wrist
+	var fr := up.cross(ax).normalized()                                 # knuckle side
+	if fr.z > 0.0:
+		fr = -fr
+	var inside := ax * -s * signf(ax.x)                                  # along the bar toward the stem
+	var at := func(along: float, phi_deg: float, r: float) -> Vector3:
+		var ph := deg_to_rad(phi_deg)
+		return g + inside * along + (up * cos(ph) + fr * sin(ph)) * r
+	# gauntlet cuff: grey, flares out over the wrist like a motocross glove
+	_loft(st_cuff, [[WR_Y + 0.15, 0.034, 0.031, cx], [WR_Y + 0.12, 0.042, 0.037, cx],
+		[WR_Y + 0.08, 0.054, 0.046, cx], [WR_Y + 0.055, 0.055, 0.047, cx], [WR_Y + 0.045, 0.050, 0.043, cx]], 16, wa)
+	# glove body from the wrist down to the knuckles, turned to lie along the bar: its width runs
+	# with the bar, its centre slides from the forearm onto the grip
+	var bx := Vector3(ax.x, 0.0, ax.z).normalized()
+	var bz := bx.cross(Vector3.UP)
+	var xf := Transform3D(Basis(bx, Vector3.UP, bz), Vector3(cx, 0.0, 0.0))
+	var rings := []
+	for k: Array in [[WR_Y + 0.062, 0.034, 0.029, 0.0], [WR_Y + 0.03, 0.040, 0.026, 0.3],
+			[WR_Y + 0.0, 0.044, 0.024, 0.65], [g.y + 0.032, 0.044, 0.021, 0.9], [g.y + 0.018, 0.038, 0.016, 1.0]]:
+		var cen := Vector3(cx, 0.0, 0.0).lerp(Vector3(g.x, 0.0, g.z) - fr * 0.006, float(k[3]))
+		var d := cen - Vector3(cx, 0.0, 0.0)
+		rings.append([k[0], k[1], k[2], d.dot(bx), d.dot(bz)])
+	_loft(st, rings, 16, wh, xf)
+	# fingers: index (inside) to little finger (outside), each a tube curling round the bar from
+	# the knuckle on top, over the front and back underneath
+	for f: Array in [[0.026, 0.0100, 1.0], [0.008, 0.0103, 1.0], [-0.010, 0.0098, 0.96], [-0.027, 0.0088, 0.9]]:
+		var along: float = f[0]
+		var frr: float = f[1]
+		var pts := PackedVector3Array([at.call(along, 15.0, 0.030)])
+		var rads := PackedFloat32Array([frr * 1.05])
+		var span: float = 215.0 * float(f[2])
+		for k in 8:
+			var t := float(k) / 7.0
+			pts.append(at.call(along, 35.0 + span * t, GRIP_R + frr * 0.95 - 0.003 * t))
+			rads.append(frr * lerpf(1.08, 0.82, t))       # knuckle a bit thicker, tip slimmer
+		_tube(st, pts, rads, wh, 10)
+	# thumb: out of the palm on the inside, round the back of the bar and under it
+	var tp := PackedVector3Array()
+	var tr := PackedFloat32Array()
+	for k: Array in [[0.034, -40.0, 0.036, 0.013], [0.040, -70.0, 0.031, 0.012], [0.043, -100.0, 0.029, 0.011],
+			[0.042, -130.0, 0.028, 0.0105], [0.036, -158.0, 0.027, 0.0095]]:
+		tp.append(at.call(float(k[0]), float(k[1]), float(k[2])))
+		tr.append(float(k[3]))
+	_tube(st, tp, tr, wh, 10)
+
+
+## A rounded tube through `pts` (radius per point), capped with small domes: fingers, thumbs.
+static func _tube(st: SurfaceTool, pts: PackedVector3Array, rads: PackedFloat32Array, wfn: Callable, segs := 10) -> void:
+	var n := pts.size()
+	var rows := []
+	var up := Vector3.UP
+	for i in n:
+		var d := (pts[mini(i + 1, n - 1)] - pts[maxi(i - 1, 0)]).normalized()
+		if absf(d.dot(up)) > 0.95:
+			up = Vector3.RIGHT
+		var u := d.cross(up).normalized()
+		up = u.cross(d).normalized()            # parallel-ish transport keeps the rings from twisting
+		var row := PackedVector3Array()
+		for k in segs + 1:
+			var a := TAU * k / segs
+			row.append(pts[i] + (u * cos(a) + up * sin(a)) * rads[i])
+		rows.append(row)
+	for j in n - 1:
+		for k in segs:
+			_tri(st, wfn, rows[j][k], rows[j + 1][k], rows[j + 1][k + 1])
+			_tri(st, wfn, rows[j][k], rows[j + 1][k + 1], rows[j][k + 1])
+	# end domes
+	for e in [0, n - 1]:
+		var dir: Vector3 = (pts[0] - pts[1]).normalized() if e == 0 else (pts[n - 1] - pts[n - 2]).normalized()
+		var tip: Vector3 = pts[e] + dir * rads[e] * 0.9
+		var row: PackedVector3Array = rows[e]
+		for k in segs:
+			if e == 0:
+				_tri(st, wfn, tip, row[k + 1], row[k])
+			else:
+				_tri(st, wfn, tip, row[k], row[k + 1])
 
 
 ## Ellipsoid (optionally clipped below y_min, a fraction of ry in -1..1).
@@ -1208,6 +1303,7 @@ static func build_mesh() -> ArrayMesh:
 
 	# ---------------- shoes + soles; gloves
 	st = _begin()
+	var st_cuff := _begin()
 	var st_sole := _begin()
 	var st_shoe := _begin()
 	for s: float in [-1.0, 1.0]:
@@ -1223,16 +1319,9 @@ static func build_mesh() -> ArrayMesh:
 			[-0.10, 0.040, 0.008, 0.0, -0.057], [-0.08, 0.050, 0.010, 0.0, -0.058],
 			[0.14, 0.052, 0.010, 0.0, -0.058], [0.195, 0.034, 0.008, 0.0, -0.053],
 		], 16, wf, xf)
-		var wh := func(p: Vector3) -> Array: return _w_hand(p, s)
-		var wa := func(p: Vector3) -> Array: return _w_arm(p, s)
-		var cx := SH_X * s
-		# glove cuff over the wrist, then a closed fist around the bar (hand bone origin = grip)
-		_loft(st, [[WR_Y + 0.07, 0.033, 0.029, cx], [WR_Y + 0.035, 0.036, 0.032, cx], [WR_Y + 0.005, 0.037, 0.033, cx]], 14, wa)
-		_ellipsoid(st, Vector3(cx, WR_Y - 0.01, 0.0), Vector3(0.040, 0.050, 0.044), wh, 14, 8)
-		# knuckles / wrapped fingers on the front of the fist, thumb on the inside
-		_ellipsoid(st, Vector3(cx + 0.004 * s, WR_Y - 0.035, -0.03), Vector3(0.042, 0.03, 0.03), wh, 14, 6)
-		_ellipsoid(st, Vector3(cx - 0.03 * s, WR_Y - 0.02, -0.02), Vector3(0.016, 0.03, 0.017), wh, 10, 6)
+		_glove(st, st_cuff, s)
 	_commit(am, st, "glove")
+	_commit(am, st_cuff, "cuff")
 	_commit(am, st_sole, "sole")
 	_commit(am, st_shoe, "shoe")
 
