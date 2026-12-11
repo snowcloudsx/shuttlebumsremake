@@ -24,7 +24,7 @@ var settings := {
 	"ride_motion": 0.8, "ride_volume": 0.8, "amb_volume": 0.7,
 	"steer_sens": 1.0, "whip_strength": 1.0, "pop_strength": 1.0,
 	"invert_lean": false, "show_controls": true, "show_telemetry": false,
-	"qe_whips": true, "beta_whip": false, "ghost": true, "online": true, "show_riders": true,
+	"qe_whips": true, "air_controls": true, "ghost": true, "online": true, "show_riders": true,
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true,
 }
 
@@ -519,7 +519,7 @@ func _build_menu() -> void:
 	_check(left, "Invert lean (back / forward)", "invert_lean")
 	_check(left, "Q / E whips (LB / RB)", "qe_whips")
 	_check(left, "Controller vibration", "vibration")
-	_check(left, "Beta front / rear air controls", "beta_whip")
+	_check(left, "Front / rear air controls", "air_controls")
 	_check(left, "Show control hints", "show_controls")
 	_check(left, "Show ghost in timed runs", "ghost")
 	_check(left, "Show telemetry (T / R stick click)", "show_telemetry")
@@ -869,7 +869,7 @@ func _build_hints() -> void:
 	for c in _controls.get_children():
 		_controls.remove_child(c)
 		c.queue_free()
-	var beta := bool(settings["beta_whip"])
+	var beta := bool(settings["air_controls"])
 	var list: Array
 	if pad_active:
 		list = [["RT LT", "Pedal / brake"], ["L stick", "Steer"], ["A", "Pop"],

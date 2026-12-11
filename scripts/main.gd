@@ -644,7 +644,8 @@ func _apply_settings() -> void:
 	bike.steer_sensitivity = s["steer_sens"]
 	bike.whip_strength = s["whip_strength"]
 	bike.pop_strength = s["pop_strength"]
-	bike.beta_whip = bool(s["beta_whip"]) and not _auto
+	# front / rear air controls: out of beta, on by default (new key, so old "off" saves switch on too)
+	bike.beta_whip = bool(s.get("air_controls", true)) and not _auto
 	if net:
 		net.enabled = bool(s.get("online", true))
 		net.show_riders = bool(s.get("show_riders", true))
