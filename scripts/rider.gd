@@ -132,7 +132,7 @@ func _torso_dir(cb: Basis) -> Vector3:
 	var tr_amt := float(trick.get("amount", 0.0))
 	if tr_amt > 0.0:
 		match str(trick.get("kind", "")):
-			"tuck": alpha = lerpf(alpha, 84.0, tr_amt)            # chest right down over the bars
+			"tuck": alpha = lerpf(alpha, 45.0, tr_amt)            # tucks over a little: the bike comes up to the chest
 			"tailwhip": alpha = lerpf(alpha, 22.0, tr_amt)        # stands up tall, arms pushing the bars out
 	alpha = deg_to_rad(alpha)
 	return cb * Vector3(0, cos(alpha), -sin(alpha))
@@ -211,7 +211,7 @@ func update_pose() -> void:
 	var tr_amt := float(trick.get("amount", 0.0))
 	if tr_amt > 0.0:
 		match str(trick.get("kind", "")):
-			"tuck": pel = pel.lerp(Vector3(0.0, 0.46, 0.20), tr_amt)      # low over the top tube: bike pulled up to the chest, knees up
+			"tuck": pel = pel.lerp(Vector3(0.0, 0.66, 0.30), tr_amt)      # stays up: the bike is pulled up into the lap instead
 			"tailwhip": pel += Vector3(0.0, 0.12, 0.04) * tr_amt          # springs up off the bike so the frame passes under
 	var tdir := _torso_dir(cb)
 	var side_v := cb * Vector3.RIGHT
@@ -229,8 +229,8 @@ func update_pose() -> void:
 		# trick: the hand leaves the bar for a free position (spring-timed by Tricks)
 		var hand_off: float = tr_h.x if side < 0.0 else tr_h.y
 		if hand_off > 0.001:
-			# tuck no-hander (user): arms straight out to the sides
-			var free := sh + side_v * side * 0.60 + cb * Vector3(0.0, 0.04, 0.0)
+			# tuck no-hander (user): arms straight up and out, like a Y
+			var free := sh + side_v * side * 0.40 + cb * Vector3(0.0, 0.45, 0.02)
 			wrist = wrist.lerp(free, hand_off)
 		var arm_pole := cb * Vector3(0.6 * side, -0.5, 0.5)
 		var e_out: float = elbow_out.x if side < 0.0 else elbow_out.y
@@ -248,7 +248,7 @@ func update_pose() -> void:
 		U.place(parts["fa_" + sn], arm[0], arm[1])
 		parts["hand_" + sn].position = arm[1]
 		var hip := pel + Vector3(0.1 * side, 0, 0)
-		var foot := _pedal(side) + Vector3(0, 0.05, 0)
+		var foot: Vector3 = _pedal(side) + Vector3(0, 0.05, 0) + trick.get("lift", Vector3.ZERO)   # tuck: pedals come up with the bike
 		var foot_off: float = tr_f.x if side < 0.0 else tr_f.y
 		var k_pinch := 0.0
 		if str(trick.get("kind", "")) == "tuck":
@@ -259,7 +259,7 @@ func update_pose() -> void:
 			# the kick: at the start one foot shoves the back end round (back and down)
 			var kick := float(trick.get("kick", 0.0))
 			if kick > 0.0 and side == float(trick.get("kick_side", 1.0)):
-				free = free.lerp(hip + Vector3(side * 0.10, -0.78, 0.36), kick)
+				free = free.lerp(hip + Vector3(side * 0.14, -0.80, 0.48), kick)   # straight leg, shoved back
 			free = hip + (free - hip).limit_length(L_TH + L_SH - 0.03)
 			foot = foot.lerp(free, foot_off)
 		var k_out: float = (knee_out.x if side < 0.0 else knee_out.y) - k_pinch

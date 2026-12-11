@@ -23,8 +23,11 @@ const WHIP_ACCEL := 24.0         # rad/s^2 while the button is held (user: heavi
 const WHIP_MAX := 12.0           # rad/s top spin (a held turn takes ~0.75 s)
 const WHIP_DRAG := 5.0           # /s: let go and the spin dies (a heavy frame coasts ~speed / 5 rad)
 const WHIP_STOP := 0.8           # rad/s: slower than this it stops where it is
-const CATCH_GRAB := 0.25         # rad: let go this close to straight and the rider grabs it
-const FEET_TIME := 0.1           # feet off / on the pedals
+const CATCH_GRAB := 0.25         # rad: let go this close before straight (slow) and the rider grabs it
+const CATCH_PAST := 1.0          # rad: let go up to this far past straight and the feet still catch it
+const FEET_TIME := 0.05          # feet snap off / back on the pedals
+const WHIP_KICK := 8.0           # rad/s the first kick gives straight away (not a full turn on its own)
+const TUCK_LIFT := Vector3(0.0, 0.26, 0.12)   # how far the bike comes up and back into the rider
 const CATCH_SLACK := 0.6         # rad either side of straight that still counts as caught at touchdown
 
 var bike: Bike
@@ -136,7 +139,10 @@ func _physics_process(delta: float) -> void:
 func _tailwhip(delta: float, air: bool, ttg: float) -> void:
 	var dir := _want_whip() if air else 0.0
 	var spinning := whip_speed != 0.0 or whip_angle != 0.0
-	if dir != 0.0 and ext < 0.2 and (spinning or ttg > 0.2):
+	if dir != 0.0 and ext < 0.2 and not spinning and ttg > 0.2:
+		whip_speed = dir * WHIP_KICK                  # the kick: the back end snaps round
+		whip_count = 0
+	elif dir != 0.0 and ext < 0.2 and spinning:
 		# pushing: keep going the way it's already turning, else the way asked
 		var way := signf(whip_speed) if whip_speed != 0.0 else (signf(whip_angle) if whip_angle != 0.0 else dir)
 		whip_speed = clampf(whip_speed + way * WHIP_ACCEL * delta, -WHIP_MAX, WHIP_MAX)
@@ -156,7 +162,9 @@ func _tailwhip(delta: float, air: bool, ttg: float) -> void:
 			var k := roundf(whip_angle / TAU)
 			var off := whip_angle - k * TAU
 			var crossed := turns_now > turns_before
-			if crossed or (absf(off) < CATCH_GRAB and absf(whip_speed) < 6.0):
+			var past := off * signf(whip_speed) if whip_speed != 0.0 else absf(off)
+			var just_past := k != 0.0 and past >= 0.0 and past < CATCH_PAST
+			if crossed or just_past or (absf(off) < CATCH_GRAB and absf(whip_speed) < 6.0):
 				whip_angle = 0.0
 				whip_speed = 0.0
 	var off_straight := absf(whip_angle - roundf(whip_angle / TAU) * TAU)
@@ -186,19 +194,23 @@ func _set_pose() -> void:
 		return
 	if ext > 0.0:
 		var e := ext * ext * (3.0 - 2.0 * ext)       # ease in and out
-		bike.rider.trick = {"kind": "tuck", "amount": e, "hands": Vector2(e, e), "feet": Vector2.ZERO}
+		bike.trick_lift = TUCK_LIFT * e
+		bike.rider.trick = {"kind": "tuck", "amount": e, "lift": TUCK_LIFT * e, "hands": Vector2(e, e), "feet": Vector2.ZERO}
 	elif feet > 0.0:
-		var f := feet * feet * (3.0 - 2.0 * feet)
+		bike.trick_lift = Vector3.ZERO
+		var f := feet                                  # tailwhip: sharp, no easing
 		# the body twists against the frame (angular momentum), most while it's spinning fastest;
 		# the kick foot shoves the back end for the first quarter turn
 		var way := signf(whip_speed) if whip_speed != 0.0 else signf(whip_angle)
 		var twist := -way * 0.35 * clampf(absf(whip_speed) / WHIP_MAX, 0.0, 1.0) * f
 		var phase := absf(whip_angle) / TAU
-		var kick := (1.0 - smoothstep(0.05, 0.3, phase)) * f if whip_count == 0 and whip_speed != 0.0 else 0.0
+		var kick := (1.0 - smoothstep(0.1, 0.2, phase)) if whip_count == 0 and whip_speed != 0.0 else 0.0
 		bike.rider.trick = {"kind": "tailwhip", "amount": f, "hands": Vector2.ZERO, "feet": Vector2(f, f),
 			"twist": twist, "kick": kick, "kick_side": -way}
-	elif not bike.rider.trick.is_empty():
-		bike.rider.trick = {}
+	else:
+		bike.trick_lift = Vector3.ZERO
+		if not bike.rider.trick.is_empty():
+			bike.rider.trick = {}
 
 
 ## Touchdown: hands must be on the bars and the frame caught.

@@ -234,6 +234,8 @@ var _v10: Node3D
 ## Tailwhip (Tricks, beta): the frame's spin round the head tube (rad). Visual only: the bars,
 ## front wheel and rider stay put; the collision shapes don't turn (it only spins in the air).
 var tailwhip_angle := 0.0
+## Tuck no-hander (Tricks, beta): the bike pulled up into the rider (bike space, visual only).
+var trick_lift := Vector3.ZERO
 var _swing: Node3D
 var _rear_spin: Node3D
 var _steer: Node3D
@@ -1531,16 +1533,16 @@ func _update_bike_visual() -> void:
 	# axis through the head tube (the rider pushes the bars out and the bike comes up level, so
 	# the frame swings at knee height rather than up the raked head angle); the bars and fork are
 	# held where they were
+	var home := Transform3D(Basis(), trick_lift + Vector3(0, -V10_DROP, 0))
 	if tailwhip_angle != 0.0:
 		var ax := Vector3(0, 1, 0.12).normalized()
 		var spin := Basis(ax, tailwhip_angle)
-		var home := Transform3D(Basis(), Vector3(0, -V10_DROP, 0))
 		var whip_piv := V10_STEER_PIVOT + Vector3(0, 0.1, 0)
 		var xf := Transform3D(spin, whip_piv - spin * whip_piv) * home
 		_v10.transform = xf
 		_steer.transform = xf.affine_inverse() * home * _steer.transform
-	elif _v10.basis != Basis():
-		_v10.transform = Transform3D(Basis(), Vector3(0, -V10_DROP, 0))
+	elif _v10.transform != home:
+		_v10.transform = home
 	_fork_lower.position = (HUB_FRONT - (V10_STEER_PIVOT + drop)) + V10_STEER_AXIS * (maxf(tr_f, 0.0) / V10_STEER_AXIS.y)
 	_front_spin.basis = Basis(Vector3.RIGHT, _spin[1])
 	# cranks (same phase as Rider._pedal); pedals stay level
