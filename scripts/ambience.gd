@@ -72,11 +72,13 @@ func _process(delta: float) -> void:
 	_next_call -= delta
 	if _next_call <= 0.0:
 		var birds := day * calm * (1.0 - smoothstep(0.45, 0.9, wind))
-		if birds > 0.05 and _rng.randf() < birds:
+		if birds > 0.05 and _rng.randf() < birds * 0.55:
 			_call(cam, "bird%d" % _rng.randi_range(0, BIRD_KINDS - 1), v * 0.4 * minf(dawn_chorus, 1.5), _rng.randf_range(14.0, 42.0))
 		elif day < 0.3 and calm > 0.5 and _rng.randf() < 0.12:
 			_call(cam, "owl", v * 0.5, _rng.randf_range(35.0, 70.0))
-		_next_call = _rng.randf_range(4.0, 12.0) / maxf(dawn_chorus * day + 0.25, 0.25)   # user: chirp less
+		# user (twice): birds less common. Roughly one call every 15-40 s by day (busier at dawn),
+		# and only about half of those chances actually call
+		_next_call = _rng.randf_range(15.0, 40.0) / maxf(dawn_chorus * day + 0.25, 0.25)
 	_next_far -= delta
 	if _next_far <= 0.0:
 		if day > 0.5 and calm > 0.7:
