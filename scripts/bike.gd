@@ -38,7 +38,7 @@ const V10_STEER_PIVOT := Vector3(0, 0.497, -0.284)
 const V10_STEER_AXIS := Vector3(0, 0.871, 0.490)        # head-tube axis, ~29 deg rake
 const V10_BB := Vector3(0, -0.10, 0.161)
 const V10_CRANK_LEN := 0.169
-const V10_GRIP_CENTER := Vector3(0, 0.56, -0.28)
+const V10_GRIP_CENTER := Vector3(0, 0.571, -0.274)   # measured from the grip mesh: hands wrap the real grip
 const V10_GRIP_HALF := 0.33
 const V10_SADDLE := Vector3(0, 0.42, 0.26)
 
