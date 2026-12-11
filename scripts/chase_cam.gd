@@ -13,8 +13,8 @@ var _heading := Vector3.FORWARD
 ## Views: the classic chase cam, a GoPro on top of the helmet, one on the chin bar
 ## view, and a cinematic drone that films the rider from the side and cuts to a new
 ## spot when the rider gets away from it. V / D-pad up cycles (main.gd).
-enum Mode { CHASE, HELMET, CHIN, DRONE, HIGH }
-const MODE_NAMES := ["Chase", "Helmet cam", "Chin cam", "Drone", "High follow"]
+enum Mode { CHASE, HELMET, CHIN, DRONE, HIGH, CLOSE }
+const MODE_NAMES := ["Chase", "Helmet cam", "Chin cam", "Drone", "High follow", "Close chase"]
 var mode := Mode.CHASE
 var _pov_basis := Basis()
 var _head := HeadCam.new()
@@ -127,7 +127,7 @@ func set_mode(m: int) -> void:
 	h_offset = 0.0
 	v_offset = 0.0
 	near = 0.05
-	if mode == Mode.CHASE or mode == Mode.DRONE or mode == Mode.HIGH:
+	if mode == Mode.CHASE or mode == Mode.DRONE or mode == Mode.HIGH or mode == Mode.CLOSE:
 		snap()
 
 
@@ -144,6 +144,9 @@ func _process(delta: float) -> void:
 	set_cull_mask_value(20, not onboard)
 	if not onboard:
 		_head.reset()
+	if mode == Mode.CLOSE and not bike.is_crashed:
+		_close(delta)
+		return
 	if mode == Mode.HIGH and not bike.is_crashed:
 		_high(delta)
 		return
@@ -234,6 +237,39 @@ func _point_of_view(delta: float, helmet: bool) -> void:
 
 ## High follow (day2video2 10.0-11.5 s): well above and a little behind, looking steeply down
 ## the trail ahead of the rider, so the rider sits in the lower middle of the frame.
+## Close chase (day2video4 0-3 s): low and right behind the rider's hip, a little to the outside
+## of the lean, looking down the line and rolling with the bike, so a hard carve fills the frame.
+var _close_roll := 0.0
+
+
+func _close(delta: float) -> void:
+	var xf := bike.get_global_transform_interpolated()
+	var sv := _subject_velocity()
+	var hv := Vector3(sv.x, 0, sv.z)
+	var want_dir := hv.normalized() if hv.length() > 1.5 and hv.normalized().dot(_bike_fwd()) > -0.2 else _bike_fwd()
+	var h := _heading.lerp(want_dir, 1.0 - exp(-6.0 * delta))
+	if h.length() > 0.05:
+		_heading = h.normalized()
+	var side := _heading.cross(Vector3.UP).normalized()
+	var lean := clampf(bike.lean, -1.2, 1.2)
+	var hip := xf * Vector3(0, 0.95, 0.15)
+	# behind the hip, nudged to the outside of the turn and down as the bike lays over
+	var want := hip - _heading * 1.25 + Vector3.UP * (0.3 - absf(lean) * 0.25) + side * (signf(lean) * 0.35 * smoothstep(0.1, 0.6, absf(lean)))
+	var p := global_position
+	if p.distance_to(want) > 6.0:
+		p = want                      # respawn / teleport: cut, don't swoop
+	p = p.lerp(want, 1.0 - exp(-11.0 * delta))
+	if terrain and xf.origin.y > terrain.get_height(xf.origin.x, xf.origin.z) - 5.0:
+		p.y = maxf(p.y, terrain.get_height(p.x, p.z) + 0.3)
+	global_position = p
+	look_at(hip + _heading * 4.0 + Vector3.UP * 0.1)
+	_close_roll = lerpf(_close_roll, -lean * 0.55, 1.0 - exp(-6.0 * delta))
+	rotate_object_local(Vector3.BACK, _close_roll)
+	fov = base_fov + 8.0
+	h_offset = 0.0
+	v_offset = 0.0
+
+
 func _high(delta: float) -> void:
 	var t := _target()
 	var sv := _subject_velocity()
