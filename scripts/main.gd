@@ -20,6 +20,7 @@ var community: Community
 var race: Race
 var net: Net
 var net_hud: NetHud
+var tricks: Tricks
 var touch: TouchControls
 var _touch_was_visible := false
 var _test_pad := Transform3D()
@@ -211,6 +212,11 @@ func _ready() -> void:
 	net_hud.net = net
 	net_hud.hud = hud
 	add_child(net_hud)
+	# tricks (beta): a child of Main so it runs after the controls are read each physics tick
+	tricks = Tricks.new()
+	tricks.bike = bike
+	tricks.hud = hud
+	add_child(tricks)
 	_mark("net")
 	hud.look_changed.connect(net.look_changed)
 	community.join_requested.connect(func(rider: String) -> void:
@@ -646,6 +652,8 @@ func _apply_settings() -> void:
 	bike.pop_strength = s["pop_strength"]
 	# front / rear air controls: out of beta, on by default (new key, so old "off" saves switch on too)
 	bike.beta_whip = bool(s.get("air_controls", true)) and not _auto
+	if tricks:
+		tricks.enabled = bool(s.get("beta_tricks", true)) and not _auto
 	if net:
 		net.enabled = bool(s.get("online", true))
 		net.show_riders = bool(s.get("show_riders", true))
