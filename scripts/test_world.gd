@@ -16,6 +16,20 @@ func build() -> void:
 	# flat pad: 400 x 400, top at Y
 	_box(Vector3(400, 2, 400), Transform3D(Basis(), Vector3(0, Y - 1, 0)))
 	spawns["flat"] = _t(Vector3(0, Y, 150))
+	# a few conifers beside the flat lane (graphics checks: tree shading / shadows up close)
+	var trunks := TrailRocks.Geo.new()
+	var foliage := TrailRocks.Geo.new()
+	var trng := RandomNumberGenerator.new()
+	trng.seed = 7
+	for k in 12:
+		for side: float in [-1.0, 1.0]:
+			var base := Vector3(side * trng.randf_range(5.0, 9.0), Y, 140.0 - k * 7.0)
+			Trees.pine(trunks, foliage, trng, base, trng.randf_range(8.0, 14.0),
+				Trees.Kind.SPRUCE if trng.randf() < 0.4 else Trees.Kind.PINE)
+	for g: TrailRocks.Geo in [trunks, foliage]:
+		var mi := MeshInstance3D.new()
+		mi.mesh = g.mesh(Trees.material())
+		add_child(mi)
 	# long 20 deg descent along -Z at x = 120, running down onto the pad
 	var ang := deg_to_rad(20.0)
 	var length := 160.0
@@ -58,6 +72,27 @@ func build() -> void:
 		body.transform = Transform3D(Basis(Vector3.BACK, PI * 0.5), Vector3(-30, Y - 0.1, z))
 		add_child(body)
 	spawns["rough"] = _t(Vector3(-30, Y, 140))
+	# steep bowl: a ring of 68 deg wall segments (berm-wall carving, video4)
+	var bc := Vector3(-140, Y, 150)
+	var bank := deg_to_rad(68.0)
+	var r0 := 9.0
+	var seg := 32
+	for k in seg:
+		var a := TAU * float(k) / seg
+		var u := Vector3(cos(a), 0.0, sin(a))                  # outward
+		var tn := Vector3.UP.cross(u).normalized()
+		var n := (-u * sin(bank) + Vector3.UP * cos(bank)).normalized()
+		var bx := tn
+		var by := n
+		var bz := bx.cross(by).normalized()
+		var wtop := bc + u * (r0 + 5.0 * cos(bank)) + Vector3.UP * 5.0 * sin(bank)
+		var w := TAU * (r0 + 5.0 * cos(bank)) / seg * 1.2
+		_box(Vector3(w, 1.0, 10.0), Transform3D(Basis(bx, by, bz), wtop - n * 0.5))
+	var rs := r0 + 4.0 * cos(bank)
+	# (reset_to lifts the bike R + 0.08 straight up: put that clearance along the wall's normal)
+	var wn := Vector3(sin(bank), cos(bank), 0.0)
+	spawns["bowl"] = Transform3D(Basis(Vector3.BACK, -bank),
+		bc - Vector3.RIGHT * rs + Vector3.UP * 4.0 * sin(bank) + (wn - Vector3.UP) * (Bike.R + 0.08))
 
 
 func _t(p: Vector3) -> Transform3D:

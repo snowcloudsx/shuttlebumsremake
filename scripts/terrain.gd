@@ -148,12 +148,14 @@ func generate(sd: int) -> void:
 	var planned := style != Style.GREEN_HILLS
 	trail_w = [TRAIL_W, 2.6, 2.4, 2.8][style]
 	water_level = -1e9
-	for j in N:
-		var z := float(j) - HALF
-		for i in N:
-			var x := float(i) - HALF
-			heights[j * N + i] = 0.0 if planned else _base_height(x, z)
-			_coln[j * N + i] = _n_col.get_noise_2d(x, z)
+	if not _load_base_cache(sd, planned):
+		for j in N:
+			var z := float(j) - HALF
+			for i in N:
+				var x := float(i) - HALF
+				heights[j * N + i] = 0.0 if planned else _base_height(x, z)
+				_coln[j * N + i] = _n_col.get_noise_2d(x, z)
+		_save_base_cache(sd, planned)
 	if ridgelands:
 		_ridgelands_heights(sd)
 		_extra_trails()
@@ -203,6 +205,53 @@ func generate(sd: int) -> void:
 
 
 # ---------------------------------------------------------------- generation
+
+const BASE_CACHE_DIR := "user://cache/terrain"
+
+
+## The noise ground above is the same every launch but costs ~0.4 s of GDScript (more in the
+## browser), so it is kept in user://. The file name holds a fingerprint of 64 points worked
+## out fresh with the same functions: change the noise and the old file simply stops matching.
+func _base_cache_path(sd: int, planned: bool) -> String:
+	var probe := PackedFloat32Array()
+	for k in 64:
+		var x := float((k * 131 + 7) % N) - HALF
+		var z := float((k * 197 + 3) % N) - HALF
+		probe.append(0.0 if planned else _base_height(x, z))
+		probe.append(_n_col.get_noise_2d(x, z))
+	return "%s/base_%d_%d_%d_%d_%08x.bin" % [BASE_CACHE_DIR, style, sd, N, int(planned),
+		hash(probe.to_byte_array()) & 0xffffffff]
+
+
+func _load_base_cache(sd: int, planned: bool) -> bool:
+	var path := _base_cache_path(sd, planned)
+	if not FileAccess.file_exists(path):
+		return false
+	var f := FileAccess.open_compressed(path, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
+	if f == null:
+		return false
+	var h := f.get_buffer(N * N * 4).to_float32_array()
+	var c := f.get_buffer(N * N * 4).to_float32_array()
+	if h.size() != N * N or c.size() != N * N:
+		return false
+	heights = h
+	_coln = c
+	return true
+
+
+func _save_base_cache(sd: int, planned: bool) -> void:
+	if DirAccess.make_dir_recursive_absolute(BASE_CACHE_DIR) != OK:
+		return
+	var path := _base_cache_path(sd, planned)
+	var prefix := "base_%d_%d_%d_%d_" % [style, sd, N, int(planned)]
+	for old in DirAccess.get_files_at(BASE_CACHE_DIR):
+		if old.begins_with(prefix):
+			DirAccess.remove_absolute(BASE_CACHE_DIR + "/" + old)
+	var f := FileAccess.open_compressed(path, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
+	if f:
+		f.store_buffer(heights.to_byte_array())
+		f.store_buffer(_coln.to_byte_array())
+
 
 func _init_noise(sd: int) -> void:
 	for nz: FastNoiseLite in [_n_big, _n_mid, _n_small, _n_col]:
@@ -1787,6 +1836,8 @@ func _build_mesh() -> void:
 			0.52: _grid_indices(_chunk_size, 8)}
 	_mat = ShaderMaterial.new()
 	_mat.shader = preload("res://scripts/terrain_ground.gdshader")
+	Graphics.style_material(_mat)
+	_mat.set_shader_parameter("noise_table", Graphics.noise_table())
 	var rl := style == Style.RIDGELANDS
 	_mat.set_shader_parameter("dirt_color", R_DIRT if rl else DIRT)
 	_mat.set_shader_parameter("dirt_dark", R_DIRT_DARK if rl else DIRT_DARK)

@@ -30,6 +30,9 @@ uniform float contour_alpha = 0.0;
 uniform float contour_step = 0.5;
 // map ground: 0 grass (Green Hills / Ridgelands), 1 badlands clay, 2 forest floor
 uniform int ground_kind = 0;
+uniform float realism = 0.0;       // Graphics style: 1 = Realistic (surface bumps, grass breakup)
+uniform sampler2D noise_table : filter_linear, repeat_enable;     // Graphics.noise_table()
+uniform sampler2D bump_tex : hint_normal, filter_linear_mipmap, repeat_enable;   // Graphics.bump_texture()
 varying float world_y;
 varying vec2 world_xz;
 varying vec3 world_n;
@@ -40,12 +43,14 @@ float hash12(vec2 p) {
 	return fract((p3.x + p3.y) * p3.z);
 }
 
+// value noise from one bilinear read of a 256x256 table of random values (Graphics.noise_table):
+// sampling at the cell corner plus the smoothstep-shaped offset gives the same smooth value
+// noise the four-hash version made, at a fraction of the cost (it was most of this shader's time)
 float vnoise(vec2 p) {
 	vec2 i = floor(p);
 	vec2 f = fract(p);
 	vec2 u = f * f * (3.0 - 2.0 * f);
-	return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), u.x),
-		mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), u.x), u.y);
+	return textureLod(noise_table, (i + u + 0.5) * (1.0 / 256.0), 0.0).r;
 }
 
 // rotated lookups: value noise sits on a square lattice; turning each layer hides it
@@ -105,6 +110,16 @@ void fragment() {
 	float fade_fine = 1.0 - smoothstep(0.02, 0.08, mpp);   // ~5-10 cm grain, pebbles
 	// grass: soft large-scale mottling
 	grass *= 0.9 + 0.2 * fbm(wp * 0.21);
+	if (realism > 0.0) {
+		// clumpy, a little olive and uneven, instead of one flat lawn green
+		float clump = rnoise(wp * 1.35 + vec2(7.0, 2.0), 0.4);
+		float blades = mix(0.5, rnoise(wp * 7.5, 1.7), fade_mid);
+		float lum = dot(grass, vec3(0.3, 0.55, 0.15));
+		vec3 olive = vec3(lum) * vec3(1.06, 1.0, 0.72);
+		vec3 g2 = mix(grass, olive, 0.18 + 0.22 * smoothstep(0.55, 0.8, clump));
+		g2 *= 0.8 + 0.3 * clump + 0.16 * (blades - 0.5);
+		grass = mix(grass, g2, realism);
+	}
 	float flat_g = smoothstep(0.75, 0.95, world_n.y);
 	if (ground_kind == 1) {
 		// badlands clay: thin strata lines, rain streaks down the steep faces, cracked mud on flats
@@ -221,6 +236,15 @@ void fragment() {
 		col = mix(col, vec3(0.02, 0.02, 0.02), a);
 	}
 	ALBEDO = col;
+	// Realistic: lumps, clods and grain from a tiling normal map (two reads, a coarse and a fine
+	// scale, so the repeat never shows); the fine one only on the ridden dirt and up close
+	if (realism > 0.0 && fade_mid > 0.0) {
+		vec2 b1 = texture(bump_tex, wp * 0.11).xy * 2.0 - 1.0;
+		vec2 b2 = texture(bump_tex, wp * 0.43 + vec2(0.37, 0.71)).xy * 2.0 - 1.0;
+		vec2 slope = b1 * 1.2 + b2 * mix(0.5, 1.1, dd) * fade_fine;
+		vec3 n = normalize(world_n + vec3(slope.x, 0.0, slope.y) * realism * fade_mid);
+		NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+	}
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.1;
 }

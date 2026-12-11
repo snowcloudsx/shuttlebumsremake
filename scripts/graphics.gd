@@ -2,11 +2,17 @@ class_name Graphics
 extends RefCounted
 ## Graphics settings: quality presets plus individual render scale, anti-aliasing, view
 ## distance (camera far plane, depth fog and distance culling of terrain tiles and placed
-## scenery), terrain/model LOD, sun shadows, VSync and an FPS cap.
+## scenery), terrain/model LOD, sun shadows, VSync and an FPS cap, and the graphics style:
+## Classic (flat, bright, linear) or Realistic (filmic tone mapping and a colour grade, ground /
+## rock / tree surface detail, and on the desktop Forward+ renderer ambient occlusion and
+## softer, finer sun shadows).
 ## Values live in Hud.settings (saved with the other settings); apply() pushes them to the scene.
 
 const PRESETS := ["Low", "Medium", "High", "Ultra"]
-const AA := ["Off", "MSAA 2x", "MSAA 4x", "MSAA 8x"]
+# SMAA / FXAA smooth edges after the frame is drawn: far cheaper than MSAA on the Forward+
+# renderer (MSAA 4x cost ~0.6 ms there, SMAA ~0.2), a touch softer. The browser's renderer has
+# no SMAA, so there it falls back to FXAA. (Appended: saved settings keep their index.)
+const AA := ["Off", "MSAA 2x", "MSAA 4x", "MSAA 8x", "SMAA", "FXAA"]
 const VIEW := ["Near", "Medium", "Far", "Max"]
 const VIEW_M := [220.0, 320.0, 550.0, 900.0]
 const LOD := ["Low", "Medium", "High", "Ultra"]
@@ -16,13 +22,14 @@ const SHADOW_DIST := [0.0, 35.0, 70.0, 120.0]
 const SHADOW_ATLAS := [1024, 1024, 2048, 4096]
 const FPS := ["Unlimited", "30", "60", "120", "144"]
 const FPS_VAL := [0, 30, 60, 120, 144]
+const STYLES := ["Classic", "Realistic"]
 const HAZE := Color(0.80, 0.91, 0.96)            # fog + below-horizon sky, so far edges fade out
 
 ## preset index -> values; "scale" is desktop render scale (the web build has its own option)
 const PRESET_VALUES := [
 	{"gfx_scale": 0.75, "gfx_aa": 0, "gfx_view": 0, "gfx_lod": 0, "gfx_shadows": 0},
 	{"gfx_scale": 0.9, "gfx_aa": 1, "gfx_view": 1, "gfx_lod": 1, "gfx_shadows": 1},
-	{"gfx_scale": 1.0, "gfx_aa": 2, "gfx_view": 2, "gfx_lod": 2, "gfx_shadows": 2},
+	{"gfx_scale": 1.0, "gfx_aa": 4, "gfx_view": 2, "gfx_lod": 2, "gfx_shadows": 2},
 	{"gfx_scale": 1.0, "gfx_aa": 3, "gfx_view": 3, "gfx_lod": 3, "gfx_shadows": 3},
 ]
 
@@ -30,6 +37,7 @@ const PRESET_VALUES := [
 static func defaults(web: bool) -> Dictionary:
 	var d: Dictionary = PRESET_VALUES[0 if web else 2].duplicate()
 	d["gfx_preset"] = 0 if web else 2
+	d["gfx_style"] = 0 if web else 1
 	d["gfx_vsync"] = true
 	d["gfx_fps"] = 0
 	return d
@@ -45,9 +53,19 @@ static func use_preset(settings: Dictionary, index: int) -> void:
 static func apply(root: Node, settings: Dictionary, cam: Camera3D, terrain: Node3D, extra_cull: Array[Node],
 		web: bool) -> void:
 	var vp := root.get_viewport()
+	var r := 1.0 if int(settings.get("gfx_style", 0)) == 1 else 0.0
+	if r != realism:
+		realism = r
+		_style_mats = _style_mats.filter(func(x: Material) -> bool: return is_instance_valid(x))
+		for m in _style_mats:
+			_push_style(m)
 	# anti-aliasing
-	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X, Viewport.MSAA_8X][
-		clampi(int(settings["gfx_aa"]), 0, 3)]
+	var aa := clampi(int(settings["gfx_aa"]), 0, AA.size() - 1)
+	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X, Viewport.MSAA_8X][aa] if aa <= 3 \
+		else Viewport.MSAA_DISABLED
+	var smaa_ok := not web and RenderingServer.get_current_rendering_method() != "gl_compatibility"
+	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if aa <= 3 \
+		else (Viewport.SCREEN_SPACE_AA_SMAA if aa == 4 and smaa_ok else Viewport.SCREEN_SPACE_AA_FXAA)
 	# render scale (desktop; the web build keeps its own resolution budget option)
 	if not web:
 		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
@@ -61,6 +79,7 @@ static func apply(root: Node, settings: Dictionary, cam: Camera3D, terrain: Node
 	for c in root.get_children():
 		if c is WorldEnvironment:
 			var env: Environment = (c as WorldEnvironment).environment
+			_apply_style(env, web, int(settings["gfx_shadows"]))
 			env.fog_enabled = true
 			env.fog_mode = Environment.FOG_MODE_DEPTH
 			env.fog_light_color = HAZE
@@ -78,7 +97,7 @@ static func apply(root: Node, settings: Dictionary, cam: Camera3D, terrain: Node
 				psm.ground_bottom_color = HAZE.darkened(0.12)
 				psm.ground_curve = 0.2
 		elif c is DirectionalLight3D:
-			_apply_shadows(c as DirectionalLight3D, int(settings["gfx_shadows"]))
+			_apply_shadows(c as DirectionalLight3D, int(settings["gfx_shadows"]), web)
 	if terrain:
 		_cull(terrain, view + 48.0)
 	for n in extra_cull:
@@ -91,16 +110,155 @@ static func apply(root: Node, settings: Dictionary, cam: Camera3D, terrain: Node
 		Engine.max_fps = FPS_VAL[clampi(int(settings["gfx_fps"]), 0, FPS_VAL.size() - 1)]
 
 
+## 0 = Classic, 1 = Realistic; read by materials built later (style_material keeps them in step).
+static var realism := 0.0
+static var _style_mats: Array[Material] = []
+static var _rock_normal: NoiseTexture2D
+static var _rock_albedo: NoiseTexture2D
+
+
+## A material whose look follows the graphics style: shader materials get the "realism"
+## uniform, standard ones (rocks, props) a triplanar grain and bump in Realistic.
+static func style_material(m: Material) -> void:
+	if m == null:
+		return
+	_style_mats = _style_mats.filter(func(x: Material) -> bool: return is_instance_valid(x))
+	if not _style_mats.has(m):
+		_style_mats.append(m)
+	_push_style(m)
+
+
+static func _push_style(m: Material) -> void:
+	if m is ShaderMaterial:
+		(m as ShaderMaterial).set_shader_parameter("realism", realism)
+		if realism > 0.5:
+			(m as ShaderMaterial).set_shader_parameter("bump_tex", bump_texture())
+	elif m is StandardMaterial3D:
+		var sm := m as StandardMaterial3D
+		var on := realism > 0.5
+		if on and _rock_normal == null:
+			_rock_normal = _noise_tex(true)
+			_rock_albedo = _noise_tex(false)
+		sm.uv1_triplanar = on
+		sm.uv1_scale = Vector3.ONE * 0.9
+		sm.normal_enabled = on
+		sm.normal_texture = _rock_normal if on else null
+		sm.normal_scale = 0.9
+		sm.detail_enabled = on
+		sm.detail_albedo = _rock_albedo if on else null
+		sm.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
+		sm.detail_uv_layer = BaseMaterial3D.DETAIL_UV_1
+
+
+static var _noise_table: ImageTexture
+
+
+## 256x256 random values (8 bit) the terrain shader reads its value noise from.
+static func noise_table() -> ImageTexture:
+	if _noise_table == null:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 90210
+		var data := PackedByteArray()
+		data.resize(256 * 256)
+		for i in data.size():
+			data[i] = rng.randi() & 255
+		_noise_table = ImageTexture.create_from_image(Image.create_from_data(256, 256, false, Image.FORMAT_R8, data))
+	return _noise_table
+
+
+static var _bump: NoiseTexture2D
+
+
+## Tiling ground bump normal map (one 512 px tile spans ~9 m at the coarse scale).
+static func bump_texture() -> NoiseTexture2D:
+	if _bump == null:
+		var fn := FastNoiseLite.new()
+		fn.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+		fn.frequency = 0.012
+		fn.fractal_octaves = 5
+		fn.fractal_gain = 0.5
+		_bump = NoiseTexture2D.new()
+		_bump.width = 512
+		_bump.height = 512
+		_bump.seamless = true
+		_bump.as_normal_map = true
+		_bump.bump_strength = 8.0
+		_bump.generate_mipmaps = true
+		_bump.noise = fn
+	return _bump
+
+
+static func _noise_tex(normal: bool) -> NoiseTexture2D:
+	var fn := FastNoiseLite.new()
+	fn.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	fn.frequency = 0.02
+	fn.fractal_octaves = 5
+	fn.fractal_gain = 0.55
+	var t := NoiseTexture2D.new()
+	t.width = 512
+	t.height = 512
+	t.seamless = true
+	t.noise = fn
+	if normal:
+		t.as_normal_map = true
+		t.bump_strength = 6.0
+	else:
+		# grain: mostly white (multiplied over the vertex colour), darker pits and streaks
+		var g := Gradient.new()
+		g.set_color(0, Color(0.62, 0.60, 0.58))
+		g.set_color(1, Color(1.08, 1.06, 1.02))
+		t.color_ramp = g
+	return t
+
+
+static func _apply_style(env: Environment, web: bool, shadow_level := 3) -> void:
+	var real := realism > 0.5
+	var fwd := not web and RenderingServer.get_current_rendering_method() == "forward_plus"
+	if real:
+		# filmic curve: highlights roll off instead of clipping, so the bright dirt and sky
+		# keep their detail; exposure makes up for the curve's darker midtones
+		env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+		# (Compatibility / web blends in sRGB: the same numbers come out brighter and more
+		# saturated there, so it gets a softer grade)
+		env.tonemap_exposure = 1.05 if fwd else 0.95
+		env.tonemap_white = 2.6
+		env.adjustment_enabled = true
+		env.adjustment_brightness = 1.0
+		env.adjustment_contrast = 1.06 if fwd else 1.03
+		env.adjustment_saturation = 1.04 if fwd else 0.9
+	else:
+		env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+		env.tonemap_exposure = 1.0
+		env.adjustment_enabled = false
+	# Forward+ only (the Compatibility renderer has none of these)
+	# ambient occlusion costs ~1 ms of GPU: only with Shadows at Medium or better (High / Ultra presets)
+	env.ssao_enabled = real and fwd and shadow_level >= 2
+	# no glow (it bloomed the sunlit needle tips into halos that pulsed as the trees swayed) and no
+	# screen-space bounce light (little to see for its cost)
+	env.ssil_enabled = false
+	env.glow_enabled = false
+	if env.ssao_enabled:
+		env.ssao_radius = 1.4
+		env.ssao_intensity = 1.6
+		env.ssao_power = 1.3
+		env.ssao_detail = 0.6
+		env.ssao_light_affect = 0.15      # a touch of contact darkening in sunlight too
+
+
 static func shadows_on(settings: Dictionary) -> bool:
 	return int(settings["gfx_shadows"]) > 0
 
 
-static func _apply_shadows(sun: DirectionalLight3D, level: int) -> void:
+static func _apply_shadows(sun: DirectionalLight3D, level: int, web := false) -> void:
 	level = clampi(level, 0, 3)
+	# Forward+ filters shadow edges far less than Compatibility: with the same map the swaying
+	# tree crowns' self-shadows show stair-stepped edges that crawl every frame (flicker)
+	var fwd := not web and RenderingServer.get_current_rendering_method() == "forward_plus"
 	sun.shadow_enabled = level > 0
 	if level > 0:
 		sun.directional_shadow_max_distance = SHADOW_DIST[level]
-		RenderingServer.directional_shadow_atlas_set_size(SHADOW_ATLAS[level], true)
+		RenderingServer.directional_shadow_atlas_set_size(
+			SHADOW_ATLAS[level] * (2 if fwd and level >= 2 else 1), true)
 		# cascades: the first one covers just the rider and bike (a few metres), so their
 		# shadow is sharp instead of the blocky stairs one big orthographic map gives
 		if level == 1:
@@ -111,11 +269,17 @@ static func _apply_shadows(sun: DirectionalLight3D, level: int) -> void:
 			sun.directional_shadow_split_1 = 0.05
 			sun.directional_shadow_split_2 = 0.15
 			sun.directional_shadow_split_3 = 0.4
-		sun.directional_shadow_blend_splits = level >= 3
+		sun.directional_shadow_blend_splits = level >= 3 or fwd
 		sun.shadow_blur = 0.6      # day2video3 #23: crisp rider / bike shadow
+		sun.shadow_normal_bias = 1.0
+		if fwd:
+			sun.shadow_blur = 1.3
+			sun.shadow_normal_bias = 1.8   # no self-shadow speckle on the thin swaying needles
 		RenderingServer.directional_soft_shadow_filter_set_quality(
 			[RenderingServer.SHADOW_QUALITY_HARD, RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW,
-			RenderingServer.SHADOW_QUALITY_SOFT_LOW, RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM][level])
+			RenderingServer.SHADOW_QUALITY_SOFT_LOW, RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM][level]
+			if not fwd else [RenderingServer.SHADOW_QUALITY_HARD, RenderingServer.SHADOW_QUALITY_SOFT_LOW,
+			RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM, RenderingServer.SHADOW_QUALITY_SOFT_HIGH][level])
 
 
 ## Distance-cull every mesh under node (frustum culling is automatic; this drops far objects).

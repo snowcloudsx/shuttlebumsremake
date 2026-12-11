@@ -623,6 +623,8 @@ var _gfx_scale: HSlider
 func _build_graphics(parent: Control) -> void:
 	var web := OS.has_feature("web")
 	parent.add_child(UiStyle.section("Graphics"))
+	# Realistic: filmic light and colour, surface detail (+ ambient occlusion, finer shadows on desktop)
+	_option(parent, "Graphics style", "gfx_style", Graphics.STYLES, func(_i: int) -> void: pass)
 	var presets: Array = Graphics.PRESETS.duplicate()
 	presets.append("Custom")
 	_option(parent, "Quality preset", "gfx_preset", presets, func(i: int) -> void:

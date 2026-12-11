@@ -25,11 +25,14 @@ render_mode cull_back;
 // vertex colour = albedo (sRGB), vertex alpha = how much the vertex sways (0 trunk base, 1 tips)
 uniform float wind = 1.0;
 uniform vec2 wind_dir = vec2(0.8, 0.6);
+uniform float realism = 0.0;       // Graphics style: 1 = Realistic
+varying vec3 tree_wp;
 
 
 void vertex() {
 	float w = COLOR.a;
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	tree_wp = wp;
 	float ph = dot(wp.xz, vec2(0.11, 0.07));
 	float sway = sin(TIME * 1.1 + ph) * 0.65 + sin(TIME * 2.3 + ph * 1.7) * 0.35;
 	float flutter = sin(TIME * 6.5 + dot(wp, vec3(1.9, 2.7, 1.3)));
@@ -41,7 +44,17 @@ void vertex() {
 
 void fragment() {
 	// a soft curve, not the full sRGB->linear one: that crushes these dark greens to black
-	ALBEDO = pow(COLOR.rgb, vec3(1.45));
+	vec3 c = pow(COLOR.rgb, vec3(1.45));
+	if (realism > 0.0) {
+		// Realistic: patchy needles (lighter tips, darker clumps), a little less saturated
+		vec3 p = tree_wp * vec3(2.3, 1.7, 2.1);
+		float n = sin(p.x + 1.7 * sin(p.y * 1.3)) * sin(p.z + 1.3 * sin(p.x * 0.9 + p.y));
+		n += 0.5 * sin(p.x * 3.1 + p.z * 2.3 + p.y * 2.9);
+		vec3 v = c * (0.92 + 0.14 * n);
+		v = mix(vec3(dot(v, vec3(0.3, 0.55, 0.15))), v, 0.85);
+		c = mix(c, v, realism);
+	}
+	ALBEDO = c;
 	ROUGHNESS = 0.92;
 	SPECULAR = 0.2;
 }
@@ -57,6 +70,7 @@ static func material() -> ShaderMaterial:
 		sh.code = WIND_SHADER
 		_mat = ShaderMaterial.new()
 		_mat.shader = sh
+		Graphics.style_material(_mat)
 	return _mat
 
 

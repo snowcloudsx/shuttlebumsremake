@@ -2,7 +2,7 @@ shader_type spatial;
 render_mode unshaded, cull_disabled, depth_test_disabled, depth_draw_never, skip_vertex_transform, fog_disabled;
 // Slight barrel ("action cam") distortion for the first-person head views. A quad drawn as
 // a full-screen triangle pair after everything else re-samples the rendered frame: the
-// centre is magnified a touch, the top / bottom edges stay put, the far corners squeeze out.
+// centre is magnified a touch, the corners stay put (nothing is read from outside the frame).
 
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap;
 uniform float strength = 0.16;
@@ -16,7 +16,9 @@ void fragment() {
 	float aspect = VIEWPORT_SIZE.x / VIEWPORT_SIZE.y;
 	vec2 da = vec2(d.x * aspect, d.y);
 	float r2 = dot(da, da);
-	float rmax2 = 0.25;    // top / bottom edge midpoints keep their coverage (the bars live there)
+	// scaled so the corners map onto the corners: every pixel then reads from inside the rendered
+	// frame (scaling to the top / bottom edges read past the sides and smeared the edge pixels)
+	float rmax2 = 0.25 * aspect * aspect + 0.25;
 	vec2 s = d * (1.0 + strength * r2) / (1.0 + strength * rmax2);
 	ALBEDO = textureLod(screen_tex, 0.5 + s, 0.0).rgb;
 }

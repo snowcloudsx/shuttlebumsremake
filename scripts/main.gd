@@ -57,13 +57,15 @@ func _ready() -> void:
 		_auto_dir = args[ai + 1] if args.size() > ai + 1 else "user://"
 		# fast-forward: run K physics ticks per real frame while each tick stays 1/120 s,
 		# so the physics is identical to the game, just simulated faster (not for screenshots)
-		if not args.has("--tour") and not args.has("--realtime"):
+		if not args.has("--tour") and not args.has("--realtime") and not args.has("--bench"):
 			var k := 8
 			Engine.physics_ticks_per_second = 120 * k
 			Engine.time_scale = float(k)
 			Engine.max_physics_steps_per_frame = 16 * k
 	_setup_input()
+	_mark("engine + autoloads")
 	_setup_env()
+	_mark("env")
 	CoEdit.recover_backup()        # a co-editing session's leftover backup of your own map
 	terrain = Terrain.new()
 	terrain.process_mode = Node.PROCESS_MODE_PAUSABLE
@@ -73,23 +75,32 @@ func _ready() -> void:
 	Weather.map_mood = terrain.style        # 0 Green Hills, 1 Ridgelands, 2 Badlands, 3 Forest
 	print("terrain generated in %d ms" % (Time.get_ticks_msec() - t0))
 	add_child(terrain)
+	_mark("terrain add")
 	features = EditorFeatures.new()
 	features.terrain = terrain
 	add_child(features)
+	_mark("features")
 	add_child(TrailRocks.create(terrain))
+	_mark("rocks")
 	add_child(TrailProps.create(terrain))
+	_mark("props")
 	var trail_ground := TrailGround.create(terrain)   # sandy jump sections, scrub + pines (day2video3)
 	add_child(trail_ground)
+	_mark("trail_ground")
 	add_child(Undergrowth.create(terrain))              # ferns / bushes beside the trails (day2video2)
+	_mark("undergrowth")
 	var scenery := MapScenery.create(terrain)          # Forest trees + lake / Badlands junipers, vista ring
 	add_child(scenery)
+	_mark("scenery")
 	canopy = CanopyLight.create(terrain, weather, trail_ground)   # dappled light under trees (day2video4)
 	canopy.scenery = scenery
 	add_child(canopy)
+	_mark("canopy")
 	bike = Bike.new()
 	bike.terrain = terrain
 	bike.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(bike)
+	_mark("bike")
 	add_child(TireTracks.new(bike))
 	ruts = CarveRuts.new(bike, map_name)
 	add_child(ruts)
@@ -110,9 +121,11 @@ func _ready() -> void:
 	ride_audio.bike = bike
 	ride_audio.terrain = terrain
 	add_child(ride_audio)
+	_mark("audio")
 	hud = Hud.new()
 	hud.map_name = map_name
 	add_child(hud)
+	_mark("hud")
 	hud.bike = bike
 	hud.reset_requested.connect(reset_bike)
 	bike.landed.connect(hud.show_landing)
@@ -153,6 +166,7 @@ func _ready() -> void:
 			community.net = net
 		community.open(section))
 	add_child(replay)
+	_mark("replay")
 	replay.closed.connect(_return_from_replay)
 	replay.edit_requested.connect(_edit_replay_location)
 	touch = TouchControls.new()
@@ -161,9 +175,11 @@ func _ready() -> void:
 	build.terrain = terrain
 	build.features = features
 	add_child(build)
+	_mark("build")
 	race = Race.new()
 	add_child(race)
 	race.setup(terrain, bike, hud)
+	_mark("race")
 	hud.leaderboard_requested.connect(race.open_leaderboard)
 	hud.race_requested.connect(_set_race_mode)
 	net = Net.new()
@@ -174,6 +190,7 @@ func _ready() -> void:
 	net_hud.net = net
 	net_hud.hud = hud
 	add_child(net_hud)
+	_mark("net")
 	hud.look_changed.connect(net.look_changed)
 	community.join_requested.connect(func(rider: String) -> void:
 		if rider != "":
@@ -197,6 +214,7 @@ func _ready() -> void:
 	hud.add_child(start_wheel)
 	start_wheel.picked.connect(_on_start_picked)
 	build.start_wheel_requested.connect(func() -> void: _open_start_wheel(false))
+	_mark("start wheel")
 	if _auto and not args.has("--terrain"):
 		_make_test_pad()
 	hud.settings_changed.connect(_apply_settings)
@@ -210,6 +228,12 @@ func _ready() -> void:
 	var ca := args.find("--cam")
 	if ca >= 0 and args.size() > ca + 1:
 		hud.settings["cam_mode"] = int(args[ca + 1])
+	var pa := args.find("--preset")       # graphics quality preset 0-3 (benchmarks)
+	if pa >= 0 and args.size() > pa + 1:
+		Graphics.use_preset(hud.settings, int(args[pa + 1]))
+	var sa := args.find("--style")        # 0 Classic, 1 Realistic (screenshots / comparisons)
+	if sa >= 0 and args.size() > sa + 1:
+		hud.settings["gfx_style"] = int(args[sa + 1])
 	var ta := args.find("--time")
 	if ta >= 0 and args.size() > ta + 1:
 		hud.settings["w_time"] = float(args[ta + 1])
@@ -217,6 +241,7 @@ func _ready() -> void:
 		get_viewport().size_changed.connect(_apply_web_resolution)
 	_apply_settings()
 	reset_bike()
+	_mark("settings+reset")
 	if _web:
 		bike.warmup_dust()
 		build.warmup_cursor(bike.global_position + Vector3.UP * 0.4)
@@ -231,6 +256,18 @@ func _ready() -> void:
 		_start_ride(false)
 	elif not _auto:
 		_show_main_menu()
+
+
+var _mark_ms := 0
+
+
+## Startup timing (--bench only): prints the ms spent since the previous mark.
+func _mark(label: String) -> void:
+	if not OS.get_cmdline_user_args().has("--bench"):
+		return
+	var now := Time.get_ticks_msec()
+	print("  [startup] %-20s %5d ms" % [label, now - _mark_ms])
+	_mark_ms = now
 
 
 func _arg_after(flag: String) -> String:
@@ -576,6 +613,8 @@ func _physics_process(delta: float) -> void:
 ## Multiplayer is on while you're out riding: not on the main menu (or the Garage behind it),
 ## in the Workshop or watching a replay. The pause menu and Community keep you connected.
 func _process(_delta: float) -> void:
+	if _auto and _bench_on:
+		_bench_frame()
 	if net:
 		var riding := not hud.is_main_menu_open() and not build.active and not replay.active
 		net.want = riding and (not _auto or OS.get_cmdline_user_args().has("--online"))
@@ -853,10 +892,21 @@ func _scenarios() -> Array:
 			return {"throttle": pedal.call(t, 14.0)}},
 		{"name": "drop_to_slope", "spawn": "drop_to_slope", "dur": 14.0, "crash": false, "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 14.0)}},
+		# --- deeper berm / ground (full-frame-rate video pass)
+		{"name": "trees_idle", "dur": 4.0, "crash": false, "shots": [], "f": func(_t: float) -> Dictionary:
+			return {}},
+		{"name": "shlarp_flat", "dur": 10.0, "crash": false, "shots": [6.6], "f": func(t: float) -> Dictionary:
+			var on := t > 5.5 and t < 7.0
+			return {"throttle": pedal.call(t, 5.5), "steer": 1.0 if on else 0.0, "whip": 1.0 if on else 0.0}},
+		{"name": "bowl_carve", "spawn": "bowl", "speed": 16.0, "lean": 68.0, "dur": 5.0, "crash": false, "shots": [2.0], "f": func(_t: float) -> Dictionary:
+			return {"throttle": 1.0, "steer": 0.85}},
 	]
 
 
 func _auto_drive(delta: float) -> void:
+	if OS.get_cmdline_user_args().has("--bench"):
+		_bench(delta)
+		return
 	if OS.get_cmdline_user_args().has("--tour"):
 		_tour(delta)
 		return
@@ -919,12 +969,286 @@ func _next_scenario() -> void:
 	if _use_pad:
 		_test_pad = test_world.spawns[_sc[_sc_i].get("spawn", "flat")]
 	reset_bike()
+	if _use_pad and _sc[_sc_i].has("speed"):
+		bike.reset_to(_test_pad, -_test_pad.basis.z * float(_sc[_sc_i]["speed"]))
+		bike.lean_target = float(_sc[_sc_i].get("lean", 0.0)) * PI / 180.0
 	_auto_t = 0.0
 	bike.peak_impact = 0.0
 	bike.bottom_outs = 0
 	if OS.get_cmdline_user_args().has("--verbose"):
 		print("start %s: mass=%.1f com=%s inertia=%s crashed=%s rider_vis=%s" % [_sc[_sc_i]["name"], bike.mass, bike.center_of_mass, bike.inertia, bike.is_crashed, bike.rider.visible])
 	_st = {"max_h": 0.0, "max_v": 0.0, "max_air": 0.0, "max_lean": 0.0, "max_pitch": -90.0, "max_yaw": 0.0}
+
+
+var _bench_rows: Array = []
+var _bench_last_us := 0
+
+
+## -- --autotest <dir> --bench --terrain [--preset N] [--style N]: rides the course for 20 s
+## with VSync and the FPS cap off and prints frame / CPU / GPU / physics times and draw counts.
+func _bench(delta: float) -> void:
+	_auto_t += delta
+	var t := _auto_t
+	var vp := get_viewport().get_viewport_rid()
+	# (every frame: Graphics.apply puts the saved VSync / FPS cap back whenever settings change)
+	if DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED:
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps = 0
+	if _bench_last_us == 0:
+		RenderingServer.viewport_set_measure_render_time(vp, true)
+		print("STARTUP first ride tick at %d ms after launch" % Time.get_ticks_msec())
+		for what in _arg_after("--bench-off").split(",", false):
+			_bench_toggle(what)
+		_bench_last_us = Time.get_ticks_usec()
+		_bench_on = true
+		return
+	bike.in_throttle = 1.0 if t > 0.3 else 0.0
+	bike.in_steer = 0.0
+	if bike.is_crashed and t > 1.0:
+		reset_bike()
+	if OS.get_cmdline_user_args().has("--bench-split"):
+		_bench_split(t)
+	if t > (70.0 if OS.get_cmdline_user_args().has("--bench-split") else 22.0) and not _bench_done:
+		_bench_done = true
+		_bench_report()
+
+
+## --bench-off <what>: switch one GPU feature off to see what it costs (benchmarks only).
+func _bench_toggle(what: String) -> void:
+	var env: Environment = null
+	var sun: DirectionalLight3D = null
+	for c in get_children():
+		if c is WorldEnvironment:
+			env = (c as WorldEnvironment).environment
+		elif c is DirectionalLight3D:
+			sun = c
+	match what:
+		"ssao":
+			env.ssao_enabled = false
+		"shadows":
+			sun.shadow_enabled = false
+		"terrain_shadow":
+			for mi in terrain.find_children("*", "GeometryInstance3D", true, false):
+				(mi as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		"terrain_detail":
+			Graphics.realism = 0.0
+			for mi in terrain.find_children("*", "MeshInstance3D", true, false):
+				var m := (mi as MeshInstance3D).mesh.surface_get_material(0) if (mi as MeshInstance3D).mesh else null
+				if m is ShaderMaterial:
+					(m as ShaderMaterial).set_shader_parameter("realism", 0.0)
+		"terrain_flat":
+			var plain := StandardMaterial3D.new()
+			plain.vertex_color_use_as_albedo = true
+			for mi in terrain.find_children("*", "MeshInstance3D", true, false):
+				if (mi as MeshInstance3D).mesh:
+					(mi as MeshInstance3D).material_override = plain
+		"atlas2k":
+			RenderingServer.directional_shadow_atlas_set_size(2048, true)
+		"physics60":
+			Engine.physics_ticks_per_second = 60
+		"res":
+			print("RES ", get_viewport().get_visible_rect().size)
+		"msaa":
+			get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+		"msaa_smaa":
+			get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+			get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_SMAA
+		"msaa_fxaa":
+			get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+			get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+		"splits2":
+			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+			sun.directional_shadow_split_1 = 0.12
+		"shadow_hard":
+			RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_LOW)
+		"fog":
+			env.fog_enabled = false
+		"scenery":
+			for n in get_children():
+				if n is TrailRocks or n is TrailGround or n is Undergrowth or n is MapScenery or n is TrailProps:
+					(n as Node3D).hide()
+		"bike":
+			bike.hide()
+	if what != "":
+		print("BENCH-OFF ", what)
+
+
+var _bench_on := false
+var _bench_done := false
+
+
+## One row per rendered frame (the driver above runs per physics tick).
+func _bench_frame() -> void:
+	var vp := get_viewport().get_viewport_rid()
+	var now := Time.get_ticks_usec()
+	if _auto_t > 2.0:      # skip the first seconds (shader compiles, streaming)
+		_bench_rows.append([
+			(now - _bench_last_us) / 1000.0,
+			Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
+			Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0,
+			RenderingServer.viewport_get_measured_render_time_cpu(vp),
+			RenderingServer.viewport_get_measured_render_time_gpu(vp),
+			Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+			Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)])
+	if _auto_t > 2.0 and cam:
+		# sampled here and now (the camera itself updates later in the frame)
+		_bench_cam.append(bike.head_transform().origin if OS.get_cmdline_user_args().has("--bench-head")
+			else bike.get_global_transform_interpolated().origin)
+		_bench_dt.append((Engine.get_physics_frames() + Engine.get_physics_interpolation_fraction()) / float(Engine.physics_ticks_per_second))
+	if _split_key != "":
+		if not _split_acc.has(_split_key):
+			_split_acc[_split_key] = [0.0, 0]
+		_split_acc[_split_key][0] += (now - _bench_last_us) / 1000.0
+		_split_acc[_split_key][1] += 1
+	_bench_last_us = now
+
+
+var _split_key := ""
+var _bench_cam := PackedVector3Array()
+var _bench_dt := PackedFloat64Array()
+
+
+func _bench_report() -> void:
+	# triangles per top-level node, counting only meshes in view range of the camera
+	var tri := {}
+	var cp := cam.global_position if cam else Vector3.ZERO
+	for gi in get_tree().root.find_children("*", "MeshInstance3D", true, false):
+		var mi := gi as MeshInstance3D
+		if mi.mesh == null or not mi.is_visible_in_tree():
+			continue
+		var d := mi.global_transform * mi.get_aabb().get_center()
+		var dist := d.distance_to(cp)
+		if mi.visibility_range_end > 0.0 and dist > mi.visibility_range_end + mi.visibility_range_end_margin:
+			continue
+		if dist < mi.visibility_range_begin:
+			continue
+		var n := 0
+		for si in mi.mesh.get_surface_count():
+			var arr := mi.mesh.surface_get_arrays(si)
+			var idx = arr[Mesh.ARRAY_INDEX]
+			n += (idx.size() if idx != null else (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()) / 3
+		var top: Node = mi
+		while top.get_parent() and top.get_parent() != self and top.get_parent() != get_tree().root:
+			top = top.get_parent()
+		var key: String = top.name + ((":" + (top.get_script() as Script).resource_path.get_file()) if top.get_script() else "")
+		tri[key] = int(tri.get(key, 0)) + n
+	var keys := tri.keys()
+	keys.sort_custom(func(a, b) -> bool: return tri[a] > tri[b])
+	var parts := {}
+	for gi in bike.find_children("*", "MeshInstance3D", true, false):
+		var mi := gi as MeshInstance3D
+		if mi.mesh == null or not mi.is_visible_in_tree():
+			continue
+		var n := 0
+		for si in mi.mesh.get_surface_count():
+			var idx = mi.mesh.surface_get_arrays(si)[Mesh.ARRAY_INDEX]
+			n += (idx.size() if idx != null else 0) / 3
+		var lods := RenderingServer.mesh_get_surface(mi.mesh.get_rid(), 0).get("lods", []) as Array
+		parts["%s (%s) lods=%d shadow=%d" % [mi.name, mi.get_parent().name, lods.size(), mi.cast_shadow]] = n
+	var pk := parts.keys()
+	pk.sort_custom(func(a, b) -> bool: return parts[a] > parts[b])
+	print("BIKE PARTS:")
+	for k in pk.slice(0, 16):
+		print("  %-60s %7d" % [k, parts[k]])
+	var pr: Dictionary = bike.get_script().get("prof") if bike.get_script().get("prof") != null else {}
+	if pr.has("n"):
+		print("BIKE PROF per tick: integrate_forces %.1f us, physics_process %.1f us; per frame _process %.1f us total %.0f ms" % [float(pr["if"]) / pr["n"], float(pr["pp"]) / pr["n"], float(pr["proc"]) / maxf(_bench_rows.size(), 1), pr["proc"] / 1000.0])
+	print("PHYS active=%d pairs=%d islands=%d" % [Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS), Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS), Performance.get_monitor(Performance.PHYSICS_3D_ISLAND_COUNT)])
+	var bodies := {}
+	for b in get_tree().root.find_children("*", "CollisionObject3D", true, false):
+		var co := b as CollisionObject3D
+		var k := "%s %s" % [co.get_class(), "frozen" if (co is RigidBody3D and ((co as RigidBody3D).freeze or (co as RigidBody3D).sleeping)) else ""]
+		bodies[k] = int(bodies.get(k, 0)) + 1
+	print("BODIES ", bodies)
+	var shapes := {}
+	for c in get_tree().root.find_children("*", "CollisionShape3D", true, false):
+		var cs := c as CollisionShape3D
+		if cs.shape and not cs.disabled:
+			var nm := cs.shape.get_class()
+			var tris := 0
+			if cs.shape is ConcavePolygonShape3D:
+				tris = (cs.shape as ConcavePolygonShape3D).get_faces().size() / 3
+			if not shapes.has(nm):
+				shapes[nm] = [0, 0]
+			shapes[nm][0] += 1
+			shapes[nm][1] += tris
+	print("SHAPES ", shapes)
+	print("TRIS (in range, LOD0, before frustum culling):")
+	for k in keys.slice(0, 14):
+		print("  %-40s %9d" % [k, tri[k]])
+	if true:
+		var names := ["frame_ms", "process_ms", "physics_ms", "render_cpu_ms", "gpu_ms", "draw_calls", "triangles"]
+		print("BENCH %d frames, renderer=%s style=%s" % [_bench_rows.size(), RenderingServer.get_current_rendering_method(), str(hud.settings.get("gfx_style"))])
+		# camera judder: how far each frame's camera velocity departs from the average of the frames
+		# either side (smooth motion -> near 0; 120 Hz steps at 300+ fps -> large)
+		var jit := 0.0
+		var nj := 0
+		for i in range(2, _bench_cam.size()):     # _bench_dt holds simulation time here
+			var d1 := _bench_dt[i - 1] - _bench_dt[i - 2]
+			var d2 := _bench_dt[i] - _bench_dt[i - 1]
+			if d1 < 0.0005 or d2 < 0.0005:
+				continue
+			var v1 := (_bench_cam[i - 1] - _bench_cam[i - 2]) / d1
+			var v2 := (_bench_cam[i] - _bench_cam[i - 1]) / d2
+			jit += (v2 - v1).length()
+			nj += 1
+		print("  camera judder (mean frame-to-frame velocity change): %.3f m/s" % (jit / maxf(nj, 1)))
+		var hitches := _bench_rows.filter(func(r: Array) -> bool: return float(r[0]) > 25.0)
+		print("  hitches >25 ms: %d  %s" % [hitches.size(), str(hitches.map(func(r: Array) -> int: return int(r[0])).slice(0, 12))])
+		for k in names.size():
+			var col: Array = _bench_rows.map(func(r: Array) -> float: return float(r[k]))
+			col.sort()
+			var avg: float = col.reduce(func(a: float, b: float) -> float: return a + b, 0.0) / maxf(col.size(), 1)
+			print("  %-14s avg %10.2f   p95 %10.2f   max %10.2f" % [names[k], avg, col[int(col.size() * 0.95)], col[-1]])
+		get_tree().quit()
+
+
+var _split_groups: Array = []      # [script name, [nodes]]
+var _split_i := -1
+var _split_acc := {}                # name -> [sum ms, frames]
+
+
+## Profiles which scripts' _process costs most: from 4 s on, each script's nodes stop
+## processing for 0.5 s in turn and the process time saved is printed.
+func _bench_split(t: float) -> void:
+	if _split_groups.is_empty():
+		var by := {}
+		for n in get_tree().root.find_children("*", "", true, false):
+			if n == self or not n.is_processing() or n.get_script() == null:
+				continue
+			var nm: String = (n.get_script() as Script).resource_path.get_file()
+			if not by.has(nm):
+				by[nm] = []
+			by[nm].append(n)
+		for k: String in by:
+			_split_groups.append([k, by[k]])
+		_split_acc["(base)"] = [0.0, 0]
+	var slot := int(floor((t - 4.0) / 1.0))
+	var idx := slot - 1 if slot >= 1 else -1     # slot 0 = baseline
+	if t < 4.0 or slot > _split_groups.size() + 1:
+		return
+	if idx != _split_i:
+		if _split_i >= 0 and _split_i < _split_groups.size():
+			for n: Node in _split_groups[_split_i][1]:
+				if is_instance_valid(n):
+					n.set_process(true)
+		_split_i = idx
+		if _split_i >= 0 and _split_i < _split_groups.size():
+			for n: Node in _split_groups[_split_i][1]:
+				if is_instance_valid(n):
+					n.set_process(false)
+		_split_key = ""
+		return      # skip the switching tick
+	_split_key = "(base)" if idx < 0 or idx >= _split_groups.size() else _split_groups[idx][0]
+	if slot == _split_groups.size() + 1 and not _split_acc.has("_printed"):
+		_split_acc["_printed"] = true
+		var base: float = _split_acc["(base)"][0] / maxf(_split_acc["(base)"][1], 1)
+		_split_key = ""
+		print("SPLIT base frame %.3f ms (CPU, headless)" % base)
+		for g: Array in _split_groups:
+			var a: Array = _split_acc.get(g[0], [0.0, 0])
+			if a[1] > 0:
+				print("  %-28s n=%3d  saves %7.3f ms" % [g[0], (g[1] as Array).size(), base - a[0] / a[1]])
 
 
 ## Visual check of the course and the trail builder (screenshots only).

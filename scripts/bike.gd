@@ -74,9 +74,11 @@ func apply_suspension(look: Dictionary) -> void:
 const K_LAT := 3200.0
 const MU := 1.05
 const LEAN_FLAT := 36.0         # deg, ground lean cap on flat ground (grip limit with margin)
-const LEAN_MAX := 62.0          # deg, ground lean cap in the steepest berms (bank adds to LEAN_FLAT)
-const SLIDE_EXTRA := 18.0       # deg past the grip cap a shlarp lays the bike (flat: 54, steep berm: 72)
-const SLIDE_LEAN := 72.0        # deg, most a shlarp lays it over (world)
+const LEAN_MAX := 85.0          # deg, ground lean cap on the steepest berm walls (bank adds to LEAN_FLAT;
+                                # video4 wall: bike laid ~80 deg, flush with the wall)
+const SLIDE_EXTRA := 28.0       # deg past the grip cap a shlarp lays the bike (flat: 64, steep berm: 85;
+                                # Download(14) flat-turn skid laid ~75-80 deg and saved)
+const SLIDE_LEAN := 85.0        # deg, most a shlarp lays it over (world)
 const SLIDE_MIN_SPEED := 6.0    # m/s
 const SLIDE_RETURN := 1.1       # /s: how fast the slide fades once you let go (~0.9 s)
 const SLIDE_LIFT_RATE := 0.8    # rad/s the bike is lifted back up out of a shlarp (normal lean: 2.0)
@@ -176,6 +178,15 @@ var _landing_crouch := 0.0
 var _bottomed := [false, false]
 
 var _hub_y := [0.0, 0.0]
+# Values the physics tick sets, kept from the tick before so each rendered frame can blend
+# between the two (Engine.get_physics_interpolation_fraction), as Godot does for the bike body.
+# Without this, above 120 fps the bars, fork and the rider's upper body (so the helmet cam)
+# moved in 120 Hz steps against the smoothly interpolated bike: a judder.
+var _ip_steer := 0.0
+var _ip_hub := [0.0, 0.0]
+var _ip_lp := [Vector3.ZERO, Vector3.ZERO]        # rider pelvis in the rider frame: previous, current tick
+var _ip_lb := [Quaternion(), Quaternion()]        # rider upper body relative to the frame
+var _ip_body_ok := false
 var _spin := [0.0, 0.0]
 var _omega := [0.0, 0.0]
 var _crank := 0.0
@@ -391,7 +402,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 	# (a banked berm holds far more turn than flat ground: count the bank's support too, or at
 	# speed the fork is clamped to ~4 deg and the bike can neither bite into the berm nor flick
 	# from one lean to the other)
-	var grip_acc := 9.81 * (MU * 0.95 + tan(clampf(absf(bank), 0.0, 1.1)))
+	var grip_acc := 9.81 * (MU * 0.95 + tan(clampf(absf(bank), 0.0, deg_to_rad(LEAN_MAX))))
 	max_st = minf(max_st, atan(WHEELBASE * grip_acc / (maxf(spd * spd, 0.01) * rel_cos)))
 	if not ctrl:
 		st_cmd = 0.0
@@ -649,7 +660,9 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			# hard guard: never lay it down far enough for the rider to touch (torso ~75 deg)
 			# (relative to the ground: on a berm wall the bike can lie much further over)
 			var rel_lean := atan2(-right.dot(avg_normal), up.dot(avg_normal)) if n_ground > 0 else lean
-			var guard := smoothstep(deg_to_rad(50.0), deg_to_rad(58.0), absf(rel_lean)) * riding
+			# (a shlarp lays it further: the torso only meets flat ground at ~82 deg)
+			var guard := smoothstep(deg_to_rad(lerpf(50.0, 62.0, slide)), deg_to_rad(lerpf(58.0, 68.0, slide)),
+					absf(rel_lean)) * riding
 			tq -= signf(rel_lean) * guard * (2600.0 + 500.0 * maxf(lean_rate * signf(lean), 0.0))
 			st.apply_torque(fwd * tq)
 			# weight shift fore/aft (wheelies / manuals). No angle limit: leaning back drives the
@@ -859,7 +872,10 @@ func reset_to(xf: Transform3D, initial_velocity := Vector3.ZERO) -> void:
 # ------------------------------------------------------------------ rider body
 
 func _physics_process(delta: float) -> void:
+	_ip_steer = steer
+	_ip_hub = _hub_y.duplicate()
 	if not use_rider_body or freeze or is_crashed or rider == null:
+		_ip_body_ok = false
 		return
 	# this runs before the physics step: compare the body with where the bike will be after it
 	var com := global_transform * center_of_mass
@@ -890,6 +906,11 @@ func _physics_process(delta: float) -> void:
 	var reached := rider.clear_bike(rider.reach_pelvis(pel, cb), cb)
 	if reached.distance_squared_to(pel) > 0.000001:
 		_rider_body.apply_reach(frame, reached, point_vel)
+	var lp := frame.affine_inverse() * _rider_body.pos
+	var lb := Quaternion(_rider_body.local_basis(frame).orthonormalized())
+	_ip_lp = [_ip_lp[1] if _ip_body_ok else lp, lp]
+	_ip_lb = [_ip_lb[1] if _ip_body_ok else lb, lb]
+	_ip_body_ok = true
 
 
 ## Pose rotation relative to the bike (euler YXZ: x chest, y hip twist, z lay-over roll).
@@ -1022,8 +1043,13 @@ func _apply_body_to_rider() -> void:
 	if rider.body_on:
 		var frame := _body_frame if _body_frame_ok else global_transform * rider.transform
 		var rest := rider.rest_pelvis()
-		rider.body_offset = _rider_body.local_offset(frame, rest)
-		rider.body_basis = _rider_body.local_basis(frame)
+		var f := _ip_fraction()
+		if _ip_body_ok and f < 1.0:
+			rider.body_offset = (_ip_lp[0] as Vector3).lerp(_ip_lp[1], f) - rest
+			rider.body_basis = Basis((_ip_lb[0] as Quaternion).slerp(_ip_lb[1], f))
+		else:
+			rider.body_offset = _rider_body.local_offset(frame, rest)
+			rider.body_basis = _rider_body.local_basis(frame)
 	if not body_pose.is_empty():
 		rider.knee_out = Vector2(float(body_pose["knee_out_l"]), float(body_pose["knee_out_r"]))
 		rider.elbow_out = Vector2(float(body_pose["elbow_out_l"]), float(body_pose["elbow_out_r"]))
@@ -1117,7 +1143,7 @@ func _process(delta: float) -> void:
 	rider.hip_shift = lerpf(rider.hip_shift, clampf(_vis_counter_roll * 0.16, -0.12, 0.12), k)
 	var extension := smoothstep(0.08, 0.30, since_ground) * (1.0 - pop_crouch) if airborne else 0.0
 	rider.air_extension = lerpf(rider.air_extension, extension * maxf(whip_pose, 0.25), k)
-	rider.steer = steer
+	rider.steer = lerpf(_ip_steer, steer, _ip_fraction())
 	rider.crank = _crank
 	if airborne and not body_pose.is_empty():   # feet level the cranks the way the pose says
 		_crank = lerp_angle(_crank, deg_to_rad(float(body_pose["cranks"])), 1.0 - exp(-6.0 * delta))
@@ -1363,20 +1389,35 @@ func _batch_static_rig_parts() -> void:
 		source.hide()
 		source.set_meta("batch_hidden", true)
 	for anchor: Node3D in groups:
-		var combined := ArrayMesh.new()
-		for surface: SurfaceTool in groups[anchor].values():
-			surface.commit(combined)
+		# merging drops the importer's LODs (wheels alone are ~30k triangles), so rebuild them:
+		# far away and in the outer shadow cascades the bike then costs a fraction of that
+		var importer := ImporterMesh.new()
+		var by_material: Dictionary = groups[anchor]
+		for material: Material in by_material:
+			importer.add_surface(Mesh.PRIMITIVE_TRIANGLES, (by_material[material] as SurfaceTool).commit_to_arrays(),
+				[], {}, material)
+		importer.generate_lods(25.0, 60.0, [])
+		var combined := importer.get_mesh()
 		var instance := MeshInstance3D.new()
 		instance.mesh = combined
 		instance.set_meta("batched", true)       # RemoteRider rebuilds from the originals
 		anchor.add_child(instance)
 
 
+## How far this rendered frame is between the last two physics ticks (1 = at the latest one:
+## paused, frozen, or physics interpolation off).
+func _ip_fraction() -> float:
+	if freeze or not is_inside_tree() or get_tree().paused or not get_tree().physics_interpolation:
+		return 1.0
+	return clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
+
+
 func _update_bike_visual() -> void:
 	# work in model space (bike space + V10_DROP); travel 0 = topped out
 	var drop := Vector3(0, V10_DROP, 0)
-	var tr_r: float = _hub_y[0] + V10_DROP
-	var tr_f: float = _hub_y[1] + V10_DROP
+	var f := _ip_fraction()
+	var tr_r: float = lerpf(_ip_hub[0], _hub_y[0], f) + V10_DROP
+	var tr_f: float = lerpf(_ip_hub[1], _hub_y[1], f) + V10_DROP
 	# rear: swingarm swings about the pivot so the axle sits at the physics hub height
 	var piv := V10_SWING_PIVOT + drop
 	var arm := HUB_REAR - piv
@@ -1386,7 +1427,7 @@ func _update_bike_visual() -> void:
 	_swing.basis = Basis(Vector3.RIGHT, -(want - rest))
 	_rear_spin.basis = Basis(Vector3.RIGHT, _spin[0])
 	# front: steer about the V10 head axis; lowers + wheel slide along it with fork travel
-	_steer.basis = Basis(V10_STEER_AXIS.normalized(), -steer)
+	_steer.basis = Basis(V10_STEER_AXIS.normalized(), -lerpf(_ip_steer, steer, f))
 	_fork_lower.position = (HUB_FRONT - (V10_STEER_PIVOT + drop)) + V10_STEER_AXIS * (maxf(tr_f, 0.0) / V10_STEER_AXIS.y)
 	_front_spin.basis = Basis(Vector3.RIGHT, _spin[1])
 	# cranks (same phase as Rider._pedal); pedals stay level

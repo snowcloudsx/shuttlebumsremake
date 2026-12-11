@@ -5,7 +5,32 @@ const RATE := 32000
 const SEAM := 960
 
 
+const CACHE_DIR := "user://cache/sounds"
+
+
+## A sound, from the cache in user:// when it is there (synthesising every sample in GDScript
+## costs ~0.4 s at startup on desktop and several times that in the browser). The cache key holds
+## a fingerprint of a few milliseconds of freshly made sound, so a change to the synth below
+## makes new files instead of playing stale ones.
 static func make(kind: String, duration: float, loop := false, cadence := 0) -> AudioStreamWAV:
+	var probe := synth(kind, 0.03, loop, cadence)
+	var key := "%s_%d_%d_%d_%08x" % [kind, roundi(duration * RATE), int(loop), cadence,
+		hash(probe.data) & 0xffffffff]
+	var path := "%s/%s.res" % [CACHE_DIR, key]
+	if ResourceLoader.exists(path):
+		var cached := ResourceLoader.load(path, "AudioStreamWAV", ResourceLoader.CACHE_MODE_IGNORE) as AudioStreamWAV
+		if cached and cached.data.size() > 0:
+			return cached
+	var wav := synth(kind, duration, loop, cadence)
+	if DirAccess.make_dir_recursive_absolute(CACHE_DIR) == OK:
+		for old in DirAccess.get_files_at(CACHE_DIR):
+			if old.begins_with("%s_%d_%d_%d_" % [kind, roundi(duration * RATE), int(loop), cadence]):
+				DirAccess.remove_absolute(CACHE_DIR + "/" + old)     # an older synth's version
+		ResourceSaver.save(wav, path, ResourceSaver.FLAG_COMPRESS)
+	return wav
+
+
+static func synth(kind: String, duration: float, loop := false, cadence := 0) -> AudioStreamWAV:
 	var random := RandomNumberGenerator.new()
 	random.seed = hash(kind) + cadence
 	var count := roundi(duration * RATE)
