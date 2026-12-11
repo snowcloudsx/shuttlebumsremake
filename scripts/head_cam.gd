@@ -11,9 +11,19 @@ const HFOV := 130.0              # rendered HFOV; the barrel pass squeezes the s
 const FISHEYE := 0.3            # default barrel strength of the post pass (Settings > Helmet cam fisheye)
 const LOOK_DIST := 5.0           # metres ahead on the ground the head looks at
 const MAX_ROLL := deg_to_rad(10.0)
+const FRAME_DOWN := 40.0         # deg below the bike's pitch the view rests at: bars along the bottom
+const FLAT_GAZE := -6.0          # deg: where the eyes look on flat trail (the far trail, below level)
+const LIFT_MAX := 26.0           # how far the head lifts / dips from rest after the eyes
+const DIP_MAX := 22.0
 const NECK_YAW := deg_to_rad(75.0)
 const PITCH_MIN := deg_to_rad(-70.0)
 const PITCH_MAX := deg_to_rad(10.0)
+## Settings > Helmet cam head: 0 Steady (the head locked to the classic framing: bars at the
+## bottom, a little lead into turns), 1 Look ahead, 2 Realistic (the eyes lead: through berms, up
+## to the lip, onto the landing).
+const LOOK_MODES := ["Steady", "Look ahead", "Realistic"]
+const LOOK_AMOUNT := [0.0, 0.5, 1.0]
+static var look_mode := 1
 const FISHEYE_SHADER := preload("res://scripts/pov_fisheye.gdshader")
 
 var _yaw := 0.0
@@ -24,6 +34,9 @@ var _turn_rate := 0.0
 var _vel := Vector3.ZERO
 var _last_eye := Vector3.INF
 var _ready := false
+var _yaw_v := 0.0               # head angular speeds (the neck is a damped spring)
+var _pitch_v := 0.0
+var _bike_pitch := 0.0           # low-passed bike pitch: the head rides out small bumps
 var _flip := 0.0                 # 0 = stabilised head, 1 = pitching round with the bike (flip)
 var _bp_u := 0.0                 # bike pitch, unwrapped: keeps counting past ±180° through flips
 var _bp_last := 0.0
@@ -71,9 +84,12 @@ func update(delta: float, eye: Vector3, bike_basis: Basis, vel: Vector3, terrain
 
 	var look_yaw: float
 	var look_pitch: float
+	var amount: float = LOOK_AMOUNT[clampi(look_mode, 0, LOOK_AMOUNT.size() - 1)]
 	if target is Vector3:
 		var d: Vector3 = (target as Vector3) - eye
-		look_yaw = atan2(-d.x, -d.z) + clampf(_turn_rate * 0.55, -deg_to_rad(50.0), deg_to_rad(50.0))
+		# the target already follows the turn (Bike.look_target); Steady keeps the classic lead
+		var classic := _heading + clampf(_turn_rate * 0.55, -deg_to_rad(50.0), deg_to_rad(50.0))
+		look_yaw = classic + wrapf(atan2(-d.x, -d.z) - classic, -PI, PI) * amount
 		look_pitch = atan2(d.y, maxf(Vector2(d.x, d.z).length(), 0.5))
 	else:
 		# lead into the turn: look where the line goes, ~0.55 s of turning ahead
@@ -90,11 +106,22 @@ func update(delta: float, eye: Vector3, bike_basis: Basis, vel: Vector3, terrain
 			var fall := eye.y + vel.y * t - 4.9 * t * t - 1.6
 			gy = minf(gy, fall) if fall > gy else gy
 		look_pitch = atan2(gy - eye.y, maxf(Vector2(ahead.x - eye.x, ahead.z - eye.z).length(), 0.5))
-	# Pitch: the video keeps the bars across the bottom quarter, i.e. ~42° below the bike's
-	# own pitch, and only ever dips further (a landing, a roll-in): looking up loses the bars.
+	# Pitch: look_pitch is where the eyes look (the lip on a jump face, the landing in the air).
 	var bike_pitch := clampf(asin(clampf(bike_fwd.y, -1.0, 1.0)), deg_to_rad(-35.0), deg_to_rad(35.0))
-	var drop := clampf(look_pitch - (bike_pitch - deg_to_rad(14.0)), deg_to_rad(-30.0), 0.0)
-	look_pitch = bike_pitch - deg_to_rad(42.0) + drop * 0.5
+	if not _ready:
+		_bike_pitch = bike_pitch
+	_bike_pitch = lerpf(_bike_pitch, bike_pitch, 1.0 - exp(-12.0 * delta))
+	var raw_pitch := bike_pitch
+	bike_pitch = lerpf(raw_pitch, _bike_pitch, amount)
+	# Steady (classic): ~42° under the bike's pitch, only ever dipping further (a drop)
+	var drop := clampf(look_pitch - (raw_pitch - deg_to_rad(14.0)), deg_to_rad(-30.0), 0.0)
+	var classic_pitch := raw_pitch - deg_to_rad(42.0) + drop * 0.5
+	# rests with the bars across the bottom; lifts when the eyes go above the usual far-trail
+	# look (a lip, a berm wall, a climb) and dips when they go below it (a drop, a landing)
+	# (on a downhill the eyes are expected down the slope, so only a real drop dips the view)
+	var expect := deg_to_rad(FLAT_GAZE) + minf(bike_pitch, 0.0)
+	var lift := clampf(look_pitch - expect, -deg_to_rad(DIP_MAX), deg_to_rad(LIFT_MAX))
+	look_pitch = lerpf(classic_pitch, bike_pitch - deg_to_rad(FRAME_DOWN) + lift, amount)
 	# neck: the head can only turn so far from the bike
 	var rel := clampf(wrapf(look_yaw - atan2(-fwd_h.x, -fwd_h.z), -PI, PI), -NECK_YAW, NECK_YAW)
 	look_yaw = atan2(-fwd_h.x, -fwd_h.z) + rel
@@ -134,12 +161,29 @@ func update(delta: float, eye: Vector3, bike_basis: Basis, vel: Vector3, terrain
 		_pitch = look_pitch
 		_roll = want_roll
 		_flip = 0.0
+		_yaw_v = 0.0
+		_pitch_v = 0.0
 		_ready = true
 	# a real neck: quick but damped (no tick jitter, no lag on direction changes)
-	_yaw = wrapf(_yaw + wrapf(look_yaw - _yaw, -PI, PI) * (1.0 - exp(-7.0 * delta)), -PI, PI)
-	_pitch = lerpf(_pitch, look_pitch, 1.0 - exp(-lerpf(6.0, 22.0, _flip) * delta))
+	# critically damped springs: the head eases into a move and out of it, no snaps or kinks
+	# (quick enough that the view keeps up with the steering: settles in ~0.3 s)
+	var ys := _spring(_yaw, _yaw_v, _yaw + wrapf(look_yaw - _yaw, -PI, PI), 13.0, delta)
+	_yaw = wrapf(ys.x, -PI, PI)
+	_yaw_v = ys.y
+	var ps := _spring(_pitch, _pitch_v, look_pitch, lerpf(11.0, 24.0, _flip), delta)
+	_pitch = ps.x
+	_pitch_v = ps.y
 	_roll = lerpf(_roll, want_roll, 1.0 - exp(-5.0 * delta))
 	return Basis(Vector3.UP, _yaw) * Basis(Vector3.RIGHT, _pitch) * Basis(Vector3.BACK, _roll)
+
+
+## One step of a critically damped spring toward target (implicit, stable at any delta).
+## Returns (position, velocity).
+static func _spring(x: float, v: float, target: float, w: float, dt: float) -> Vector2:
+	var f := 1.0 + 2.0 * dt * w
+	var hoo := dt * w * w
+	var inv := 1.0 / (f + dt * hoo)
+	return Vector2((f * x + dt * v + dt * hoo * target) * inv, (v + hoo * (target - x)) * inv)
 
 
 static func _ground(terrain: Node, p: Vector3, fallback: float) -> float:

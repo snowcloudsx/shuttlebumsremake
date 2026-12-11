@@ -20,7 +20,7 @@ const LANDING_EDGE := preload("res://scripts/landing_edge.gdshader")
 const HINTS_FOR := 10.0          # seconds the control hints stay up at the start of a run
 
 var settings := {
-	"cam_distance": 4.3, "cam_height": 1.6, "fov": 70.0, "fisheye": 0.3,
+	"cam_distance": 4.3, "cam_height": 1.6, "fov": 70.0, "fisheye": 0.3, "head_look": 1,
 	"ride_motion": 0.8, "ride_volume": 0.8, "amb_volume": 0.7,
 	"steer_sens": 1.0, "whip_strength": 1.0, "pop_strength": 1.0,
 	"invert_lean": false, "show_controls": true, "show_telemetry": not OS.has_feature("web"),
@@ -506,6 +506,7 @@ func _build_menu() -> void:
 	_slider(left, "Field of view", "fov", 50.0, 100.0, 1.0)
 	_slider(left, "Camera motion", "ride_motion", 0.0, 1.0, 0.05)
 	_slider(left, "Helmet cam fisheye", "fisheye", 0.0, 0.4, 0.05)
+	_option(left, "Head movement", "head_look", HeadCam.LOOK_MODES, func(_i: int) -> void: pass)
 	left.add_child(UiStyle.section("Sound"))
 	_slider(left, "Ride volume", "ride_volume", 0.0, 1.0, 0.05)
 	_slider(left, "Ambience", "amb_volume", 0.0, 1.0, 0.05)

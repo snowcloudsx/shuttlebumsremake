@@ -361,10 +361,18 @@ func _build_rider() -> void:
 	_colors("Second colour", "top_b", GarageLook.SWATCHES, true)
 	_colors("Accent colour", "top_c", GarageLook.SWATCHES, true)
 	_fold("TROUSERS")
+	_choice("Style", "bottom_style", GarageLook.BOTTOM_STYLES, true)
 	_choice("Pattern", "bottom_pattern", GarageLook.BOTTOM_PATTERNS, true)
 	_colors("Main colour", "bottom_a", GarageLook.SWATCHES, true)
 	_colors("Second colour", "bottom_b", GarageLook.SWATCHES, true)
 	_colors("Accent colour", "bottom_c", GarageLook.SWATCHES, true)
+	_fold("PROTECTION")
+	_choice("Armour", "armor", GarageLook.ARMOR, true)
+	if int(_look["armor"]) != 0:
+		_colors("Plates", "armor_a", GarageLook.SWATCHES, true)
+		_colors("Straps & trim", "armor_b", GarageLook.SWATCHES, true)
+		if int(_look["armor"]) >= 2 and int(_look["bottom_style"]) in [1, 2]:
+			_list.add_child(_text("Knee pads go under jeans and work pants.", 12, Color(1, 1, 1, 0.55)))
 	_fold("GLOVES & SHOES")
 	_colors("Gloves", "gloves", GarageLook.SWATCHES, true)
 	_colors("Shoes", "shoes", GarageLook.SWATCHES, true)
@@ -384,6 +392,7 @@ func _build_rider() -> void:
 	_colors("Lens", "lens", ["#08080a", "#c9a227", "#d8452a", "#2a7de1", "#7a3fc4", "#3fa34d", "#b9bcbf"], true)
 	_fold("RIDER")
 	_colors("Skin tone", "skin", GarageLook.SKIN_TONES, true)
+	_choice("Hair style", "hair_style", GarageLook.HAIR_STYLES, true, false)
 	_colors("Hair", "hair", ["#2a1c14", "#5a3a22", "#9a6a3a", "#d8b26a", "#151515", "#8a8a8a", "#b8442a"], true)
 	_list = _tab_list
 	_section("RIDING STYLE")
@@ -857,7 +866,7 @@ func _choice(label: String, key: String, items: Array, rider: bool, marks_kit :=
 		_changed()
 		if key == "hub":
 			_preview_hub(i)
-		if key == "helmet":
+		if key in ["helmet", "armor", "bottom_style"]:
 			_show_tab(_tab))
 	row.add_child(ob)
 	_list.add_child(row)

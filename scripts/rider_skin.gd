@@ -58,11 +58,22 @@ const HELMET_FIT := Basis(Vector3.UP, PI)
 const HELMET_OFFSET := Vector3(0, 0.005, -0.012)   # centre relative to the head centre
 const HELMET_SHADER := preload("res://scripts/garage_helmet.gdshader")
 
+## Goggles model (CC-BY, see CREDITS.md): frame, lens and strap. glTF +X forward -> rider -Z.
+## The strap is stretched round whichever helmet is on (GOGGLE_STRAP: half width, back z).
+const GOGGLES_PATH := "res://assets/goggles/goggles.glb"
+const GOGGLE_FIT := Basis(Vector3.UP, PI * 0.5)
+const GOGGLE_W := 0.196           # frame width, metres
+const GOGGLE_SQUASH := 0.86       # ski goggles are tall: flatten towards an MX frame
+const GOGGLE_STRAP := {0: Vector2(0.146, 0.176), 1: Vector2(0.140, 0.162)}
+const GOGGLE_BAND_SHADER := preload("res://scripts/goggle_band.gdshader")
+
 static var _mesh: ArrayMesh
 static var _mats := {}
 ## Garage choices that change geometry (set by GarageLook before skins are built):
-## "top_style" 0 tee / 1 long-sleeve jersey, "helmet" 0 full face / 1 half shell.
-static var style := {"top_style": 0, "helmet": 0}
+## "top_style" 0 tee / 1 long-sleeve jersey, "helmet" 0 full face / 1 half shell,
+## "bottom_style" (GarageLook.BOTTOM_STYLES), "armor" (GarageLook.ARMOR), "hair_style"
+## (GarageLook.HAIR_STYLES).
+static var style := {"top_style": 0, "helmet": 0, "bottom_style": 0, "armor": 0, "hair_style": 1}
 static var _skins: Array[WeakRef] = []
 static var _helmet_mat: ShaderMaterial
 static var helmet_center := Vector3.ZERO     # lid frame in the model's mesh space (for the art wrap)
@@ -101,6 +112,7 @@ func _init() -> void:
 	mesh_instance.skeleton = NodePath("..")
 	if has_helmet_model():
 		_attach_helmet(rests[B.HEAD])
+	_attach_goggles(rests[B.HEAD])
 	_skins.append(weakref(self))
 
 
@@ -128,6 +140,11 @@ static func rebuild_all() -> void:
 			old.queue_free()
 		if has_helmet_model():
 			sk._attach_helmet(rest_poses()[B.HEAD])
+		var og := sk.skeleton.get_node_or_null("Goggles")
+		if og:
+			sk.skeleton.remove_child(og)
+			og.queue_free()
+		sk._attach_goggles(rest_poses()[B.HEAD])
 	_skins = live
 
 
@@ -138,7 +155,7 @@ static func for_other_rider(their_style: Dictionary) -> RiderSkin:
 	GarageLook.get_look()                    # loads the player's look first (it sets `style`)
 	var keep_style := style
 	var keep_mesh := _mesh
-	style = {"top_style": int(their_style.get("top_style", 0)), "helmet": int(their_style.get("helmet", 0))}
+	style = GarageLook.geometry_style(their_style)
 	_mesh = null
 	var sk := RiderSkin.new()
 	sk.own_style = style
@@ -166,7 +183,101 @@ static func for_other_rider(their_style: Dictionary) -> RiderSkin:
 						sk.own_mats["helmet_fh"] = hm.duplicate()
 					mi.set_surface_override_material(i, sk.own_mats["helmet_fh"])
 				mi.layers = 1       # the first-person camera hides only the player's own helmet
+	var gog := sk.skeleton.get_node_or_null("Goggles")
+	if gog:
+		for mi: MeshInstance3D in gog.find_children("*", "MeshInstance3D", true, false):
+			for i in mi.mesh.get_surface_count():
+				var m := mi.get_surface_override_material(i)
+				var key: String = by_mat.get(m, "")
+				if key == "":
+					continue
+				if not sk.own_mats.has(key):
+					sk.own_mats[key] = m.duplicate()
+				mi.set_surface_override_material(i, sk.own_mats[key])
+			mi.layers = 1
 	return sk
+
+
+static func has_goggles_model() -> bool:
+	return ResourceLoader.exists(GOGGLES_PATH)
+
+
+## The strap stretched round a helmet: lengthened by sx behind the temples (x0 = its front
+## ends, x_back its back, model space) and widened by up to sz, but kept at frame width where
+## it meets the frame so the ends stay on it.
+static func _bend_strap(src: Mesh, xf: Transform3D, x0: float, x_back: float, sx: float, sz: float) -> ArrayMesh:
+	var out := ArrayMesh.new()
+	var inv := xf.affine_inverse()
+	for si in src.get_surface_count():
+		var arr := src.surface_get_arrays(si)
+		var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		for i in v.size():
+			var p := xf * v[i]
+			var t := clampf((x0 - p.x) / maxf(x0 - x_back, 0.001), 0.0, 1.0)
+			p.z *= lerpf(1.0, sz, smoothstep(0.0, 0.3, t))
+			p.x = x0 + (p.x - x0) * sx
+			v[i] = inv * p
+		arr[Mesh.ARRAY_VERTEX] = v
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		out.surface_set_material(si, src.surface_get_material(si))
+	return out
+
+
+## Hang the goggles model on the head bone: frame on the face at eye level, strap stretched
+## round the helmet that is on.
+func _attach_goggles(head_rest: Transform3D) -> void:
+	if not has_goggles_model():
+		return
+	var scene := load(GOGGLES_PATH) as PackedScene
+	if scene == null:
+		return
+	var model: Node3D = scene.instantiate()
+	var frame := AABB()
+	var band: MeshInstance3D
+	var found := false
+	for mi: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+		var mn := ""
+		var m0 := mi.mesh.surface_get_material(0)
+		if m0:
+			mn = m0.resource_name.to_lower()
+		var box := _xf_to(mi, model) * mi.mesh.get_aabb()
+		var key := "lens"
+		if mn.contains("band"):
+			key = "gband"
+			band = mi
+		elif mn.contains("foam"):
+			key = "stripe"
+			frame = box if not found else frame.merge(box)
+			found = true
+		for i in mi.mesh.get_surface_count():
+			mi.set_surface_override_material(i, mat(key))
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		mi.layers = POV_HIDDEN_LAYER
+	if not found:
+		model.free()
+		return
+	var k := GOGGLE_W / maxf(frame.size.z, 0.001)
+	var front := Vector3(frame.end.x, frame.get_center().y, 0.0)        # model space
+	var hc := Vector3(0, NECK_Y + 0.185, -0.005)
+	var at := Vector3(0, hc.y + 0.004, hc.z - 0.096 - 0.034)           # rider space
+	if band:
+		# stretch the strap (model x back from the temples, z across) round the helmet
+		var fit: Vector2 = GOGGLE_STRAP.get(int(style.get("helmet", 0)) if has_helmet_model() else 1, GOGGLE_STRAP[1])
+		var bb := _xf_to(band, model) * band.mesh.get_aabb()
+		var x0 := bb.end.x
+		var want_back := front.x - (fit.y - at.z) / k
+		var sx := (want_back - x0) / minf(bb.position.x - x0, -0.001)
+		var sz := fit.x / maxf(bb.size.z * 0.5 * k, 0.001)
+		band.mesh = _bend_strap(band.mesh, _xf_to(band, model), x0, bb.position.x, sx, sz)
+	var holder := Node3D.new()
+	var fit_b := GOGGLE_FIT * Basis.from_scale(Vector3(k, k * GOGGLE_SQUASH, k))
+	holder.transform = head_rest.affine_inverse() * Transform3D(fit_b, at - fit_b * front)
+	holder.add_child(model)
+	var att := BoneAttachment3D.new()
+	att.name = "Goggles"
+	att.bone_name = NAMES[B.HEAD]
+	skeleton.add_child(att)
+	att.add_child(holder)
 
 
 ## Hang the helmet model on the head bone, scaled and centred on the head.
@@ -298,6 +409,10 @@ static func rest_poses() -> Array[Transform3D]:
 ## Pose from the Rider's segments (rider-local space; feet stay level with the bike).
 ## Head yaw relative to the chest, degrees (body pose look param; + = turn left).
 var head_turn := 0.0
+## Where the head looks (skin-local direction; ZERO = as posed) and world up (skin-local).
+var gaze := Vector3.ZERO
+var gaze_up := Vector3.UP
+const HEAD_ABOVE_GAZE := 7.0      # deg: the head points a little above where the eyes look
 
 
 func pose_rider(seg: Dictionary) -> void:
@@ -355,6 +470,15 @@ func _pose(ends: Callable, level_feet: bool) -> void:
 	_set_bone(B.SPINE, pelvis.slerp(chest, 0.55), pel)
 	_set_bone(B.CHEST, chest, neck - chest * Vector3(0, NECK_Y - CHEST_Y, 0))
 	var head_b := spine * Basis(Vector3.UP, deg_to_rad(head_turn)) * Basis(Vector3.RIGHT, deg_to_rad(HEAD_TILT))
+	if gaze != Vector3.ZERO and absf(gaze.normalized().dot(gaze_up.normalized())) < 0.97:
+		# aim the head at the gaze, kept mostly level with the world (a rider's eyes stay level
+		# through a berm while the body leans), within what a neck can do from this pose
+		var up := gaze_up.normalized().lerp(head_b.y.normalized(), 0.3).normalized()
+		var want := Basis.looking_at(gaze.normalized(), up) * Basis(Vector3.RIGHT, deg_to_rad(HEAD_ABOVE_GAZE))
+		var e := (head_b.inverse() * want).get_euler(EULER_ORDER_YXZ)
+		e = Vector3(clampf(e.x, deg_to_rad(-40.0), deg_to_rad(35.0)),
+			clampf(e.y, deg_to_rad(-70.0), deg_to_rad(70.0)), clampf(e.z, deg_to_rad(-30.0), deg_to_rad(30.0)))
+		head_b = head_b * Basis.from_euler(e, EULER_ORDER_YXZ)
 	var neck_top := neck + (chest * Basis(Vector3.RIGHT, deg_to_rad(NECK_LIFT))) * Vector3(0, NECK_TOP, 0)
 	_set_bone(B.HEAD, head_b, neck_top - head_b * Vector3(0, NECK_TOP, 0))
 	for s in ["l", "r"]:
@@ -405,6 +529,20 @@ func _set_bone(i: int, b: Basis, o: Vector3) -> void:
 static func mat(key: String) -> Material:
 	if _mats.has(key):
 		return _mats[key]
+	if key == "gband":
+		var bm := ShaderMaterial.new()
+		bm.shader = GOGGLE_BAND_SHADER
+		var scene := load(GOGGLES_PATH) as PackedScene if has_goggles_model() else null
+		if scene:
+			var model: Node3D = scene.instantiate()
+			for mi: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+				var bmat := mi.mesh.surface_get_material(0) as StandardMaterial3D
+				if bmat and bmat.resource_name.to_lower().contains("band"):
+					bm.set_shader_parameter("print_tex", bmat.albedo_texture)
+					bm.set_shader_parameter("normal_tex", bmat.normal_texture)
+			model.free()
+		_mats[key] = bm
+		return bm
 	if key in ["shirt", "pants"]:
 		var sm := ShaderMaterial.new()
 		sm.shader = preload("res://scripts/garage_cloth.gdshader")
@@ -424,7 +562,12 @@ static func mat(key: String) -> Material:
 		"lens": m.albedo_color = LENS; m.roughness = 0.06; m.metallic = 0.5
 		"sole": m.albedo_color = SOLE; m.roughness = 0.85
 		"shoe": m.albedo_color = GLOVE; m.roughness = 0.75
-		"hair": m.albedo_color = HAIR; m.roughness = 0.9
+		"armor": m.albedo_color = Color("#151618"); m.roughness = 0.32; m.metallic_specular = 0.6
+		"armor_b": m.albedo_color = Color("#f2f2ef"); m.roughness = 0.75
+		"sock": m.albedo_color = Color(0.93, 0.93, 0.91); m.roughness = 0.95
+		"hair":
+			m.albedo_color = HAIR; m.roughness = 0.5; m.metallic_specular = 0.35
+			m.vertex_color_use_as_albedo = true      # darker roots, lighter ends
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_mats[key] = m
 	return m
@@ -570,6 +713,153 @@ static func _tri(st: SurfaceTool, wfn: Callable, a: Vector3, b: Vector3, c: Vect
 		st.add_vertex(p)
 
 
+## Part of a loft: only the arc a0..a1 of every ring (a = 0 at +X, -PI/2 at the front), as a
+## plate `thick` deep with its edges closed. rings: [y, rx, rz, x0, z0] as in _loft.
+static func _plate(st: SurfaceTool, rings_in: Array, a0: float, a1: float, segs: int, thick: float, wfn: Callable) -> void:
+	var rings := _smooth_rings(rings_in, 3)
+	var outer := []
+	var inner := []
+	for r: Array in rings:
+		var ro := PackedVector3Array()
+		var ri := PackedVector3Array()
+		for i in segs + 1:
+			var a := lerpf(a0, a1, float(i) / segs)
+			ro.append(Vector3(r[3] + cos(a) * r[1], r[0], r[4] + sin(a) * r[2]))
+			ri.append(Vector3(r[3] + cos(a) * (r[1] - thick), r[0], r[4] + sin(a) * (r[2] - thick)))
+		outer.append(ro)
+		inner.append(ri)
+	var n := outer.size()
+	for j in n - 1:
+		for i in segs:
+			_tri(st, wfn, outer[j][i], outer[j + 1][i], outer[j + 1][i + 1])
+			_tri(st, wfn, outer[j][i], outer[j + 1][i + 1], outer[j][i + 1])
+			_tri(st, wfn, inner[j][i], inner[j + 1][i + 1], inner[j + 1][i])
+			_tri(st, wfn, inner[j][i], inner[j][i + 1], inner[j + 1][i + 1])
+	# rims: bottom, top, both sides
+	for i in segs:
+		for j: int in [0, n - 1]:
+			_tri(st, wfn, outer[j][i], outer[j][i + 1], inner[j][i + 1])
+			_tri(st, wfn, outer[j][i], inner[j][i + 1], inner[j][i])
+	for j in n - 1:
+		for i: int in [0, segs]:
+			_tri(st, wfn, outer[j][i], inner[j][i], inner[j + 1][i])
+			_tri(st, wfn, outer[j][i], inner[j + 1][i], outer[j + 1][i])
+
+
+## Moto-style roost guard over the shirt: front and back plates, shoulder cups, a raised
+## sternum ridge, vents, and a strap round the sides.
+static func _chest_protector(am: ArrayMesh, w_torso: Callable) -> void:
+	var st := _begin()
+	var trim := _begin()
+	_plate(st, [
+		[PEL_Y + 0.10, 0.178, 0.156, 0.0, -0.004], [PEL_Y + 0.22, 0.190, 0.160, 0.0, -0.006],
+		[PEL_Y + 0.33, 0.200, 0.160, 0.0, -0.010], [SH_Y - 0.04, 0.200, 0.152],
+		[SH_Y + 0.015, 0.182, 0.138], [SH_Y + 0.045, 0.150, 0.118],
+	], -PI * 0.5 - 1.05, -PI * 0.5 + 1.05, 22, 0.012, w_torso)
+	_plate(st, [
+		[PEL_Y + 0.14, 0.182, 0.158, 0.0, 0.0], [PEL_Y + 0.26, 0.192, 0.160, 0.0, 0.0],
+		[SH_Y - 0.05, 0.200, 0.154], [SH_Y + 0.015, 0.182, 0.140], [SH_Y + 0.045, 0.150, 0.120],
+	], PI * 0.5 - 0.95, PI * 0.5 + 0.95, 20, 0.012, w_torso)
+	# shoulder cups
+	for s: float in [-1.0, 1.0]:
+		_ellipsoid(st, Vector3(0.200 * s, SH_Y + 0.012, 0.0), Vector3(0.088, 0.058, 0.100), w_torso, 18, 8, 0.0)
+	# sternum ridge and collarbone guard
+	_ellipsoid(st, Vector3(0, PEL_Y + 0.30, -0.160), Vector3(0.055, 0.115, 0.020), w_torso, 16, 8)
+	_ellipsoid(trim, Vector3(0, SH_Y + 0.03, -0.128), Vector3(0.090, 0.016, 0.022), w_torso, 16, 6)
+	# vents on the upper chest
+	for s: float in [-1.0, 1.0]:
+		_ellipsoid(trim, Vector3(0.085 * s, SH_Y - 0.03, -0.158), Vector3(0.040, 0.012, 0.008), w_torso, 12, 5)
+	# side straps joining the plates under the arms
+	for a: float in [0.0, PI]:
+		_plate(trim, [[PEL_Y + 0.17, 0.190, 0.162, 0.0, -0.002], [PEL_Y + 0.21, 0.194, 0.164, 0.0, -0.002]],
+			a - 0.62, a + 0.62, 8, 0.006, w_torso)
+	_commit(am, st, "armor")
+	_commit(am, trim, "armor_b")
+
+
+## Knee pads: a padded sleeve with a hard cap, strapped above and below the knee (riding
+## pants: worn over them; shorts: over the bare knee, tucked under the hem).
+static func _knee_pads(am: ArrayMesh, bottom: int) -> void:
+	var st := _begin()
+	var trim := _begin()
+	var leg_r := 0.073 if bottom == 0 else 0.052
+	for s: float in [-1.0, 1.0]:
+		var wl := func(p: Vector3) -> Array: return _w_leg(p, s)
+		var lx := HIP_X * s * 0.95
+		# padded sleeve
+		_loft(trim, [
+			[KNEE_Y + 0.11, leg_r + 0.008, leg_r + 0.010, lx], [KNEE_Y + 0.02, leg_r + 0.014, leg_r + 0.020, lx, -0.006],
+			[KNEE_Y - 0.08, leg_r + 0.012, leg_r + 0.016, lx, -0.004], [KNEE_Y - 0.15, leg_r + 0.006, leg_r + 0.008, lx],
+		], 18, wl)
+		# hard cap on the front of the knee
+		_ellipsoid(st, Vector3(lx, KNEE_Y - 0.015, -leg_r - 0.004), Vector3(0.058, 0.090, 0.030), wl, 16, 8)
+		# straps
+		for y: float in [KNEE_Y + 0.085, KNEE_Y - 0.125]:
+			_loft(st, [[y - 0.014, leg_r + 0.013, leg_r + 0.015, lx], [y + 0.014, leg_r + 0.013, leg_r + 0.015, lx]], 18, wl, Transform3D(), 0.0, 0.0, 1, 0)
+	_commit(am, st, "armor")
+	_commit(am, trim, "armor_b")
+
+
+## Half-shell lid: high over the brow, clear of the ears, down low over the back of the head;
+## vents on top and a peaked visor (helmet_b).
+static func _half_shell(am: ArrayMesh, hh: Vector3, r: float, w_head: Callable) -> void:
+	const NA := 40
+	const NE := 12
+	var rad := Vector3(r * 1.12, r * 1.08, r * 1.24)
+	var e_min := func(az: float) -> float:
+		var c := cos(az)
+		return lerpf(0.06, 0.27, c) if c >= 0.0 else lerpf(0.06, -0.62, pow(-c, 1.4))
+	var pt := func(az: float, e: float, k: float) -> Vector3:
+		return hh + Vector3(sin(az) * cos(e) * rad.x * k, sin(e) * rad.y * k, -cos(az) * cos(e) * rad.z * k)
+	var outer := []
+	var inner := []
+	for j in NE + 1:
+		var ro := PackedVector3Array()
+		var ri := PackedVector3Array()
+		for i in NA + 1:
+			var az := TAU * i / NA
+			var e := lerpf(e_min.call(az), PI * 0.5, pow(float(j) / NE, 0.85))
+			ro.append(pt.call(az, e, 1.0))
+			ri.append(pt.call(az, e, 0.9))
+		outer.append(ro)
+		inner.append(ri)
+	var st := _begin()
+	for j in NE:
+		for i in NA:
+			_tri(st, w_head, outer[j][i], outer[j + 1][i + 1], outer[j + 1][i])
+			_tri(st, w_head, outer[j][i], outer[j][i + 1], outer[j + 1][i + 1])
+			_tri(st, w_head, inner[j][i], inner[j + 1][i], inner[j + 1][i + 1])
+			_tri(st, w_head, inner[j][i], inner[j + 1][i + 1], inner[j][i + 1])
+	for i in NA:      # rolled rim
+		_tri(st, w_head, outer[0][i], inner[0][i], inner[0][i + 1])
+		_tri(st, w_head, outer[0][i], inner[0][i + 1], outer[0][i + 1])
+	_commit(am, st, "helmet")
+	var dark := _begin()
+	# vents: five slots running front to back over the crown
+	for v: float in [-2.0, -1.0, 0.0, 1.0, 2.0]:
+		var az := v * 0.30
+		for e: float in [0.62, 1.02]:
+			var c: Vector3 = pt.call(az, e, 1.004)
+			_ellipsoid(dark, c, Vector3(0.011, 0.010, 0.036) if absf(v) < 1.5 else Vector3(0.010, 0.012, 0.028), w_head, 10, 5)
+	# peaked visor off the front rim, tipped up
+	var rows := []
+	for k in 13:
+		var az := lerpf(-0.95, 0.95, k / 12.0)
+		var base: Vector3 = pt.call(az, e_min.call(az) + 0.02, 1.0)
+		var out := Vector3(sin(az) * 0.35, 0.30, -cos(az)).normalized() * (0.055 * (1.0 - 0.45 * absf(az)))
+		rows.append([base, base + out, base + Vector3(0, -0.006, 0), base + out + Vector3(0, -0.006, 0)])
+	for k in rows.size() - 1:
+		var a: Array = rows[k]
+		var b: Array = rows[k + 1]
+		_tri(dark, w_head, a[0], b[0], b[1])
+		_tri(dark, w_head, a[0], b[1], a[1])
+		_tri(dark, w_head, a[2], b[3], b[2])
+		_tri(dark, w_head, a[2], a[3], b[3])
+		_tri(dark, w_head, a[1], b[1], b[3])
+		_tri(dark, w_head, a[1], b[3], a[3])
+	_commit(am, dark, "hstripe")
+
+
 static func _begin() -> SurfaceTool:
 	var st := SurfaceTool.new()
 	st.set_skin_weight_count(SurfaceTool.SKIN_4_WEIGHTS)
@@ -621,6 +911,129 @@ static func _goggles(st: SurfaceTool, st_lens: SurfaceTool, c: Vector3, wfn: Cal
 		_tri(st, wfn, ring.call(a, 0.0, b), ring.call(a, DEPTH, t), ring.call(a, 0.0, t))
 
 
+## Hair as tapered clumps rooted on the scalp. style: 0 buzzed (just the cap), 1 short,
+## 2 flow (longer, flicks out under the helmet), 3 long (to the shoulders). Roots run from
+## the hairline down to the nape; the helmet hides the crown, so roots stop below it.
+## az = 0 is the back of the head, +-PI the face. Vertex colour: dark roots, lighter ends.
+static func _hair(st: SurfaceTool, hc: Vector3, hs: int, wfn: Callable) -> void:
+	const R := Vector3(0.082, 0.102, 0.094)
+	var scalp := func(az: float, el: float, off: float) -> Vector3:
+		return hc + Vector3(sin(az) * cos(el) * (R.x + off), sin(el) * (R.y + off), cos(az) * cos(el) * (R.z + off))
+	# hairline: lowest root elevation for each direction (nape, behind the ears, temples, brow)
+	var low := func(az: float) -> float:
+		var a := absf(az)
+		if a < 1.25:
+			return lerpf(-0.80, -0.55, smoothstep(0.7, 1.25, a))
+		if a < 1.75:
+			return lerpf(-0.55, 0.02, smoothstep(1.25, 1.6, a))       # round the ear
+		if a < 2.15:
+			return lerpf(0.02, -0.28, smoothstep(1.75, 1.95, a))      # sideburn
+		return lerpf(-0.28, 0.40, smoothstep(2.1, 2.45, a))            # temple up to the brow
+	# the cap: short hair hugging the scalp over the whole hair area
+	var na := 36
+	var ne := 8
+	for i in na:
+		for j in ne:
+			var a0 := lerpf(-PI, PI, float(i) / na)
+			var a1 := lerpf(-PI, PI, float(i + 1) / na)
+			var e00: float = lerpf(low.call(a0), 1.3, float(j) / ne)
+			var e01: float = lerpf(low.call(a0), 1.3, float(j + 1) / ne)
+			var e10: float = lerpf(low.call(a1), 1.3, float(j) / ne)
+			var e11: float = lerpf(low.call(a1), 1.3, float(j + 1) / ne)
+			var shade := 0.62 if j == 0 else 0.7
+			for q: Array in [[a0, e00, a1, e11, a1, e10], [a0, e00, a0, e01, a1, e11]]:
+				for v in 3:
+					st.set_color(Color(shade, shade, shade))
+					var pp: Vector3 = scalp.call(q[v * 2], q[v * 2 + 1], 0.0035)
+					var w: Array = wfn.call(pp)
+					st.set_bones(w[0])
+					st.set_weights(w[1])
+					st.set_uv(Vector2(pp.x, pp.y))
+					st.set_uv2(Vector2(pp.z, 4.0))
+					st.add_vertex(pp)
+	if hs == 0:
+		return
+	# clumps
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7123
+	var rows := 6
+	var per := 30
+	for j in rows:
+		for i in per:
+			var az := lerpf(-PI, PI, (float(i) + rng.randf_range(0.1, 0.9) + (0.5 if j % 2 == 1 else 0.0)) / per)
+			az = wrapf(az, -PI, PI)
+			var a := absf(az)
+			var e0: float = low.call(az)
+			var el := e0 + (0.04 + 0.13 * j) * (0.9 + rng.randf_range(0.0, 0.25))
+			var front := a > 2.15
+			if el > (0.62 if front else 0.5):
+				continue
+			# length by style and where on the head
+			var back_k := 1.0 - smoothstep(0.85, 1.7, a)           # 1 at the back, 0 by the ears
+			var length := 0.04
+			match hs:
+				1: length = lerpf(0.032, 0.05, back_k)
+				2: length = lerpf(0.05, 0.12, back_k)
+				3: length = lerpf(0.07, 0.24, back_k)
+			if front:
+				length = minf(length, 0.05 if hs >= 2 else 0.035)
+			length *= rng.randf_range(0.8, 1.15)
+			var flick := 0.0 if hs == 1 else (0.6 if hs == 2 else 0.25)
+			var width := rng.randf_range(0.016, 0.024) * (1.15 if hs >= 2 else 1.0)
+			var tone := rng.randf_range(0.85, 1.08)
+			# the path: down the scalp to where the skull turns under (or the brow), then
+			# hanging; flicked out at the ends
+			var fall_el := -0.5 if a < 1.6 else (-0.15 if not front else 0.18)
+			var pts: Array[Vector3] = []
+			var outs: Array[Vector3] = []
+			var n := 6
+			for t_i in n + 1:
+				var t := float(t_i) / n
+				var dist := t * length
+				var e := el - dist / R.y
+				var lift := 0.005 + 0.012 * t
+				var p: Vector3
+				var out: Vector3
+				if e >= fall_el:
+					p = scalp.call(az + (0.25 * t * signf(az) if front else 0.0), e, lift)
+					var nrm: Vector3 = (scalp.call(az, e, 0.0) - hc) / Vector3(R.x * R.x, R.y * R.y, R.z * R.z)
+					out = nrm.normalized()
+				else:
+					var base: Vector3 = scalp.call(az, fall_el, lift)
+					var hang := (fall_el - e) * R.y
+					out = Vector3(sin(az), 0.0, cos(az)).normalized()
+					p = base + Vector3(0, -hang, 0) + out * (0.15 * hang)
+				p += out * (flick * 0.05 * pow(t, 2.5) * length / 0.1)
+				pts.append(p)
+				outs.append(out)
+			for t_i in n:
+				var t0 := float(t_i) / n
+				var t1 := float(t_i + 1) / n
+				var segs: Array = []
+				for tt: Array in [[t0, pts[t_i], outs[t_i], pts[mini(t_i + 1, n)] - pts[t_i]], [t1, pts[t_i + 1], outs[t_i + 1], pts[t_i + 1] - pts[t_i]]]:
+					var along: Vector3 = (tt[3] as Vector3).normalized()
+					var side: Vector3 = along.cross(tt[2]).normalized()
+					var hw := width * 0.5 * (1.0 - pow(tt[0], 1.4) * 0.9)
+					var c: Vector3 = tt[1]
+					var ridge: Vector3 = (tt[2] as Vector3) * 0.0035 * (1.0 - tt[0])
+					var sh: float = tone * lerpf(0.62, 1.0, smoothstep(0.0, 0.7, tt[0]))
+					segs.append([c - side * hw, c + ridge, c + side * hw, sh])
+				var s0: Array = segs[0]
+				var s1: Array = segs[1]
+				for q: Array in [[s0[0], s1[0], s1[1], s0[1]], [s0[1], s1[1], s1[2], s0[2]]]:
+					var shades := [s0[3], s1[3], s1[3], s0[3]]
+					for idx: int in [0, 1, 2, 0, 2, 3]:
+						var pp: Vector3 = q[idx]
+						var sv: float = shades[idx]
+						st.set_color(Color(sv, sv, sv))
+						var w: Array = wfn.call(pp)
+						st.set_bones(w[0])
+						st.set_weights(w[1])
+						st.set_uv(Vector2(pp.x, pp.y))
+						st.set_uv2(Vector2(pp.z, 4.0))
+						st.add_vertex(pp)
+
+
 static func _commit(am: ArrayMesh, st: SurfaceTool, key: String) -> void:
 	st.index()
 	st.generate_normals()
@@ -637,19 +1050,38 @@ static func build_mesh() -> ArrayMesh:
 
 	# ---------------- shirt: one baggy tee (or a long-sleeve jersey), body + both sleeves
 	var long_sleeves := int(style.get("top_style", 0)) == 1
+	var bottom := int(style.get("bottom_style", 0))
+	var armor := int(style.get("armor", 0))
 	var st := _begin()
 	_part = 0.0
-	_loft(st, [
-		[PEL_Y - 0.12, 0.178, 0.135, 0.0, 0.012],
-		[PEL_Y - 0.07, 0.175, 0.131, 0.0, 0.008],
-		[PEL_Y + 0.05, 0.164, 0.122],
-		[PEL_Y + 0.20, 0.168, 0.124, 0.0, -0.006],
-		[PEL_Y + 0.33, 0.180, 0.126, 0.0, -0.010],
-		[SH_Y - 0.03, 0.186, 0.116],
-		[SH_Y + 0.03, 0.158, 0.100],
-		[NECK_Y + 0.005, 0.088, 0.072],
-		[NECK_Y + 0.025, 0.066, 0.060],
-	], 26, w_torso, Transform3D(), 0.045, 1.3)
+	if long_sleeves:
+		# fitted race jersey: follows the chest, tapers to the waist
+		_loft(st, [
+			[PEL_Y - 0.12, 0.172, 0.128, 0.0, 0.010],
+			[PEL_Y - 0.07, 0.168, 0.124, 0.0, 0.006],
+			[PEL_Y + 0.05, 0.158, 0.116],
+			[PEL_Y + 0.20, 0.166, 0.122, 0.0, -0.006],
+			[PEL_Y + 0.33, 0.180, 0.126, 0.0, -0.010],
+			[SH_Y - 0.06, 0.186, 0.120],
+			[SH_Y - 0.005, 0.176, 0.110],
+			[SH_Y + 0.035, 0.140, 0.094],
+			[NECK_Y + 0.005, 0.086, 0.070],
+			[NECK_Y + 0.025, 0.066, 0.060],
+		], 28, w_torso, Transform3D(), 0.03, 1.3)
+	else:
+		# baggy tee: hangs long and loose, drapes in folds round the hem
+		_loft(st, [
+			[PEL_Y - 0.17, 0.196, 0.150, 0.0, 0.016],
+			[PEL_Y - 0.11, 0.190, 0.144, 0.0, 0.012],
+			[PEL_Y + 0.03, 0.176, 0.134],
+			[PEL_Y + 0.20, 0.178, 0.134, 0.0, -0.006],
+			[PEL_Y + 0.33, 0.188, 0.134, 0.0, -0.010],
+			[SH_Y - 0.06, 0.194, 0.126],
+			[SH_Y - 0.005, 0.180, 0.114],
+			[SH_Y + 0.035, 0.142, 0.096],
+			[NECK_Y + 0.005, 0.090, 0.074],
+			[NECK_Y + 0.025, 0.068, 0.062],
+		], 30, w_torso, Transform3D(), 0.055, 1.3)
 	for s: float in [-1.0, 1.0]:
 		var ws := func(p: Vector3) -> Array: return _w_arm(p, s)
 		# sleeve hangs from the shoulder, roughly along the upper arm
@@ -659,18 +1091,18 @@ static func build_mesh() -> ArrayMesh:
 				[SH_Y + 0.025, 0.048, 0.052, SH_X * s - 0.012 * s, 0.0],
 				[SH_Y + 0.005, 0.068, 0.070, SH_X * s, 0.0],
 				[SH_Y - 0.08, 0.066, 0.064, SH_X * s + 0.004 * s, 0.0],
-				[ELB_Y + 0.04, 0.060, 0.058, SH_X * s, 0.0],
-				[ELB_Y - 0.04, 0.058, 0.056, SH_X * s, 0.0],
-				[WR_Y + 0.09, 0.047, 0.042, SH_X * s, 0.0],
-				[WR_Y + 0.045, 0.044, 0.040, SH_X * s, 0.0],
+				[ELB_Y + 0.04, 0.062, 0.060, SH_X * s, 0.0],
+				[ELB_Y - 0.04, 0.062, 0.058, SH_X * s, 0.0],
+				[WR_Y + 0.09, 0.051, 0.046, SH_X * s, 0.0],
+				[WR_Y + 0.045, 0.046, 0.042, SH_X * s, 0.0],
 			], 18, ws, Transform3D(), 0.035, 0.7 + s, 3, 1)
 		else:
 			_loft(st, [
-				[SH_Y + 0.025, 0.048, 0.052, SH_X * s - 0.012 * s, 0.0],
-				[SH_Y + 0.005, 0.070, 0.072, SH_X * s, 0.0],
-				[SH_Y - 0.08, 0.074, 0.072, SH_X * s + 0.006 * s, 0.0],
-				[SH_Y - 0.165, 0.071, 0.068, SH_X * s + 0.006 * s, 0.0],
-			], 20, ws, Transform3D(), 0.06, 0.7 + s, 3, 1)
+				[SH_Y + 0.025, 0.050, 0.054, SH_X * s - 0.012 * s, 0.0],
+				[SH_Y + 0.005, 0.074, 0.076, SH_X * s, 0.0],
+				[SH_Y - 0.08, 0.079, 0.076, SH_X * s + 0.006 * s, 0.0],
+				[SH_Y - 0.175, 0.077, 0.073, SH_X * s + 0.008 * s, 0.0],
+			], 22, ws, Transform3D(), 0.07, 0.7 + s, 3, 1)
 	_commit(am, st, "shirt")
 	_part = 4.0
 
@@ -682,11 +1114,22 @@ static func build_mesh() -> ArrayMesh:
 		var wa := func(p: Vector3) -> Array: return _w_arm(p, s)
 		var cx := SH_X * s
 		_loft(st, [
-			[SH_Y - 0.005, 0.040, 0.040, cx * 0.92], [SH_Y - 0.04, 0.050, 0.048, cx],
-			[SH_Y - 0.14, 0.046, 0.044, cx], [ELB_Y + 0.03, 0.039, 0.038, cx],
-			[ELB_Y - 0.03, 0.040, 0.038, cx], [ELB_Y - 0.10, 0.042, 0.037, cx],
-			[WR_Y + 0.08, 0.033, 0.028, cx], [WR_Y + 0.03, 0.030, 0.025, cx],
-		], 16, wa)
+			[SH_Y - 0.005, 0.046, 0.046, cx * 0.92], [SH_Y - 0.04, 0.057, 0.054, cx],
+			[SH_Y - 0.10, 0.055, 0.052, cx], [SH_Y - 0.19, 0.048, 0.046, cx],
+			[ELB_Y + 0.03, 0.042, 0.041, cx], [ELB_Y - 0.03, 0.043, 0.040, cx],
+			[ELB_Y - 0.09, 0.047, 0.041, cx], [WR_Y + 0.08, 0.036, 0.030, cx],
+			[WR_Y + 0.03, 0.031, 0.026, cx],
+		], 18, wa)
+	if bottom == 3:
+		# baggy shorts: bare shins (knee to the sock)
+		for s: float in [-1.0, 1.0]:
+			var wl := func(p: Vector3) -> Array: return _w_leg(p, s)
+			var lx := HIP_X * s * 0.95
+			_loft(st, [
+				[KNEE_Y + 0.06, 0.050, 0.052, lx], [KNEE_Y - 0.04, 0.049, 0.050, lx],
+				[KNEE_Y - 0.16, 0.050, 0.050, lx, 0.006], [ANK_Y + 0.16, 0.040, 0.040, lx],
+				[ANK_Y + 0.09, 0.036, 0.036, lx],
+			], 16, wl)
 	# face (head bone): skull, jaw/chin, nose, ears
 	var hc := Vector3(0, NECK_Y + 0.185, -0.005)
 	_ellipsoid(st, hc, Vector3(0.082, 0.102, 0.094), w_head, 20, 12)
@@ -696,28 +1139,72 @@ static func build_mesh() -> ArrayMesh:
 		_ellipsoid(st, hc + Vector3(0.081 * s, -0.01, 0.008), Vector3(0.012, 0.026, 0.018), w_head, 10, 6)
 	_commit(am, st, "skin")
 
-	# ---------------- hair peeking out at the nape
+	# ---------------- hair (style from the Garage): under the helmet, out at the back and sides
 	st = _begin()
-	_ellipsoid(st, hc + Vector3(0, -0.02, 0.03), Vector3(0.083, 0.07, 0.08), w_head, 16, 8, -0.2)
+	_hair(st, hc, int(style.get("hair_style", 1)), w_head)
 	_commit(am, st, "hair")
 
 	# ---------------- trousers: seat + two loose legs
 	st = _begin()
 	_part = 2.0
-	_loft(st, [[PEL_Y - 0.08, 0.152, 0.110, 0.0, 0.006], [PEL_Y, 0.150, 0.106, 0.0, 0.003], [PEL_Y + 0.08, 0.140, 0.100]], 22, w_torso)
+	var seat: Array = [[PEL_Y - 0.08, 0.152, 0.110, 0.0, 0.006], [PEL_Y, 0.150, 0.106, 0.0, 0.003], [PEL_Y + 0.08, 0.140, 0.100]]
+	if bottom == 1:      # baggy jeans: low, roomy seat
+		seat = [[PEL_Y - 0.13, 0.166, 0.124, 0.0, 0.012], [PEL_Y - 0.03, 0.160, 0.116, 0.0, 0.005], [PEL_Y + 0.08, 0.146, 0.104]]
+	elif bottom == 2:    # work pants: relaxed
+		seat = [[PEL_Y - 0.09, 0.158, 0.114, 0.0, 0.007], [PEL_Y, 0.153, 0.109, 0.0, 0.003], [PEL_Y + 0.08, 0.142, 0.102]]
+	_loft(st, seat, 24, w_torso)
 	for s: float in [-1.0, 1.0]:
 		var wl := func(p: Vector3) -> Array: return _w_leg(p, s)
 		_part = 3.0
 		var cx := HIP_X * s * 0.95
-		_loft(st, [
-			[PEL_Y + 0.01, 0.066, 0.072, cx * 0.85], [PEL_Y - 0.06, 0.088, 0.092, cx],
-			[PEL_Y - 0.22, 0.083, 0.084, cx], [KNEE_Y + 0.04, 0.071, 0.073, cx],
-			[KNEE_Y - 0.05, 0.070, 0.072, cx], [KNEE_Y - 0.20, 0.065, 0.066, cx],
-			[ANK_Y + 0.10, 0.066, 0.068, cx], [ANK_Y + 0.02, 0.072, 0.075, cx],
-			[ANK_Y - 0.02, 0.074, 0.078, cx],
-		], 20, wl, Transform3D(), 0.045, 2.1 + s)
+		match bottom:
+			1:   # super-wide jeans: straight down from the hip, bell at the hem, stacked over the shoes
+				_loft(st, [
+					[PEL_Y + 0.0, 0.074, 0.080, cx * 0.85], [PEL_Y - 0.09, 0.108, 0.110, cx],
+					[PEL_Y - 0.26, 0.110, 0.108, cx], [KNEE_Y + 0.04, 0.110, 0.106, cx],
+					[KNEE_Y - 0.08, 0.114, 0.110, cx], [ANK_Y + 0.14, 0.120, 0.116, cx],
+					[ANK_Y + 0.04, 0.125, 0.121, cx], [ANK_Y - 0.03, 0.129, 0.125, cx, 0.006],
+					[ANK_Y - 0.055, 0.127, 0.123, cx, 0.008],
+				], 26, wl, Transform3D(), 0.075, 2.1 + s)
+			2:   # work pants: stiff canvas, straight relaxed leg
+				_loft(st, [
+					[PEL_Y + 0.01, 0.070, 0.076, cx * 0.85], [PEL_Y - 0.06, 0.095, 0.098, cx],
+					[PEL_Y - 0.22, 0.091, 0.092, cx], [KNEE_Y + 0.04, 0.088, 0.089, cx],
+					[KNEE_Y - 0.05, 0.088, 0.089, cx], [KNEE_Y - 0.20, 0.086, 0.087, cx],
+					[ANK_Y + 0.08, 0.087, 0.089, cx], [ANK_Y + 0.0, 0.089, 0.091, cx],
+					[ANK_Y - 0.035, 0.089, 0.091, cx],
+				], 22, wl, Transform3D(), 0.03, 2.1 + s)
+			3:   # baggy shorts to just below the knee
+				_loft(st, [
+					[PEL_Y + 0.01, 0.070, 0.076, cx * 0.85], [PEL_Y - 0.06, 0.098, 0.100, cx],
+					[PEL_Y - 0.22, 0.097, 0.097, cx], [KNEE_Y + 0.06, 0.096, 0.096, cx],
+					[KNEE_Y - 0.03, 0.097, 0.097, cx], [KNEE_Y - 0.075, 0.098, 0.098, cx],
+				], 22, wl, Transform3D(), 0.05, 2.1 + s, 3, 1)
+			_:   # riding pants
+				_loft(st, [
+					[PEL_Y + 0.01, 0.066, 0.072, cx * 0.85], [PEL_Y - 0.06, 0.088, 0.092, cx],
+					[PEL_Y - 0.22, 0.083, 0.084, cx], [KNEE_Y + 0.04, 0.071, 0.073, cx],
+					[KNEE_Y - 0.05, 0.070, 0.072, cx], [KNEE_Y - 0.20, 0.065, 0.066, cx],
+					[ANK_Y + 0.10, 0.066, 0.068, cx], [ANK_Y + 0.02, 0.072, 0.075, cx],
+					[ANK_Y - 0.02, 0.074, 0.078, cx],
+				], 20, wl, Transform3D(), 0.045, 2.1 + s)
 	_commit(am, st, "pants")
 	_part = 4.0
+
+	# ---------------- socks (shorts)
+	if bottom == 3:
+		st = _begin()
+		for s: float in [-1.0, 1.0]:
+			var wl := func(p: Vector3) -> Array: return _w_leg(p, s)
+			var lx := HIP_X * s * 0.95
+			_loft(st, [[ANK_Y + 0.12, 0.041, 0.041, lx], [ANK_Y + 0.05, 0.039, 0.040, lx], [ANK_Y - 0.01, 0.040, 0.044, lx]], 16, wl)
+		_commit(am, st, "sock")
+
+	# ---------------- armour: moto chest protector, knee pads
+	if armor == 1 or armor == 3:
+		_chest_protector(am, w_torso)
+	if (armor == 2 or armor == 3) and bottom in [0, 3]:
+		_knee_pads(am, bottom)
 
 	# ---------------- shoes + soles; gloves
 	st = _begin()
@@ -753,50 +1240,19 @@ static func build_mesh() -> ArrayMesh:
 	var r := 0.12
 	var hh := Vector3(0, NECK_Y + 0.19, 0.008)
 	var model := has_helmet_model()
+	if not model:
+		_half_shell(am, hh, r, w_head)
 	st = _begin()
-	if not model:
-		_ellipsoid(st, hh, Vector3(r * 1.10, r * 1.06, r * 1.22), w_head, 24, 12, -0.2)
-	# visor: short brim on the front rim, tipped up a little
-	var vis := []
-	for k in 11:
-		var a := lerpf(-1.0, 1.0, k / 10.0)
-		vis.append(hh + Vector3(sin(a * 0.75) * r * 1.0, r * 0.40 - absf(a) * 0.015, -cos(a * 0.75) * r * 1.16))
-	for k in (0 if model else vis.size() - 1):
-		var a: Vector3 = vis[k]
-		var b: Vector3 = vis[k + 1]
-		var ao := a + Vector3((a.x - hh.x) * 0.08, 0.012, -0.045)
-		var bo := b + Vector3((b.x - hh.x) * 0.08, 0.012, -0.045)
-		_tri(st, w_head, a, b, bo)
-		_tri(st, w_head, a, bo, ao)
-	if not model:
-		_commit(am, st, "helmet")
-	st = _begin()
-	var strip := []
-	for k in 15:
-		var t := lerpf(0.45, PI + 0.1, k / 14.0)
-		strip.append(hh + Vector3(0, sin(t) * r * 1.075, -cos(t) * r * 1.245))
-	for k in (0 if model else strip.size() - 1):
-		var pa: Vector3 = strip[k]
-		var pb: Vector3 = strip[k + 1]
-		var oa := (pa - hh).normalized() * 0.004
-		var ob := (pb - hh).normalized() * 0.004
-		var w := r * 0.16
-		_tri(st, w_head, pa + oa + Vector3(-w, 0, 0), pa + oa + Vector3(w, 0, 0), pb + ob + Vector3(w, 0, 0))
-		_tri(st, w_head, pa + oa + Vector3(-w, 0, 0), pb + ob + Vector3(w, 0, 0), pb + ob + Vector3(-w, 0, 0))
-	# goggle strap round the helmet
-	if not model:
-		_loft(st, [[hh.y + r * 0.02, r * 1.115, r * 1.235, 0.0, hh.z], [hh.y + r * 0.24, r * 1.115, r * 1.235, 0.0, hh.z]], 28, w_head, Transform3D(), 0.0, 0.0, 1, 0)
-	if not model:
-		_commit(am, st, "hstripe")
-	st = _begin()
-	# MX goggles: one wrap-around frame following the face, a single wide lens with a nose
-	# cut-out, and the strap round the back of the head
+	# MX goggles (built ones only when the goggles model is missing): one wrap-around frame
+	# following the face, a single wide lens with a nose cut-out, and the strap
 	var ey := hc.y + 0.004
 	var st_lens := _begin()
-	_goggles(st, st_lens, Vector3(0, ey, hc.z + 0.004), w_head)
-	if not model:
+	if not has_goggles_model():
+		_goggles(st, st_lens, Vector3(0, ey, hc.z + 0.004), w_head)
+	if not model and not has_goggles_model():
 		_loft(st, [[ey - 0.017, 0.088, 0.099, 0.0, hc.z + 0.006], [ey + 0.017, 0.088, 0.099, 0.0, hc.z + 0.006]], 24, w_head, Transform3D(), 0.0, 0.0, 1, 0)
-	_commit(am, st, "stripe")
-	_commit(am, st_lens, "lens")
+	if not has_goggles_model():
+		_commit(am, st, "stripe")
+		_commit(am, st_lens, "lens")
 	_mesh = am
 	return am

@@ -187,6 +187,10 @@ var _ip_hub := [0.0, 0.0]
 var _ip_lp := [Vector3.ZERO, Vector3.ZERO]        # rider pelvis in the rider frame: previous, current tick
 var _ip_lb := [Quaternion(), Quaternion()]        # rider upper body relative to the frame
 var _ip_body_ok := false
+var _lt_frame := -1                 # look_target() cache (one per rendered frame)
+var _lt_point := Vector3.ZERO
+var _lt_yaw_rate := 0.0
+var _gaze_dir := Vector3.ZERO       # smoothed head look direction, world
 var _spin := [0.0, 0.0]
 var _omega := [0.0, 0.0]
 var _crank := 0.0
@@ -1065,15 +1069,99 @@ func head_transform() -> Transform3D:
 	return Transform3D((bike_xf.basis * rider.upper_basis()).orthonormalized(), bike_xf * head)
 
 
-## Where the rider is looking: a point on the trail ahead along the direction of travel.
+## Where the rider is looking. On the ground: along the line the bike is turning on (so through
+## a berm to its exit), at the trail's skyline ahead: the highest-looking point from the eyes
+## (the lip on a jump face, the far trail on flat ground, the edge before a drop). In the air:
+## the ground ahead, where the landing is. Worked out once per rendered frame.
 func look_target() -> Vector3:
+	var frame := Engine.get_process_frames()
+	if frame == _lt_frame:
+		return _lt_point
+	_lt_frame = frame
 	var xf := get_global_transform_interpolated()
 	var travel := Vector3(linear_velocity.x, 0.0, linear_velocity.z)
 	var dir := travel.normalized() if travel.length() > 1.5 else Vector3(-xf.basis.z.x, 0.0, -xf.basis.z.z).normalized()
 	var p := xf.origin + dir * clampf(speed * 1.1, 5.0, 22.0)
-	if terrain:
-		p.y = terrain.get_height(p.x, p.z) + 0.3
+	if terrain == null:
+		_lt_point = p
+		return p
+	if is_crashed:
+		_lt_point = p
+		return p
+	if since_ground > 0.08:
+		# in the air: trace the flight forward and look just past where it comes down
+		var q := xf.origin
+		var qv := linear_velocity
+		var t := 0.0
+		while t < 2.5:
+			qv.y -= 9.8 * 0.05
+			q += qv * 0.05
+			t += 0.05
+			if q.y < _ground_at(q, xf.origin.y) + 0.4:
+				break
+		var land_dir := Vector3(qv.x, 0.0, qv.z)
+		land_dir = land_dir.normalized() if land_dir.length() > 1.0 else dir
+		p = q + land_dir * clampf(speed * 0.4, 2.0, 8.0)
+		p.y = _ground_at(p, q.y) + 0.3
+		_lt_point = p
+		return p
+	var eye_y := xf.origin.y + 1.5
+	# turn rate low-passed: the line through a turn, not every twitch of the bars
+	var dt := get_process_delta_time()
+	_lt_yaw_rate = lerpf(_lt_yaw_rate, clampf(angular_velocity.y, -2.5, 2.5), 1.0 - exp(-4.0 * dt))
+	var yaw_rate := _lt_yaw_rate
+	var v := maxf(speed, 2.0)
+	var far := clampf(speed * 1.6, 9.0, 30.0)     # ~1.6 s ahead: the eyes are already on what's next
+	# the trail's skyline: of the points ahead, the ones that rise highest in view (a lip, a berm
+	# wall, the far trail). A soft maximum, so the look slides between them instead of jumping.
+	var pts: Array[Vector3] = []
+	var slopes: Array[float] = []
+	var top := -INF
+	var s := 3.0
+	while s <= far + 0.01:
+		# chord of the arc the bike is on: half the heading change over that distance
+		var q := xf.origin + dir.rotated(Vector3.UP, clampf(yaw_rate * s / v * 0.5, -1.0, 1.0)) * s
+		q.y = _ground_at(q, xf.origin.y) + 0.3
+		var slope := (q.y - eye_y) / s
+		pts.append(q)
+		slopes.append(slope)
+		top = maxf(top, slope)
+		s += 1.0
+	var sum := Vector3.ZERO
+	var wsum := 0.0
+	for i in pts.size():
+		var w := exp((slopes[i] - top) / 0.04)
+		sum += pts[i] * w
+		wsum += w
+	p = sum / wsum
+	_lt_point = p
 	return p
+
+
+## Terrain height under p; level with ref - 0.4 where the bike isn't on the terrain (test pads).
+func _ground_at(p: Vector3, ref_y: float) -> float:
+	var g: float = terrain.get_height(p.x, p.z)
+	return g if absf(g - ref_y) < 12.0 else ref_y - 0.4
+
+
+## Smoothed world direction the rider's head looks (third-person head aim).
+func _update_gaze(delta: float) -> void:
+	if is_crashed or not rider.visible or HeadCam.look_mode == 0:
+		rider.gaze = Vector3.ZERO
+		_gaze_dir = Vector3.ZERO
+		return
+	var head := head_transform().origin
+	var want := look_target() - head
+	if want.length_squared() < 0.01:
+		return
+	want = want.normalized()
+	if _gaze_dir == Vector3.ZERO:
+		_gaze_dir = want
+	else:
+		_gaze_dir = _gaze_dir.slerp(want, 1.0 - exp(-7.0 * delta)).normalized()
+	var inv := (get_global_transform_interpolated() * rider.transform).basis.orthonormalized().inverse()
+	rider.gaze = inv * _gaze_dir
+	rider.gaze_up = inv * Vector3.UP
 
 
 func suspension_travel() -> Vector2:
@@ -1150,6 +1238,7 @@ func _process(delta: float) -> void:
 	_apply_body_to_rider()
 	if rider.visible:
 		rider.update_pose()
+	_update_gaze(delta)
 	_update_bike_visual()
 
 

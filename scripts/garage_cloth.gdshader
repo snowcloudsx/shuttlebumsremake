@@ -11,6 +11,10 @@ uniform int pattern = 0;
 uniform bool pants = false;
 uniform float cuff_y = 1.295;        // bottom of the sleeve (short tee vs long jersey)
 uniform float roughness_value = 0.92;
+// cloth: trousers 0 riding pants, 1 denim jeans, 2 canvas work pants, 3 nylon shorts;
+// tops 0 cotton tee, 1 mesh jersey
+uniform int fabric = 0;
+uniform bool top_long = false;
 // hand-painted artwork over the pattern: front of the body in the left half of the
 // texture, back in the right half; art_rect = (half width, bottom y, top y) in rest space
 uniform sampler2D art_tex : source_color, filter_nearest, repeat_disable;
@@ -20,6 +24,8 @@ uniform vec3 art_rect = vec3(0.34, 0.84, 1.56);
 const float SH_Y = 1.44;
 const float KNEE_Y = 0.56;
 const float PEL_Y = 1.0;
+const float ANK_Y = 0.11;
+const float NECK_Y = 1.5;
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p) {
@@ -93,6 +99,100 @@ vec3 trousers(vec3 p, float part) {
 	return c;
 }
 
+// thin stitched line at distance d from an edge (0 on the line)
+float stitch(float d, float along) {
+	float line = 1.0 - st(0.0022, abs(d));
+	return line * st(0.35, fract(along * 160.0));
+}
+
+// Fabric detail over the pattern colour: weave, wear, folds, seams. Returns the shaded colour;
+// rough gets the fabric's roughness.
+vec3 trouser_detail(vec3 c, vec3 p, float part, inout float rough) {
+	float leg = step(2.5, part);
+	float fine = noise(p.xy * vec2(300.0, 300.0) + p.z * 90.0);
+	float big = noise(vec2(p.x * 7.0 + p.z * 5.0, p.y * 5.0));
+	float front = smoothstep(0.02, -0.04, p.z);
+	if (fabric == 1) {
+		// denim: diagonal twill, faded thigh fronts and knees, stacked creases at the hem,
+		// gold stitching down the side seams, back pockets
+		float tw = st(0.5, fract((p.y + p.x * 0.7 + p.z * 0.7) * 170.0));
+		c *= 0.86 + 0.16 * tw + 0.08 * (fine - 0.5);
+		float fade = front * leg * (smoothstep(KNEE_Y - 0.12, KNEE_Y + 0.06, p.y) * (1.0 - smoothstep(PEL_Y - 0.05, PEL_Y + 0.02, p.y))) * (0.55 + 0.45 * big);
+		fade += front * leg * (1.0 - smoothstep(0.04, 0.10, abs(p.y - KNEE_Y))) * 0.6;
+		c = mix(c, c * 1.55 + vec3(0.05, 0.06, 0.08), clamp(fade, 0.0, 1.0) * 0.45);
+		float stack = leg * (1.0 - smoothstep(ANK_Y + 0.02, ANK_Y + 0.22, p.y));
+		float ring = 0.5 + 0.5 * sin(p.y * 210.0 + noise(p.xz * 30.0) * 5.0);
+		c *= 1.0 - stack * 0.32 * smoothstep(0.55, 1.0, ring);
+		c = mix(c, c * 1.25, stack * 0.25 * smoothstep(0.0, 0.3, ring) * (1.0 - smoothstep(0.3, 0.6, ring)));
+		vec3 thread = vec3(0.78, 0.58, 0.25);
+		float seam = leg * (stitch(p.z - 0.004, p.y) + stitch(p.z + 0.004, p.y));
+		float back = step(0.0, p.z) * (1.0 - leg);
+		float px = abs(p.x) - 0.075;
+		float pocket = back * step(abs(px), 0.052) * band(PEL_Y - 0.06, PEL_Y + 0.05, p.y);
+		float pocket_edge = back * (stitch(abs(px) - 0.052, p.y) * band(PEL_Y - 0.06, PEL_Y + 0.05, p.y)
+			+ stitch(p.y - (PEL_Y + 0.05), p.x) * step(abs(px), 0.052)
+			+ stitch(p.y - (PEL_Y - 0.06), p.x) * step(abs(px), 0.052));
+		c *= 1.0 - pocket * 0.06;
+		float waist = (1.0 - leg) * st(PEL_Y + 0.045, p.y);
+		c *= 1.0 - waist * 0.1;
+		c = mix(c, thread, clamp(seam + pocket_edge + waist * stitch(p.y - (PEL_Y + 0.05), p.x), 0.0, 1.0) * 0.85);
+		rough = 0.95;
+	} else if (fabric == 2) {
+		// canvas work pants: duck weave, double-knee panels, side pocket, tonal stitching
+		float weave = st(0.5, fract(p.y * 260.0)) * 0.5 + st(0.5, fract((p.x + p.z) * 260.0)) * 0.5;
+		c *= 0.9 + 0.1 * weave + 0.08 * (fine - 0.5) + 0.06 * (big - 0.5);
+		float panel = leg * front * band(KNEE_Y - 0.14, KNEE_Y + 0.17, p.y);
+		c *= 1.0 - panel * 0.08;
+		vec3 thread = c * 0.62;
+		float edges = leg * front * (stitch(p.y - (KNEE_Y + 0.17), p.x) + stitch(p.y - (KNEE_Y - 0.14), p.x));
+		float side = leg * step(0.0, p.x * sign(p.x)) * band(KNEE_Y + 0.14, KNEE_Y + 0.34, p.y)
+			* (1.0 - st(0.02, abs(p.z + 0.01)));
+		float pocket = leg * (stitch(p.y - (KNEE_Y + 0.34), p.z) + stitch(p.y - (KNEE_Y + 0.14), p.z)) * (1.0 - st(0.03, abs(p.z + 0.01)));
+		c *= 1.0 - side * 0.05;
+		float seam = leg * (stitch(p.z - 0.003, p.y) + stitch(p.z + 0.003, p.y));
+		c = mix(c, thread, clamp(edges + pocket + seam, 0.0, 1.0) * 0.8);
+		float crease = leg * (1.0 - smoothstep(0.0, 0.05, abs(p.y - (KNEE_Y + 0.02)))) * (0.5 + 0.5 * sin(p.x * 90.0 + p.z * 70.0));
+		c *= 1.0 - crease * 0.12;
+		rough = 0.9;
+	} else {
+		// riding pants / nylon shorts: smooth stretch weave, knee darts, soft creases
+		c *= 0.95 + 0.07 * (fine - 0.5) + 0.04 * (big - 0.5);
+		float crease = leg * (1.0 - smoothstep(0.0, 0.07, abs(p.y - KNEE_Y))) * (0.5 + 0.5 * sin(p.x * 80.0 + p.z * 60.0 + p.y * 40.0));
+		c *= 1.0 - crease * 0.14;
+		c *= 1.0 - leg * stitch(p.z, p.y) * 0.4;
+		rough = fabric == 3 ? 0.7 : roughness_value;
+	}
+	return c;
+}
+
+vec3 shirt_detail(vec3 c, vec3 p, float part, inout float rough) {
+	float sleeve = step(0.5, part);
+	float fine = noise(p.xy * vec2(260.0, 520.0) + p.z * 80.0);
+	if (top_long) {
+		// mesh jersey: tiny perforation grid, a little sheen
+		vec2 g = fract(vec2(p.x + p.z, p.y) * 190.0) - 0.5;
+		c *= 1.0 - 0.07 * (1.0 - smoothstep(0.12, 0.22, length(g)));
+		rough = 0.55;
+	} else {
+		// cotton tee: slub grain, folds where it bunches at the waist and under the arms
+		float slub = noise(vec2(p.x * 40.0 + p.z * 30.0, p.y * 600.0));
+		c *= 0.95 + 0.06 * (fine - 0.5) + 0.05 * (slub - 0.5);
+		float waist = (1.0 - sleeve) * (1.0 - smoothstep(PEL_Y - 0.05, PEL_Y + 0.12, p.y));
+		float fold = 0.5 + 0.5 * sin(p.y * 70.0 + noise(vec2(p.x, p.z) * 12.0) * 6.0 + p.x * 20.0);
+		c *= 1.0 - waist * 0.13 * smoothstep(0.6, 1.0, fold);
+		float pit = (1.0 - sleeve) * (1.0 - smoothstep(0.0, 0.05, abs(p.y - (SH_Y - 0.12)))) * smoothstep(0.13, 0.18, abs(p.x));
+		c *= 1.0 - pit * 0.1;
+		rough = roughness_value;
+	}
+	// hem, cuff and collar stitching
+	float hem = (1.0 - sleeve) * stitch(p.y - (PEL_Y - (top_long ? 0.105 : 0.155)), p.x + p.z);
+	float cuff = sleeve * stitch(p.y - (cuff_y + 0.014), p.x + p.z);
+	float collar = (1.0 - sleeve) * st(NECK_Y - 0.008, p.y);
+	c *= 1.0 - collar * 0.12 * st(0.5, fract((p.x + p.z) * 220.0));
+	c *= 1.0 - (hem + cuff) * 0.35;
+	return c;
+}
+
 vec4 art(vec3 p) {
 	float u = clamp((p.x + art_rect.x) / (2.0 * art_rect.x), 0.0, 1.0);
 	// front (z < 0) is seen face-on, so the rider's right is on the left of that half
@@ -108,6 +208,11 @@ void fragment() {
 		vec4 a = art(p);
 		c = mix(c, a.rgb, a.a);
 	}
+	float rough = roughness_value;
+	c = pants ? trouser_detail(c, p, UV2.y, rough) : shirt_detail(c, p, UV2.y, rough);
 	ALBEDO = c;
-	ROUGHNESS = roughness_value;
+	ROUGHNESS = rough;
+	// cloth catches light softly at grazing angles
+	RIM = 0.35;
+	RIM_TINT = 0.6;
 }

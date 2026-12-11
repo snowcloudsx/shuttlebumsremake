@@ -35,6 +35,11 @@ var body_basis := Basis()
 var knee_out := Vector2(8.0, 8.0)     # left, right
 var elbow_out := Vector2(20.0, 20.0)
 var head_turn := 0.0
+# where the head looks (rider-local direction; ZERO = straight along the torso, as posed) and
+# which way is world up (rider-local): the bike sets them each frame
+var gaze := Vector3.ZERO
+var gaze_up := Vector3.UP
+var _pose_gaze := Vector3(INF, INF, INF)
 
 var parts := {}          # name -> MeshInstance3D
 var seg := {}            # name -> [a, b, radius] in local space
@@ -63,6 +68,11 @@ func _ready() -> void:
 
 
 func _process(_dt: float) -> void:
+	if gaze.distance_squared_to(_pose_gaze) > 0.00002:
+		_pose_gaze = gaze
+		skin.gaze = gaze
+		skin.gaze_up = gaze_up
+		_pose_pending = true
 	if _pose_pending and is_visible_in_tree():
 		skin.head_turn = head_turn
 		skin.pose_rider(seg)

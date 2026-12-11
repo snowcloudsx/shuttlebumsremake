@@ -15,6 +15,13 @@
   Changes: 4096 px textures downsized to 1024 px (colour map re-encoded as JPEG) and repacked
   as `assets/helmet/helmet.glb`; scaled and fitted to the rider's head.
 
+- **"Ski Goggles"** by [BlurryRender](https://sketchfab.com/arjunmano10), from
+  [Sketchfab](https://sketchfab.com/3d-models/ski-goggles-29bf30fb9c4d43548106c095505054a2),
+  licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+  Changes: strap textures downsized to 512 px, unused textures dropped, repacked as
+  `assets/goggles/goggles.glb`; frame flattened and scaled to the rider's face, strap stretched
+  round the helmet, recoloured from the Garage.
+
 ## Audio
 
 - **"BMX bike pedaling and wheel hub spinning or fishing reel"** by

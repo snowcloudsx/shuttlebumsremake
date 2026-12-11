@@ -54,7 +54,7 @@ func build(src: Bike, look: Dictionary, who: String) -> void:
 
 ## Their outfit and paint changed (or first build). A new sleeves / helmet type rebuilds the rider.
 func set_look(look: Dictionary) -> void:
-	var st := {"top_style": int(look.get("top_style", 0)), "helmet": int(look.get("helmet", 0))}
+	var st := GarageLook.geometry_style(look)
 	if _rider == null or st != _style:
 		var keep := _rider.global_transform if _rider else Transform3D()
 		if _rider:

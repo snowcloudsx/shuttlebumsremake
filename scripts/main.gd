@@ -64,11 +64,21 @@ func _ready() -> void:
 			Engine.max_physics_steps_per_frame = 16 * k
 	_setup_input()
 	_mark("engine + autoloads")
+	if not _auto and render_job == "":
+		# loading screen: the world is built a step at a time with a frame drawn in between;
+		# nothing rides or reads input until it's done
+		_loader = LoadingScreen.new(Terrain.STYLE_NAMES[clampi(Terrain.saved_style(), 0, Terrain.STYLE_NAMES.size() - 1)])
+		get_tree().root.add_child.call_deferred(_loader)
+		_was_paused = get_tree().paused
+		get_tree().paused = true
+		_set_main_processing(false)
+	await _load_step("Setting up the sky", 0.02)
 	_setup_env()
 	_mark("env")
 	CoEdit.recover_backup()        # a co-editing session's leftover backup of your own map
 	terrain = Terrain.new()
 	terrain.process_mode = Node.PROCESS_MODE_PAUSABLE
+	await _load_step("Shaping the terrain", 0.06)
 	var t0 := Time.get_ticks_msec()
 	terrain.generate(1337)
 	map_name = terrain.map_title()
@@ -76,26 +86,34 @@ func _ready() -> void:
 	print("terrain generated in %d ms" % (Time.get_ticks_msec() - t0))
 	add_child(terrain)
 	_mark("terrain add")
+	await _load_step("Placing jumps and features", 0.30)
 	features = EditorFeatures.new()
 	features.terrain = terrain
 	add_child(features)
 	_mark("features")
+	await _load_step("Placing rocks", 0.34)
 	add_child(TrailRocks.create(terrain))
 	_mark("rocks")
+	await _load_step("Dressing the trails", 0.40)
 	add_child(TrailProps.create(terrain))
 	_mark("props")
+	await _load_step("Laying the dirt", 0.46)
 	var trail_ground := TrailGround.create(terrain)   # sandy jump sections, scrub + pines (day2video3)
 	add_child(trail_ground)
 	_mark("trail_ground")
+	await _load_step("Growing the undergrowth", 0.52)
 	add_child(Undergrowth.create(terrain))              # ferns / bushes beside the trails (day2video2)
 	_mark("undergrowth")
+	await _load_step("Planting trees", 0.58)
 	var scenery := MapScenery.create(terrain)          # Forest trees + lake / Badlands junipers, vista ring
 	add_child(scenery)
 	_mark("scenery")
+	await _load_step("Lighting the forest", 0.64)
 	canopy = CanopyLight.create(terrain, weather, trail_ground)   # dappled light under trees (day2video4)
 	canopy.scenery = scenery
 	add_child(canopy)
 	_mark("canopy")
+	await _load_step("Building the bike", 0.68)
 	bike = Bike.new()
 	bike.terrain = terrain
 	bike.process_mode = Node.PROCESS_MODE_PAUSABLE
@@ -117,11 +135,13 @@ func _ready() -> void:
 	cam.terrain = terrain
 	add_child(cam)
 	cam.make_current()
+	await _load_step("Loading sounds", 0.86)
 	ride_audio = RideAudio.new()
 	ride_audio.bike = bike
 	ride_audio.terrain = terrain
 	add_child(ride_audio)
 	_mark("audio")
+	await _load_step("Setting up menus", 0.90)
 	hud = Hud.new()
 	hud.map_name = map_name
 	add_child(hud)
@@ -182,6 +202,7 @@ func _ready() -> void:
 	_mark("race")
 	hud.leaderboard_requested.connect(race.open_leaderboard)
 	hud.race_requested.connect(_set_race_mode)
+	await _load_step("Connecting", 0.95)
 	net = Net.new()
 	net.bike = bike
 	net.terrain = terrain
@@ -228,6 +249,9 @@ func _ready() -> void:
 	var ca := args.find("--cam")
 	if ca >= 0 and args.size() > ca + 1:
 		hud.settings["cam_mode"] = int(args[ca + 1])
+	var hl := args.find("--head")         # helmet cam head movement 0-2 (comparisons)
+	if hl >= 0 and args.size() > hl + 1:
+		hud.settings["head_look"] = int(args[hl + 1])
 	var pa := args.find("--preset")       # graphics quality preset 0-3 (benchmarks)
 	if pa >= 0 and args.size() > pa + 1:
 		Graphics.use_preset(hud.settings, int(args[pa + 1]))
@@ -239,12 +263,20 @@ func _ready() -> void:
 		hud.settings["w_time"] = float(args[ta + 1])
 	if _web:
 		get_viewport().size_changed.connect(_apply_web_resolution)
+	await _load_step("Applying settings", 0.98)
 	_apply_settings()
 	reset_bike()
 	_mark("settings+reset")
+	if _loader:
+		get_tree().paused = _was_paused
+		_set_main_processing(true)
+		_loader.finish()
+		_loader = null
 	if _web:
 		bike.warmup_dust()
 		build.warmup_cursor(bike.global_position + Vector3.UP * 0.4)
+	if args.has("--rider-shots"):
+		_rider_shots()
 	if render_job != "":
 		_render_replay(render_job)
 	elif CoEdit.instance.resume and not _auto:
@@ -259,6 +291,77 @@ func _ready() -> void:
 
 
 var _mark_ms := 0
+
+
+## Test tool: --rider-shots [--kit N] [--garage-shot]: close-up stills of the rider (model work).
+func _rider_shots() -> void:
+	for i in 90:
+		await get_tree().process_frame
+	var ka := OS.get_cmdline_user_args().find("--kit")
+	if ka >= 0:
+		var look := GarageLook.get_look()
+		GarageLook.use_kit(look, int(OS.get_cmdline_user_args()[ka + 1]))
+		var ha := OS.get_cmdline_user_args().find("--hair")
+		if ha >= 0:
+			look["hair_style"] = int(OS.get_cmdline_user_args()[ha + 1])
+		GarageLook.apply_rider(look)
+		for i in 5:
+			await get_tree().process_frame
+	if OS.get_cmdline_user_args().has("--garage-shot"):
+		hud.call("_open_garage")
+		for i in 30:
+			await get_tree().process_frame
+		var g: Node = hud.get("_garage")
+		if g and g.has_method("_show_tab"):
+			g.set("_folds_open", {"TROUSERS": true, "PROTECTION": true, "HELMET & GOGGLES": true})
+			g.call("_show_tab", g.get("_tab"))
+		for i in 10:
+			await get_tree().process_frame
+		get_viewport().get_texture().get_image().save_png(_auto_dir.path_join("garage.png"))
+		get_tree().quit()
+		return
+	bike.freeze = true
+	hud.hide()
+	var c := Camera3D.new()
+	c.fov = 40.0
+	add_child(c)
+	c.make_current()
+	var xf := bike.global_transform
+	var focus := xf.origin + Vector3.UP * 1.0
+	var views := {"front": Vector3(0, 0.25, -1), "side": Vector3(1, 0.15, 0), "back34": Vector3(-0.7, 0.3, 0.7),
+		"front34": Vector3(0.75, 0.2, -0.65), "face": Vector3(0.25, 0.35, -1),
+		"head_f": Vector3(0.35, 0.15, -1), "head_b": Vector3(-0.6, 0.25, 0.8), "head_s": Vector3(1, 0.1, 0.05)}
+	var head := focus + Vector3.UP * 0.45
+	var gog := get_tree().root.find_child("Goggles", true, false) as Node3D
+	if gog:
+		head = gog.global_transform * (RiderSkin.rest_poses()[RiderSkin.B.HEAD].affine_inverse() * Vector3(0, RiderSkin.NECK_Y + 0.17, 0))
+	for n: String in views:
+		var d: Vector3 = xf.basis * (views[n] as Vector3).normalized()
+		var dist := 1.4 if n == "face" else (0.75 if n.begins_with("head") else 3.4)
+		var f := head if n == "face" or n.begins_with("head") else focus
+		c.look_at_from_position(f + d * dist, f, Vector3.UP)
+		for k in 4:
+			await get_tree().process_frame
+		get_viewport().get_texture().get_image().save_png(_auto_dir.path_join("rider_%s.png" % n))
+	get_tree().quit()
+var _loader: LoadingScreen
+var _was_paused := false
+
+
+## Loading screen: shows the next step and lets a frame draw before it runs.
+func _load_step(text: String, done: float) -> void:
+	if _loader == null:
+		return
+	_loader.step(text, done)
+	await get_tree().process_frame
+
+
+func _set_main_processing(on: bool) -> void:
+	set_process(on)
+	set_physics_process(on)
+	set_process_input(on)
+	set_process_unhandled_input(on)
+	set_process_unhandled_key_input(on)
 
 
 ## Startup timing (--bench only): prints the ms spent since the previous mark.
@@ -531,6 +634,7 @@ func _apply_settings() -> void:
 	cam.base_fov = s["fov"]
 	cam.ride_motion = s["ride_motion"]
 	HeadCam.fisheye = float(s.get("fisheye", HeadCam.FISHEYE))
+	HeadCam.look_mode = int(s.get("head_look", 1))
 	Bike.TireDust.roost_enabled = bool(s.get("dust_roost", true))
 	if int(s.get("cam_mode", 0)) != cam.mode:
 		cam.set_mode(int(s.get("cam_mode", 0)))
@@ -1094,6 +1198,7 @@ func _bench_frame() -> void:
 		# sampled here and now (the camera itself updates later in the frame)
 		_bench_cam.append(bike.head_transform().origin if OS.get_cmdline_user_args().has("--bench-head")
 			else bike.get_global_transform_interpolated().origin)
+		_bench_fwd.append(-cam.global_transform.basis.z)
 		_bench_dt.append((Engine.get_physics_frames() + Engine.get_physics_interpolation_fraction()) / float(Engine.physics_ticks_per_second))
 	if _split_key != "":
 		if not _split_acc.has(_split_key):
@@ -1106,6 +1211,7 @@ func _bench_frame() -> void:
 var _split_key := ""
 var _bench_cam := PackedVector3Array()
 var _bench_dt := PackedFloat64Array()
+var _bench_fwd := PackedVector3Array()
 
 
 func _bench_report() -> void:
@@ -1193,6 +1299,21 @@ func _bench_report() -> void:
 			jit += (v2 - v1).length()
 			nj += 1
 		print("  camera judder (mean frame-to-frame velocity change): %.3f m/s" % (jit / maxf(nj, 1)))
+		# view jitter: frame-to-frame change of the view's turn rate (deg/s), and its mean turn rate
+		var rj := 0.0
+		var rr := 0.0
+		var nr := 0
+		for i in range(2, _bench_fwd.size()):
+			var d1 := _bench_dt[i - 1] - _bench_dt[i - 2]
+			var d2 := _bench_dt[i] - _bench_dt[i - 1]
+			if d1 < 0.0005 or d2 < 0.0005:
+				continue
+			var w1 := rad_to_deg(_bench_fwd[i - 2].angle_to(_bench_fwd[i - 1])) / d1
+			var w2 := rad_to_deg(_bench_fwd[i - 1].angle_to(_bench_fwd[i])) / d2
+			rj += absf(w2 - w1)
+			rr += w2
+			nr += 1
+		print("  view jitter %.2f deg/s per frame, mean turn rate %.1f deg/s" % [rj / maxf(nr, 1), rr / maxf(nr, 1)])
 		var hitches := _bench_rows.filter(func(r: Array) -> bool: return float(r[0]) > 25.0)
 		print("  hitches >25 ms: %d  %s" % [hitches.size(), str(hitches.map(func(r: Array) -> int: return int(r[0])).slice(0, 12))])
 		for k in names.size():
