@@ -988,11 +988,14 @@ static func _neutral_pose() -> Dictionary:
 
 ## Pose editor: hang the bike still where it is and hold the rider exactly in pose id, laid over
 ## as the pose says, with the body upright. Call again to switch poses; end_preview() resumes.
-func preview_pose(id: String) -> void:
+## at: optional transform to hold the bike at (the Garage shows it upright in the sky).
+func preview_pose(id: String, at: Variant = null) -> void:
 	if _preview_id == "":
 		var yaw := Vector3(-global_basis.z.x, 0.0, -global_basis.z.z)
 		yaw = yaw.normalized() if yaw.length_squared() > 0.01 else Vector3.FORWARD
 		_preview_xf = Transform3D(Basis.looking_at(yaw, Vector3.UP), global_position + Vector3.UP * 0.4)
+		if at is Transform3D:
+			_preview_xf = at
 		_preview_freeze = freeze
 		freeze = true
 		linear_velocity = Vector3.ZERO

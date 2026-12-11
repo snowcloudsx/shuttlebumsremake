@@ -30,13 +30,13 @@ var _cam: Camera3D
 var _prev_cam: Camera3D
 var _yaw := 2.35
 var _pitch := 0.16
-var _dist := 3.5
+var _dist := 4.4
 var _dragging := false
 var _kit_buttons: Array[Button] = []
 var _design := ""          # "shirt" / "pants" / "helmet" while the outfit designer is open
 var _designer: GarageDesigner
 var _focus := Vector3.ZERO     # smoothed camera target
-var _want_dist := 3.5
+var _want_dist := 4.4
 var _want_yaw := NAN           # NAN = free (auto-turn / drag)
 var _painting3d := false
 var _open_palette: Control         # the one colour palette that's open (one at a time)
@@ -57,6 +57,7 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_PASS
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_look = GarageLook.get_look()
+	_enter_showroom()
 	_build_ui()
 	_setup_camera()
 	_show_tab(0)
@@ -73,6 +74,7 @@ func back() -> void:
 
 func close() -> void:
 	GarageLook.save()
+	_leave_showroom()
 	if _prev_cam and is_instance_valid(_prev_cam):
 		_prev_cam.current = true
 	if _cam:
@@ -80,6 +82,49 @@ func close() -> void:
 		_cam = null
 	set_process(false)
 	closed.emit()
+
+
+# ------------------------------------------------------------------ showroom
+
+## The Garage shows the bike and rider upright, alone in the sky: high above wherever they
+## were (the fog hides the ground that far down), so the map, a crash or the trail never
+## clutter the preview. Everything goes back exactly as it was when the Garage closes.
+const SHOWROOM_LIFT := 900.0
+var _saved_xf := Transform3D()
+var _saved_freeze := false
+var _in_showroom := false
+
+
+func _enter_showroom() -> void:
+	var b := bike as Bike
+	if b == null or _in_showroom:
+		return
+	var main := get_tree().current_scene
+	if b.is_crashed and main and main.has_method("reset_bike"):
+		main.call("reset_bike")          # a crashed bike comes back upright with its rider
+	_saved_xf = b.global_transform
+	_saved_freeze = b.freeze
+	var yaw := Vector3(-_saved_xf.basis.z.x, 0.0, -_saved_xf.basis.z.z)
+	yaw = yaw.normalized() if yaw.length_squared() > 0.01 else Vector3.FORWARD
+	var at := Transform3D(Basis.looking_at(yaw, Vector3.UP), _saved_xf.origin + Vector3.UP * SHOWROOM_LIFT)
+	b.preview_pose("neutral", at)
+	b.reset_physics_interpolation()
+	_in_showroom = true
+
+
+func _leave_showroom() -> void:
+	var b := bike as Bike
+	if b == null or not _in_showroom:
+		return
+	_in_showroom = false
+	b.end_preview()
+	b.global_transform = _saved_xf
+	b.freeze = _saved_freeze
+	b.linear_velocity = Vector3.ZERO
+	b.angular_velocity = Vector3.ZERO
+	b.reset_physics_interpolation()
+	if b.rider:
+		b.rider.update_pose()
 
 
 # ------------------------------------------------------------------ preview camera
@@ -101,7 +146,7 @@ func _setup_camera() -> void:
 func _target() -> Vector3:
 	var sk := _rider()
 	if _design == "" or sk == null:
-		return bike.global_position + Vector3.UP * 0.85
+		return bike.global_position + Vector3.UP * 0.62
 	var s := sk.skeleton
 	var bone := func(b: int) -> Transform3D: return s.global_transform * s.get_bone_global_pose(b)
 	match _design:
@@ -113,7 +158,7 @@ func _target() -> Vector3:
 			return hip.lerp(knees, 0.6)
 		"helmet":
 			return (bone.call(RiderSkin.B.HEAD) as Transform3D) * Vector3(0, 0.19, 0)
-	return bike.global_position + Vector3.UP * 0.85
+	return bike.global_position + Vector3.UP * 0.62
 
 
 ## The rider shown in the garage (the live skin nearest the bike).
@@ -303,7 +348,7 @@ func _show_tab(i: int) -> void:
 	_confirm_delete = 0
 	if _designer != null and _design == "":
 		_want_yaw = NAN        # leaving the designer: back to the slow turntable
-		_want_dist = 3.5
+		_want_dist = 4.4
 		_pitch = 0.16
 	_designer = null
 	if _design != "":
