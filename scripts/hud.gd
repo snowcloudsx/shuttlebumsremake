@@ -23,7 +23,7 @@ var settings := {
 	"cam_distance": 4.3, "cam_height": 1.6, "fov": 70.0, "fisheye": 0.3, "head_look": 1,
 	"ride_motion": 0.8, "ride_volume": 0.8, "amb_volume": 0.7,
 	"steer_sens": 1.0, "whip_strength": 1.0, "pop_strength": 1.0,
-	"invert_lean": false, "show_controls": true, "show_telemetry": not OS.has_feature("web"),
+	"invert_lean": false, "show_controls": true, "show_telemetry": false,
 	"qe_whips": true, "beta_whip": false, "ghost": true, "online": true, "show_riders": true,
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true,
 }
@@ -192,6 +192,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	# the crash line ("Hit the ground - Y / R to reset") stays behind menus, not on top of them
+	_crash.visible = _crash.text != "" and not is_menu_open()
 	if not visible:
 		return
 	if _impact_warmup > 0:
