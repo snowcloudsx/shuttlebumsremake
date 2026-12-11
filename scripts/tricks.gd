@@ -12,8 +12,8 @@ extends CanvasLayer
 ## the rider pose); while a hand is off the bar there is no steering or whipping; landing with a
 ## hand off the bar or a foot off its pedal is a crash. Tricks start only in the air.
 
-const FULL_MOUSE := 240.0        # pixels of mouse travel for a full extension
-const OUT_RATE := 3.4            # extension per second going out (~0.3 s to full)
+const FULL_MOUSE := 110.0        # pixels of mouse travel for a full stick (user: more sensitive)
+const OUT_RATE := 4.8            # extension per second going out (~0.2 s to full)
 const BACK_RATE := 4.2           # ... and coming back (~0.25 s)
 const KEY_RATE := 3.0            # how fast Shift + arrows push the stick
 ## kind -> [label, hands (left, right), feet (left, right), stick direction]
@@ -104,13 +104,14 @@ func _physics_process(delta: float) -> void:
 		bike.in_whip = 0.0
 		bike.in_rear_whip = 0.0
 	var air := bike.since_ground > 0.12
-	# a trick is picked by the stick's direction and kept until the limbs are back on the bike
-	if ext < 0.03 and stick.length() > 0.25 and air:
-		kind = _nearest(stick)
+	# the stick's direction picks the trick (every direction maps to one); pointing somewhere
+	# else mid-air pulls the current trick back in and starts the new one
+	var wanted_kind := _nearest(stick) if stick.length() > 0.12 else ""
+	if ext < 0.03 and wanted_kind != "" and air:
+		kind = wanted_kind
 	var want := 0.0
-	if held and air and kind != "" and stick.length() > 0.15:
-		var d: Vector2 = TRICKS[kind][3]
-		want = clampf((stick.dot(d) - 0.15) / 0.75, 0.0, 1.0)
+	if held and air and kind != "" and wanted_kind == kind:
+		want = clampf((stick.length() - 0.1) / 0.5, 0.0, 1.0)      # full at ~65 px of mouse
 	ext = move_toward(ext, want, (OUT_RATE if want > ext else BACK_RATE) * delta)
 	if ext <= 0.0:
 		kind = ""
@@ -124,16 +125,18 @@ func _physics_process(delta: float) -> void:
 	_show_label(delta)
 
 
+## Four wide sectors, no gaps: up = no-hander, down = tuck; to the side, the upper half is the
+## can-can and the lower half the one-footer (left or right foot by side).
 func _nearest(s: Vector2) -> String:
-	var best := ""
-	var best_dot := 0.5                       # within ~60 deg of a direction
-	for k: String in TRICKS:
-		var d: Vector2 = TRICKS[k][3]
-		var dd := s.normalized().dot(d.normalized())
-		if dd > best_dot:
-			best_dot = dd
-			best = k
-	return best
+	var a := rad_to_deg(atan2(s.y, s.x))      # 0 = right, 90 = up
+	if a > 50.0 and a < 130.0:
+		return "no_hander"
+	if a < -50.0 and a > -130.0:
+		return "tuck"
+	var left := absf(a) > 90.0
+	if s.y >= 0.0:
+		return "canacan_l" if left else "canacan_r"
+	return "one_foot_l" if left else "one_foot_r"
 
 
 func _set_contacts(amount: float) -> void:
