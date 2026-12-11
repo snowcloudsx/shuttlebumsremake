@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loam: download</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  html, body { margin: 0; background: #000; color: #fff; font-family: "Source Code Pro", ui-monospace, Consolas, monospace; }
+  main { max-width: 760px; margin: 0 auto; padding: 56px 24px 80px; }
+  h1 { font-size: 28px; font-weight: 700; margin: 0 0 28px; }
+  .buttons a { display: inline-block; color: #000; background: #fff; text-decoration: none; font-weight: 600;
+    padding: 12px 22px; margin: 0 12px 12px 0; border: 1px solid #fff; }
+  .buttons a.alt { color: #fff; background: #000; }
+  .buttons a:hover { opacity: 0.85; }
+  .note { font-size: 13px; line-height: 1.6; margin: 8px 0 44px; }
+  h2 { font-size: 18px; font-weight: 700; margin: 0 0 18px; padding-top: 8px; border-top: 1px solid #fff; }
+  h3 { font-size: 15px; font-weight: 600; margin: 30px 0 8px; }
+  ul { margin: 0; padding-left: 20px; }
+  li { line-height: 1.6; font-size: 14px; margin-bottom: 4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Loam</h1>
+  <div class="buttons">
+    <a href="/desktop/loam-prod.zip">Download for Windows</a>
+    <a class="alt" href="/">Play in browser</a>
+  </div>
+  <p class="note" id="note">Windows 10 / 11, about 50 MB. Unzip and run loam.exe. It updates itself when a new version is out.</p>
+
+  <h2>Changelog</h2>
+
+  <h3>December 11</h3>
+  <ul>
+    <li>New "Realistic" graphics style (Settings &gt; Graphics): film-like colour, ground detail, ambient occlusion and sharper shadows on desktop.</li>
+    <li>Smooth at uncapped frame rates: no more stutter between physics steps.</li>
+    <li>Head movement: your rider looks where they're going, into turns and at landings (Settings &gt; Camera).</li>
+    <li>Loading screen while the world builds.</li>
+    <li>New rider model: new body shape, trouser styles (riding pants, baggy jeans, work pants, baggy shorts), chest and knee armour, a new half-shell helmet and three new kits.</li>
+    <li>Real goggles and hair styles.</li>
+    <li>Tree flicker fixed.</li>
+  </ul>
+
+  <h3>December 10</h3>
+  <ul>
+    <li>Two new maps: Badlands and Forest. Switch maps from the main menu.</li>
+    <li>Freeride tools in the Workshop: spines, chutes, drops, hips and benches.</li>
+    <li>Trails, berms and bank walls show the real result before you build, and "Polish" irons out bumps along built lines.</li>
+    <li>Better performance: about half the draw calls.</li>
+  </ul>
+
+  <h3>December 9</h3>
+  <ul>
+    <li>The game is now called Loam, with a new look and new menus.</li>
+    <li>New map: Ridgelands, tall rounded grass ridges with long flowing runs.</li>
+    <li>Replays rebuilt: every jump and crash marked on the timeline, speed graph, filmer cameras, Pan &amp; follow, Free cam, camera keyframes, auto edit, slow-mo, and Save video on desktop.</li>
+    <li>Workshop: new toolbar, Blocks tool, trace rides (keep a test ride's line), named start flags, bank walls, packed sand, and Build together to edit a map live with friends.</li>
+    <li>Riding: deeper berm lean, slides, a carve pose, big roost clouds and carve ruts.</li>
+    <li>Crashes: realistic ragdoll joints, and the riderless bike no longer gets launched.</li>
+    <li>Garage: suspension tuning (spring, compression, rebound, bottom-out). Stiffer setups survive bigger landings.</li>
+    <li>The desktop game now updates itself.</li>
+  </ul>
+</main>
+<script>
+  fetch('/desktop/version.json?t=' + Date.now()).then(r => r.json()).then(v => {
+    const s = String(v.version);
+    document.getElementById('note').insertAdjacentText('afterbegin',
+      'Version ' + s.slice(0, 4) + '-' + s.slice(4, 6) + '-' + s.slice(6, 8) + '. ');
+  }).catch(() => {});
+</script>
+</body>
+</html>
