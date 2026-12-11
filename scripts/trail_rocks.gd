@@ -669,61 +669,96 @@ func _rock(g: Geo, rng: RandomNumberGenerator, p: Vector2, r: float, h: float, y
 		g.flat(w.call(top[i]), w.call(top[j]), w.call(apex), up, col.call(top[i], 0.95), col.call(top[j], 0.95), cu)
 
 
-## A huge jagged limestone boulder: four irregular rings and a peak, flat-shaded so every facet
-## reads; pale grey with darker crack faces and an earthy stain where it meets the ground.
+## A big weathered limestone boulder: a lumpy rounded dome (7 rings x 13-15 sides, smooth
+## normals with a touch of faceting left in), darker in its crevices and stained earthy where it
+## meets the ground. Reads as rock next to the Realistic style instead of a faceted gem.
 func _boulder(g: Geo, rng: RandomNumberGenerator, it: Dictionary) -> void:
 	var p: Vector2 = it["p"]
 	var r: float = it["r"]
 	var h: float = it["h"]
 	var yaw: float = it["yaw"]
 	var o := _ground(p)
-	var up := (Vector3.UP + Vector3(rng.randf_range(-1.0, 1.0), 0.0, rng.randf_range(-1.0, 1.0)) * 0.22).normalized()
+	var up := (Vector3.UP + Vector3(rng.randf_range(-1.0, 1.0), 0.0, rng.randf_range(-1.0, 1.0)) * 0.18).normalized()
 	var fwd := Vector3(cos(yaw), 0.0, sin(yaw))
 	fwd = (fwd - up * fwd.dot(up)).normalized()
 	var b := Basis(fwd, up, fwd.cross(up))
-	var sides := rng.randi_range(7, 9)
-	var el := rng.randf_range(0.6, 1.0)
-	var ys := [-0.3, 0.18, 0.55, 0.84]
-	var rads := [0.95, 1.0, 0.8, 0.42]
-	var rings: Array = []
+	var sides := rng.randi_range(13, 15)
+	var el := rng.randf_range(0.62, 1.0)
+	var ys := [-0.3, 0.0, 0.25, 0.5, 0.7, 0.85, 0.95]
+	var rads := [0.9, 1.0, 1.0, 0.93, 0.76, 0.52, 0.24]
+	# a few big lumps around the rock and up it, plus fine grit, so no two boulders match
+	var ph := [rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU]
+	var lumps := func(a: float, t: float) -> float:
+		return 0.11 * sin(2.0 * a + ph[0] + t * 2.0) + 0.07 * sin(3.0 * a + ph[1] - t * 3.0) + 0.05 * sin(5.0 * a + ph[2])
+	var grid: Array = []          # rings of local positions
 	var a0 := rng.randf() * TAU
 	for k in ys.size():
 		var ring := PackedVector3Array()
+		var t := float(k) / (ys.size() - 1)
 		for i in sides:
-			var a := a0 + TAU * (i + rng.randf_range(-0.25, 0.25)) / sides
-			var rr: float = r * rads[k] * rng.randf_range(0.72, 1.15)
-			var y: float = h * (ys[k] + rng.randf_range(-0.09, 0.09))
+			var a := a0 + TAU * (i + rng.randf_range(-0.12, 0.12)) / sides
+			var rr: float = r * rads[k] * (1.0 + lumps.call(a, t) + rng.randf_range(-0.04, 0.04))
+			var y: float = h * (ys[k] + rng.randf_range(-0.03, 0.03))
 			ring.append(Vector3(cos(a) * rr, y, sin(a) * rr * el))
-		rings.append(ring)
-	var apex := Vector3(rng.randf_range(-0.2, 0.2) * r, h * rng.randf_range(0.95, 1.08), rng.randf_range(-0.2, 0.2) * r)
-	var base := GREY * rng.randf_range(0.9, 1.04)
-	var face := func(a: Vector3, bb: Vector3, c: Vector3) -> void:
-		var cen := (a + bb + c) / 3.0
-		var out_l := Vector3(cen.x, (cen.y - h * 0.3) * 0.6, cen.z)
-		var nrm := (bb - a).cross(c - a)
-		if nrm.dot(out_l) < 0.0:
-			nrm = -nrm
-		nrm = (b * nrm).normalized()
-		var col: Color = base * lerpf(0.6, 1.05, clampf(nrm.y * 0.5 + 0.5, 0.0, 1.0))
-		if rng.randf() < 0.14:
-			col *= 0.58                     # crack / shadowed facet
-		var ca := col.lerp(STAIN, 0.6 * (1.0 - smoothstep(-0.05, h * 0.3, a.y)))
-		var cb := col.lerp(STAIN, 0.6 * (1.0 - smoothstep(-0.05, h * 0.3, bb.y)))
-		var cc := col.lerp(STAIN, 0.6 * (1.0 - smoothstep(-0.05, h * 0.3, c.y)))
-		ca.a = 1.0
-		cb.a = 1.0
-		cc.a = 1.0
-		g.flat(o + b * a, o + b * bb, o + b * c, b * out_l, ca, cb, cc)
-	for k in ys.size() - 1:
-		var lo: PackedVector3Array = rings[k]
-		var hi: PackedVector3Array = rings[k + 1]
+		grid.append(ring)
+	var apex := Vector3(rng.randf_range(-0.12, 0.12) * r, h * rng.randf_range(0.98, 1.04), rng.randf_range(-0.12, 0.12) * r)
+	# smooth normals: each vertex averages the faces around it
+	var nk := ys.size()
+	var nrm: Array = []           # flat: ring k, side i -> k * sides + i
+	nrm.resize(nk * sides)
+	nrm.fill(Vector3.ZERO)
+	var apex_n := Vector3.ZERO
+	var add_face := func(ka: int, ia: int, kb: int, ib: int, kc: int, ic: int) -> void:
+		var pa: Vector3 = apex if ka < 0 else grid[ka][ia]
+		var pb: Vector3 = apex if kb < 0 else grid[kb][ib]
+		var pc: Vector3 = apex if kc < 0 else grid[kc][ic]
+		var fn := (pb - pa).cross(pc - pa)
+		var cen := (pa + pb + pc) / 3.0
+		if fn.dot(Vector3(cen.x, cen.y - h * 0.3, cen.z)) < 0.0:
+			fn = -fn
+		for e: Array in [[ka, ia], [kb, ib], [kc, ic]]:
+			if e[0] < 0:
+				apex_n += fn
+			else:
+				nrm[int(e[0]) * sides + int(e[1])] += fn
+	var tris: Array = []
+	for k in nk - 1:
 		for i in sides:
-			var j := (i + 1) % sides
-			face.call(lo[i], lo[j], hi[j])
-			face.call(lo[i], hi[j], hi[i])
-	var top: PackedVector3Array = rings[ys.size() - 1]
+			var jn := (i + 1) % sides
+			tris.append([k, i, k, jn, k + 1, jn])
+			tris.append([k, i, k + 1, jn, k + 1, i])
 	for i in sides:
-		face.call(top[i], top[(i + 1) % sides], apex)
+		tris.append([nk - 1, i, nk - 1, (i + 1) % sides, -1, 0])
+	for t3: Array in tris:
+		add_face.call(t3[0], t3[1], t3[2], t3[3], t3[4], t3[5])
+	var base := GREY * rng.randf_range(0.92, 1.05)
+	var colour := func(q: Vector3, n: Vector3) -> Color:
+		var wn := (b * n).normalized()
+		var col: Color = base * lerpf(0.62, 1.06, clampf(wn.y * 0.5 + 0.5, 0.0, 1.0))
+		# crevices: where the surface dips inward between lumps, it's darker
+		var radial := Vector2(q.x, q.z).length()
+		col *= lerpf(0.78, 1.0, smoothstep(r * 0.55, r * 0.95, radial) if q.y < h * 0.6 else 1.0)
+		col = col.lerp(STAIN, 0.6 * (1.0 - smoothstep(-0.05, h * 0.28, q.y)))
+		col.a = 1.0
+		return col
+	for t3: Array in tris:
+		var pts: Array = []
+		var ns: Array = []
+		for e in 3:
+			var kk: int = t3[e * 2]
+			var ii: int = t3[e * 2 + 1]
+			pts.append(apex if kk < 0 else grid[kk][ii])
+			var vn: Vector3 = apex_n if kk < 0 else nrm[kk * sides + ii]
+			ns.append(vn.normalized())
+		# keep a hint of the facet so it still reads as stone, not clay
+		var fn: Vector3 = ((pts[1] as Vector3) - pts[0]).cross((pts[2] as Vector3) - pts[0]).normalized()
+		if fn.dot(ns[0] + ns[1] + ns[2]) < 0.0:
+			fn = -fn
+		var wn: Array = []
+		for e in 3:
+			wn.append((b * ((ns[e] as Vector3).lerp(fn, 0.25))).normalized())
+		g.tri(o + b * pts[0], o + b * pts[1], o + b * pts[2], wn[0], wn[1], wn[2],
+			colour.call(pts[0], ns[0]), colour.call(pts[1], ns[1]), colour.call(pts[2], ns[2]))
 
 
 func _quad(g: Geo, w: Callable, col: Callable, a: Vector3, b: Vector3, c: Vector3, d: Vector3, outward: Vector3) -> void:
