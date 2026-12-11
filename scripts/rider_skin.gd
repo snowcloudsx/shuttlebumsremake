@@ -44,7 +44,7 @@ const SHIRT := Color(0.94, 0.94, 0.93)
 const PANTS := Color(0.07, 0.07, 0.08)
 const SKIN := Color(0.86, 0.66, 0.52)
 const GLOVE := Color(0.06, 0.06, 0.06)
-const CUFF := Color(0.58, 0.60, 0.66)     # the grey gauntlet cuff of the glove (Download(14))
+const CUFF := Color(0.66, 0.66, 0.68)     # the grey gauntlet cuff of the glove (Download(14))
 const HELMET := Color(0.95, 0.95, 0.96)
 const STRIPE := Color(0.04, 0.04, 0.05)
 const LENS := Color(0.03, 0.03, 0.04)
@@ -727,9 +727,10 @@ static func _glove(st: SurfaceTool, st_cuff: SurfaceTool, s: float) -> void:
 	var at := func(along: float, phi_deg: float, r: float) -> Vector3:
 		var ph := deg_to_rad(phi_deg)
 		return g + Vector3(inside * along, cos(ph) * r, -sin(ph) * r)
-	# short glove cuff over the wrist with a thin grey trim at its edge
-	_loft(st, [[WR_Y + 0.05, 0.035, 0.031, cx], [WR_Y + 0.03, 0.038, 0.033, cx], [WR_Y + 0.005, 0.039, 0.032, cx]], 16, wa)
-	_loft(st_cuff, [[WR_Y + 0.058, 0.0355, 0.0315, cx], [WR_Y + 0.048, 0.0365, 0.0325, cx]], 16, wa, Transform3D(), 0.0, 0.0, 1, 0)
+	# light-grey glove cuff over the wrist (Download(14)): a band about a hand long, a little wider
+	# than the forearm, ending where the black glove starts
+	_loft(st_cuff, [[WR_Y + 0.08, 0.0345, 0.031, cx], [WR_Y + 0.065, 0.040, 0.0355, cx],
+		[WR_Y + 0.035, 0.042, 0.036, cx], [WR_Y + 0.012, 0.041, 0.034, cx]], 16, wa, Transform3D(), 0.0, 0.0, 1, 0)
 	# glove body from the wrist down to the knuckles (back of the hand + palm)
 	_loft(st, [[WR_Y + 0.02, 0.038, 0.029, cx], [WR_Y - 0.01, 0.043, 0.026, cx, -0.002],
 		[g.y + 0.032, 0.044, 0.022, cx, -0.002], [g.y + 0.018, 0.038, 0.017, cx, 0.003]], 16, wh)
