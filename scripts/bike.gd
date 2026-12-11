@@ -662,9 +662,11 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			# (only riding on both wheels, roughly level fore-aft: not in wheelies / loop-outs)
 			var riding := 1.0 if n_ground == 2 and absf(fwd.dot(avg_normal)) < 0.45 else 0.0
 			var pick := smoothstep(0.02, 0.25, over) * riding
-			# (user: more nimble) rider body lean ~40% stiffer, damping scaled to match so it doesn't wobble
-			var tq_cap := 1000.0 + 2200.0 * pick
-			var tq := clampf((2100.0 + 4000.0 * pick) * (lean_target - lean) - (450.0 + 450.0 * pick) * lean_rate,
+			# (user: more nimble) rider body lean ~40% stiffer, damping scaled to match so it doesn't
+			# wobble; only riding on both wheels (in a wheelie / loop-out it would hold the bike up)
+			var tq_cap := lerpf(760.0, 1000.0, riding) + 2200.0 * pick
+			var tq := clampf((lerpf(1500.0, 2100.0, riding) + 4000.0 * pick) * (lean_target - lean)
+					- (lerpf(380.0, 450.0, riding) + 450.0 * pick) * lean_rate,
 					-tq_cap, tq_cap) * g
 			# hard guard: never lay it down far enough for the rider to touch (torso ~75 deg)
 			# (relative to the ground: on a berm wall the bike can lie much further over)
