@@ -189,7 +189,14 @@ func _set_pose() -> void:
 		bike.rider.trick = {"kind": "tuck", "amount": e, "hands": Vector2(e, e), "feet": Vector2.ZERO}
 	elif feet > 0.0:
 		var f := feet * feet * (3.0 - 2.0 * feet)
-		bike.rider.trick = {"kind": "tailwhip", "amount": f, "hands": Vector2.ZERO, "feet": Vector2(f, f)}
+		# the body twists against the frame (angular momentum), most while it's spinning fastest;
+		# the kick foot shoves the back end for the first quarter turn
+		var way := signf(whip_speed) if whip_speed != 0.0 else signf(whip_angle)
+		var twist := -way * 0.35 * clampf(absf(whip_speed) / WHIP_MAX, 0.0, 1.0) * f
+		var phase := absf(whip_angle) / TAU
+		var kick := (1.0 - smoothstep(0.05, 0.3, phase)) * f if whip_count == 0 and whip_speed != 0.0 else 0.0
+		bike.rider.trick = {"kind": "tailwhip", "amount": f, "hands": Vector2.ZERO, "feet": Vector2(f, f),
+			"twist": twist, "kick": kick, "kick_side": -way}
 	elif not bike.rider.trick.is_empty():
 		bike.rider.trick = {}
 

@@ -123,7 +123,8 @@ func rest_pelvis() -> Vector3:
 func upper_basis() -> Basis:
 	if body_on:
 		return body_basis
-	return Basis(Vector3.UP, counter_yaw) * Basis(Vector3.FORWARD, counter_roll + body_lean)
+	var twist := float(trick.get("twist", 0.0))      # tailwhip: the body turns against the frame
+	return Basis(Vector3.UP, counter_yaw + twist) * Basis(Vector3.FORWARD, counter_roll + body_lean)
 
 
 func _torso_dir(cb: Basis) -> Vector3:
@@ -132,7 +133,7 @@ func _torso_dir(cb: Basis) -> Vector3:
 	if tr_amt > 0.0:
 		match str(trick.get("kind", "")):
 			"tuck": alpha = lerpf(alpha, 84.0, tr_amt)            # chest right down over the bars
-			"tailwhip": alpha = lerpf(alpha, alpha - 8.0, tr_amt)  # sits up a little over the spinning frame
+			"tailwhip": alpha = lerpf(alpha, 22.0, tr_amt)        # stands up tall, arms pushing the bars out
 	alpha = deg_to_rad(alpha)
 	return cb * Vector3(0, cos(alpha), -sin(alpha))
 
@@ -190,6 +191,7 @@ func update_pose() -> void:
 	var tr_h: Vector2 = trick.get("hands", Vector2.ZERO)
 	var tr_f: Vector2 = trick.get("feet", Vector2.ZERO)
 	look += Vector4(tr_h.x, tr_h.y, tr_f.x, tr_f.y) * 1000.0   # a trick moving also re-poses
+	look.x += (float(trick.get("twist", 0.0)) + float(trick.get("kick", 0.0))) * 1000.0
 	const POSE_EPSILON_SQUARED := 0.00000012
 	if hips.distance_squared_to(_pose_hips) < POSE_EPSILON_SQUARED 			and shoulders.distance_squared_to(_pose_shoulders) < POSE_EPSILON_SQUARED 			and contact.distance_squared_to(_pose_contact) < POSE_EPSILON_SQUARED 			and body.is_equal_approx(_pose_body) and look.is_equal_approx(_pose_look) and is_equal_approx(head_turn, _pose_head):
 		return
@@ -210,7 +212,7 @@ func update_pose() -> void:
 	if tr_amt > 0.0:
 		match str(trick.get("kind", "")):
 			"tuck": pel = pel.lerp(Vector3(0.0, 0.46, 0.20), tr_amt)      # low over the top tube: bike pulled up to the chest, knees up
-			"tailwhip": pel += Vector3(0.0, 0.04, -0.03) * tr_amt         # up off the bike so the frame clears
+			"tailwhip": pel += Vector3(0.0, 0.12, 0.04) * tr_amt          # springs up off the bike so the frame passes under
 	var tdir := _torso_dir(cb)
 	var side_v := cb * Vector3.RIGHT
 	var neck := pel + tdir * L_TORSO
@@ -252,8 +254,12 @@ func update_pose() -> void:
 		if str(trick.get("kind", "")) == "tuck":
 			k_pinch = 16.0 * float(trick.get("amount", 0.0))    # knees squeeze the frame up to the chest
 		if foot_off > 0.001:
-			# tailwhip: feet off the pedals and spread wide so the frame can swing round between them
-			var free := hip + Vector3(side * 0.30, -0.66, -0.06)
+			# tailwhip: knees up and out wide, feet lifted above the frame so it circles underneath
+			var free := hip + Vector3(side * 0.40, -0.34, 0.02)
+			# the kick: at the start one foot shoves the back end round (back and down)
+			var kick := float(trick.get("kick", 0.0))
+			if kick > 0.0 and side == float(trick.get("kick_side", 1.0)):
+				free = free.lerp(hip + Vector3(side * 0.10, -0.78, 0.36), kick)
 			free = hip + (free - hip).limit_length(L_TH + L_SH - 0.03)
 			foot = foot.lerp(free, foot_off)
 		var k_out: float = (knee_out.x if side < 0.0 else knee_out.y) - k_pinch

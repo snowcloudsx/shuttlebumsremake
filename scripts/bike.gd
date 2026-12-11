@@ -1527,12 +1527,18 @@ func _update_bike_visual() -> void:
 	_rear_spin.basis = Basis(Vector3.RIGHT, _spin[0])
 	# front: steer about the V10 head axis; lowers + wheel slide along it with fork travel
 	_steer.basis = Basis(V10_STEER_AXIS.normalized(), -lerpf(_ip_steer, steer, f))
-	# tailwhip: everything but the bars / fork turns round the head tube (claude-b0, tricks beta)
+	# tailwhip (claude-b0, tricks beta): the frame circles flat under the rider round a near-vertical
+	# axis through the head tube (the rider pushes the bars out and the bike comes up level, so
+	# the frame swings at knee height rather than up the raked head angle); the bars and fork are
+	# held where they were
 	if tailwhip_angle != 0.0:
-		var ax := V10_STEER_AXIS.normalized()
+		var ax := Vector3(0, 1, 0.12).normalized()
 		var spin := Basis(ax, tailwhip_angle)
-		_v10.transform = Transform3D(spin, V10_STEER_PIVOT - spin * V10_STEER_PIVOT) * Transform3D(Basis(), Vector3(0, -V10_DROP, 0))
-		_steer.basis = Basis(ax, -tailwhip_angle) * _steer.basis
+		var home := Transform3D(Basis(), Vector3(0, -V10_DROP, 0))
+		var whip_piv := V10_STEER_PIVOT + Vector3(0, 0.1, 0)
+		var xf := Transform3D(spin, whip_piv - spin * whip_piv) * home
+		_v10.transform = xf
+		_steer.transform = xf.affine_inverse() * home * _steer.transform
 	elif _v10.basis != Basis():
 		_v10.transform = Transform3D(Basis(), Vector3(0, -V10_DROP, 0))
 	_fork_lower.position = (HUB_FRONT - (V10_STEER_PIVOT + drop)) + V10_STEER_AXIS * (maxf(tr_f, 0.0) / V10_STEER_AXIS.y)
