@@ -127,7 +127,14 @@ func upper_basis() -> Basis:
 
 
 func _torso_dir(cb: Basis) -> Vector3:
-	var alpha := deg_to_rad(38.0 + 18.0 * crouch - 12.0 * lean_fb - 8.0 * air_extension)
+	var alpha := 38.0 + 18.0 * crouch - 12.0 * lean_fb - 8.0 * air_extension
+	var tr_amt := float(trick.get("amount", 0.0))
+	if tr_amt > 0.0:
+		match str(trick.get("kind", "")):
+			"no_hander": alpha = lerpf(alpha, 12.0, tr_amt)       # stands tall, chest up
+			"tuck": alpha = lerpf(alpha, 18.0, tr_amt)            # compact and upright over the bars
+			_: alpha = lerpf(alpha, alpha - 10.0, tr_amt)          # foot tricks: sit up a little for balance
+	alpha = deg_to_rad(alpha)
 	return cb * Vector3(0, cos(alpha), -sin(alpha))
 
 
@@ -202,8 +209,8 @@ func update_pose() -> void:
 	var tr_amt := float(trick.get("amount", 0.0))
 	if tr_amt > 0.0:
 		match str(trick.get("kind", "")):
-			"tuck": pel += cb * Vector3(0.0, -0.15, -0.11) * tr_amt
-			"no_hander": pel += cb * Vector3(0.0, 0.03, 0.05) * tr_amt
+			"tuck": pel = pel.lerp(Vector3(0.0, 0.52, 0.17), tr_amt)    # bars in the lap (Wikipedia: "bars in your lap, legs pinching top tube")
+			"no_hander": pel += Vector3(0.0, 0.015, -0.02) * tr_amt
 	var tdir := _torso_dir(cb)
 	var side_v := cb * Vector3.RIGHT
 	var neck := pel + tdir * L_TORSO
@@ -222,10 +229,10 @@ func update_pose() -> void:
 		if hand_off > 0.001:
 			var up_v := cb * Vector3.UP
 			var fwd_v := cb * Vector3.FORWARD
-			# no-hander: arms spread wide, about shoulder height, a touch forward
-			var free := sh + side_v * side * 0.52 + up_v * 0.05 + fwd_v * 0.10
+			# no-hander (reference photo): arms nearly straight, out to the sides at shoulder height
+			var free := sh + side_v * side * 0.58 + up_v * 0.07 + fwd_v * 0.06
 			if str(trick.get("kind", "")) == "tuck":
-				free = sh + side_v * side * 0.30 - up_v * 0.38 - fwd_v * 0.18     # tuck: arms back along the sides
+				free = sh + side_v * side * 0.50 - up_v * 0.22 - fwd_v * 0.10     # tuck: arms out low and a little back
 			wrist = wrist.lerp(free, hand_off)
 		var arm_pole := cb * Vector3(0.6 * side, -0.5, 0.5)
 		var e_out: float = elbow_out.x if side < 0.0 else elbow_out.y
@@ -245,13 +252,22 @@ func update_pose() -> void:
 		var hip := pel + Vector3(0.1 * side, 0, 0)
 		var foot := _pedal(side) + Vector3(0, 0.05, 0)
 		var foot_off: float = tr_f.x if side < 0.0 else tr_f.y
+		var k_pinch := 0.0
+		match str(trick.get("kind", "")):
+			"tuck", "no_hander": k_pinch = 14.0 * float(trick.get("amount", 0.0))   # knees squeeze the frame / seat
 		if foot_off > 0.001:
 			var kind := str(trick.get("kind", ""))
-			var free := hip + Vector3(side * 0.44, -0.64, 0.32)          # one-footer: leg reaches down and back, out to the side
+			# one-footer: leg kicked straight out to the side, a little back
+			var free := hip + Vector3(side * 0.74, -0.36, 0.18)
 			if kind.begins_with("canacan"):
-				free = hip + Vector3(-side * 0.44, -0.32, -0.20)         # can-can: knee over the top tube, foot hangs on the far side
+				# can-can (Foster 1987 photo): the leg goes over the top tube and kicks forward and
+				# down on the other side, foot out ahead of the down tube
+				free = Vector3(-side * 0.50, 0.0, -0.58)
+			free = hip + (free - hip).limit_length(L_TH + L_SH - 0.03)
 			foot = foot.lerp(free, foot_off)
-		var k_out: float = knee_out.x if side < 0.0 else knee_out.y
+			if kind.begins_with("canacan"):
+				foot.y += sin(PI * foot_off) * 0.32          # lift the leg up and over the top tube on the way
+		var k_out: float = (knee_out.x if side < 0.0 else knee_out.y) - k_pinch
 		var leg_pole := _swing_pole(Vector3(0.12 * side, 0.4, -1.0), foot - hip, -side * (k_out - 8.0))
 		var leg := U.ik(hip, foot, L_TH, L_SH, leg_pole)
 		seg["th_" + sn] = [hip, leg[0], 0.075]
