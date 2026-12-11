@@ -131,7 +131,7 @@ func _torso_dir(cb: Basis) -> Vector3:
 	var tr_amt := float(trick.get("amount", 0.0))
 	if tr_amt > 0.0:
 		match str(trick.get("kind", "")):
-			"suicide": alpha = lerpf(alpha, 16.0, tr_amt)         # chest up and out over the bars
+			"tuck": alpha = lerpf(alpha, 68.0, tr_amt)            # folded right over the bars
 			"tailwhip": alpha = lerpf(alpha, alpha - 8.0, tr_amt)  # sits up a little over the spinning frame
 	alpha = deg_to_rad(alpha)
 	return cb * Vector3(0, cos(alpha), -sin(alpha))
@@ -203,12 +203,13 @@ func update_pose() -> void:
 	var cb := upper_basis()
 	var pel := rest_pelvis() + (body_offset if body_on else Vector3.ZERO)
 	pel = clear_bike(reach_pelvis(pel, cb), cb)
-	# tricks move the body too: a suicide no-hander drops the hips onto the saddle so the knees
+	# tricks move the body too: a tuck no-hander drops the hips low and forward so the knees come
+	# up and the bike sits against the chest (the bike is pulled up into the rider)
 	# up and back a little (the knees hold the seat)
 	var tr_amt := float(trick.get("amount", 0.0))
 	if tr_amt > 0.0:
 		match str(trick.get("kind", "")):
-			"suicide": pel = pel.lerp(Vector3(0.0, 0.62, 0.30), tr_amt)   # Wikipedia: "legs pinching seat"
+			"tuck": pel = pel.lerp(Vector3(0.0, 0.50, 0.14), tr_amt)      # low over the top tube, knees up
 			"tailwhip": pel += Vector3(0.0, 0.04, -0.03) * tr_amt         # up off the bike so the frame clears
 	var tdir := _torso_dir(cb)
 	var side_v := cb * Vector3.RIGHT
@@ -226,8 +227,8 @@ func update_pose() -> void:
 		# trick: the hand leaves the bar for a free position (spring-timed by Tricks)
 		var hand_off: float = tr_h.x if side < 0.0 else tr_h.y
 		if hand_off > 0.001:
-			# suicide no-hander (user: arms straight up and out, like a Y)
-			var free := sh + cb * Vector3(side * 0.36, 0.50, 0.04)
+			# tuck no-hander: hands off, arms out low to the sides
+			var free := sh + cb * Vector3(side * 0.46, -0.24, 0.08)
 			wrist = wrist.lerp(free, hand_off)
 		var arm_pole := cb * Vector3(0.6 * side, -0.5, 0.5)
 		var e_out: float = elbow_out.x if side < 0.0 else elbow_out.y
@@ -248,8 +249,8 @@ func update_pose() -> void:
 		var foot := _pedal(side) + Vector3(0, 0.05, 0)
 		var foot_off: float = tr_f.x if side < 0.0 else tr_f.y
 		var k_pinch := 0.0
-		if str(trick.get("kind", "")) == "suicide":
-			k_pinch = 16.0 * float(trick.get("amount", 0.0))    # knees squeeze the seat
+		if str(trick.get("kind", "")) == "tuck":
+			k_pinch = 16.0 * float(trick.get("amount", 0.0))    # knees squeeze the frame up to the chest
 		if foot_off > 0.001:
 			# tailwhip: feet off the pedals and spread wide so the frame can swing round between them
 			var free := hip + Vector3(side * 0.30, -0.66, -0.06)

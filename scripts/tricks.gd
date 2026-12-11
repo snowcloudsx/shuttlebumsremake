@@ -1,7 +1,7 @@
 class_name Tricks
 extends CanvasLayer
 ## Tricks (BETA, Settings > Beta > Tricks). In the air:
-##   Suicide no-hander   hold right mouse / F / pad X        arms straight up and out (a Y), knees pinch the seat
+##   Tuck no-hander      hold right mouse / F / pad X        folds over the bars, knees bring the bike to the chest, hands out
 ##   Tailwhip            hold left mouse / C / pad X + right stick sideways
 ##                       holding keeps kicking the frame round the head tube (it speeds up); let go
 ##                       and it slows and stops where it is. It's caught only when it comes back
@@ -16,12 +16,12 @@ extends CanvasLayer
 ## - landing assist: a no-hander pulls back in ~0.3 s before touchdown, and a tailwhip only starts
 ##   if there's time to finish it; land with the hands off or the frame mid-spin and you crash
 
-const OUT_TIME := 0.22           # seconds for the hands to reach behind the back
+const OUT_TIME := 0.22           # seconds to let go and tuck
 const BACK_TIME := 0.2           # ... and to get back on the bars
 const ASSIST_TIME := 0.32        # pull the hands back when touchdown is this close
-const WHIP_ACCEL := 45.0         # rad/s^2 while the button is held (pushing the frame round)
-const WHIP_MAX := 16.0           # rad/s top spin (a held turn takes ~0.55 s)
-const WHIP_DRAG := 8.0           # /s: let go and the spin dies (coasts ~speed / 8 rad)
+const WHIP_ACCEL := 24.0         # rad/s^2 while the button is held (user: heavier bike)
+const WHIP_MAX := 12.0           # rad/s top spin (a held turn takes ~0.75 s)
+const WHIP_DRAG := 5.0           # /s: let go and the spin dies (a heavy frame coasts ~speed / 5 rad)
 const WHIP_STOP := 0.8           # rad/s: slower than this it stops where it is
 const CATCH_GRAB := 0.25         # rad: let go this close to straight and the rider grabs it
 const FEET_TIME := 0.1           # feet off / on the pedals
@@ -31,7 +31,7 @@ var bike: Bike
 var hud: Node
 var terrain: Terrain
 var enabled := true
-var ext := 0.0                   # suicide no-hander: how far the hands are off, 0..1
+var ext := 0.0                   # tuck no-hander: how far into the tuck, 0..1
 var whip_angle := 0.0            # tailwhip: frame angle round the head tube (rad, grows past TAU)
 var whip_speed := 0.0            # rad/s, signed
 var whip_count := 0
@@ -81,7 +81,7 @@ func _pad_stick() -> Vector2:
 	return Vector2(Input.get_joy_axis(0, JOY_AXIS_RIGHT_X), Input.get_joy_axis(0, JOY_AXIS_RIGHT_Y))
 
 
-func _want_suicide() -> bool:
+func _want_tuck() -> bool:
 	if Input.is_joy_button_pressed(0, JOY_BUTTON_X) and absf(_pad_stick().x) < 0.5:
 		return true
 	return _rmb or Input.is_physical_key_pressed(KEY_F)
@@ -122,8 +122,8 @@ func _physics_process(delta: float) -> void:
 	var air := bike.since_ground > 0.1
 	var ttg := _time_to_ground() if air else 0.0
 	_tailwhip(delta, air, ttg)
-	# suicide no-hander (not while the frame is spinning: the hands hold the bars for that)
-	var want := 1.0 if air and _want_suicide() and whip_speed == 0.0 and whip_angle == 0.0 and ttg > ASSIST_TIME else 0.0
+	# tuck no-hander (not while the frame is spinning: the hands hold the bars for that)
+	var want := 1.0 if air and _want_tuck() and whip_speed == 0.0 and whip_angle == 0.0 and ttg > ASSIST_TIME else 0.0
 	ext = move_toward(ext, want, delta / (OUT_TIME if want > ext else BACK_TIME))
 	_set_pose()
 	if ext > 0.5:
@@ -186,7 +186,7 @@ func _set_pose() -> void:
 		return
 	if ext > 0.0:
 		var e := ext * ext * (3.0 - 2.0 * ext)       # ease in and out
-		bike.rider.trick = {"kind": "suicide", "amount": e, "hands": Vector2(e, e), "feet": Vector2.ZERO}
+		bike.rider.trick = {"kind": "tuck", "amount": e, "hands": Vector2(e, e), "feet": Vector2.ZERO}
 	elif feet > 0.0:
 		var f := feet * feet * (3.0 - 2.0 * feet)
 		bike.rider.trick = {"kind": "tailwhip", "amount": f, "hands": Vector2.ZERO, "feet": Vector2(f, f)}
@@ -212,7 +212,7 @@ func _on_landed(_compression: float) -> void:
 func _show_label(delta: float) -> void:
 	var text := ""
 	if ext > 0.5:
-		text = "SUICIDE NO-HANDER"
+		text = "TUCK NO-HANDER"
 	elif whip_count > 0 or whip_speed != 0.0 or whip_angle != 0.0:
 		text = ["TAILWHIP", "TAILWHIP", "DOUBLE WHIP", "TRIPLE WHIP"][mini(whip_count, 3)]
 	if text != "" and (whip_speed != 0.0 or whip_angle != 0.0 or ext > 0.5):
