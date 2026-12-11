@@ -210,6 +210,9 @@ func update_pose() -> void:
 		var arm := U.ik(sh, wrist, L_UA, L_FA, arm_pole)
 		seg["ua_" + sn] = [sh, arm[0], 0.055]
 		seg["fa_" + sn] = [arm[0], arm[1], 0.05]
+		# the grip and the bar's direction there: RiderSkin aims the glove at it (fingers on the bar)
+		var bar := Basis(Bike.V10_STEER_AXIS.normalized(), -steer) * Vector3.RIGHT
+		seg["grip_" + sn] = [grip, grip + bar * 0.1, 0.0]
 		U.place(parts["ua_" + sn], sh, arm[0])
 		U.place(parts["fa_" + sn], arm[0], arm[1])
 		parts["hand_" + sn].position = arm[1]
