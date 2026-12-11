@@ -216,6 +216,7 @@ func _ready() -> void:
 	tricks = Tricks.new()
 	tricks.bike = bike
 	tricks.hud = hud
+	tricks.terrain = terrain
 	add_child(tricks)
 	_mark("net")
 	hud.look_changed.connect(net.look_changed)

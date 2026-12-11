@@ -197,6 +197,13 @@ func update_pose() -> void:
 	var cb := upper_basis()
 	var pel := rest_pelvis() + (body_offset if body_on else Vector3.ZERO)
 	pel = clear_bike(reach_pelvis(pel, cb), cb)
+	# tricks move the body too: a tuck drops it low and forward over the bars, a no-hander sits
+	# up and back a little (the knees hold the seat)
+	var tr_amt := float(trick.get("amount", 0.0))
+	if tr_amt > 0.0:
+		match str(trick.get("kind", "")):
+			"tuck": pel += cb * Vector3(0.0, -0.15, -0.11) * tr_amt
+			"no_hander": pel += cb * Vector3(0.0, 0.03, 0.05) * tr_amt
 	var tdir := _torso_dir(cb)
 	var side_v := cb * Vector3.RIGHT
 	var neck := pel + tdir * L_TORSO
@@ -215,9 +222,10 @@ func update_pose() -> void:
 		if hand_off > 0.001:
 			var up_v := cb * Vector3.UP
 			var fwd_v := cb * Vector3.FORWARD
-			var free := sh + side_v * side * 0.42 + up_v * 0.34 + fwd_v * 0.05       # no-hander: arms up and out
+			# no-hander: arms spread wide, about shoulder height, a touch forward
+			var free := sh + side_v * side * 0.52 + up_v * 0.05 + fwd_v * 0.10
 			if str(trick.get("kind", "")) == "tuck":
-				free = sh + side_v * side * 0.58 - up_v * 0.02 - fwd_v * 0.02       # tuck: arms straight out to the sides
+				free = sh + side_v * side * 0.30 - up_v * 0.38 - fwd_v * 0.18     # tuck: arms back along the sides
 			wrist = wrist.lerp(free, hand_off)
 		var arm_pole := cb * Vector3(0.6 * side, -0.5, 0.5)
 		var e_out: float = elbow_out.x if side < 0.0 else elbow_out.y
@@ -239,9 +247,9 @@ func update_pose() -> void:
 		var foot_off: float = tr_f.x if side < 0.0 else tr_f.y
 		if foot_off > 0.001:
 			var kind := str(trick.get("kind", ""))
-			var free := hip + Vector3(side * 0.62, -0.42, 0.12)          # one-footer: leg out to the side
+			var free := hip + Vector3(side * 0.44, -0.64, 0.32)          # one-footer: leg reaches down and back, out to the side
 			if kind.begins_with("canacan"):
-				free = hip + Vector3(-side * 0.52, -0.08, -0.30)         # can-can: up over the top tube, out past the other side
+				free = hip + Vector3(-side * 0.44, -0.32, -0.20)         # can-can: knee over the top tube, foot hangs on the far side
 			foot = foot.lerp(free, foot_off)
 		var k_out: float = knee_out.x if side < 0.0 else knee_out.y
 		var leg_pole := _swing_pole(Vector3(0.12 * side, 0.4, -1.0), foot - hip, -side * (k_out - 8.0))

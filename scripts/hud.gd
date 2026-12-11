@@ -529,7 +529,7 @@ func _build_menu() -> void:
 	_check(left, "Ride online with others (signed in)", "online")
 	_check(left, "Show other riders", "show_riders")
 	left.add_child(UiStyle.section("Beta"))
-	_check(left, "Tricks: in the air hold right mouse and move it (Shift + arrows, pad X + right stick)", "beta_tricks")
+	_check(left, "Tricks (in the air, hold): right mouse / F no-hander, left mouse / C one-footer, Z tuck, X can-can", "beta_tricks")
 
 	_build_graphics(mid)
 	if OS.has_feature("web"):
@@ -884,6 +884,8 @@ func _build_hints() -> void:
 	else:
 		list = [["W S", "Pedal / brake"], ["A D", "Steer"], ["Space", "Pop"],
 			["Arrows", "Rear / pitch" if beta else "Lean / whip"]]
+		if bool(settings.get("beta_tricks", true)):
+			list.append(["RMB LMB", "Tricks"])
 		if bool(settings["qe_whips"]):
 			list.append(["Q E", "Whip"])
 		if tracing:
