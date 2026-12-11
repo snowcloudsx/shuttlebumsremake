@@ -35,9 +35,6 @@ var body_basis := Basis()
 var knee_out := Vector2(8.0, 8.0)     # left, right
 var elbow_out := Vector2(20.0, 20.0)
 var head_turn := 0.0
-## Tricks (beta, Tricks node): which trick and how far each hand / foot is off the bike, 0..1.
-## kind: "no_hander", "tuck", "canacan_l/r", "one_foot_l/r"; hands / feet: x = left, y = right.
-var trick := {}
 # where the head looks (rider-local direction; ZERO = straight along the torso, as posed) and
 # which way is world up (rider-local): the bike sets them each frame
 var gaze := Vector3.ZERO
@@ -123,18 +120,11 @@ func rest_pelvis() -> Vector3:
 func upper_basis() -> Basis:
 	if body_on:
 		return body_basis
-	var twist := float(trick.get("twist", 0.0))      # tailwhip: the body turns against the frame
-	return Basis(Vector3.UP, counter_yaw + twist) * Basis(Vector3.FORWARD, counter_roll + body_lean)
+	return Basis(Vector3.UP, counter_yaw) * Basis(Vector3.FORWARD, counter_roll + body_lean)
 
 
 func _torso_dir(cb: Basis) -> Vector3:
-	var alpha := 38.0 + 18.0 * crouch - 12.0 * lean_fb - 8.0 * air_extension
-	var tr_amt := float(trick.get("amount", 0.0))
-	if tr_amt > 0.0:
-		match str(trick.get("kind", "")):
-			"tuck": alpha = lerpf(alpha, 45.0, tr_amt)            # tucks over a little: the bike comes up to the chest
-			"tailwhip": alpha = lerpf(alpha, 22.0, tr_amt)        # stands up tall, arms pushing the bars out
-	alpha = deg_to_rad(alpha)
+	var alpha := deg_to_rad(38.0 + 18.0 * crouch - 12.0 * lean_fb - 8.0 * air_extension)
 	return cb * Vector3(0, cos(alpha), -sin(alpha))
 
 
@@ -188,10 +178,6 @@ func update_pose() -> void:
 	var contact := Vector3(crank, steer, air_extension)
 	var body := Transform3D(body_basis, body_offset) if body_on else Transform3D()
 	var look := Vector4(knee_out.x, knee_out.y, elbow_out.x, elbow_out.y)
-	var tr_h: Vector2 = trick.get("hands", Vector2.ZERO)
-	var tr_f: Vector2 = trick.get("feet", Vector2.ZERO)
-	look += Vector4(tr_h.x, tr_h.y, tr_f.x, tr_f.y) * 1000.0   # a trick moving also re-poses
-	look.x += (float(trick.get("twist", 0.0)) + float(trick.get("kick", 0.0))) * 1000.0
 	const POSE_EPSILON_SQUARED := 0.00000012
 	if hips.distance_squared_to(_pose_hips) < POSE_EPSILON_SQUARED 			and shoulders.distance_squared_to(_pose_shoulders) < POSE_EPSILON_SQUARED 			and contact.distance_squared_to(_pose_contact) < POSE_EPSILON_SQUARED 			and body.is_equal_approx(_pose_body) and look.is_equal_approx(_pose_look) and is_equal_approx(head_turn, _pose_head):
 		return
@@ -205,14 +191,6 @@ func update_pose() -> void:
 	var cb := upper_basis()
 	var pel := rest_pelvis() + (body_offset if body_on else Vector3.ZERO)
 	pel = clear_bike(reach_pelvis(pel, cb), cb)
-	# tricks move the body too: a tuck no-hander drops the hips low and forward so the knees come
-	# up and the bike sits against the chest (the bike is pulled up into the rider)
-	# up and back a little (the knees hold the seat)
-	var tr_amt := float(trick.get("amount", 0.0))
-	if tr_amt > 0.0:
-		match str(trick.get("kind", "")):
-			"tuck": pel = pel.lerp(Vector3(0.0, 0.66, 0.30), tr_amt)      # stays up: the bike is pulled up into the lap instead
-			"tailwhip": pel += Vector3(0.0, 0.12, 0.04) * tr_amt          # springs up off the bike so the frame passes under
 	var tdir := _torso_dir(cb)
 	var side_v := cb * Vector3.RIGHT
 	var neck := pel + tdir * L_TORSO
@@ -226,12 +204,6 @@ func update_pose() -> void:
 		var sh := neck - tdir * 0.06 + side_v * 0.19 * side
 		var grip := _grip(side)
 		var wrist := grip - (grip - sh).normalized() * GRIP_PALM
-		# trick: the hand leaves the bar for a free position (spring-timed by Tricks)
-		var hand_off: float = tr_h.x if side < 0.0 else tr_h.y
-		if hand_off > 0.001:
-			# tuck no-hander (user): arms straight up and out, like a Y
-			var free := sh + side_v * side * 0.40 + cb * Vector3(0.0, 0.45, 0.02)
-			wrist = wrist.lerp(free, hand_off)
 		var arm_pole := cb * Vector3(0.6 * side, -0.5, 0.5)
 		var e_out: float = elbow_out.x if side < 0.0 else elbow_out.y
 		arm_pole = _swing_pole(arm_pole, wrist - sh, side * (e_out - 20.0))
@@ -239,30 +211,14 @@ func update_pose() -> void:
 		seg["ua_" + sn] = [sh, arm[0], 0.055]
 		seg["fa_" + sn] = [arm[0], arm[1], 0.05]
 		# the grip and the bar's direction there: RiderSkin aims the glove at it (fingers on the bar)
-		if hand_off < 0.35:
-			var bar := Basis(Bike.V10_STEER_AXIS.normalized(), -steer) * Vector3.RIGHT
-			seg["grip_" + sn] = [grip, grip + bar * 0.1, 0.0]
-		else:
-			seg.erase("grip_" + sn)          # off the bar: the hand follows the forearm
+		var bar := Basis(Bike.V10_STEER_AXIS.normalized(), -steer) * Vector3.RIGHT
+		seg["grip_" + sn] = [grip, grip + bar * 0.1, 0.0]
 		U.place(parts["ua_" + sn], sh, arm[0])
 		U.place(parts["fa_" + sn], arm[0], arm[1])
 		parts["hand_" + sn].position = arm[1]
 		var hip := pel + Vector3(0.1 * side, 0, 0)
-		var foot: Vector3 = _pedal(side) + Vector3(0, 0.05, 0) + trick.get("lift", Vector3.ZERO)   # tuck: pedals come up with the bike
-		var foot_off: float = tr_f.x if side < 0.0 else tr_f.y
-		var k_pinch := 0.0
-		if str(trick.get("kind", "")) == "tuck":
-			k_pinch = 16.0 * float(trick.get("amount", 0.0))    # knees squeeze the frame up to the chest
-		if foot_off > 0.001:
-			# tailwhip: knees up and out wide, feet lifted above the frame so it circles underneath
-			var free := hip + Vector3(side * 0.40, -0.34, 0.02)
-			# the kick: at the start one foot shoves the back end round (back and down)
-			var kick := float(trick.get("kick", 0.0))
-			if kick > 0.0 and side == float(trick.get("kick_side", 1.0)):
-				free = free.lerp(hip + Vector3(side * 0.14, -0.80, 0.48), kick)   # straight leg, shoved back
-			free = hip + (free - hip).limit_length(L_TH + L_SH - 0.03)
-			foot = foot.lerp(free, foot_off)
-		var k_out: float = (knee_out.x if side < 0.0 else knee_out.y) - k_pinch
+		var foot := _pedal(side) + Vector3(0, 0.05, 0)
+		var k_out: float = knee_out.x if side < 0.0 else knee_out.y
 		var leg_pole := _swing_pole(Vector3(0.12 * side, 0.4, -1.0), foot - hip, -side * (k_out - 8.0))
 		var leg := U.ik(hip, foot, L_TH, L_SH, leg_pole)
 		seg["th_" + sn] = [hip, leg[0], 0.075]

@@ -24,7 +24,7 @@ var settings := {
 	"ride_motion": 0.8, "ride_volume": 0.8, "amb_volume": 0.7,
 	"steer_sens": 1.0, "whip_strength": 1.0, "pop_strength": 1.0,
 	"invert_lean": false, "show_controls": true, "show_telemetry": false,
-	"qe_whips": true, "air_controls": true, "beta_tricks": true, "ghost": true, "online": true, "show_riders": true,
+	"qe_whips": true, "air_controls": true, "ghost": true, "online": true, "show_riders": true,
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true,
 }
 
@@ -528,8 +528,6 @@ func _build_menu() -> void:
 	left.add_child(UiStyle.section("Multiplayer"))
 	_check(left, "Ride online with others (signed in)", "online")
 	_check(left, "Show other riders", "show_riders")
-	left.add_child(UiStyle.section("Beta"))
-	_check(left, "Tricks (in the air): hold right mouse / F tuck no-hander, hold left mouse / C tailwhip", "beta_tricks")
 
 	_build_graphics(mid)
 	if OS.has_feature("web"):
@@ -884,8 +882,6 @@ func _build_hints() -> void:
 	else:
 		list = [["W S", "Pedal / brake"], ["A D", "Steer"], ["Space", "Pop"],
 			["Arrows", "Rear / pitch" if beta else "Lean / whip"]]
-		if bool(settings.get("beta_tricks", true)):
-			list.append(["RMB LMB", "Tricks"])
 		if bool(settings["qe_whips"]):
 			list.append(["Q E", "Whip"])
 		if tracing:
