@@ -63,7 +63,7 @@ const SUSPENSION_KEYS := ["fork_spring", "fork_comp", "fork_reb", "fork_bottom",
 
 ## Stock rider kits: name + the keys they set (everything else keeps its value).
 const KITS := [
-	["Shuttle Bum", {"top_style": 0, "top_pattern": 0, "top_a": "#f0f0ee", "bottom_pattern": 0,
+	["Loam Classic", {"top_style": 0, "top_pattern": 0, "top_a": "#f0f0ee", "bottom_pattern": 0,
 		"bottom_a": "#121214", "gloves": "#101010", "shoes": "#101010", "soles": "#404143", "helmet": 0}],
 	["Race Day", {"top_style": 1, "top_pattern": 1, "top_a": "#1d2f6b", "top_b": "#f2f2ef", "top_c": "#f06a1d",
 		"bottom_pattern": 1, "bottom_a": "#1d2f6b", "bottom_c": "#f06a1d", "gloves": "#f2f2ef",

@@ -652,7 +652,7 @@ func _gfx_custom(_i := 0) -> void:
 
 
 # ------------------------------------------------------------------ weather + editor camera
-# (added by shuttlebumsremake-91; Weather lives in weather.gd, the editor camera in build_mode.gd)
+# (added by an earlier session; Weather lives in weather.gd, the editor camera in build_mode.gd)
 
 var _w_sliders := {}        # key -> [HSlider, value Label, format Callable]
 var _w_preset: OptionButton

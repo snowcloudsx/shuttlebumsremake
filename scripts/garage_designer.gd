@@ -22,7 +22,7 @@ var brush := 6.0
 var color := Color.html("#d52a1e")
 var mirror := true
 var sticker := 0
-var text := "SHUTTLE BUMS"
+var text := "LOAM"
 
 var _img: Image
 var _guide: ImageTexture

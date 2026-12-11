@@ -15,7 +15,7 @@
 
 ## Original handoff
 
-Written 2026-12-06 by shuttlebumsremake-13 for the next agent (Astra).
+Written 2026-12-06 by claude-13 for the next agent (Astra).
 References: `inspiration/Download(4|6|7).mp4`. Most of the riding is in Download(7). The
 game shown is "MTB Sim" by @tumble.block.puzz, and the map is "Rampage 2017".
 Our current state: green rolling hills, Santa Cruz V10, a skinned rider and raycast-wheel physics
@@ -81,8 +81,8 @@ Our current state: green rolling hills, Santa Cruz V10, a skinned rider and rayc
 ## Ownership and files
 
 See `COLLAB.md` for who owns which file. Physics is `bike.gd` (physics section), `rider.gd` pose/IK
-and `ragdoll.gd`, from shuttlebumsremake-91. Visuals are the V10 visual section of `bike.gd`,
-`rider_skin.gd`, `hud.gd`, `gauges.gd` and `assets/v10/`, from shuttlebumsremake-13.
+and `ragdoll.gd`, from claude-91. Visuals are the V10 visual section of `bike.gd`,
+`rider_skin.gd`, `hud.gd`, `gauges.gd` and `assets/v10/`, from claude-13.
 
 ## Physics notes (bike.gd physics section, tests): from the physics session
 
