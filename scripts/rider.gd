@@ -226,8 +226,8 @@ func update_pose() -> void:
 		# trick: the hand leaves the bar for a free position (spring-timed by Tricks)
 		var hand_off: float = tr_h.x if side < 0.0 else tr_h.y
 		if hand_off > 0.001:
-			# suicide no-hander (Wikipedia: "hands behind back"): both hands reach round behind the hips
-			var free := pel + cb * Vector3(side * 0.13, 0.08, 0.20)
+			# suicide no-hander (user: arms straight up and out, like a Y)
+			var free := sh + cb * Vector3(side * 0.36, 0.50, 0.04)
 			wrist = wrist.lerp(free, hand_off)
 		var arm_pole := cb * Vector3(0.6 * side, -0.5, 0.5)
 		var e_out: float = elbow_out.x if side < 0.0 else elbow_out.y

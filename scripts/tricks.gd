@@ -1,10 +1,13 @@
 class_name Tricks
 extends CanvasLayer
 ## Tricks (BETA, Settings > Beta > Tricks). In the air:
-##   Suicide no-hander   hold right mouse / F / pad X        hands behind the back, knees pinch the seat
-##   Tailwhip            left mouse / C / pad X + right stick sideways
-##                       kicks the frame round the head tube; the way you steer (A / D) picks the
-##                       direction; keep holding to throw another one if there's air for it
+##   Suicide no-hander   hold right mouse / F / pad X        arms straight up and out (a Y), knees pinch the seat
+##   Tailwhip            hold left mouse / C / pad X + right stick sideways
+##                       holding keeps kicking the frame round the head tube (it speeds up); let go
+##                       and it slows and stops where it is. It's caught only when it comes back
+##                       round straight, so you hold for as long as it takes: let go early and it
+##                       hangs sideways until you push it on, hold through a turn for a double.
+##                       The way you steer (A / D) picks the direction.
 ##
 ## Physics rules, not canned animations:
 ## - hands / feet ease off and back at a real speed; with the hands off there's no steering or whips
@@ -16,8 +19,11 @@ extends CanvasLayer
 const OUT_TIME := 0.22           # seconds for the hands to reach behind the back
 const BACK_TIME := 0.2           # ... and to get back on the bars
 const ASSIST_TIME := 0.32        # pull the hands back when touchdown is this close
-const WHIP_SPEED := 14.0         # kick: rad/s round the head tube (~0.45 s a rotation)
-const WHIP_DRAG := 0.5           # spin lost per second (fraction)
+const WHIP_ACCEL := 45.0         # rad/s^2 while the button is held (pushing the frame round)
+const WHIP_MAX := 16.0           # rad/s top spin (a held turn takes ~0.55 s)
+const WHIP_DRAG := 8.0           # /s: let go and the spin dies (coasts ~speed / 8 rad)
+const WHIP_STOP := 0.8           # rad/s: slower than this it stops where it is
+const CATCH_GRAB := 0.25         # rad: let go this close to straight and the rider grabs it
 const FEET_TIME := 0.1           # feet off / on the pedals
 const CATCH_SLACK := 0.6         # rad either side of straight that still counts as caught at touchdown
 
@@ -32,7 +38,6 @@ var whip_count := 0
 var feet := 0.0                  # tailwhip: feet off the pedals, 0..1
 var _lmb := false
 var _rmb := false
-var _whip_was_held := false
 var _label: Label
 var _label_a := 0.0
 
@@ -118,7 +123,7 @@ func _physics_process(delta: float) -> void:
 	var ttg := _time_to_ground() if air else 0.0
 	_tailwhip(delta, air, ttg)
 	# suicide no-hander (not while the frame is spinning: the hands hold the bars for that)
-	var want := 1.0 if air and _want_suicide() and whip_speed == 0.0 and ttg > ASSIST_TIME else 0.0
+	var want := 1.0 if air and _want_suicide() and whip_speed == 0.0 and whip_angle == 0.0 and ttg > ASSIST_TIME else 0.0
 	ext = move_toward(ext, want, delta / (OUT_TIME if want > ext else BACK_TIME))
 	_set_pose()
 	if ext > 0.5:
@@ -130,28 +135,36 @@ func _physics_process(delta: float) -> void:
 
 func _tailwhip(delta: float, air: bool, ttg: float) -> void:
 	var dir := _want_whip() if air else 0.0
-	var pressed := dir != 0.0 and not _whip_was_held
-	_whip_was_held = dir != 0.0
-	if whip_speed == 0.0:
-		# a new kick: only with the hands on the bars and enough air left to bring it round
-		if pressed and ext < 0.2 and ttg > TAU / WHIP_SPEED + FEET_TIME * 2.0 + 0.05:
-			whip_speed = WHIP_SPEED * dir
-			whip_count = 0
-	if whip_speed != 0.0:
+	var spinning := whip_speed != 0.0 or whip_angle != 0.0
+	if dir != 0.0 and ext < 0.2 and (spinning or ttg > 0.2):
+		# pushing: keep going the way it's already turning, else the way asked
+		var way := signf(whip_speed) if whip_speed != 0.0 else (signf(whip_angle) if whip_angle != 0.0 else dir)
+		whip_speed = clampf(whip_speed + way * WHIP_ACCEL * delta, -WHIP_MAX, WHIP_MAX)
+	elif whip_speed != 0.0:
+		whip_speed *= maxf(0.0, 1.0 - WHIP_DRAG * delta)
+		if absf(whip_speed) < WHIP_STOP:
+			whip_speed = 0.0
+	if whip_speed != 0.0 or whip_angle != 0.0:
+		var before := whip_angle
+		whip_angle += whip_speed * delta
+		var turns_before := floorf(absf(before) / TAU)
+		var turns_now := floorf(absf(whip_angle) / TAU)
+		if turns_now > turns_before:
+			whip_count = int(turns_now)
+		# caught: let go and it's at (or just reached) straight
+		if dir == 0.0:
+			var k := roundf(whip_angle / TAU)
+			var off := whip_angle - k * TAU
+			var crossed := turns_now > turns_before
+			if crossed or (absf(off) < CATCH_GRAB and absf(whip_speed) < 6.0):
+				whip_angle = 0.0
+				whip_speed = 0.0
+	var off_straight := absf(whip_angle - roundf(whip_angle / TAU) * TAU)
+	if whip_speed != 0.0 or off_straight > 0.05:
 		feet = move_toward(feet, 1.0, delta / FEET_TIME)
 		bike.in_steer = 0.0
 		bike.in_whip = 0.0
 		bike.in_rear_whip = 0.0
-		var before := whip_angle
-		whip_angle += whip_speed * delta
-		whip_speed *= 1.0 - WHIP_DRAG * delta
-		# came round: catch it, unless still holding and there's air for another
-		if floorf(absf(whip_angle) / TAU) > floorf(absf(before) / TAU):
-			whip_count += 1
-			var again := dir != 0.0 and ttg > TAU / absf(whip_speed) + FEET_TIME + 0.05
-			if not again:
-				whip_angle = 0.0
-				whip_speed = 0.0
 	else:
 		feet = move_toward(feet, 0.0, delta / FEET_TIME)
 	bike.tailwhip_angle = whip_angle
@@ -186,7 +199,7 @@ func _on_landed(_compression: float) -> void:
 	if not enabled or bike.is_crashed:
 		return
 	var off := fposmod(whip_angle + PI, TAU) - PI     # -PI..PI from straight
-	if whip_speed != 0.0 and absf(off) > CATCH_SLACK:
+	if absf(off) > CATCH_SLACK:
 		bike._do_crash.call_deferred("Didn't catch the tailwhip")
 	elif ext > 0.75:
 		bike._do_crash.call_deferred("Landed without your hands on the bars")
@@ -200,9 +213,9 @@ func _show_label(delta: float) -> void:
 	var text := ""
 	if ext > 0.5:
 		text = "SUICIDE NO-HANDER"
-	elif whip_count > 0 or whip_speed != 0.0:
+	elif whip_count > 0 or whip_speed != 0.0 or whip_angle != 0.0:
 		text = ["TAILWHIP", "TAILWHIP", "DOUBLE WHIP", "TRIPLE WHIP"][mini(whip_count, 3)]
-	if text != "" and (whip_speed != 0.0 or ext > 0.5):
+	if text != "" and (whip_speed != 0.0 or whip_angle != 0.0 or ext > 0.5):
 		_label.text = text
 		_label_a = 1.0
 	else:
