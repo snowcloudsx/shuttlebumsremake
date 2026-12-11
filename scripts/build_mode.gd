@@ -348,7 +348,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				if event.pressed:
 					var direction := 1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0
 					if event.ctrl_pressed:
-						set_field("radius", clampf(radius * pow(1.12, direction), 1.0, 40.0))
+						set_field("radius", clampf(radius * pow(1.12, direction), 0.4, 40.0))
 					elif cam_mode == Cam.FLY:
 						_fly_pos += _look_dir() * direction * fly_speed * 0.12
 					elif cam_mode == Cam.WALK:
@@ -1865,7 +1865,7 @@ func _move_camera(delta: float) -> void:
 		var size := Input.get_axis("build_smaller", "build_bigger")
 		var power := Input.get_axis("build_weaker", "build_stronger")
 		if absf(size) > 0.0 or absf(power) > 0.0:
-			radius = clampf(radius * exp(size * 1.2 * delta), 1.0, 40.0)
+			radius = clampf(radius * exp(size * 1.2 * delta), 0.4, 40.0)
 			strength = clampf(strength * exp(power * 1.2 * delta), 0.3, 20.0)
 			_ui.sync()
 	focus.x = clampf(focus.x, -Terrain.HALF, Terrain.HALF)
@@ -1905,7 +1905,7 @@ func _move_fly(delta: float) -> void:
 		var size := Input.get_axis("build_smaller", "build_bigger")
 		var power := Input.get_axis("build_weaker", "build_stronger")
 		if absf(size) > 0.0 or absf(power) > 0.0:
-			radius = clampf(radius * exp(size * 1.2 * delta), 1.0, 40.0)
+			radius = clampf(radius * exp(size * 1.2 * delta), 0.4, 40.0)
 			strength = clampf(strength * exp(power * 1.2 * delta), 0.3, 20.0)
 			_ui.sync()
 	_fly_pos.x = clampf(_fly_pos.x, -Terrain.HALF, Terrain.HALF)
@@ -1934,8 +1934,11 @@ func _draw_cursor(visible_cursor: bool) -> void:
 		return
 	var center: Vector3 = _hit
 	# the reach Terrain.apply_brush really uses (small brushes still reach the next grid points)
-	var reach := maxf(radius, 1.0)
-	reach += 0.5 * (1.0 - smoothstep(1.0, 2.6, reach))
+	var reach := radius
+	if reach < 1.0:
+		reach = lerpf(1.15, 1.5, clampf((reach - 0.4) / 0.6, 0.0, 1.0))
+	else:
+		reach += 0.5 * (1.0 - smoothstep(1.0, 2.6, reach))
 	var extent := reach if tool < Terrain.Tool.PATH else (float(_field["width"]) * 0.5 if is_drafting() else 1.2)
 	var ring_w := snappedf(_ring_width(center), 0.01)
 	if (not _was_painting and _cursor_point.distance_squared_to(center) < 0.0025

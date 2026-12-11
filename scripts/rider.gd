@@ -131,9 +131,8 @@ func _torso_dir(cb: Basis) -> Vector3:
 	var tr_amt := float(trick.get("amount", 0.0))
 	if tr_amt > 0.0:
 		match str(trick.get("kind", "")):
-			"no_hander": alpha = lerpf(alpha, 12.0, tr_amt)       # stands tall, chest up
-			"tuck": alpha = lerpf(alpha, 18.0, tr_amt)            # compact and upright over the bars
-			_: alpha = lerpf(alpha, alpha - 10.0, tr_amt)          # foot tricks: sit up a little for balance
+			"suicide": alpha = lerpf(alpha, 16.0, tr_amt)         # chest up and out over the bars
+			"tailwhip": alpha = lerpf(alpha, alpha - 8.0, tr_amt)  # sits up a little over the spinning frame
 	alpha = deg_to_rad(alpha)
 	return cb * Vector3(0, cos(alpha), -sin(alpha))
 
@@ -204,13 +203,13 @@ func update_pose() -> void:
 	var cb := upper_basis()
 	var pel := rest_pelvis() + (body_offset if body_on else Vector3.ZERO)
 	pel = clear_bike(reach_pelvis(pel, cb), cb)
-	# tricks move the body too: a tuck drops it low and forward over the bars, a no-hander sits
+	# tricks move the body too: a suicide no-hander drops the hips onto the saddle so the knees
 	# up and back a little (the knees hold the seat)
 	var tr_amt := float(trick.get("amount", 0.0))
 	if tr_amt > 0.0:
 		match str(trick.get("kind", "")):
-			"tuck": pel = pel.lerp(Vector3(0.0, 0.52, 0.17), tr_amt)    # bars in the lap (Wikipedia: "bars in your lap, legs pinching top tube")
-			"no_hander": pel += Vector3(0.0, 0.015, -0.02) * tr_amt
+			"suicide": pel = pel.lerp(Vector3(0.0, 0.62, 0.30), tr_amt)   # Wikipedia: "legs pinching seat"
+			"tailwhip": pel += Vector3(0.0, 0.04, -0.03) * tr_amt         # up off the bike so the frame clears
 	var tdir := _torso_dir(cb)
 	var side_v := cb * Vector3.RIGHT
 	var neck := pel + tdir * L_TORSO
@@ -227,12 +226,8 @@ func update_pose() -> void:
 		# trick: the hand leaves the bar for a free position (spring-timed by Tricks)
 		var hand_off: float = tr_h.x if side < 0.0 else tr_h.y
 		if hand_off > 0.001:
-			var up_v := cb * Vector3.UP
-			var fwd_v := cb * Vector3.FORWARD
-			# no-hander (reference photo): arms nearly straight, out to the sides at shoulder height
-			var free := sh + side_v * side * 0.58 + up_v * 0.07 + fwd_v * 0.06
-			if str(trick.get("kind", "")) == "tuck":
-				free = sh + side_v * side * 0.50 - up_v * 0.22 - fwd_v * 0.10     # tuck: arms out low and a little back
+			# suicide no-hander (Wikipedia: "hands behind back"): both hands reach round behind the hips
+			var free := pel + cb * Vector3(side * 0.13, 0.08, 0.20)
 			wrist = wrist.lerp(free, hand_off)
 		var arm_pole := cb * Vector3(0.6 * side, -0.5, 0.5)
 		var e_out: float = elbow_out.x if side < 0.0 else elbow_out.y
@@ -253,20 +248,13 @@ func update_pose() -> void:
 		var foot := _pedal(side) + Vector3(0, 0.05, 0)
 		var foot_off: float = tr_f.x if side < 0.0 else tr_f.y
 		var k_pinch := 0.0
-		match str(trick.get("kind", "")):
-			"tuck", "no_hander": k_pinch = 14.0 * float(trick.get("amount", 0.0))   # knees squeeze the frame / seat
+		if str(trick.get("kind", "")) == "suicide":
+			k_pinch = 16.0 * float(trick.get("amount", 0.0))    # knees squeeze the seat
 		if foot_off > 0.001:
-			var kind := str(trick.get("kind", ""))
-			# one-footer: leg kicked straight out to the side, a little back
-			var free := hip + Vector3(side * 0.74, -0.36, 0.18)
-			if kind.begins_with("canacan"):
-				# can-can (Foster 1987 photo): the leg goes over the top tube and kicks forward and
-				# down on the other side, foot out ahead of the down tube
-				free = Vector3(-side * 0.50, 0.0, -0.58)
+			# tailwhip: feet off the pedals and spread wide so the frame can swing round between them
+			var free := hip + Vector3(side * 0.30, -0.66, -0.06)
 			free = hip + (free - hip).limit_length(L_TH + L_SH - 0.03)
 			foot = foot.lerp(free, foot_off)
-			if kind.begins_with("canacan"):
-				foot.y += sin(PI * foot_off) * 0.32          # lift the leg up and over the top tube on the way
 		var k_out: float = (knee_out.x if side < 0.0 else knee_out.y) - k_pinch
 		var leg_pole := _swing_pole(Vector3(0.12 * side, 0.4, -1.0), foot - hip, -side * (k_out - 8.0))
 		var leg := U.ik(hip, foot, L_TH, L_SH, leg_pole)

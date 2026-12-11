@@ -81,7 +81,8 @@ const SLIDE_EXTRA := 28.0       # deg past the grip cap a shlarp lays the bike (
 const SLIDE_LEAN := 85.0        # deg, most a shlarp lays it over (world)
 const SLIDE_MIN_SPEED := 6.0    # m/s
 const SLIDE_RETURN := 1.1       # /s: how fast the slide fades once you let go (~0.9 s)
-const SLIDE_LIFT_RATE := 0.8    # rad/s the bike is lifted back up out of a shlarp (normal lean: 2.0)
+const SLIDE_LIFT_RATE := 0.8    # rad/s the bike is lifted back up out of a shlarp (normal lean: LEAN_IN_RATE)
+const LEAN_IN_RATE := 3.4       # rad/s the asked-for lean moves (user: faster, more nimble turn-in; was 2.0)
 const TURN_MATCH := 0.35        # extra steer per rad of (asked lean - lean the real turn needs)
 const CS_GAIN := 0.8           # countersteer per rad of rear step-out
 const CRR := 0.015
@@ -230,6 +231,9 @@ var _head_shape: CollisionShape3D
 
 # visual nodes (V10 rig)
 var _v10: Node3D
+## Tailwhip (Tricks, beta): the frame's spin round the head tube (rad). Visual only: the bars,
+## front wheel and rider stay put; the collision shapes don't turn (it only spins in the air).
+var tailwhip_angle := 0.0
 var _swing: Node3D
 var _rear_spin: Node3D
 var _steer: Node3D
@@ -370,9 +374,9 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 	lean_cap = lerpf(lean_cap, minf(lean_cap + deg_to_rad(SLIDE_EXTRA), deg_to_rad(SLIDE_LEAN)), slide)
 	var max_lean := lean_cap * f_spd
 	# coming back up out of a shlarp the rider lifts the bike slowly (user: slower return)
-	var lean_rate_max := 2.0
+	var lean_rate_max := LEAN_IN_RATE
 	if slide > 0.0 and absf(steer_cmd * max_lean) < absf(lean_target):
-		lean_rate_max = lerpf(2.0, SLIDE_LIFT_RATE, smoothstep(0.0, 0.3, slide))
+		lean_rate_max = lerpf(LEAN_IN_RATE, SLIDE_LIFT_RATE, smoothstep(0.0, 0.3, slide))
 	lean_target = move_toward(lean_target, steer_cmd * max_lean, dt * lean_rate_max)
 	# laid over relative to the ground, the fork's steer turns the bike less along the ground
 	# (by ~cos of that lean): steer more to match, or the bike leans a lot but turns wide
@@ -393,7 +397,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 	else:
 		_turn_lean = lerpf(_turn_lean, lean, 0.2)
 	_prev_lv = lv
-	st_cmd += (0.6 * (lean - lean_target) + 0.07 * lean_rate) * f_spd
+	st_cmd += (0.75 * (lean - lean_target) + 0.07 * lean_rate) * f_spd   # countersteer kick (was 0.6: snappier turn-in)
 	# rear stepped out (shlarp, washed-out carve): steer toward where the bike is going, like the
 	# riders hold the drift in the videos, so it slides and comes back instead of spinning round
 	# (rear out = nose turned in past the travel: yaw_off has the opposite sign to the lean)
@@ -658,8 +662,9 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			# (only riding on both wheels, roughly level fore-aft: not in wheelies / loop-outs)
 			var riding := 1.0 if n_ground == 2 and absf(fwd.dot(avg_normal)) < 0.45 else 0.0
 			var pick := smoothstep(0.02, 0.25, over) * riding
-			var tq_cap := 760.0 + 2200.0 * pick
-			var tq := clampf((1500.0 + 4000.0 * pick) * (lean_target - lean) - (380.0 + 450.0 * pick) * lean_rate,
+			# (user: more nimble) rider body lean ~40% stiffer, damping scaled to match so it doesn't wobble
+			var tq_cap := 1000.0 + 2200.0 * pick
+			var tq := clampf((2100.0 + 4000.0 * pick) * (lean_target - lean) - (450.0 + 450.0 * pick) * lean_rate,
 					-tq_cap, tq_cap) * g
 			# hard guard: never lay it down far enough for the rider to touch (torso ~75 deg)
 			# (relative to the ground: on a berm wall the bike can lie much further over)
@@ -1520,6 +1525,14 @@ func _update_bike_visual() -> void:
 	_rear_spin.basis = Basis(Vector3.RIGHT, _spin[0])
 	# front: steer about the V10 head axis; lowers + wheel slide along it with fork travel
 	_steer.basis = Basis(V10_STEER_AXIS.normalized(), -lerpf(_ip_steer, steer, f))
+	# tailwhip: everything but the bars / fork turns round the head tube (claude-b0, tricks beta)
+	if tailwhip_angle != 0.0:
+		var ax := V10_STEER_AXIS.normalized()
+		var spin := Basis(ax, tailwhip_angle)
+		_v10.transform = Transform3D(spin, V10_STEER_PIVOT - spin * V10_STEER_PIVOT) * Transform3D(Basis(), Vector3(0, -V10_DROP, 0))
+		_steer.basis = Basis(ax, -tailwhip_angle) * _steer.basis
+	elif _v10.basis != Basis():
+		_v10.transform = Transform3D(Basis(), Vector3(0, -V10_DROP, 0))
 	_fork_lower.position = (HUB_FRONT - (V10_STEER_PIVOT + drop)) + V10_STEER_AXIS * (maxf(tr_f, 0.0) / V10_STEER_AXIS.y)
 	_front_spin.basis = Basis(Vector3.RIGHT, _spin[1])
 	# cranks (same phase as Rider._pedal); pedals stay level

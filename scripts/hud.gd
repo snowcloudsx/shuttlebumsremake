@@ -529,7 +529,7 @@ func _build_menu() -> void:
 	_check(left, "Ride online with others (signed in)", "online")
 	_check(left, "Show other riders", "show_riders")
 	left.add_child(UiStyle.section("Beta"))
-	_check(left, "Tricks (in the air, hold): right mouse / F no-hander, left mouse / C one-footer, Z tuck, X can-can", "beta_tricks")
+	_check(left, "Tricks (in the air): hold right mouse / F suicide no-hander, left mouse / C tailwhip", "beta_tricks")
 
 	_build_graphics(mid)
 	if OS.has_feature("web"):

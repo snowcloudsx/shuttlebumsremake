@@ -63,7 +63,7 @@ const ALIASES := {T.LOWER: T.RAISE, T.TRAIL: T.FLATTEN}
 
 ## key -> [caption, min, max, step, format]
 const NUMBERS := {
-	"radius": ["Size", 1.0, 40.0, 0.5, "%.1f m"],
+	"radius": ["Size", 0.4, 40.0, 0.1, "%.1f m"],
 	"strength": ["Strength", 0.3, 20.0, 1.0, ""],
 	"width": ["Width", 2.0, 14.0, 0.25, "%.2f m"],
 	"depth": ["Trail cut", -2.0, 5.0, 0.1, "%.1f m"],

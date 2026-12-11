@@ -1055,10 +1055,13 @@ func _roller_area_clear(saved_heights: PackedFloat32Array, saved_dirt: PackedFlo
 func apply_brush(center: Vector3, radius: float, strength: float, tool: int, dt: float, flat_h := 0.0,
 		edge := 1.0, paint := 1.0, reverse := false) -> void:
 	# On a 1 m grid a brush has to reach the four neighbours of the vertex under it or every dab is
-	# a spike. Small sizes (down to 1 m) keep shrinking, but the falloff reaches out to at least
-	# 1.5 m so the neighbours always take part: a 1 m dab is a soft bump about 3 m across.
-	radius = maxf(radius, 1.0)
-	radius += 0.5 * (1.0 - smoothstep(1.0, 2.6, radius))
+	# a spike. From 1 m up the falloff reaches out to at least 1.5 m (a 1 m dab is a soft bump
+	# about 3 m across). Below 1 m (down to 0.4 m, for detail work) the reach tightens to 1.15 m:
+	# the neighbours still take a little, so it's a sharp, narrow bump (~2.3 m) but not a spike.
+	if radius < 1.0:
+		radius = lerpf(1.15, 1.5, clampf((radius - 0.4) / 0.6, 0.0, 1.0))
+	else:
+		radius += 0.5 * (1.0 - smoothstep(1.0, 2.6, radius))
 	var i0 := maxi(int(floor(center.x - radius + HALF)), 1)
 	var i1 := mini(int(ceil(center.x + radius + HALF)), N - 2)
 	var j0 := maxi(int(floor(center.z - radius + HALF)), 1)
