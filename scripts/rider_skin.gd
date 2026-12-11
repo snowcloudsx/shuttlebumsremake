@@ -718,7 +718,6 @@ static func _smooth_rings(rings: Array, subdiv: int) -> Array:
 const GRIP_R := 0.0165            # bar + grip radius the fingers wrap round
 static func _glove(st: SurfaceTool, st_cuff: SurfaceTool, s: float) -> void:
 	var wh := func(p: Vector3) -> Array: return _w_hand(p, s)
-	var wa := func(p: Vector3) -> Array: return _w_arm(p, s)
 	var cx := SH_X * s
 	# The hand bone is aimed at the grip while riding (_pose): the grip sits GRIP_PALM (6.5 cm)
 	# straight below the wrist in rest space and the bar runs along X.
@@ -727,10 +726,7 @@ static func _glove(st: SurfaceTool, st_cuff: SurfaceTool, s: float) -> void:
 	var at := func(along: float, phi_deg: float, r: float) -> Vector3:
 		var ph := deg_to_rad(phi_deg)
 		return g + Vector3(inside * along, cos(ph) * r, -sin(ph) * r)
-	# light-grey glove cuff over the wrist (Download(14)): a band about a hand long, a little wider
-	# than the forearm, ending where the black glove starts
-	_loft(st_cuff, [[WR_Y + 0.08, 0.0345, 0.031, cx], [WR_Y + 0.065, 0.040, 0.0355, cx],
-		[WR_Y + 0.035, 0.042, 0.036, cx], [WR_Y + 0.012, 0.041, 0.034, cx]], 16, wa, Transform3D(), 0.0, 0.0, 1, 0)
+	# no cuff (user: remove the grey band): the forearm runs straight into the glove
 	# glove body from the wrist down to the knuckles (back of the hand + palm)
 	_loft(st, [[WR_Y + 0.02, 0.038, 0.029, cx], [WR_Y - 0.01, 0.043, 0.026, cx, -0.002],
 		[g.y + 0.032, 0.044, 0.022, cx, -0.002], [g.y + 0.018, 0.038, 0.017, cx, 0.003]], 16, wh)
@@ -1325,7 +1321,6 @@ static func build_mesh() -> ArrayMesh:
 		], 16, wf, xf)
 		_glove(st, st_cuff, s)
 	_commit(am, st, "glove")
-	_commit(am, st_cuff, "cuff")
 	_commit(am, st_sole, "sole")
 	_commit(am, st_shoe, "shoe")
 
