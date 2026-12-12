@@ -51,17 +51,24 @@ const LENS_PHONE := 9
 ## Picture shapes (the rest of the screen goes black): Phone is a 9:16 vertical strip.
 const FRAMES := ["Full", "Phone 9:16", "Square", "4:5 portrait"]
 const FRAME_ASPECT := [0.0, 0.5625, 1.0, 0.8]
-const FX_DEFAULT := {"distortion": 0.0, "scale": 1.0, "chroma": 0.0, "pixelate": 0.0, "sharpen": 0.0,
+const FX_DEFAULT := {"distortion": 0.0, "scale": 1.0, "chroma": 0.0, "sharpen": 0.0,
 	"vignette": 0.0, "frame": 0, "dof": 0, "blur": 0.35}
 const LENS_FX := {
-	1: {"distortion": 1.6, "vignette": 1.0, "chroma": 0.2},
-	8: {"distortion": -0.5, "pixelate": 2.4, "chroma": 0.3},
-	9: {"frame": 1, "sharpen": 0.35, "dof": 1},
+	1: {"distortion": 1.1, "vignette": 1.0, "chroma": 0.2},
+	8: {"distortion": -0.5, "chroma": 0.3, "vignette": 0.35},
+	9: {"frame": 1, "dof": 1},
 }
 ## The panel's sliders: key, label, min, max, step.
-const FX_SLIDERS := [["distortion", "Distortion", -1.0, 2.0, 0.05], ["scale", "Distortion zoom", 0.5, 2.0, 0.05],
-	["chroma", "Chromatic aberration", 0.0, 1.0, 0.05], ["pixelate", "Pixelate", 0.0, 12.0, 0.2],
-	["sharpen", "Sharpness", 0.0, 2.0, 0.05], ["vignette", "Vignette", 0.0, 1.0, 0.05]]
+const FX_SLIDERS := [["distortion", "Distortion", -1.0, 1.5, 0.05], ["scale", "Distortion zoom", 0.5, 2.0, 0.05],
+	["chroma", "Chromatic aberration", 0.0, 1.0, 0.05], ["sharpen", "Sharpness", 0.0, 1.0, 0.05],
+	["vignette", "Vignette", 0.0, 1.0, 0.05]]
+## The replay renders into its own buffer (a SubViewport) and the look pass draws it as the picture.
+## When a lens enlarges the middle of the frame (fisheye, distortion zoom) the buffer is rendered
+## bigger, by up to these factors, so the picture stays sharp.
+const SUPERSAMPLE_MAX := 1.5
+const SUPERSAMPLE_MAX_VIDEO := 2.0          # Ultra video renders
+const SUPERSAMPLE_MAX_WEB := 1.25
+const BUFFER_MAX_PIXELS := 16_600_000       # ~2x 1440p; a 4K render supersamples a little less
 const LOOK_SHADER := preload("res://scripts/replay_look.gdshader")
 const RAMP := 0.3                          # s slow motion takes to ease in and out
 const BARS_ASPECT := 2.39                  # cinematic bars
@@ -368,6 +375,12 @@ var _live_ragdoll: Ragdoll
 var _camera: Camera3D
 var _head := HeadCam.new()
 var _fisheye: MeshInstance3D
+var _buf: SubViewport                     # the replay picture is rendered here, then drawn by the look pass
+var _buf_cam: Camera3D                    # (follows _camera, which stays current for 3D sound)
+var _frame_bg: ColorRect                  # black round a phone / square picture
+var _owns_3d := false                     # the main view's 3D is off while the replay draws its own
+var _supersample := 1.0
+var _buf_sync := 0
 
 # --- UI
 var _overlay: CanvasLayer
@@ -405,6 +418,16 @@ func _ready() -> void:
 	_camera.near = 0.05
 	add_child(_camera)
 	_fisheye = HeadCam.make_fisheye(_camera)
+	_buf = SubViewport.new()
+	_buf.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_buf.audio_listener_enable_3d = false
+	_buf.handle_input_locally = false
+	_buf.gui_disable_input = true
+	add_child(_buf)
+	_buf_cam = Camera3D.new()
+	_buf_cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	_buf.add_child(_buf_cam)
+	_buf_cam.make_current()
 	_visual_dust = TireDust.new()
 	add_child(_visual_dust)
 	_build_overlay()
@@ -548,6 +571,7 @@ func _begin(ragdoll: Ragdoll, keep_edits := false) -> void:
 	_visual_rider.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(_visual_rider)
 	_camera.make_current()
+	_use_buffer(true)
 	_starts.clear()
 	_total = 0.0
 	for run in _view_runs:
@@ -590,6 +614,7 @@ func close() -> void:
 	_render_box.hide()
 	_set_pilot(false)
 	_look_layer.hide()
+	_use_buffer(false)
 	active = false
 	_end_visuals()
 	if is_instance_valid(_live_ragdoll):
@@ -684,6 +709,8 @@ func _process(delta: float) -> void:
 		if clip.is_empty():
 			_retired.pop_front()
 	if not active:
+		if _owns_3d:
+			_use_buffer(false)
 		return
 	if _render_pid >= 0:
 		_poll_render()
@@ -942,9 +969,10 @@ func _lens_fov(own: float) -> float:
 	if not _lens_is_focal() and _lens_i != LENS_FISHEYE:
 		return own
 	if _lens_i == LENS_FISHEYE:
-		var s := get_viewport().get_visible_rect().size
+		# 120 degrees across the picture (wider leaves too few pixels in the middle)
+		var s := _picture_rect().size
 		var aspect := s.x / maxf(s.y, 1.0)
-		return rad_to_deg(2.0 * atan(tan(deg_to_rad(75.0)) / maxf(aspect, 0.3)))
+		return rad_to_deg(2.0 * atan(tan(deg_to_rad(60.0)) / maxf(aspect, 0.3)))
 	return rad_to_deg(2.0 * atan(12.0 / float(LENS_MM[_lens_i])))
 
 
@@ -965,21 +993,88 @@ func _fx_active() -> bool:
 	return false
 
 
-## The look pass, depth of field and the camcorder / VHS on-screen text.
-func _update_look() -> void:
-	var on := _look_i != 0 or _fx_active()
-	_look_rect.visible = on
+## Turns the replay's own picture buffer on or off. While it's on, the main view draws no 3D
+## (the buffer shares its world), so the frame isn't rendered twice.
+func _use_buffer(on: bool) -> void:
+	_owns_3d = on
+	get_viewport().disable_3d = on
+	_buf.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED
 	if on:
+		_sync_buffer_settings()
 		var m := _look_rect.material as ShaderMaterial
-		m.set_shader_parameter("look", _look_i)
-		m.set_shader_parameter("distortion", float(_fx.distortion))
-		m.set_shader_parameter("dist_scale", float(_fx.scale))
-		m.set_shader_parameter("chroma", float(_fx.chroma))
-		m.set_shader_parameter("pixelate", float(_fx.pixelate))
-		m.set_shader_parameter("sharpen", float(_fx.sharpen))
-		m.set_shader_parameter("vignette", float(_fx.vignette))
-		m.set_shader_parameter("frame_aspect", float(FRAME_ASPECT[int(_fx.frame)]))
-		m.set_shader_parameter("clock", _playhead)
+		m.set_shader_parameter("src", _buf.get_texture())
+
+
+## The buffer renders like the main view: anti-aliasing, render scale, LOD (Graphics.apply).
+func _sync_buffer_settings() -> void:
+	var vp := get_viewport()
+	_buf.msaa_3d = vp.msaa_3d
+	_buf.screen_space_aa = vp.screen_space_aa
+	_buf.use_taa = vp.use_taa
+	_buf.use_debanding = vp.use_debanding
+	_buf.mesh_lod_threshold = vp.mesh_lod_threshold
+	_buf.scaling_3d_mode = vp.scaling_3d_mode
+	_buf.scaling_3d_scale = vp.scaling_3d_scale
+	_buf.anisotropic_filtering_level = vp.anisotropic_filtering_level
+	_buf.use_occlusion_culling = vp.use_occlusion_culling
+	_buf.positional_shadow_atlas_size = vp.positional_shadow_atlas_size
+
+
+## Where the picture goes on screen: everything, or a centred phone / square / 4:5 strip.
+func _picture_rect() -> Rect2:
+	var vs := get_viewport().get_visible_rect().size
+	var fa: float = FRAME_ASPECT[clampi(int(_fx.frame), 0, FRAME_ASPECT.size() - 1)]
+	if fa <= 0.0:
+		return Rect2(Vector2.ZERO, vs)
+	var sz := Vector2(vs.y * fa, vs.y)
+	if sz.x > vs.x:
+		sz = Vector2(vs.x, vs.x / fa)
+	return Rect2(((vs - sz) * 0.5).floor(), sz.floor())
+
+
+## How much the lens enlarges the middle of the picture (1 = not at all): the buffer is rendered
+## that much bigger (within limits) so the middle keeps full detail.
+func _lens_magnify(aspect: float) -> float:
+	var k := float(_fx.distortion)
+	var edge2 := 0.25 * aspect * aspect
+	var centre := (1.0 / (1.0 + k * edge2) if k >= 0.0 else 1.0 - k * edge2) / maxf(float(_fx.scale), 0.01)
+	return 1.0 / maxf(centre, 0.01)
+
+
+## The picture buffer, the look pass, depth of field and the camcorder / VHS on-screen text.
+func _update_look() -> void:
+	var rect := _picture_rect()
+	_frame_bg.visible = rect.size != get_viewport().get_visible_rect().size
+	_look_rect.position = rect.position
+	_look_rect.size = rect.size
+	_look_rect.visible = true
+	var limit := SUPERSAMPLE_MAX_WEB if OS.has_feature("web") else (SUPERSAMPLE_MAX_VIDEO if _render_child else SUPERSAMPLE_MAX)
+	var ss := clampf(_lens_magnify(rect.size.x / maxf(rect.size.y, 1.0)), 1.0, limit)
+	ss = minf(ss, sqrt(BUFFER_MAX_PIXELS / maxf(rect.size.x * rect.size.y, 1.0)))
+	ss = maxf(snappedf(ss, 0.05), 1.0)
+	var want := Vector2i((rect.size * ss).round())
+	if _buf.size != want:
+		_buf.size = want
+	_supersample = ss
+	_buf_sync += 1
+	if _buf_sync % 30 == 0:
+		_sync_buffer_settings()
+	_buf_cam.global_transform = _camera.global_transform
+	_buf_cam.fov = _camera.fov
+	_buf_cam.near = _camera.near
+	_buf_cam.far = _camera.far
+	_buf_cam.cull_mask = _camera.cull_mask
+	_buf_cam.environment = _camera.environment
+	var m := _look_rect.material as ShaderMaterial
+	m.set_shader_parameter("out_size", rect.size)
+	m.set_shader_parameter("supersample", ss)
+	m.set_shader_parameter("look", _look_i)
+	m.set_shader_parameter("distortion", float(_fx.distortion))
+	m.set_shader_parameter("dist_scale", float(_fx.scale))
+	m.set_shader_parameter("chroma", float(_fx.chroma))
+	m.set_shader_parameter("sharpen", float(_fx.sharpen))
+	m.set_shader_parameter("vignette", float(_fx.vignette))
+	m.set_shader_parameter("clock", _playhead)
 	# depth of field: focus on the rider, the rest goes soft (desktop renderer only)
 	if int(_fx.dof) == 1:
 		if _dof == null:
@@ -995,6 +1090,7 @@ func _update_look() -> void:
 		_camera.attributes = _dof
 	elif _camera.attributes != null:
 		_camera.attributes = null
+	_buf_cam.attributes = _camera.attributes
 	_osd.visible = _look_i in [3, 4]
 	_osd_low.visible = _osd.visible
 	if _osd.visible:
@@ -1798,8 +1894,9 @@ func _build_video_page(add: Callable) -> void:
 	info.custom_minimum_size.x = 460
 	col.add_child(info)
 	col.add_child(_section("QUALITY"))
-	add.call(col, "Resolution  ·  %s (%dx%d)" % [RENDER_NAMES[_render_size], RENDER_SIZES[_render_size].x,
-		RENDER_SIZES[_render_size].y], func() -> void:
+	var shape := _render_frame_size()
+	add.call(col, "Resolution  ·  %s (%dx%d%s)" % [RENDER_NAMES[_render_size], shape.x, shape.y,
+		", " + FRAMES[int(_fx.frame)] if int(_fx.frame) != 0 else ""], func() -> void:
 		_render_size = (_render_size + 1) % RENDER_SIZES.size()
 		_open_menu("video", "res"), "res")
 	add.call(col, "Ultra graphics  ·  %s" % ("On" if _render_ultra else "Off (your settings)"), func() -> void:
@@ -1871,7 +1968,7 @@ func _start_render(out: String) -> void:
 		_toast_show("Couldn't prepare the video")
 		return
 	var cfg := ConfigFile.new()
-	var size: Vector2i = RENDER_SIZES[_render_size]
+	var size := _render_frame_size()
 	cfg.set_value("render", "out", out)
 	cfg.set_value("render", "size", size)
 	cfg.set_value("render", "fps", RENDER_FPS)
@@ -1905,6 +2002,16 @@ func _start_render(out: String) -> void:
 	Engine.max_fps = 20                    # leave the GPU to the render
 	_set_playing(false)
 	_show_render_box()
+
+
+## The video's size: the chosen 16:9 size, or for a phone / square / 4:5 picture that shape with
+## the 16:9 height as its width (1080p phone = 1080x1920), so the video has no black bars.
+func _render_frame_size() -> Vector2i:
+	var size: Vector2i = RENDER_SIZES[_render_size]
+	var fa: float = FRAME_ASPECT[clampi(int(_fx.frame), 0, FRAME_ASPECT.size() - 1)]
+	if fa <= 0.0:
+		return size
+	return Vector2i(size.y, roundi(size.y / fa / 2.0) * 2)
 
 
 func _show_render_box() -> void:
@@ -2541,8 +2648,12 @@ func _build_overlay() -> void:
 	_look_layer = CanvasLayer.new()
 	_look_layer.layer = 9
 	add_child(_look_layer)
+	_frame_bg = ColorRect.new()
+	_frame_bg.color = Color.BLACK
+	_frame_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_frame_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_look_layer.add_child(_frame_bg)
 	_look_rect = ColorRect.new()
-	_look_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_look_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var lm := ShaderMaterial.new()
 	lm.shader = LOOK_SHADER

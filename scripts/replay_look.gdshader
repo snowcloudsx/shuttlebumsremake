@@ -1,18 +1,21 @@
 shader_type canvas_item;
 // Replay camera looks (RideReplay.LOOKS) and the lens settings (RideReplay lens panel), as one
-// full-screen pass over the rendered frame (so it is in photos and videos too).
+// pass that draws the replay picture. The replay renders into its own buffer (a SubViewport,
+// `src`), `supersample` times the picture's size when a lens enlarges the centre, so lenses stay
+// sharp; this pass shrinks it back with a 4-tap filter. The rect is the picture (the full screen,
+// or the phone / square strip), so it is in photos and videos too.
 // look: 0 clean, 1 modern digital, 2 action cam, 3 vintage camcorder, 4 VHS, 5 16 mm film,
 //       6 super 8, 7 black & white
 
-uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap, repeat_disable;
+uniform sampler2D src : filter_linear, repeat_disable;
+uniform vec2 out_size = vec2(1920.0, 1080.0);  // the picture on screen, in pixels
+uniform float supersample = 1.0;               // buffer size / out_size
 uniform int look = 0;
 uniform float distortion = 0.0;       // > 0 barrel / fisheye (corners go dark), < 0 old-cam curve (top / bottom bow in)
 uniform float dist_scale = 1.0;       // zoom applied with the distortion (> 1 crops the dark edges away)
 uniform float chroma = 0.0;           // chromatic aberration, 0..1
-uniform float pixelate = 0.0;         // pixel size in 1080p pixels (0 = off)
-uniform float sharpen = 0.0;          // unsharp mask, 0..2
+uniform float sharpen = 0.0;          // unsharp mask, 0..1
 uniform float vignette = 0.0;         // dark, soft edges, 0..1
-uniform float frame_aspect = 0.0;     // 0 full screen, else width / height of the picture (9:16 phone)
 uniform float clock = 0.0;            // replay time (grain, tape noise follow the playhead)
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -38,7 +41,15 @@ vec2 lens(vec2 uv, float aspect, float k) {
 	return 0.5 + d * f / dist_scale;
 }
 
-vec3 grab1(vec2 uv) { return textureLod(screen_tex, clamp(uv, vec2(0.001), vec2(0.999)), 0.0).rgb; }
+vec3 grab1(vec2 uv) {
+	uv = clamp(uv, vec2(0.0005), vec2(0.9995));
+	if (supersample > 1.01) {
+		vec2 q = 0.25 / out_size;
+		return (texture(src, uv - q).rgb + texture(src, uv + q).rgb
+			+ texture(src, uv + vec2(q.x, -q.y)).rgb + texture(src, uv + vec2(-q.x, q.y)).rgb) * 0.25;
+	}
+	return texture(src, uv).rgb;
+}
 vec3 grab(vec2 uv) {
 	if (chroma <= 0.0) {
 		return grab1(uv);
@@ -49,57 +60,46 @@ vec3 grab(vec2 uv) {
 }
 
 void fragment() {
-	vec2 res = 1.0 / SCREEN_PIXEL_SIZE;
+	vec2 res = out_size;
 	float aspect = res.x / res.y;
-	vec2 uv = SCREEN_UV;
-	if (pixelate > 0.0) {
-		vec2 px = vec2(max(pixelate * res.y / 1080.0, 1.0)) / res;
-		uv = (floor(uv / px) + 0.5) * px;
-	}
+	vec2 uv = UV;
 	float tf = floor(clock * 24.0);                  // film / tape frames
-	// gate weave (film) and tape wobble move the picture a touch
+	// gate weave (film) and a gentle tape wobble move the picture a touch
 	if (look == 5 || look == 6) {
-		float w = look == 6 ? 0.0025 : 0.0009;
+		float w = look == 6 ? 0.0018 : 0.0007;
 		uv += (vec2(hash(vec2(tf, 1.0)), hash(vec2(tf, 2.0))) - 0.5) * w;
 	}
 	if (look == 4) {
-		float band = smoothstep(0.0, 0.04, abs(fract(uv.y * 0.7 - clock * 0.11) - 0.5) - 0.44);
-		uv.x += (noise(vec2(uv.y * 40.0, clock * 9.0)) - 0.5) * 0.0028 + band * 0.008 * sin(uv.y * 300.0 + clock * 50.0);
+		uv.x += (noise(vec2(uv.y * 6.0, clock * 3.0)) - 0.5) * 0.0012;
 	}
-	// picture space: the phone frame is a 9:16 strip in the middle, the lens works inside it
-	float pa = frame_aspect > 0.0 ? frame_aspect : aspect;
-	float fx = (uv.x - 0.5) * aspect / pa + 0.5;
-	vec2 fuv = vec2(fx, uv.y);
+	float pa = aspect;
+	vec2 fuv = uv;
 	if (distortion != 0.0 || dist_scale != 1.0) {
 		fuv = lens(fuv, pa, distortion);
 	}
 	float inside = min(min(fuv.x, 1.0 - fuv.x), min(fuv.y, 1.0 - fuv.y));
-	uv = vec2((fuv.x - 0.5) * pa / aspect + 0.5, fuv.y);
+	uv = fuv;
 	vec3 c;
 	if (look == 3 || look == 4) {
-		// tape: fewer lines, smeared sideways, colour bleeding further than brightness
-		float lines = look == 4 ? 240.0 : 400.0;
-		vec2 q = vec2(uv.x, (floor(uv.y * lines) + 0.5) / lines);
-		float smear = look == 4 ? 2.2 : 1.2;
-		vec3 y = vec3(0.0);
-		for (int i = -2; i <= 2; i++) {
-			y += grab(q + vec2(float(i) * smear / res.x * 1.5, 0.0));
-		}
-		y /= 5.0;
+		// tape: a little softer sideways, colour bleeding further than brightness (no blocky lines)
+		vec2 px = vec2(1.0 / res.x, 0.0);
+		float smear = look == 4 ? 1.4 : 0.8;
+		vec3 y = (grab(uv - px * smear) + grab(uv) * 2.0 + grab(uv + px * smear)) * 0.25;
 		vec3 ch = vec3(0.0);
-		for (int i = -3; i <= 3; i++) {
-			ch += grab(q + vec2(float(i) * smear * 3.0 / res.x * 1.5 + (look == 4 ? 0.003 : 0.0012), 0.0));
+		float shift = look == 4 ? 0.0012 : 0.0005;
+		for (int i = -2; i <= 2; i++) {
+			ch += grab(uv + px * float(i) * smear * 2.5 + vec2(shift, 0.0));
 		}
-		ch /= 7.0;
+		ch /= 5.0;
 		float luma = dot(y, vec3(0.299, 0.587, 0.114));
 		vec3 chr = ch - vec3(dot(ch, vec3(0.299, 0.587, 0.114)));
-		c = vec3(luma) + chr * (look == 4 ? 0.8 : 0.95);
+		c = vec3(luma) + chr * (look == 4 ? 0.85 : 0.95);
 	} else if (look == 1 || look == 2) {
 		// clean glass and a touch of sharpening
 		vec2 px = 1.0 / res;
 		vec3 m = grab(uv);
 		vec3 blur = (grab(uv + vec2(px.x, 0)) + grab(uv - vec2(px.x, 0)) + grab(uv + vec2(0, px.y)) + grab(uv - vec2(0, px.y))) * 0.25;
-		c = m + (m - blur) * ((look == 2 ? 0.7 : 0.35) + sharpen);
+		c = m + (m - blur) * ((look == 2 ? 0.3 : 0.15) + sharpen);
 	} else if (sharpen > 0.0) {
 		vec2 px = 1.0 / res;
 		vec3 m = grab(uv);
@@ -108,9 +108,9 @@ void fragment() {
 	} else {
 		c = grab(uv);
 	}
-	vec2 d = SCREEN_UV - 0.5;
+	vec2 d = UV - 0.5;
 	float vig = dot(d * vec2(aspect, 1.0), d * vec2(aspect, 1.0));
-	float g = hash(SCREEN_UV * res + vec2(tf * 13.1, tf * 7.7)) - 0.5;
+	float g = hash(floor(UV * res) + vec2(tf * 13.1, tf * 7.7)) - 0.5;
 	if (look == 1) {
 		// modern cinema / mirrorless: gentle filmic curve, teal shadows, warm skin and highlights
 		c = scurve(c, 0.35);
@@ -127,19 +127,18 @@ void fragment() {
 		// Hi8 camcorder: warm, lifted blacks, blooming whites, chroma noise
 		c = sat(c, 0.85) * vec3(1.06, 1.0, 0.86) + vec3(0.04, 0.035, 0.03);
 		c += smoothstep(0.7, 1.0, c) * 0.18;
-		c += vec3(g * 0.05, (hash(SCREEN_UV * res * 0.5 + tf) - 0.5) * 0.03, g * -0.04);
+		c += vec3(g * 0.04, (hash(floor(UV * res) + tf * 3.1) - 0.5) * 0.02, g * -0.03);
 		c *= 1.0 - vig * 0.35;
 	} else if (look == 4) {
-		// VHS: washed out, soft, noisy, scanlines, tracking noise at the bottom
-		c = sat(c, 0.7) * vec3(1.02, 0.98, 1.05) + vec3(0.05);
-		c = mix(c, vec3(dot(c, vec3(0.33))), 0.1);
-		float scan = 0.9 + 0.1 * sin(SCREEN_UV.y * res.y * 3.14159);
-		c *= scan;
-		c += g * 0.09;
-		float bottom = smoothstep(0.93, 1.0, SCREEN_UV.y);
-		c = mix(c, vec3(hash(vec2(SCREEN_UV.y * 200.0, tf))) * 0.8, bottom * step(0.55, noise(vec2(SCREEN_UV.x * 30.0, tf))));
-		float sweep = smoothstep(0.004, 0.0, abs(fract(SCREEN_UV.y - clock * 0.08) - 0.5));
-		c += sweep * 0.25 * hash(vec2(SCREEN_UV.x * 80.0, tf));
+		// VHS: washed out, a touch soft, light noise and scanlines, a thin tracking band at the bottom
+		c = sat(c, 0.72) * vec3(1.02, 0.98, 1.05) + vec3(0.045);
+		c = mix(c, vec3(dot(c, vec3(0.33))), 0.08);
+		c *= 0.975 + 0.025 * sin(UV.y * res.y * 3.14159);
+		c += g * 0.06;
+		float bottom = smoothstep(0.965, 1.0, UV.y);
+		c = mix(c, c * 0.6 + vec3(hash(vec2(floor(UV.y * res.y), tf))) * 0.35, bottom * step(0.6, noise(vec2(UV.x * 12.0, tf))));
+		float sweep = smoothstep(0.003, 0.0, abs(fract(UV.y - clock * 0.08) - 0.5));
+		c += sweep * 0.1;
 		c *= 1.0 - vig * 0.3;
 	} else if (look == 5) {
 		// 16 mm: warm, soft roll-off, fine grain
@@ -152,7 +151,7 @@ void fragment() {
 		c = sat(c, 0.8) * vec3(1.12, 1.0, 0.78) + vec3(0.06, 0.04, 0.0);
 		c *= 0.94 + 0.06 * hash(vec2(tf, 5.0));
 		c += g * 0.14;
-		float speck = step(0.99975, hash(floor(SCREEN_UV * res / 4.0) + tf * 3.7));
+		float speck = step(0.99985, hash(floor(UV * res / 2.0) + tf * 3.7));
 		c = mix(c, vec3(0.05), speck);
 		c *= 1.0 - smoothstep(0.12, 0.42, vig) * 0.75;
 	} else if (look == 7) {

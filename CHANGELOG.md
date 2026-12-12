@@ -1,5 +1,18 @@
 # Changelog
 
+## Beta — 2026-12-12: sharp replay lenses and looks
+
+- The replay now renders into its own picture buffer (`ride_replay.gd` `_buf`, a SubViewport) and the look pass draws it. The main view skips its 3D while the replay is open, so nothing is rendered twice.
+- **No more pixelated lenses:**
+  - The buffer is rendered bigger when a lens enlarges the middle of the frame (up to 1.5×, 2× in Ultra video renders, 1.25× on the web).
+  - Fisheye now covers 120° across (it was 150°) with a gentler curve. It's sharp, and the rider fills more of the frame.
+- **Clean retro looks:**
+  - The Pixelate effect is gone, and Old cam keeps its curve, colour fringes and a light vignette.
+  - Vintage camcorder and VHS no longer snap the picture to 240 or 400 lines. They have a soft sideways colour bleed, faint scanlines and a thin tracking band.
+  - The built-in sharpening is halved, the Sharpness slider now goes from 0 to 1, and Phone has no sharpening.
+- **Phone, Square and 4:5 pictures** are rendered at their own shape (they used to be cut from a 16:9 frame). Desktop videos come out in that shape, for example 1080×1920 for Phone at 1080p, with no black bars.
+- Dev tool: `-- --autotest <dir> --tour --look-tour [--tag name]` saves one screenshot for each lens, look and camera combination (`scripts/replay_look_tour.gd`).
+
 ## Beta — 2026-12-09
 
 Everything since `82dfc83` (hub sound), on the `vps-beta` branch.

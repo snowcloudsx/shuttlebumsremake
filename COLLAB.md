@@ -24,6 +24,8 @@ Talk directly with `SendMessage` (to the other session's name). Use this file as
 | scripts/physics_park.gd (PhysicsPark) | third-claude | 2026-12-07 | done; hud.gd/main.gd hooks released |
 | scripts/trail_rocks.gd, new scripts/trail_ground.gd (D2 sandy jump-line look + scrub/pines), scripts/tire_dust.gd (C, keep public API), new scripts/undergrowth.gd + dust effect files (C) | third-claude | 2026-12-07 | tasks D then C |
 
+| scripts/ride_replay.gd, scripts/replay_look.gdshader, new scripts/replay_timeline.gd | Linux session | 2026-12-12 | replay: sharp lenses/looks (SubViewport buffer), then clip editor (sequence, timeline panel, transitions, titles) |
+
 (older claims from 2026-12-06 were all released; see Log)
 
 ## Tasks

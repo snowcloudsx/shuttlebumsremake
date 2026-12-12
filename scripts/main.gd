@@ -1485,6 +1485,9 @@ func _tour(delta: float) -> void:
 	if OS.get_cmdline_user_args().has("--replay-tour"):
 		_replay_tour(t, delta)
 		return
+	if OS.get_cmdline_user_args().has("--look-tour"):
+		preload("res://scripts/replay_look_tour.gd").step(self, t, delta)
+		return
 	if not build.active:
 		bike.in_throttle = 1.0 if t > 0.3 and t < 9.0 else 0.0
 		bike.in_steer = 0.0
