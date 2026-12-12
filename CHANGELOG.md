@@ -7,6 +7,10 @@
   - A full-screen picture of the map you're loading, slowly drifting in.
   - The map's name and a line about it, a riding tip that changes every 5 s, and the progress along the bottom.
   - Pictures are in `assets/loading/<map key>.jpg`, made with the dev tour `-- --autotest <dir> --tour --terrain --time 16.5 --loading-shots` (`scripts/loading_shots_tour.gd`).
+- **New logos, drawn as clean pencil sketches** with `tools/sketch_logo.py`. They use the game's font (Barlow Condensed), traced with potrace, outlined twice with a slight wobble, hatched inside, with faint construction lines.
+  - **Launch screen:** Snow Studios redrawn in that style, with the swoosh, sparkle and spaced STUDIOS (`assets/studiologo.png`).
+  - **Game icon:** the LOAM wordmark in cream with clay hatching on dark soil (`assets/icon.png` / `icon.ico`). Sizes of 48 px and below use solid letters.
+  - The icon shows in the window, the taskbar and on the Windows `.exe` (`config/icon`, `windows_native_icon`, and the Windows preset's `application/icon`).
 - **Loading screen tip** sits in a small box (clay edge on the left), same place, smaller text.
 - **Loading screen layout:**
   - The line under the map name is gone, and the spacing is tighter.
