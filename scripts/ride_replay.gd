@@ -25,7 +25,19 @@ const RUN_FRAMES := 30 * 300              # one run keeps its last 5 minutes
 const SAVE_DIR := "user://replays"
 const PHOTO_DIR := "user://photos"
 const FILE_EXT := ".mtbreplay"
-const FILE_VERSION := 2                   # 2: camera keyframes (1 still loads)
+const FILE_VERSION := 3                   # 3: clip sequence + titles; 2: camera keyframes (1 and 2 still load)
+## The clip editor: the video is a sequence of clips (parts of runs) in any order. Transitions
+## go into a clip from the one before it.
+const TRANSITIONS := ["Cut", "Crossfade", "Dip to black", "Dip to white", "Whip pan"]
+const TR_CUT := 0
+const TR_CROSSFADE := 1
+const TR_DIP_BLACK := 2
+const TR_DIP_WHITE := 3
+const TR_WHIP := 4
+const TR_LENGTHS := [0.25, 0.5, 0.75, 1.0, 1.5]
+const TITLE_STYLES := ["Big title", "Lower third", "Caption"]
+const MIN_SEG := 0.25                      # s, the shortest clip
+const SequenceTimeline := preload("res://scripts/replay_timeline.gd")
 const RATES := [1.0, 0.5, 0.25]
 const SLOW_RATE := 0.3                     # director-mode slow motion
 const CAMERAS := ["Chase", "Low filmer", "Side track", "Helmet cam", "Chin cam", "Drone", "Tripod",
@@ -290,9 +302,27 @@ var _director := true
 var _cuts: Array = []                      # [{t, cam}] sorted by t
 var _slow: Array = []                      # [Vector2(t0, t1)]
 var _slow_start := -1.0
-var _trim := Vector2(-1, -1)
-var _removed: Array = []                   # [Vector2(t0, t1)] taken out of the clip: playback and videos skip them
-var _remove_start := -1.0
+var _seq: Array = []                       # the clips in video order: [{a, b, tr, td}] source ranges, tr / td the transition into it
+var _seq_starts := PackedFloat32Array()    # where each clip starts in the video (program time)
+var _seq_total := 0.0
+var _seg := 0                              # the clip playing
+var _titles: Array = []                    # [{t, d, text, style}] in program time
+var _marks := Vector2(-1, -1)              # in / out marks (program time) for "Keep selection"
+var _sel_kind := ""                        # what's selected on the timeline: "seg", "title" or ""
+var _sel_i := -1
+var _prev_tex: ImageTexture                # the outgoing frame of a crossfade
+var _prev_for := -1                        # (the clip it fades into)
+var _drag_orig := {}                       # the clip as it was when a trim drag started
+var _drag_undo := false
+var _editing := false                      # the timeline editor is open (T)
+var _timeline: SequenceTimeline
+var _editor_box: VBoxContainer
+var _inspector: HFlowContainer
+var _insp_sig := ""
+var _bin_row: HFlowContainer
+var _title_root: Control
+var _title_labels: Array[Control] = []
+var _remove_start := -1.0                  # program time
 var _undo: Array = []                      # edit snapshots (Ctrl+Z / Undo)
 var _look_i := 0
 var _lens_i := 0
@@ -313,7 +343,7 @@ var _pilot_hold := false                   # (right mouse held: the same, until 
 var _free_vel := Vector3.ZERO
 var _walk_vy := 0.0
 var _walk_phase := 0.0
-var _tools: HBoxContainer
+var _tools: HFlowContainer
 var _tool_play: Button
 var _tool_speed: Button
 var _tool_cam: Button
@@ -321,6 +351,8 @@ var _tool_fly: Button
 var _tool_slow: Button
 var _tool_fx: Button
 var _tool_remove: Button
+var _tool_edit: Button
+var _popup_pos := Vector2.ZERO             # where a popup opens when no button asked for it
 var _pilot_hint: Label
 var _last_event := Vector2i(-1, -1)        # run, frame of the last audio / dust event played
 var _scrub := 0.0
@@ -537,10 +569,8 @@ func open_saved(path: String, ragdoll: Ragdoll) -> bool:
 	_view_runs.assign(data["runs"])
 	_cuts = data.get("cuts", [])
 	_slow = data.get("slow", [])
-	_trim = data.get("trim", Vector2(-1, -1))
 	_camera_i = int(data.get("camera", 0))
 	_keys = data.get("keys", [])
-	_removed = data.get("removed", [])
 	_look_i = clampi(int(data.get("look", 0)), 0, LOOKS.size() - 1)
 	_lens_i = clampi(int(data.get("lens", 0)), 0, LENSES.size() - 1)
 	_fx = _lens_preset(_lens_i)
@@ -550,9 +580,36 @@ func open_saved(path: String, ragdoll: Ragdoll) -> bool:
 			_fx[k] = saved_fx[k]
 	_viewing_saved = String(data.get("title", path.get_file().get_basename()))
 	_begin(ragdoll, true)
-	_seek(_trim.x if _trim.x >= 0.0 else 0.0)
+	_seq = _seq_from_file(data)
+	_titles = (data.get("titles", []) as Array).duplicate(true)
+	_seg = 0
+	_seq_changed()
+	_seek_prog(0.0)
 	_toast_show("Loaded saved clip")
 	return true
+
+
+## A file's clips: v3 saves them; v1 / v2 had a trim range and removed sections instead.
+func _seq_from_file(data: Dictionary) -> Array:
+	if data.has("seq"):
+		return (data["seq"] as Array).duplicate(true)
+	var trim: Vector2 = data.get("trim", Vector2(-1, -1))
+	var span := trim if trim.x >= 0.0 else Vector2(0.0, _total)
+	var removed: Array = data.get("removed", [])
+	removed.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
+	var out: Array = []
+	for i in _view_runs.size():
+		var t := maxf(span.x, _starts[i])
+		var end := minf(span.y, _starts[i] + _view_runs[i].length())
+		for r: Vector2 in removed:
+			if r.y <= t or r.x >= end:
+				continue
+			if r.x > t:
+				out.append(_new_seg(t, r.x))
+			t = maxf(t, r.y)
+		if end > t:
+			out.append(_new_seg(t, end))
+	return out
 
 
 func _begin(ragdoll: Ragdoll, keep_edits := false) -> void:
@@ -582,8 +639,13 @@ func _begin(ragdoll: Ragdoll, keep_edits := false) -> void:
 		_cuts = []
 		_slow = []
 		_keys = []
-		_removed = []
-		_trim = Vector2(-1, -1)
+		_titles = []
+	_seq = _default_seq()
+	_marks = Vector2(-1, -1)
+	_sel_kind = ""
+	_sel_i = -1
+	_seg = 0
+	_recalc_seq()
 	_undo.clear()
 	_remove_start = -1.0
 	if _camera_i in [CAM_FREE, CAM_WALK]:
@@ -637,6 +699,131 @@ func _end_visuals() -> void:
 	_visual_parts.clear()
 
 
+# ================================================================== the clip sequence
+
+func _new_seg(a: float, b: float, tr := TR_CUT, td := 0.5) -> Dictionary:
+	return {"a": a, "b": b, "tr": tr, "td": td}
+
+
+## One clip per run, in order: what a new edit starts from.
+func _default_seq() -> Array:
+	var out: Array = []
+	for i in _view_runs.size():
+		out.append(_new_seg(_starts[i], _starts[i] + _view_runs[i].length()))
+	return out
+
+
+## Where every clip starts in the video, and its length.
+func _recalc_seq() -> void:
+	_seq_starts.resize(_seq.size())
+	var p := 0.0
+	for i in _seq.size():
+		_seq_starts[i] = p
+		p += float(_seq[i].b) - float(_seq[i].a)
+	_seq_total = maxf(p, STEP)
+
+
+## After any change to the clips: drop empty ones, recount, keep the playhead in a clip.
+func _seq_changed() -> void:
+	_seq = _seq.filter(func(c: Dictionary) -> bool:
+		c.a = clampf(float(c.a), 0.0, _total)
+		c.b = clampf(float(c.b), 0.0, _total)
+		return float(c.b) - float(c.a) >= STEP * 2.0)
+	if _seq.is_empty():
+		_seq = _default_seq()
+	_recalc_seq()
+	_seg = clampi(_seg, 0, _seq.size() - 1)
+	_playhead = clampf(_playhead, float(_seq[_seg].a), float(_seq[_seg].b))
+	_prev_for = -1
+	if _sel_kind == "seg" and _sel_i >= _seq.size():
+		_select("", -1)
+	_titles.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.t) < float(b.t))
+	_refresh_bar()
+
+
+## Where the playhead is in the video.
+func _prog() -> float:
+	if _seq.is_empty():
+		return 0.0
+	var c: Dictionary = _seq[_seg]
+	return _seq_starts[_seg] + clampf(_playhead - float(c.a), 0.0, float(c.b) - float(c.a))
+
+
+## The clip that plays at a video time.
+func _seg_at(p: float) -> int:
+	var i := 0
+	for k in _seq.size():
+		if p >= _seq_starts[k] - 0.0001:
+			i = k
+	return i
+
+
+func _seek_prog(p: float, scrubbing := false) -> void:
+	p = clampf(p, 0.0, _seq_total)
+	_seg = _seg_at(p)
+	_seek(float(_seq[_seg].a) + p - _seq_starts[_seg], scrubbing)
+
+
+## A recording time as video times (once for every clip it's in).
+func _to_prog(t: float) -> Array:
+	var out: Array = []
+	for i in _seq.size():
+		var c: Dictionary = _seq[i]
+		if t >= float(c.a) - 0.0001 and t <= float(c.b) + 0.0001:
+			out.append(_seq_starts[i] + t - float(c.a))
+	return out
+
+
+## A recording range as video ranges (cut to each clip it's in).
+func _range_to_prog(r: Vector2) -> Array:
+	var out: Array = []
+	for i in _seq.size():
+		var c: Dictionary = _seq[i]
+		var a := maxf(r.x, float(c.a))
+		var b := minf(r.y, float(c.b))
+		if b > a:
+			out.append(Vector2(_seq_starts[i] + a - float(c.a), _seq_starts[i] + b - float(c.a)))
+	return out
+
+
+## Splits the clip at video time p; returns the index of the clip that starts there.
+func _split_prog(p: float) -> int:
+	var i := _seg_at(p)
+	var c: Dictionary = _seq[i]
+	var t := float(c.a) + p - _seq_starts[i]
+	if t - float(c.a) < MIN_SEG * 0.5:
+		return i
+	if float(c.b) - t < MIN_SEG * 0.5:
+		return i + 1
+	var right := _new_seg(t, float(c.b))
+	c.b = t
+	_seq.insert(i + 1, right)
+	_recalc_seq()
+	return i + 1
+
+
+## Takes the video between p0 and p1 out (the clips either side join up).
+func _cut_prog(p0: float, p1: float) -> bool:
+	var i0 := _split_prog(p0)
+	var i1 := _split_prog(p1)
+	if i1 - i0 >= _seq.size():
+		return false
+	for k in i1 - i0:
+		_seq.remove_at(i0)
+	if i0 < _seq.size():
+		_seq[i0].tr = TR_CUT
+	return true
+
+
+## Keeps only the video between p0 and p1.
+func _keep_prog(p0: float, p1: float) -> void:
+	var i0 := _split_prog(p0)
+	var i1 := _split_prog(p1)
+	_seq = _seq.slice(i0, i1)
+	if not _seq.is_empty():
+		_seq[0].tr = TR_CUT
+
+
 # ================================================================== timeline maths
 
 func _locate(t: float) -> Vector2i:
@@ -646,10 +833,6 @@ func _locate(t: float) -> Vector2i:
 			ri = i
 	var local := clampf(t - _starts[ri], 0.0, _view_runs[ri].length())
 	return Vector2i(ri, mini(floori(local / STEP), _view_runs[ri].frames.size() - 1))
-
-
-func _range() -> Vector2:
-	return _trim if _trim.x >= 0.0 else Vector2(0.0, _total)
 
 
 func _current_run() -> int:
@@ -717,7 +900,6 @@ func _process(delta: float) -> void:
 	_toast_t -= delta
 	_toast.modulate.a = clampf(_toast_t, 0.0, 1.0)
 	_toast.visible = not _recording
-	var span := _range()
 	if _recording and _rec_desktop:
 		_capture_video_frame()
 		delta = 1.0 / _video_fps         # the video's own clock: smooth however slow the PC renders
@@ -731,28 +913,41 @@ func _process(delta: float) -> void:
 		_set_pilot(false)
 	if absf(_scrub) > 0.01:
 		_playing = false
-		_seek(clampf(_playhead + _scrub * delta * 3.0, span.x, span.y), true)
+		_seek_prog(_prog() + _scrub * delta * 3.0, true)
 	elif _playing and not _menu.visible and not _saved.visible:
 		var rate := _effective_rate()
 		var before := _playhead
-		_playhead = minf(_playhead + delta * rate, span.y)
-		var skip := _removed_end(_playhead)
-		if skip >= 0.0:
-			# a removed section: jump straight past it (a cut in the video)
-			_playhead = minf(skip, span.y)
-			_last_event = _locate(_playhead)
-			_cam_continuous = false
-			_visual_dust.clear()
-			before = _playhead
+		_playhead += delta * rate
+		var ended := false
+		if _playhead >= float(_seq[_seg].b):
+			if _seg + 1 < _seq.size():
+				# on to the next clip (a cut, or its transition)
+				_enter_seg(_seg + 1, _playhead - float(_seq[_seg].b))
+				before = _playhead
+			else:
+				_playhead = float(_seq[_seg].b)
+				ended = true
 		_play_events(before, _playhead, rate, delta)
-		if _playhead >= span.y:
+		if ended:
 			if _loop and not _recording:
-				_seek(span.x)
+				_seek_prog(0.0)
 			else:
 				_set_playing(false)
 	_apply_frame(delta)
 	_update_look()
 	_update_ui()
+
+
+## Playback moves into clip i: a crossfade keeps the last frame of the clip before to fade from.
+func _enter_seg(i: int, over: float) -> void:
+	if int(_seq[i].tr) == TR_CROSSFADE and _owns_3d:
+		_prev_tex = ImageTexture.create_from_image(_buf.get_texture().get_image())
+		_prev_for = i
+	_seg = i
+	_playhead = minf(float(_seq[i].a) + over, float(_seq[i].b))
+	_last_event = _locate(_playhead)
+	_cam_continuous = false
+	_visual_dust.clear()
 
 
 func _play_events(from_t: float, to_t: float, rate: float, delta: float) -> void:
@@ -770,9 +965,27 @@ func _play_events(from_t: float, to_t: float, rate: float, delta: float) -> void
 	_last_event = to
 
 
+## Moves the playhead to a recording time: in the clip playing if it's there, else the first clip
+## that has it (or the next clip after it, when that part is cut out of the video).
 func _seek(t: float, scrubbing := false) -> void:
-	var span := _range() if not scrubbing else Vector2(0.0, _total)
-	_playhead = clampf(t, span.x, span.y)
+	var c: Dictionary = _seq[_seg]
+	if t < float(c.a) - 0.0001 or t > float(c.b) + 0.0001:
+		var pick := -1
+		for i in _seq.size():
+			if t >= float(_seq[i].a) - 0.0001 and t <= float(_seq[i].b) + 0.0001:
+				pick = i
+				break
+		if pick < 0:
+			var best := INF
+			for i in _seq.size():
+				var a := float(_seq[i].a)
+				if a >= t and a - t < best:
+					best = a - t
+					pick = i
+		_seg = pick if pick >= 0 else _seq.size() - 1
+		c = _seq[_seg]
+	_playhead = clampf(t, float(c.a), float(c.b))
+	_prev_for = -1
 	_last_event = _locate(_playhead)
 	_cam_continuous = false
 	if not scrubbing:
@@ -1075,6 +1288,14 @@ func _update_look() -> void:
 	m.set_shader_parameter("sharpen", float(_fx.sharpen))
 	m.set_shader_parameter("vignette", float(_fx.vignette))
 	m.set_shader_parameter("clock", _playhead)
+	var tr := _transition_state()
+	m.set_shader_parameter("xfade", float(tr.xfade))
+	if float(tr.xfade) > 0.0:
+		m.set_shader_parameter("prev_tex", _prev_tex)
+	var fc: Color = tr.color
+	m.set_shader_parameter("fade_color", Vector4(fc.r, fc.g, fc.b, float(tr.fade)))
+	m.set_shader_parameter("whip", float(tr.whip))
+	_update_titles(rect)
 	# depth of field: focus on the rider, the rest goes soft (desktop renderer only)
 	if int(_fx.dof) == 1:
 		if _dof == null:
@@ -1109,6 +1330,399 @@ func _update_look() -> void:
 			_osd_low.text = "%s %d %d\n4:%02d:%02d PM" % [months[d.month - 1], d.day, d.year, (12 + secs / 60) % 60, secs % 60]
 
 
+
+# ================================================================== the timeline editor (T)
+
+func _build_editor(col: VBoxContainer) -> void:
+	_editor_box = VBoxContainer.new()
+	_editor_box.add_theme_constant_override("separation", 6)
+	_editor_box.hide()
+	col.add_child(_editor_box)
+	# the bin: runs (and saved clips) to add to the end of the video
+	_bin_row = HFlowContainer.new()
+	_bin_row.add_theme_constant_override("h_separation", 5)
+	_bin_row.add_theme_constant_override("v_separation", 5)
+	_editor_box.add_child(_bin_row)
+	_timeline = SequenceTimeline.new()
+	_timeline.transition_names = TRANSITIONS
+	_timeline.custom_minimum_size.y = 170
+	_editor_box.add_child(_timeline)
+	_timeline.seek.connect(func(p: float) -> void:
+		_set_playing(false)
+		_seek_prog(p, true))
+	_timeline.selected.connect(_select)
+	_timeline.seg_moved.connect(_move_seg)
+	_timeline.seg_trimmed.connect(_trim_seg)
+	_timeline.edit_finished.connect(func() -> void:
+		_drag_undo = false
+		var sel := _sel_i
+		_seq_changed()
+		_select(_sel_kind, sel))
+	_timeline.title_changed.connect(func(i: int, t: float, d: float) -> void:
+		if not _drag_undo:
+			_push_undo()
+			_drag_undo = true
+		_titles[i].t = t
+		_titles[i].d = d
+		_refresh_bar())
+	_timeline.cam_clicked.connect(_cam_block_clicked)
+	_inspector = HFlowContainer.new()
+	_inspector.add_theme_constant_override("h_separation", 5)
+	_inspector.add_theme_constant_override("v_separation", 5)
+	_editor_box.add_child(_inspector)
+
+
+func _toggle_editor() -> void:
+	_editing = not _editing
+	_editor_box.visible = _editing
+	_bar.visible = not _editing
+	_gauges.visible = not _editing
+	_hints.visible = not _editing
+	if _editing:
+		_insp_sig = ""
+		_fill_bin()
+		_refresh_bar()
+		_toast_show("Timeline · drag clips to move them, their ends to trim · E split · [ ] Enter keep a part · Ctrl+wheel zoom")
+	else:
+		_select("", -1)
+	_sync_tools()
+
+
+func _select(kind: String, i: int) -> void:
+	_sel_kind = kind
+	_sel_i = i
+	if _timeline:
+		_timeline.sel_kind = kind
+		_timeline.sel_index = i
+		_timeline.queue_redraw()
+	_sync_inspector()
+
+
+func _move_seg(i: int, to: int) -> void:
+	_push_undo()
+	var c: Dictionary = _seq.pop_at(i)
+	_seq.insert(clampi(to, 0, _seq.size()), c)
+	if not _seq.is_empty():
+		_seq[0].tr = TR_CUT
+	_seq_changed()
+	var at := _seq.find(c)
+	_select("seg", at)
+	_seek_prog(_seq_starts[at])
+	_toast_show("Clip moved")
+
+
+## Dragging a clip's end: dp is how far from where the drag started (one undo step per drag).
+func _trim_seg(i: int, side: int, dp: float) -> void:
+	if not _drag_undo:
+		_push_undo()
+		_drag_undo = true
+		_drag_orig = _seq[i].duplicate()
+	var c: Dictionary = _seq[i]
+	var a := float(_drag_orig.a)
+	var b := float(_drag_orig.b)
+	if side < 0:
+		c.a = clampf(a + dp, 0.0, b - MIN_SEG)
+	else:
+		c.b = clampf(b + dp, a + MIN_SEG, _total)
+	_recalc_seq()
+	_seg = i
+	_seek(float(c.a) if side < 0 else float(c.b) - 0.001, true)
+	_refresh_bar()
+
+
+func _cam_block_clicked(cut: int, _p: float, at: Vector2) -> void:
+	_popup_pos = at
+	var cur := int(_cuts[cut].cam) if cut >= 0 else _camera_i
+	_popup_list(CAMERAS, cur, null, func(i: int) -> void:
+		_push_undo()
+		if cut >= 0:
+			_cuts[cut].cam = i
+		else:
+			_camera_i = i
+		_cam_continuous = false
+		_refresh_bar()
+		_toast_show("Camera · %s" % CAMERAS[i]))
+
+
+## The runs of this replay (and saved clips) as buttons that add them to the end of the video.
+func _fill_bin() -> void:
+	for c in _bin_row.get_children():
+		c.queue_free()
+	var l := _label("ADD TO THE END", 11, DIM)
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_bin_row.add_child(l)
+	for r in _view_runs.size():
+		var run := r
+		_tool_button("Run %d · %s" % [_view_runs[r].number, _clock(_view_runs[r].length())],
+			"Adds the whole run as a clip at the end of the video (trim it after)", func() -> void: _add_run(run), "", _bin_row)
+	_tool_button("Saved clip…", "Adds a saved replay of this map at the end of the video", _saved_popup, "", _bin_row)
+
+
+func _saved_popup() -> void:
+	var paths: Array = []
+	var names: Array = []
+	for path: String in list_saved().slice(0, 30):
+		var h := read_header(path)
+		if h.is_empty():
+			continue
+		var same := String(h.map) == map_name or map_name == "" or String(h.map) == ""
+		paths.append(path if same else "")
+		names.append("%s  ·  %s%s" % [h.title, _clock(float(h.length)), "" if same else "  (ride %s to use it)" % h.map])
+	if names.is_empty():
+		_toast_show("No saved clips yet · Menu > Save clip")
+		return
+	_popup_pos = get_viewport().get_mouse_position()
+	_popup_list(names, -1, null, func(i: int) -> void:
+		if String(paths[i]) == "":
+			_toast_show("That clip is from another map")
+		else:
+			_append_saved(String(paths[i])))
+
+
+## Puts a saved clip's footage after this replay's runs and its clips at the end of the video,
+## with its cuts, slow motion, keyframes and titles.
+func _append_saved(path: String) -> void:
+	var data := _read_file(path)
+	if data.is_empty():
+		_toast_show("Couldn't read that clip")
+		return
+	_push_undo()
+	var base := _total + STEP
+	var prog_end := _seq_total
+	var runs: Array = data["runs"]
+	var flen := 0.0
+	for run: Run in runs:
+		_view_runs.append(run)
+		flen += run.length() + STEP
+	_starts.clear()
+	_total = 0.0
+	for run in _view_runs:
+		_starts.append(_total)
+		_total += run.length() + STEP
+	_total = maxf(_total - STEP, STEP)
+	var fcuts: Array = data.get("cuts", [])
+	if not _cuts.is_empty() or not fcuts.is_empty():
+		_cuts.append({"t": base, "cam": int(data.get("camera", 0))})
+	for c: Dictionary in fcuts:
+		_cuts.append({"t": float(c.t) + base, "cam": c.cam})
+	_cuts.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.t < b.t)
+	for r: Vector2 in data.get("slow", []):
+		_slow.append(r + Vector2.ONE * base)
+	for k: Dictionary in data.get("keys", []):
+		var c := k.duplicate()
+		c.t = float(k.t) + base
+		_keys.append(c)
+	_keys.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.t < b.t)
+	var fseq: Array = (data["seq"] as Array).duplicate(true) if data.has("seq") else [_new_seg(0.0, flen - STEP)]
+	for c: Dictionary in fseq:
+		c.a = float(c.a) + base
+		c.b = float(c.b) + base
+		_seq.append(c)
+	for t: Dictionary in data.get("titles", []):
+		var c := t.duplicate()
+		c.t = float(t.t) + prog_end
+		_titles.append(c)
+	_shots.setup(_view_runs, _starts, terrain)
+	_seq_changed()
+	_fill_bin()
+	_seek_prog(prog_end)
+	_toast_show("Added %s" % String(data.get("title", "the clip")))
+
+
+## The row under the timeline: what you can do now, and the selected clip's or title's settings.
+func _sync_inspector() -> void:
+	if _inspector == null or not _editing:
+		return
+	var sig := "%s %d %d" % [_sel_kind, _sel_i, _seq.size()]
+	if _sel_kind == "seg" and _sel_i >= 0 and _sel_i < _seq.size():
+		sig += " %d %.2f" % [int(_seq[_sel_i].tr), float(_seq[_sel_i].td)]
+	elif _sel_kind == "title" and _sel_i >= 0 and _sel_i < _titles.size():
+		sig += " %d %.1f" % [int(_titles[_sel_i].style), float(_titles[_sel_i].d)]
+	if sig == _insp_sig:
+		return
+	_insp_sig = sig
+	for c in _inspector.get_children():
+		_inspector.remove_child(c)
+		c.queue_free()
+	_tool_button("Split", "Splits the clip at the playhead", _split_here, "E", _inspector)
+	_tool_button("In", "The start of the part to keep", _mark_in, "[", _inspector)
+	_tool_button("Out", "The end of the part to keep", _mark_out, "]", _inspector)
+	_tool_button("Keep marked", "Keeps only the part between the marks; the rest is cut out", _keep_selection, "Enter", _inspector)
+	_tool_button("+ Title", "Adds a title at the playhead", _add_title, "Shift T", _inspector)
+	var gap := Control.new()
+	gap.custom_minimum_size.x = 14
+	_inspector.add_child(gap)
+	if _sel_kind == "seg" and _sel_i >= 0 and _sel_i < _seq.size():
+		var i := _sel_i
+		var c: Dictionary = _seq[i]
+		var l := _label("CLIP %d OF %d" % [i + 1, _seq.size()], 11, ORANGE)
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_inspector.add_child(l)
+		if i > 0:
+			var tb := _tool_button("In: %s" % TRANSITIONS[int(c.tr)], "How this clip starts after the one before it", Callable(), "", _inspector)
+			tb.pressed.connect(func() -> void:
+				_popup_list(TRANSITIONS, int(c.tr), tb, func(k: int) -> void:
+					_push_undo()
+					c.tr = k
+					_refresh_bar()))
+			if int(c.tr) != TR_CUT:
+				_tool_button("%s s" % str(snappedf(float(c.td), 0.01)), "How long the transition takes (click for the next length)", func() -> void:
+					_push_undo()
+					var k := TR_LENGTHS.find(float(c.td))
+					c.td = TR_LENGTHS[(k + 1) % TR_LENGTHS.size()]
+					_refresh_bar(), "", _inspector)
+		_tool_button("Delete clip", "Takes this clip out of the video (Ctrl+Z brings it back)", func() -> void: _delete_seg(i), "Del", _inspector)
+	elif _sel_kind == "title" and _sel_i >= 0 and _sel_i < _titles.size():
+		var t: Dictionary = _titles[_sel_i]
+		var l := _label("TITLE", 11, ORANGE)
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_inspector.add_child(l)
+		var edit := LineEdit.new()
+		edit.text = String(t.text)
+		edit.custom_minimum_size = Vector2(260, 28)
+		edit.add_theme_font_size_override("font_size", 15)
+		edit.focus_entered.connect(_push_undo)
+		edit.text_changed.connect(func(x: String) -> void:
+			t.text = x
+			_refresh_bar())
+		edit.text_submitted.connect(func(_x: String) -> void: edit.release_focus())
+		_inspector.add_child(edit)
+		_tool_button(TITLE_STYLES[int(t.style)], "The title's style (click for the next)", func() -> void:
+			_push_undo()
+			t.style = (int(t.style) + 1) % TITLE_STYLES.size()
+			_refresh_bar(), "", _inspector)
+		_tool_button("Shows %.1f s" % float(t.d), "How long it's on screen (or drag its right end)", func() -> void:
+			_push_undo()
+			var lengths := [1.5, 2.0, 3.0, 4.0, 6.0]
+			var k := lengths.find(snappedf(float(t.d), 0.5))
+			t.d = lengths[(k + 1) % lengths.size()]
+			_refresh_bar(), "", _inspector)
+		var ti := _sel_i
+		_tool_button("Delete title", "Removes this title", func() -> void:
+			_push_undo()
+			_titles.remove_at(ti)
+			_select("", -1)
+			_refresh_bar(), "Del", _inspector)
+	else:
+		var l := _label("Click a clip or title to change it  ·  drag clips to move them, their ends to trim them", 12, DIM)
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_inspector.add_child(l)
+
+
+static func _clock_tenths(seconds: float) -> String:
+	return "%d:%04.1f" % [int(seconds) / 60, fmod(seconds, 60.0)]
+
+
+# ================================================================== transitions and titles
+
+## What the picture does at the joins: a crossfade from the frame the last clip ended on, a dip to
+## black or white, or a whip pan's smear, each over its length around (or into) the join.
+func _transition_state() -> Dictionary:
+	var out := {"xfade": 0.0, "fade": 0.0, "color": Color.BLACK, "whip": 0.0}
+	if _seq.is_empty():
+		return out
+	var c: Dictionary = _seq[_seg]
+	var local := _playhead - float(c.a)
+	var tr := int(c.tr)
+	var td := maxf(float(c.td), 0.05)
+	if _seg > 0 and local < td:
+		var k := 1.0 - local / td
+		if tr == TR_CROSSFADE and _prev_for == _seg and _prev_tex != null:
+			out.xfade = smoothstep(0.0, 1.0, k)
+		var half := 1.0 - local / (td * 0.5)
+		if half > 0.0:
+			if tr == TR_DIP_BLACK or tr == TR_DIP_WHITE:
+				out.fade = smoothstep(0.0, 1.0, half)
+				out.color = Color.BLACK if tr == TR_DIP_BLACK else Color.WHITE
+			elif tr == TR_WHIP:
+				out.whip = smoothstep(0.0, 1.0, half)
+	if _seg + 1 < _seq.size():
+		var nx: Dictionary = _seq[_seg + 1]
+		var ntr := int(nx.tr)
+		var nhalf := maxf(float(nx.td), 0.05) * 0.5
+		var left := float(c.b) - _playhead
+		if left < nhalf:
+			var k := smoothstep(0.0, 1.0, 1.0 - left / nhalf)
+			if ntr == TR_DIP_BLACK or ntr == TR_DIP_WHITE:
+				out.fade = maxf(out.fade, k)
+				out.color = Color.BLACK if ntr == TR_DIP_BLACK else Color.WHITE
+			elif ntr == TR_WHIP:
+				out.whip = maxf(out.whip, k)
+	return out
+
+
+## Titles over the picture (in photos and videos too), sized to the picture, fading in and out.
+func _update_titles(rect: Rect2) -> void:
+	_title_root.position = rect.position
+	_title_root.size = rect.size
+	var p := _prog()
+	var on: Array = _titles.filter(func(t: Dictionary) -> bool: return p >= float(t.t) and p <= float(t.t) + float(t.d))
+	while _title_labels.size() < on.size():
+		var box := PanelContainer.new()
+		box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var l := Label.new()
+		l.add_theme_font_override("font", UiStyle.heavy_font())
+		l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.55))
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		box.add_child(l)
+		_title_root.add_child(box)
+		_title_labels.append(box)
+	var h := rect.size.y
+	for i in _title_labels.size():
+		var box := _title_labels[i] as PanelContainer
+		box.visible = i < on.size()
+		if not box.visible:
+			continue
+		var t: Dictionary = on[i]
+		var l := box.get_child(0) as Label
+		var style := int(t.style)
+		var fade := minf(minf((p - float(t.t)) / 0.35, (float(t.t) + float(t.d) - p) / 0.35), 1.0)
+		box.modulate.a = clampf(fade, 0.0, 1.0)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0, 0, 0, 0.0)
+		l.text = String(t.text).to_upper() if style == 0 else String(t.text)
+		l.add_theme_constant_override("shadow_offset_x", int(maxf(h / 360.0, 1.0)))
+		l.add_theme_constant_override("shadow_offset_y", int(maxf(h / 360.0, 1.0)))
+		l.add_theme_color_override("font_color", Color("#f4ede2"))
+		match style:
+			0:
+				l.add_theme_font_size_override("font_size", int(h * 0.11))
+			1:
+				l.add_theme_font_size_override("font_size", int(h * 0.05))
+				sb.bg_color = Color(0.07, 0.055, 0.042, 0.78)
+				sb.border_width_left = int(maxf(h * 0.008, 3.0))
+				sb.border_color = ORANGE
+				sb.content_margin_left = h * 0.025
+				sb.content_margin_right = h * 0.025
+				sb.content_margin_top = h * 0.008
+				sb.content_margin_bottom = h * 0.008
+			_:
+				l.add_theme_font_size_override("font_size", int(h * 0.042))
+				l.add_theme_font_override("font", UiStyle.bold_font())
+				sb.bg_color = Color(0, 0, 0, 0.5)
+				sb.content_margin_left = h * 0.02
+				sb.content_margin_right = h * 0.02
+				sb.content_margin_top = h * 0.005
+				sb.content_margin_bottom = h * 0.005
+		if style != 2:
+			l.add_theme_font_override("font", UiStyle.heavy_font())
+		box.add_theme_stylebox_override("panel", sb)
+		box.reset_size()
+		var sz := box.get_combined_minimum_size()
+		if sz.x > rect.size.x * 0.9:
+			# too wide for the picture (a phone frame, a long title): smaller text
+			var fs := l.get_theme_font_size("font_size")
+			l.add_theme_font_size_override("font_size", maxi(int(fs * rect.size.x * 0.9 / sz.x), 8))
+			box.reset_size()
+			sz = box.get_combined_minimum_size()
+		match style:
+			0:
+				box.position = Vector2((rect.size.x - sz.x) * 0.5, (rect.size.y - sz.y) * 0.5)
+			1:
+				box.position = Vector2(rect.size.x * 0.06, rect.size.y * 0.78 - sz.y)
+			_:
+				box.position = Vector2((rect.size.x - sz.x) * 0.5, rect.size.y * 0.9 - sz.y)
+
 # ================================================================== keyframes, jumps, auto edit
 
 ## A keyframe from what the camera shows now. Track keys stay where they are and turn to follow
@@ -1128,6 +1742,16 @@ func _add_key() -> void:
 ## Delete / Backspace: takes away the edit under the playhead: a keyframe or camera cut close
 ## by, else the removed section or slow motion it sits in (a removed section comes back).
 func _delete_here() -> void:
+	if _editing and _sel_kind == "seg" and _sel_i >= 0:
+		_delete_seg(_sel_i)
+		return
+	if _editing and _sel_kind == "title" and _sel_i >= 0:
+		_push_undo()
+		_titles.remove_at(_sel_i)
+		_select("", -1)
+		_toast_show("Title deleted")
+		_refresh_bar()
+		return
 	if _remove_start >= 0.0 or _slow_start >= 0.0:
 		# a section that was started and not finished: drop it
 		_toast_show("Removal cancelled" if _remove_start >= 0.0 else "Slow motion cancelled")
@@ -1156,59 +1780,132 @@ func _delete_here() -> void:
 		_toast_show("Camera cut removed")
 		_refresh_bar()
 		return
-	for list: Array in [_removed, _slow]:
-		for i in list.size():
-			var r: Vector2 = list[i]
-			if _playhead >= r.x - 0.05 and _playhead <= r.y + 0.05:
-				_push_undo()
-				list.remove_at(i)
-				_toast_show("Section restored" if list == _removed else "Slow motion removed")
-				_refresh_bar()
-				return
-	_toast_show("Nothing to delete here · park the playhead on a keyframe, cut or section")
+	for i in _slow.size():
+		var r: Vector2 = _slow[i]
+		if _playhead >= r.x - 0.05 and _playhead <= r.y + 0.05:
+			_push_undo()
+			_slow.remove_at(i)
+			_toast_show("Slow motion removed")
+			_refresh_bar()
+			return
+	_toast_show("Nothing to delete here · park the playhead on a keyframe, cut or slow motion")
 
 
-## R: start a section to take out, R again ends it. Playback and videos skip removed sections.
+## R: start a section to take out, R again ends it: that part of the video is cut out and the
+## clips either side join up (Ctrl+Z brings it back).
 func _mark_remove() -> void:
 	if _remove_start < 0.0:
-		_remove_start = _playhead
-		_toast_show("Removing from here · play or scrub to the end, then R again (Delete cancels)")
+		_remove_start = _prog()
+		_toast_show("Cutting out from here · play or scrub to the end, then R again (Delete cancels)")
 	else:
-		var r := Vector2(minf(_remove_start, _playhead), maxf(_remove_start, _playhead))
+		var p := _prog()
+		var r := Vector2(minf(_remove_start, p), maxf(_remove_start, p))
 		_remove_start = -1.0
 		if r.y - r.x < 0.05:
 			_toast_show("Section too short")
 		else:
 			_push_undo()
-			_removed.append(r)
-			_merge_removed()
-			_toast_show("Removed %.1f s · Delete on it brings it back" % (r.y - r.x))
+			if _cut_prog(r.x, r.y):
+				_seq_changed()
+				_seek_prog(r.x)
+				_toast_show("Cut out %.1f s · Ctrl+Z brings it back" % (r.y - r.x))
+			else:
+				_undo.pop_back()
+				_toast_show("That's the whole video · keep at least a bit")
 	_refresh_bar()
 	_sync_tools()
 
 
-func _merge_removed() -> void:
-	_removed.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
-	var out: Array = []
-	for r: Vector2 in _removed:
-		if not out.is_empty() and r.x <= (out[-1] as Vector2).y + 0.01:
-			out[-1] = Vector2((out[-1] as Vector2).x, maxf((out[-1] as Vector2).y, r.y))
-		else:
-			out.append(r)
-	_removed = out
+## [ and ]: the in and out marks of a selection (Enter keeps only that part).
+func _mark_in() -> void:
+	_marks = Vector2(_prog(), _marks.y if _marks.y > _prog() else -1.0)
+	_toast_show("In mark · ] at the end, then Enter keeps only that part")
+	_refresh_bar()
 
 
-## If t is inside a removed section: where it ends; else -1.
-func _removed_end(t: float) -> float:
-	for r: Vector2 in _removed:
-		if t >= r.x and t < r.y:
-			return r.y
-	return -1.0
+func _mark_out() -> void:
+	var p := _prog()
+	_marks = Vector2(_marks.x if _marks.x >= 0.0 and _marks.x < p else 0.0, p)
+	_toast_show("Out mark · Enter keeps %s, the rest is cut out" % _clock(_marks.y - _marks.x))
+	_refresh_bar()
+
+
+## Enter: the marked part becomes the whole video (the rest is cut out).
+func _keep_selection() -> void:
+	if _marks.x < 0.0:
+		_toast_show("Mark the part to keep first: [ at its start, ] at its end")
+		return
+	var r := Vector2(_marks.x, _marks.y if _marks.y >= 0.0 else _prog())
+	r = Vector2(minf(r.x, r.y), maxf(r.x, r.y))
+	if r.y - r.x < MIN_SEG:
+		_toast_show("The marked part is too short")
+		return
+	_push_undo()
+	_keep_prog(r.x, r.y)
+	_marks = Vector2(-1, -1)
+	_seq_changed()
+	_seek_prog(0.0)
+	_toast_show("Kept %s · the rest is cut out (Ctrl+Z brings it back)" % _clock(r.y - r.x))
+
+
+## E: splits the clip at the playhead.
+func _split_here() -> void:
+	var p := _prog()
+	_push_undo()
+	var n := _seq.size()
+	_split_prog(p)
+	if _seq.size() == n:
+		_undo.pop_back()
+		_toast_show("Too close to the end of a clip to split")
+		return
+	_seq_changed()
+	_seek_prog(p)
+	_select("seg", _seg_at(p))
+	_toast_show("Split · %d clips" % _seq.size())
+
+
+func _delete_seg(i: int) -> void:
+	if _seq.size() <= 1:
+		_toast_show("That's the only clip")
+		return
+	_push_undo()
+	var p := _seq_starts[i]
+	_seq.remove_at(i)
+	if i < _seq.size() and i == 0:
+		_seq[0].tr = TR_CUT
+	_select("", -1)
+	_seq_changed()
+	_seek_prog(minf(p, _seq_total))
+	_toast_show("Clip deleted · Ctrl+Z brings it back")
+
+
+## Adds run r (all of it) to the end of the video.
+func _add_run(r: int) -> void:
+	_push_undo()
+	_seq.append(_new_seg(_starts[r], _starts[r] + _view_runs[r].length()))
+	_seq_changed()
+	_select("seg", _seq.size() - 1)
+	_seek_prog(_seq_starts[-1])
+	_toast_show("Run %d added at the end" % _view_runs[r].number)
+
+
+func _add_title() -> void:
+	_push_undo()
+	var style := 0 if _titles.is_empty() else 2
+	var text := (map_name if map_name != "" else "Loam").to_upper() if style == 0 else "Caption"
+	_titles.append({"t": _prog(), "d": 3.0, "text": text, "style": style})
+	_seq_changed()
+	for i in _titles.size():
+		if is_equal_approx(float(_titles[i].t), _prog()):
+			_select("title", i)
+	if not _editing:
+		_toggle_editor()
+	_toast_show("Title added · type its text in the editor below")
 
 
 func _push_undo() -> void:
 	_undo.append({"cuts": _cuts.duplicate(true), "slow": _slow.duplicate(), "keys": _keys.duplicate(true),
-		"trim": _trim, "removed": _removed.duplicate()})
+		"seq": _seq.duplicate(true), "titles": _titles.duplicate(true)})
 	if _undo.size() > 60:
 		_undo.pop_front()
 
@@ -1221,10 +1918,13 @@ func _undo_edit() -> void:
 	_cuts = u.cuts
 	_slow = u.slow
 	_keys = u.keys
-	_trim = u.trim
-	_removed = u.removed
+	_seq = u.seq
+	_titles = u.titles
+	_select("", -1)
+	var p := _prog()
+	_seq_changed()
+	_seek_prog(minf(p, _seq_total))
 	_toast_show("Undone")
-	_refresh_bar()
 
 
 func _set_look(i: int) -> void:
@@ -1264,28 +1964,33 @@ func _cycle_key_mode() -> void:
 
 ## Hops to the next / previous jump or crash, a second before it.
 func _jump_event(d: int) -> void:
-	var list := _shots.events
+	# the jumps and crashes in the video, in video order
+	var list: Array = []
+	for e: Dictionary in _shots.events:
+		for p: float in _to_prog(float(e.t0)):
+			list.append([p, e])
+	list.sort_custom(func(x: Array, y: Array) -> bool: return x[0] < y[0])
 	if list.is_empty():
-		_toast_show("No jumps on this timeline")
+		_toast_show("No jumps in this video")
 		return
+	var now := _prog()
 	var pick := -1
 	if d > 0:
 		for i in list.size():
-			if list[i].t0 - 1.0 > _playhead + 0.05:
+			if float(list[i][0]) - 1.0 > now + 0.05:
 				pick = i
 				break
 	else:
 		for i in range(list.size() - 1, -1, -1):
-			if list[i].t0 - 1.0 < _playhead - 0.4:
+			if float(list[i][0]) - 1.0 < now - 0.4:
 				pick = i
 				break
 	if pick < 0:
 		_toast_show("That's the %s one" % ("last" if d > 0 else "first"))
 		return
-	var e: Dictionary = list[pick]
-	_seek(maxf(e.t0 - 1.0, 0.0))
+	_seek_prog(maxf(float(list[pick][0]) - 1.0, 0.0))
 	_set_playing(true)
-	_toast_show(_event_title(e))
+	_toast_show(_event_title(list[pick][1]))
 
 
 func _event_title(e: Dictionary) -> String:
@@ -1295,20 +2000,36 @@ func _event_title(e: Dictionary) -> String:
 	return "Jump %d of %d · %.2f s air" % [jumps.find(e) + 1, jumps.size(), e.air]
 
 
+## Auto edit: camera cuts and slow motion on the jumps, and the video cut down to the best of
+## them (2 s before each to 1.5 s after it, in ride order, crossfaded together).
 func _auto_edit() -> void:
-	var span := _range()
+	var span := Vector2(0.0, _total)
 	var edit := _shots.auto_edit(span)
 	_push_undo()
 	_cuts = edit.cuts
 	_slow = edit.slow
 	_slow_start = -1.0
 	_director = true
-	_refresh_bar()
+	var jumps := _shots.events.filter(func(e: Dictionary) -> bool: return e.kind == "jump")
+	var best := jumps.duplicate()
+	best.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.air * (1.0 + a.height) > b.air * (1.0 + b.height))
+	best = best.slice(0, 6)
+	best.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.t0 < b.t0)
+	if not best.is_empty():
+		var seq: Array = []
+		for e: Dictionary in best:
+			var run := _locate(e.t0).x
+			var r := Vector2(maxf(e.t0 - 2.0, _starts[run]), minf(e.t1 + 1.5, _starts[run] + _view_runs[run].length()))
+			if not seq.is_empty() and r.x <= float(seq[-1].b) + 0.5 and _locate(float(seq[-1].a)).x == run:
+				seq[-1].b = maxf(float(seq[-1].b), r.y)
+			else:
+				seq.append(_new_seg(r.x, r.y, TR_CUT if seq.is_empty() else TR_CROSSFADE, 0.5))
+		_seq = seq
+	_seq_changed()
 	_menu.hide()
-	_seek(span.x)
+	_seek_prog(0.0)
 	_set_playing(true)
-	var jumps := _shots.events.filter(func(e: Dictionary) -> bool: return e.kind == "jump" and e.t0 >= span.x and e.t1 <= span.y)
-	_toast_show("Auto edit · %d jumps · %d cuts" % [jumps.size(), _cuts.size()])
+	_toast_show("Auto edit · %d jumps · %d clips · %d cuts" % [best.size(), _seq.size(), _cuts.size()])
 
 
 ## The riding line of the run on screen, coloured by speed (blue slow, red fast).
@@ -1394,6 +2115,13 @@ func _input(event: InputEvent) -> void:
 		_toggle_fx_panel()
 		get_viewport().set_input_as_handled()
 		return
+	# typing a title: the keys go to the text box (Esc / Enter finish)
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus is LineEdit:
+		if _is(event, KEY_ESCAPE, JOY_BUTTON_B):
+			focus.release_focus()
+			get_viewport().set_input_as_handled()
+		return
 	if _menu.visible:
 		if _is(event, KEY_ESCAPE, JOY_BUTTON_B) or _is(event, KEY_NONE, JOY_BUTTON_START):
 			if _menu_page != "main":
@@ -1466,6 +2194,15 @@ func _input(event: InputEvent) -> void:
 			_add_key()
 	elif _is(event, KEY_DELETE, JOY_BUTTON_INVALID) or _is(event, KEY_BACKSPACE, JOY_BUTTON_INVALID):
 		_delete_here()
+	elif _is(event, KEY_T, JOY_BUTTON_INVALID):
+		if event.shift_pressed:
+			_add_title()
+		else:
+			_toggle_editor()
+	elif _is(event, KEY_E, JOY_BUTTON_INVALID):
+		_split_here()
+	elif _is(event, KEY_ENTER, JOY_BUTTON_INVALID) or _is(event, KEY_KP_ENTER, JOY_BUTTON_INVALID):
+		_keep_selection()
 	elif _is(event, KEY_R, JOY_BUTTON_INVALID):
 		_mark_remove()
 	elif _is(event, KEY_G, JOY_BUTTON_INVALID):
@@ -1477,9 +2214,9 @@ func _input(event: InputEvent) -> void:
 	elif _is(event, KEY_L, JOY_BUTTON_RIGHT_SHOULDER):
 		_jump_event(1)
 	elif _is(event, KEY_BRACKETLEFT, JOY_BUTTON_LEFT_STICK):
-		_set_trim_in()
+		_mark_in()
 	elif _is(event, KEY_BRACKETRIGHT, JOY_BUTTON_RIGHT_STICK):
-		_set_trim_out()
+		_mark_out()
 	elif _is(event, KEY_H, JOY_BUTTON_BACK):
 		_hide_ui = not _hide_ui
 	elif _is(event, KEY_O, JOY_BUTTON_INVALID):
@@ -1519,11 +2256,8 @@ func _is(event: InputEvent, key: Key, button: JoyButton) -> bool:
 
 
 func _toggle_play() -> void:
-	var span := _range()
-	if not _playing and _playhead >= span.y - 0.001:
-		_seek(span.x)
-	if not _playing and _removed_end(_playhead) >= 0.0:
-		_seek(minf(_removed_end(_playhead), span.y))
+	if not _playing and _prog() >= _seq_total - 0.001:
+		_seek_prog(0.0)
 	_set_playing(not _playing)
 
 
@@ -1585,23 +2319,9 @@ func _mark_slow() -> void:
 	_refresh_bar()
 
 
-func _set_trim_in() -> void:
-	_push_undo()
-	_trim = Vector2(_playhead, _trim.y if _trim.y > _playhead else _total)
-	_toast_show("Trim in")
-	_refresh_bar()
-
-
-func _set_trim_out() -> void:
-	_push_undo()
-	_trim = Vector2(_trim.x if _trim.x >= 0.0 and _trim.x < _playhead else 0.0, _playhead)
-	_toast_show("Trim out")
-	_refresh_bar()
-
-
 func _step_frame(d: int) -> void:
 	_set_playing(false)
-	_seek(_playhead + d * STEP)
+	_seek_prog(_prog() + d * STEP)
 
 
 # ================================================================== menu actions
@@ -1632,8 +2352,8 @@ func _open_menu(page := "main", focus := "") -> void:
 	var head := HBoxContainer.new()
 	var at := _locate(_playhead)
 	head.add_child(_label({"main": "REPLAY", "clear": "CLEAR EDITS", "video": "SAVE VIDEO"}.get(page, "REPLAY"), 24, TEXT))
-	var info := _label("%s   ·   run %d of %d   ·   %s / %s" % [_viewing_saved if _viewing_saved != "" else
-		(map_name if map_name != "" else "Ride"), at.x + 1, _view_runs.size(), _clock(_playhead), _clock(_total)], 13, DIM)
+	var info := _label("%s   ·   clip %d of %d (run %d)   ·   %s / %s" % [_viewing_saved if _viewing_saved != "" else
+		(map_name if map_name != "" else "Ride"), _seg + 1, _seq.size(), at.x + 1, _clock(_prog()), _clock(_seq_total)], 13, DIM)
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -1654,9 +2374,13 @@ func _open_menu(page := "main", focus := "") -> void:
 			_refresh_bar()
 			_toast_show("%s cleared" % what)
 			_open_menu("main", "Clear edits…")
-		add.call(col, "Clear trim", func() -> void:
-			_trim = Vector2(-1, -1)
-			cleared.call("Trim"), "trim")
+		add.call(col, "Reset the clips (%d) · every run, in order" % _seq.size(), func() -> void:
+			_seq = _default_seq()
+			_seq_changed()
+			cleared.call("Clips"), "trim")
+		add.call(col, "Clear titles (%d)" % _titles.size(), func() -> void:
+			_titles.clear()
+			cleared.call("Titles"), "titles")
 		add.call(col, "Clear camera cuts (%d)" % _cuts.size(), func() -> void:
 			_cuts.clear()
 			cleared.call("Camera cuts"), "cuts")
@@ -1667,14 +2391,11 @@ func _open_menu(page := "main", focus := "") -> void:
 		add.call(col, "Clear keyframes (%d)" % _keys.size(), func() -> void:
 			_keys.clear()
 			cleared.call("Keyframes"), "keys")
-		add.call(col, "Bring back removed sections (%d)" % _removed.size(), func() -> void:
-			_removed.clear()
-			_remove_start = -1.0
-			cleared.call("Removed sections"), "removed")
 		add.call(col, "Clear everything", func() -> void:
-			_removed.clear()
+			_seq = _default_seq()
+			_titles.clear()
+			_seq_changed()
 			_remove_start = -1.0
-			_trim = Vector2(-1, -1)
 			_cuts.clear()
 			_slow.clear()
 			_slow_start = -1.0
@@ -1697,26 +2418,31 @@ func _open_menu(page := "main", focus := "") -> void:
 		add.call(left, "Resume", func() -> void:
 			_menu.hide()
 			_set_playing(true), "Resume")
-		add.call(left, "Restart this run", func() -> void:
+		add.call(left, "Play from the start", func() -> void:
 			_menu.hide()
-			_seek(_starts[_current_run()])
+			_seek_prog(0.0)
 			_set_playing(true), "restart")
 		var runs_row := HBoxContainer.new()
 		runs_row.add_theme_constant_override("separation", 4)
 		left.add_child(runs_row)
-		(add.call(runs_row, "‹  Previous run", func() -> void: _jump_run(-1), "prev") as Button).disabled = at.x == 0
-		(add.call(runs_row, "Next run  ›", func() -> void: _jump_run(1), "next") as Button).disabled = at.x >= _view_runs.size() - 1
+		(add.call(runs_row, "‹  Previous clip", func() -> void: _jump_run(-1), "prev") as Button).disabled = _seg == 0
+		(add.call(runs_row, "Next clip  ›", func() -> void: _jump_run(1), "next") as Button).disabled = _seg >= _seq.size() - 1
 		left.add_child(_section("EDIT"))
-		add.call(left, "Auto edit  ·  cuts + slow-mo on your jumps", _auto_edit, "auto")
-		toggle.call(left, "Director mode (play cuts + slow-mo)", _director, func() -> void: _director = not _director)
-		add.call(left, "Trim to this run", func() -> void:
-			var r := _current_run()
-			_trim = Vector2(_starts[r], _starts[r] + _view_runs[r].length())
-			_refresh_bar()
+		add.call(left, "Open the timeline editor  (T)", func() -> void:
 			_menu.hide()
-			_seek(_trim.x)
+			if not _editing:
+				_toggle_editor(), "editor")
+		add.call(left, "Auto edit  ·  your best jumps, cuts + slow-mo", _auto_edit, "auto")
+		toggle.call(left, "Director mode (play cuts + slow-mo)", _director, func() -> void: _director = not _director)
+		add.call(left, "Keep only this run", func() -> void:
+			var r := _current_run()
+			_push_undo()
+			_seq = [_new_seg(_starts[r], _starts[r] + _view_runs[r].length())]
+			_seq_changed()
+			_menu.hide()
+			_seek_prog(0.0)
 			_set_playing(true), "trim")
-		add.call(left, ("End the removed section here" if _remove_start >= 0.0 else "Remove a section  ·  start here"), func() -> void:
+		add.call(left, ("End the cut-out here" if _remove_start >= 0.0 else "Cut out a section  ·  start here"), func() -> void:
 			_mark_remove()
 			_open_menu("main", "remove"), "remove")
 		(add.call(left, "Undo last edit", func() -> void:
@@ -1763,9 +2489,10 @@ func _open_menu(page := "main", focus := "") -> void:
 		_menu_box.add_child(foot)
 		add.call(foot, "Edit the map from here", _edit_here, "edit")
 		add.call(foot, "Exit replay", close, "exit")
-		var keys := _label("Space play  ·  ← → scrub  ·  J L jumps  ·  C camera  ·  Tab fly / walk the free cam  ·  X cut  ·  "
-			+ "R remove section  ·  S slow-mo  ·  F keyframe (Shift+F type)  ·  Delete the edit at the playhead  ·  Ctrl+Z undo  ·  "
-			+ "[ ] trim  ·  G look  ·  N lens  ·  , . frame  ·  ↑ ↓ speed  ·  O loop  ·  B bars  ·  P photo  ·  V video  ·  H hide UI", 12, DIM)
+		var keys := _label("Space play  ·  ← → scrub  ·  J L jumps  ·  C camera  ·  Tab fly / walk the free cam  ·  X camera cut  ·  "
+			+ "T timeline editor  ·  E split clip  ·  [ ] mark in / out, Enter keeps that part  ·  R cut out a section  ·  Shift+T title  ·  "
+			+ "S slow-mo  ·  F keyframe (Shift+F type)  ·  Delete the selected clip / title, or the edit at the playhead  ·  Ctrl+Z undo  ·  "
+			+ "G look  ·  N lens  ·  , . frame  ·  ↑ ↓ speed  ·  O loop  ·  B bars  ·  P photo  ·  V video  ·  H hide UI", 12, DIM)
 		keys.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		keys.custom_minimum_size.x = 780
 		_menu_box.add_child(keys)
@@ -1799,11 +2526,11 @@ func _gap(h: float) -> Control:
 
 
 func _jump_run(d: int) -> void:
-	var r := clampi(_current_run() + d, 0, _view_runs.size() - 1)
+	var i := clampi(_seg + d, 0, _seq.size() - 1)
 	_menu.hide()
-	_seek(_starts[r])
+	_seek_prog(_seq_starts[i])
 	_set_playing(true)
-	_toast_show("Run %d of %d" % [r + 1, _view_runs.size()])
+	_toast_show("Clip %d of %d" % [i + 1, _seq.size()])
 
 
 func _edit_here() -> void:
@@ -1850,7 +2577,7 @@ func _record_video() -> void:
 	JavaScriptBridge.eval(VIDEO_JS, true)
 	_set_playing(false)
 	_scrub = 0.0
-	_seek(_range().x)
+	_seek_prog(0.0)
 	_rec_hide_was = _hide_ui
 	_hide_ui = true
 	_update_ui()
@@ -1883,12 +2610,11 @@ func _build_video_page(add: Callable) -> void:
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 4)
 	_menu_box.add_child(col)
-	var span := _range()
 	var frames := _count_render_frames(RENDER_FPS)
 	var gb := frames * float(RENDER_MB[_render_size]) / 1024.0
-	var what := "the trimmed part" if _trim.x >= 0.0 else "the whole timeline"
+	var what := "the edit (%d clip%s)" % [_seq.size(), "" if _seq.size() == 1 else "s"]
 	var info := _label("Renders %s (%s, %s with slow motion) at %d fps with sound, as an .avi, in a second "
-		% [what, _clock(span.y - span.x), _clock(frames / float(RENDER_FPS)), RENDER_FPS]
+		% [what, _clock(_seq_total), _clock(frames / float(RENDER_FPS)), RENDER_FPS]
 		+ "window. It runs slower than real time, so every frame is perfect. About %s." % _size_text(gb), 13, DIM)
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info.custom_minimum_size.x = 460
@@ -1917,15 +2643,12 @@ func _size_text(gb: float) -> String:
 
 ## Frames the video will have: the range played at the chosen speed with slow motion, plus the tail.
 func _count_render_frames(fps: int) -> int:
-	var span := _range()
-	var t := span.x
 	var n := 0
-	while t < span.y and n < 2_000_000:
-		t += _rate_at(t) / fps
-		var skip := _removed_end(t)
-		if skip >= 0.0:
-			t = skip
-		n += 1
+	for c: Dictionary in _seq:
+		var t := float(c.a)
+		while t < float(c.b) and n < 2_000_000:
+			t += _rate_at(t) / fps
+			n += 1
 	return n + ceili(VIDEO_TAIL * fps) + 1
 
 
@@ -2141,7 +2864,7 @@ func _record_desktop(out: String) -> void:
 	DirAccess.make_dir_recursive_absolute(out.get_base_dir())
 	_set_playing(false)
 	_scrub = 0.0
-	_seek(_range().x)
+	_seek_prog(0.0)
 	_rec_hide_was = _hide_ui
 	_hide_ui = true
 	_update_ui()
@@ -2288,50 +3011,79 @@ func _write_clip(path: String, data: Dictionary) -> bool:
 	return true
 
 
-## The trimmed range (or the whole timeline) as a clip file's contents; {} when there's nothing.
+## The edit as a clip file's contents ({} when there's nothing): only the parts of runs the clips
+## use are kept, and the clips, cuts, slow motion and keyframes move with them.
 func _clip_data() -> Dictionary:
-	var span := _range()
+	# the part of each run that some clip uses
+	var kept := {}
+	for c: Dictionary in _seq:
+		for ri in _view_runs.size():
+			var t0 := _starts[ri]
+			var t1 := t0 + _view_runs[ri].length()
+			var a := maxf(float(c.a), t0)
+			var b := minf(float(c.b), t1)
+			if b > a:
+				var k: Vector2 = kept.get(ri, Vector2(a, b))
+				kept[ri] = Vector2(minf(k.x, a), maxf(k.y, b))
 	var runs: Array = []
-	var new_starts: Array[float] = []
+	var shift := {}
 	var offset := 0.0
 	for ri in _view_runs.size():
+		if not kept.has(ri):
+			continue
 		var run := _view_runs[ri]
 		var t0 := _starts[ri]
-		var t1 := t0 + run.length()
-		if t1 < span.x or t0 > span.y:
-			continue
-		var i0 := clampi(floori((span.x - t0) / STEP), 0, run.frames.size() - 1)
-		var i1 := clampi(ceili((span.y - t0) / STEP), 0, run.frames.size() - 1)
+		var k: Vector2 = kept[ri]
+		var i0 := clampi(floori((k.x - t0) / STEP), 0, run.frames.size() - 1)
+		var i1 := clampi(ceili((k.y - t0) / STEP), 0, run.frames.size() - 1)
 		if i1 - i0 < 2:
 			continue
 		var packed: Array = []
 		for i in range(i0, i1 + 1):
 			packed.append(_pack_frame(run.frames[i]))
 		runs.append({"number": run.number, "frames": packed})
-		new_starts.append(offset - (t0 + i0 * STEP))
+		shift[ri] = offset - (t0 + i0 * STEP)
 		offset += (i1 - i0) * STEP + STEP
 	if runs.is_empty():
 		return {}
-	# re-time the markers onto the saved clip's own timeline (only the first kept run's
-	# shift is exact for multi-run clips; markers inside later runs move with their run)
-	var shift := new_starts[0]
-	var cuts := _cuts.filter(func(c: Dictionary) -> bool: return c.t >= span.x and c.t <= span.y) \
-		.map(func(c: Dictionary) -> Dictionary: return {"t": c.t + shift, "cam": c.cam})
-	var slow := _slow.filter(func(s: Vector2) -> bool: return s.y >= span.x and s.x <= span.y) \
-		.map(func(s: Vector2) -> Vector2: return Vector2(maxf(s.x, span.x), minf(s.y, span.y)) + Vector2.ONE * shift)
-	var removed := _removed.filter(func(s: Vector2) -> bool: return s.y >= span.x and s.x <= span.y) \
-		.map(func(s: Vector2) -> Vector2: return Vector2(maxf(s.x, span.x), minf(s.y, span.y)) + Vector2.ONE * shift)
-	var keys := _keys.filter(func(k: Dictionary) -> bool: return k.t >= span.x and k.t <= span.y) \
+	# a recording time on the saved clip's own timeline (-1: not saved)
+	var moved := func(t: float) -> float:
+		var ri := _locate(t).x
+		if not shift.has(ri):
+			return -1.0
+		var k: Vector2 = kept[ri]
+		return clampf(t, k.x, k.y) + float(shift[ri])
+	var inside := func(t: float) -> bool:
+		var ri := _locate(t).x
+		return kept.has(ri) and t >= (kept[ri] as Vector2).x - 0.05 and t <= (kept[ri] as Vector2).y + 0.05
+	var seq: Array = []
+	for c: Dictionary in _seq:
+		var d := c.duplicate()
+		d.a = moved.call(float(c.a))
+		d.b = moved.call(float(c.b) - 0.0001) + 0.0001
+		if float(d.a) >= 0.0 and float(d.b) > float(d.a):
+			seq.append(d)
+	var cuts := _cuts.filter(func(c: Dictionary) -> bool: return inside.call(float(c.t))) \
+		.map(func(c: Dictionary) -> Dictionary: return {"t": moved.call(float(c.t)), "cam": c.cam})
+	# the camera at the start of each kept run, so a clip keeps its camera without the cut before it
+	if not _cuts.is_empty():
+		for ri in kept:
+			var t: float = (kept[ri] as Vector2).x
+			cuts.append({"t": moved.call(t), "cam": _camera_at(t)})
+	cuts.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.t < b.t)
+	var slow := _slow.filter(func(r: Vector2) -> bool: return inside.call(r.x) or inside.call(r.y)) \
+		.map(func(r: Vector2) -> Vector2: return Vector2(moved.call(r.x if inside.call(r.x) else r.y), moved.call(r.y if inside.call(r.y) else r.x)))
+	var keys := _keys.filter(func(k: Dictionary) -> bool: return inside.call(float(k.t))) \
 		.map(func(k: Dictionary) -> Dictionary:
 			var c := k.duplicate()
-			c.t += shift
+			c.t = moved.call(float(k.t))
 			return c)
 	var stamp := Time.get_datetime_string_from_system()
 	var title := "%s · %s" % [map_name if map_name != "" else "Ride", stamp.replace("T", " ").substr(0, 16)]
 	var camera := _camera_i if _camera_i not in [CAM_FREE, CAM_WALK] else 0
 	return {"version": FILE_VERSION, "title": title, "map": map_name, "date": stamp,
-		"runs": runs, "cuts": cuts, "slow": slow, "keys": keys, "removed": removed, "look": _look_i, "lens": _lens_i,
-		"fx": _fx.duplicate(), "camera": camera, "length": offset - STEP}
+		"runs": runs, "cuts": cuts, "slow": slow, "keys": keys, "seq": seq, "titles": _titles.duplicate(true),
+		"look": _look_i, "lens": _lens_i, "fx": _fx.duplicate(), "camera": camera, "length": _seq_total}
 
 
 static func list_saved() -> Array:
@@ -2520,7 +3272,7 @@ func _update_ui() -> void:
 	if _hide_ui:
 		return
 	var at := _locate(_playhead)
-	var run_text := "run %d of %d" % [at.x + 1, _view_runs.size()]
+	var run_text := "clip %d of %d   ·   run %d" % [_seg + 1, _seq.size(), _view_runs[at.x].number]
 	_title_sub.text = "%s   ·   %s" % [_viewing_saved if _viewing_saved != "" else (map_name if map_name != "" else "Ride"), run_text]
 	var rate := _effective_rate()
 	var slow_now := _director and _in_slow(_playhead)
@@ -2540,8 +3292,13 @@ func _update_ui() -> void:
 	if _state_icon:
 		_state_icon.texture = Icons.tex({"PLAYING": "play", "SCRUBBING": "scrub", "PAUSED": "pause"}[state], 32)
 	_state_rate.text = "x" + _rate_text(RATES[_rate_i])
-	_time_label.text = "%s%s  /  %s" % ["LOOP   " if _loop else "", _clock(_playhead), _clock(_total)]
-	_bar.playhead = _playhead
+	_time_label.text = "%s%s  /  %s" % ["LOOP   " if _loop else "", _clock(_prog()), _clock(_seq_total)]
+	_bar.playhead = _prog()
+	if _editing:
+		_timeline.playhead = _prog()
+		if _playing:
+			_timeline.follow()
+		_timeline.queue_redraw()
 	_bar.remove_start = _remove_start
 	_bar.queue_redraw()
 	_update_hints()
@@ -2554,31 +3311,101 @@ func _update_ui() -> void:
 			"walk" if cam == CAM_WALK else "fly"]
 
 
+## The thin timeline and the editor's tracks, in video time (clip after clip).
 func _refresh_bar() -> void:
-	_bar.total = _total
-	_bar.run_starts.assign(_starts.slice(1))
-	_bar.cuts = _cuts
-	var slow := _slow.duplicate()
+	if _seq_starts.size() != _seq.size() or _shots.speeds.is_empty():
+		return
+	var cuts: Array = []
+	for c: Dictionary in _cuts:
+		for p: float in _to_prog(float(c.t)):
+			cuts.append({"t": p, "cam": c.cam})
+	var slow: Array = []
+	for r: Vector2 in _slow:
+		slow.append_array(_range_to_prog(r))
 	if _slow_start >= 0.0:
-		slow.append(Vector2(_slow_start, maxf(_slow_start, _playhead)))
-	_bar.slow = slow
-	_bar.trim = _trim
-	_bar.removed = _removed
-	_bar.remove_start = _remove_start
-	_bar.events = _shots.events
-	_bar.keys = _keys
-	_bar.queue_redraw()
-
-
-func _build_graph() -> void:
-	var g := PackedVector2Array()
-	var t := 0.0
-	while t <= _total:
-		var at := _shots.locate(t)
+		slow.append_array(_range_to_prog(Vector2(_slow_start, maxf(_slow_start, _playhead))))
+	var keys: Array = []
+	for k: Dictionary in _keys:
+		for p: float in _to_prog(float(k.t)):
+			keys.append({"t": p})
+	var events: Array = []
+	for e: Dictionary in _shots.events:
+		if e.kind == "jump":
+			for r: Vector2 in _range_to_prog(Vector2(e.t0, e.t1)):
+				events.append({"t0": r.x, "t1": r.y, "p0": r.x, "p1": r.y, "kind": "jump"})
+		else:
+			for p: float in _to_prog(float(e.t0)):
+				events.append({"t0": p, "t1": p, "p0": p, "p1": p, "kind": e.kind})
+	# speed graph along the video
+	var graph := PackedVector2Array()
+	var n := 300
+	for i in n + 1:
+		var p := _seq_total * i / n
+		var si := _seg_at(p)
+		var at := _shots.locate(float(_seq[si].a) + p - _seq_starts[si])
 		var spd: PackedFloat32Array = _shots.speeds[int(at.x)]
-		g.append(Vector2(t, spd[int(at.y)] / maxf(_shots.top_speed, 1.0)))
-		t += maxf(_total / 400.0, STEP)
-	_bar.graph = g
+		graph.append(Vector2(p, spd[clampi(int(at.y), 0, spd.size() - 1)] / maxf(_shots.top_speed, 1.0)))
+	_bar.total = _seq_total
+	_bar.run_starts.assign(Array(_seq_starts).slice(1))
+	_bar.cuts = cuts
+	_bar.slow = slow
+	_bar.trim = Vector2(_marks.x, _marks.y if _marks.y >= 0.0 else maxf(_marks.x, _prog())) if _marks.x >= 0.0 else Vector2(-1, -1)
+	_bar.removed = []
+	_bar.remove_start = _remove_start
+	_bar.events = events
+	_bar.keys = keys
+	_bar.graph = graph
+	_bar.queue_redraw()
+	if _timeline == null:
+		return
+	var segs: Array = []
+	for i in _seq.size():
+		var c: Dictionary = _seq[i]
+		var run := _locate(float(c.a)).x
+		segs.append({"p0": _seq_starts[i], "p1": _seq_starts[i] + float(c.b) - float(c.a), "tr": int(c.tr),
+			"td": float(c.td), "label": "%d · Run %d · %s" % [i + 1, _view_runs[run].number, _clock_tenths(float(c.b) - float(c.a))]})
+	# camera blocks: what films each part of every clip, and which cut chose it (-1: the base camera)
+	var cams: Array = []
+	for i in _seq.size():
+		var c: Dictionary = _seq[i]
+		var p0 := _seq_starts[i]
+		var start_cut := -1
+		var cam := _camera_i
+		if _director:
+			for k in _cuts.size():
+				if float(_cuts[k].t) <= float(c.a) + 0.0001:
+					start_cut = k
+					cam = int(_cuts[k].cam)
+		var marks: Array = [[float(c.a), cam, start_cut]]
+		if _director:
+			for k in _cuts.size():
+				var t := float(_cuts[k].t)
+				if t > float(c.a) + 0.0001 and t < float(c.b):
+					marks.append([t, int(_cuts[k].cam), k])
+		for m in marks.size():
+			var t_end: float = marks[m + 1][0] if m + 1 < marks.size() else float(c.b)
+			cams.append({"p0": p0 + float(marks[m][0]) - float(c.a), "p1": p0 + t_end - float(c.a),
+				"name": CAMERAS[int(marks[m][1])], "cut": int(marks[m][2])})
+	var titles: Array = []
+	for t: Dictionary in _titles:
+		titles.append({"p0": float(t.t), "p1": float(t.t) + float(t.d), "text": String(t.text)})
+	_timeline.total = _seq_total
+	_timeline.segs = segs
+	_timeline.cams = cams
+	_timeline.slows = slow
+	_timeline.titles = titles
+	_timeline.events = events
+	_timeline.graph = graph
+	_timeline.marks = _bar.trim
+	_timeline.sel_kind = _sel_kind
+	_timeline.sel_index = _sel_i
+	_timeline.queue_redraw()
+	_sync_inspector()
+
+
+## (The speed graph is drawn along the video's clips: _refresh_bar.)
+func _build_graph() -> void:
+	pass
 
 
 func _update_bars() -> void:
@@ -2660,6 +3487,9 @@ func _build_overlay() -> void:
 	_look_rect.material = lm
 	_look_rect.hide()
 	_look_layer.add_child(_look_rect)
+	_title_root = Control.new()
+	_title_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_look_layer.add_child(_title_root)
 	_osd = Label.new()
 	_osd_low = Label.new()
 	for l: Label in [_osd, _osd_low]:
@@ -2777,6 +3607,7 @@ func _build_overlay() -> void:
 	panel.offset_right = -20
 	panel.offset_top = -164
 	panel.offset_bottom = -16
+	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN     # the timeline editor makes it taller, upwards
 	_ui_root.add_child(panel)
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 6)
@@ -2798,7 +3629,7 @@ func _build_overlay() -> void:
 	legend.alignment = BoxContainer.ALIGNMENT_CENTER
 	legend.add_theme_constant_override("separation", 6)
 	for item: Array in [[Color("#3d8bff"), "camera cut"], [Color("#4fd6c4"), "keyframe"], [Color("#f2c94c"), "slow-mo"],
-			[Color("#ffd166"), "jump"], [Color(0.75, 0.15, 0.1), "removed"], [Color("#f08a3c"), "trim"]]:
+			[Color("#ffd166"), "jump"], [Color("#f08a3c"), "in / out marks"], [Color(1, 1, 1, 0.85), "clip join"]]:
 		legend.add_child(_dot(item[0]))
 		legend.add_child(_label(item[1], 12, DIM))
 		var g := Control.new()
@@ -2812,11 +3643,13 @@ func _build_overlay() -> void:
 	_bar.custom_minimum_size.y = 48
 	_bar.seek.connect(func(t: float) -> void:
 		_set_playing(false)
-		_seek(t, true))
+		_seek_prog(t, true))
 	col.add_child(_bar)
+	_build_editor(col)
 	# the toolbar: three labelled groups, every button shows its key (hover for what it does)
-	_tools = HBoxContainer.new()
-	_tools.add_theme_constant_override("separation", 5)
+	_tools = HFlowContainer.new()
+	_tools.add_theme_constant_override("h_separation", 5)
+	_tools.add_theme_constant_override("v_separation", 5)
 	col.add_child(_tools)
 	_tool_group("PLAY")
 	_tool_play = _tool_button("Play", "Play / pause", _toggle_play, "Space")
@@ -2831,12 +3664,11 @@ func _build_overlay() -> void:
 	_tool_button("Key ›", "Next keyframe", func() -> void: _goto_key(1))
 	_tool_fx = _tool_button("Lens & look", "Lens (fisheye, old cam, phone…), look and picture settings", _toggle_fx_panel)
 	_tool_group("EDIT")
+	_tool_edit = _tool_button("Timeline", "The timeline editor: clips, cameras, slow motion and titles on tracks", _toggle_editor, "T")
 	_tool_button("Cut", "From here on, switch to the next camera", func() -> void: _add_cut(), "X")
 	_tool_slow = _tool_button("", "Slow motion: press at the start, then again at the end", _mark_slow, "S")
-	_tool_remove = _tool_button("", "Take a section out: press at the start, then again at the end (Delete on it brings it back)", _mark_remove, "R")
-	_tool_button("Trim in", "The clip starts here", _set_trim_in, "[")
-	_tool_button("Trim out", "The clip ends here", _set_trim_out, "]")
-	_tool_button("Delete", "Delete the keyframe, cut or section at the playhead", _delete_here, "Del")
+	_tool_remove = _tool_button("", "Cut a section out of the video: press at the start, then again at the end (Ctrl+Z brings it back)", _mark_remove, "R")
+	_tool_button("Delete", "Delete the selected clip or title, else the keyframe, cut or slow motion at the playhead", _delete_here, "Del")
 	_tool_button("Undo", "Undo the last edit", _undo_edit, "Ctrl Z")
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2947,7 +3779,7 @@ func _build_overlay() -> void:
 
 ## A small toolbar button (never takes keyboard focus: Space and the arrows stay replay keys),
 ## with its key in small dim letters on the right.
-func _tool_button(text: String, tip: String, action: Callable, key := "") -> Button:
+func _tool_button(text: String, tip: String, action: Callable, key := "", into: Container = null) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.tooltip_text = tip + ("  (%s)" % key if key != "" else "")
@@ -2978,8 +3810,9 @@ func _tool_button(text: String, tip: String, action: Callable, key := "") -> But
 			sb.content_margin_left = 10.0
 			sb.content_margin_right = 10.0
 			b.add_theme_stylebox_override(st, sb)
-	b.pressed.connect(action)
-	_tools.add_child(b)
+	if action.is_valid():
+		b.pressed.connect(action)
+	(into if into != null else _tools).add_child(b)
 	return b
 
 
@@ -3000,7 +3833,8 @@ func _sync_tools() -> void:
 	_set_text(_tool_speed, "Speed x%s" % _rate_text(RATES[_rate_i]))
 	_set_text(_tool_cam, "Cam: %s" % CAMERAS[_camera_i])
 	_set_text(_tool_fly, "Stop flying" if _pilot else "Fly cam")
-	_set_text(_tool_remove, "End removal" if _remove_start >= 0.0 else "Remove")
+	_set_text(_tool_remove, "End cut-out" if _remove_start >= 0.0 else "Cut out")
+	_set_text(_tool_edit, "Close timeline" if _editing else "Timeline")
 	_set_text(_tool_slow, "End slow-mo" if _slow_start >= 0.0 else "Slow-mo")
 	_set_text(_tool_fx, "Lens & look  ·  %s" % LENSES[_lens_i] if _lens_i != 0 else "Lens & look")
 	_sync_fx_panel()
@@ -3022,7 +3856,7 @@ func _popup_list(items: Array, current: int, anchor: Control, picked: Callable) 
 	pm.id_pressed.connect(picked)
 	pm.popup_hide.connect(pm.queue_free)
 	_overlay.add_child(pm)
-	var r := anchor.get_global_rect()
+	var r := anchor.get_global_rect() if anchor != null else Rect2(_popup_pos, Vector2.ZERO)
 	pm.reset_size()
 	pm.popup(Rect2i(Vector2i(int(r.position.x), int(r.position.y - pm.size.y - 4)), Vector2i(int(r.size.x), 0)))
 

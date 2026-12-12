@@ -24,8 +24,6 @@ Talk directly with `SendMessage` (to the other session's name). Use this file as
 | scripts/physics_park.gd (PhysicsPark) | third-claude | 2026-12-07 | done; hud.gd/main.gd hooks released |
 | scripts/trail_rocks.gd, new scripts/trail_ground.gd (D2 sandy jump-line look + scrub/pines), scripts/tire_dust.gd (C, keep public API), new scripts/undergrowth.gd + dust effect files (C) | third-claude | 2026-12-07 | tasks D then C |
 
-| scripts/ride_replay.gd, scripts/replay_look.gdshader, new scripts/replay_timeline.gd | Linux session | 2026-12-12 | replay: sharp lenses/looks (SubViewport buffer), then clip editor (sequence, timeline panel, transitions, titles) |
-
 (older claims from 2026-12-06 were all released; see Log)
 
 ## Tasks
@@ -185,3 +183,4 @@ Most of this goes to the third Claude (default .claude). **User 2026-12-08: do t
 - 2026-12-12 (session "VPS file changes"): user asked: push everything, full handoff (HANDOFF.md top section), deploy desktop prod + web prod, Discord changelog. Committed the other session's pause menu / pocket player / UI restyle as 7b0a9d4 after the full suite passed (21 pass, shlarp_flat known fail).
 - 2026-12-12: DEPLOYED TO PRODUCTION (user asked): desktop 202612121216 + web (from 0b530dd + this log), download page changelog "December 12, night". All branches pushed (vps-beta, green-hills-rider-menu, organize-project as WIP).
 - 2026-12-12 (Linux session): mtbmp-beta updated to the current server/mp_server.py (same as prod, beanie layer; backup /opt/mtbshare-beta/mp_server.py.bak-20261212), restarted, both mp services active. main fast-forwarded to vps-beta on GitHub (user asked). Music credited to cobbomusic in CREDITS.md.
+- 2026-12-12 (Linux session): replay sharp lenses/looks (2cd0478) and the clip editor: sequence of clips, timeline panel (T), transitions, titles, add runs / saved clips, v3 clip files. ride_replay.gd / replay_look.gdshader / replay_timeline.gd released.

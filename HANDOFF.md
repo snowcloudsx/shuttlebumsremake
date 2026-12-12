@@ -80,9 +80,14 @@ mp_server.py = multiplayer, prod service `mtbmp` on 8790, beta `mtbmp-beta` stil
   option: click the SETTINGS title 5 times to unlock the MISC tab, then turn on "Pocket player pause menu".
   `ui_style.gd`: flat rows, light text (`INK` is light now; `INK_ON_CREAM` keeps the dark), body font Barlow Condensed Medium (OFL).
 
+## Replay editor (Dec 12, Linux session)
+- The replay renders into its own SubViewport (`ride_replay.gd` `_buf`) and the main view's 3D is off while it's open (`_use_buffer`). The look pass (`replay_look.gdshader`) draws the buffer as the picture: it supersamples lenses that enlarge the middle, the retro looks have no pixelation, and it handles the transitions.
+- The edit is `_seq` (clips: source ranges `a`..`b` plus the transition into each). The playhead stays in source time (`_playhead`, the clip `_seg`), and video time is `_prog()` / `_seek_prog()`. Cuts, slow motion and keyframes are in source time; titles are in video time. The timeline panel is `scripts/replay_timeline.gd`.
+- Dev checks: `--tour --look-tour` (screenshots of every lens and look) and `--tour --editor-tour [--render-test]` (see CHANGELOG).
+
 ## Open items / ideas (none in progress)
 1. ~~"Sliding out too easy"~~: the user says it is fixed (2026-12-12).
-2. Phone lens: videos are still 16:9 with black bars. A true 1080x1920 video export would finish it.
+2. ~~Phone lens video export~~: done (Phone, Square and 4:5 pictures render at their own shape, for example 1080x1920).
 3. Replay lens presets "while riding" (the reference game applies camera presets to the live riding camera too). Not done.
 4. ~~mtbmp-beta on the old mp_server.py~~: updated 2026-12-12 to the same file as prod (backup mp_server.py.bak-20261212).
 5. ~~Credit the music~~: done (cobbomusic, CREDITS.md).

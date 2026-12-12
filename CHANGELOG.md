@@ -1,5 +1,29 @@
 # Changelog
 
+## Beta — 2026-12-12: replay clip editor
+
+The replay is now edited as a video: a list of **clips** (parts of runs) in any order. Camera cuts, slow motion and keyframes stay attached to the footage, so they move with a clip. Titles sit on the video's own clock.
+
+- **Timeline editor (T):** a multi-track panel opens under the picture.
+  - **V1** shows the clips, each with its run, length, speed graph and jumps. Drag a clip to move it, and drag its ends to trim it.
+  - **CAM** shows which camera films each part. Click a block to change its camera.
+  - **FX** shows slow motion, and **T1** shows titles (drag them, or drag their right end).
+  - It has a time ruler. Ctrl+wheel zooms and the wheel scrolls.
+  - **Add to the end:** adds any run of this replay, or a **saved clip** from the same map (its footage, cuts, slow motion, keyframes and titles come along).
+- **Cut out the parts you don't want:**
+  - **[** and **]** mark the start and end of the part you want, and **Enter** keeps only that part.
+  - **E** splits the clip at the playhead.
+  - **R** cuts a section out (start, then end).
+  - **Delete** takes out the selected clip or title.
+  - Ctrl+Z undoes every edit.
+- **Transitions** into a clip: Crossfade (from the last frame of the clip before), Dip to black, Dip to white and Whip pan, each 0.25 to 1.5 s.
+- **Titles (Shift+T):** Big title, Lower third and Caption styles, with fade in and out. They are typed in the editor, shrink to fit a phone picture, and appear in photos and videos.
+- **Auto edit** now also cuts the video down to the six best jumps, each from 2 s before to 1.5 s after, crossfaded together.
+- **Videos** render the edit: the clips in order, with their transitions and titles.
+- **Saved clips:** version 3 files keep only the footage the clips use. Old v1 and v2 clips load with their trim and removed sections turned into clips. Trim in / out and "removed sections" are gone, replaced by the clips.
+- The toolbar rows wrap on narrow screens.
+- Dev tool: `-- --autotest <dir> --tour --editor-tour [--render-test]` runs through the editor and prints the clips after each step. `--render-test` also renders a short Phone video through the real render path (`scripts/replay_editor_tour.gd`).
+
 ## Beta — 2026-12-12: sharp replay lenses and looks
 
 - The replay now renders into its own picture buffer (`ride_replay.gd` `_buf`, a SubViewport) and the look pass draws it. The main view skips its 3D while the replay is open, so nothing is rendered twice.

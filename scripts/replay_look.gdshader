@@ -17,6 +17,11 @@ uniform float chroma = 0.0;           // chromatic aberration, 0..1
 uniform float sharpen = 0.0;          // unsharp mask, 0..1
 uniform float vignette = 0.0;         // dark, soft edges, 0..1
 uniform float clock = 0.0;            // replay time (grain, tape noise follow the playhead)
+// clip transitions (RideReplay._transition_state)
+uniform sampler2D prev_tex : filter_linear, repeat_disable;  // the frame the last clip ended on
+uniform float xfade = 0.0;            // crossfade: how much of prev_tex shows
+uniform vec4 fade_color = vec4(0.0);  // dip to black / white: rgb, amount
+uniform float whip = 0.0;             // whip pan: sideways smear, 0..1
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p) {
@@ -41,14 +46,32 @@ vec2 lens(vec2 uv, float aspect, float k) {
 	return 0.5 + d * f / dist_scale;
 }
 
-vec3 grab1(vec2 uv) {
+vec3 grab0(vec2 uv) {
 	uv = clamp(uv, vec2(0.0005), vec2(0.9995));
+	vec3 c;
 	if (supersample > 1.01) {
 		vec2 q = 0.25 / out_size;
-		return (texture(src, uv - q).rgb + texture(src, uv + q).rgb
+		c = (texture(src, uv - q).rgb + texture(src, uv + q).rgb
 			+ texture(src, uv + vec2(q.x, -q.y)).rgb + texture(src, uv + vec2(-q.x, q.y)).rgb) * 0.25;
+	} else {
+		c = texture(src, uv).rgb;
 	}
-	return texture(src, uv).rgb;
+	if (xfade > 0.0) {
+		c = mix(c, texture(prev_tex, uv).rgb, xfade);
+	}
+	return c;
+}
+vec3 grab1(vec2 uv) {
+	if (whip <= 0.0) {
+		return grab0(uv);
+	}
+	// whip pan: the picture smeared sideways (and a little pushed along)
+	vec3 acc = vec3(0.0);
+	float len = whip * 0.09;
+	for (int i = 0; i < 8; i++) {
+		acc += grab0(uv + vec2((float(i) / 7.0 - 0.5) * len + whip * 0.03, 0.0));
+	}
+	return acc / 8.0;
 }
 vec3 grab(vec2 uv) {
 	if (chroma <= 0.0) {
@@ -170,5 +193,6 @@ void fragment() {
 	}
 	// off the lens / outside the phone frame: black, with a soft edge
 	c *= smoothstep(0.0, 0.004, inside);
+	c = mix(c, fade_color.rgb, fade_color.a);
 	COLOR = vec4(clamp(c, 0.0, 1.0), 1.0);
 }
