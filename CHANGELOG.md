@@ -1,5 +1,10 @@
 # Changelog
 
+## Beta — next update (not deployed yet)
+
+- **Pop pose:** holding pop squats down over the pedals, no longer back onto the rear tyre. The seat had been resting on the tyre; it now clears it by 7 cm. The tuck pose (holding pop in the air) is fixed the same way. Changed: `body_poses.gd` preload / tuck, and the crouch's backward shift in `rider.gd` (0.07 -> 0.02).
+- Planned: new loading screens, and a default spawn map other than Green Hills (Forest or the highlands, still being tested).
+
 ## Beta — 2026-12-12: riding posture
 
 The riding stance is matched to the physicsExampleB clip: standing over the bike in the attack position, no longer squatting low and hunched.

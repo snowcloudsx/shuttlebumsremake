@@ -97,9 +97,14 @@ mp_server.py = multiplayer, prod service `mtbmp` on 8790, beta `mtbmp-beta` stil
 4. ~~mtbmp-beta on the old mp_server.py~~: updated 2026-12-12 to the same file as prod (backup mp_server.py.bak-20261212).
 5. ~~Credit the music~~: done (cobbomusic, CREDITS.md).
 6. `shlarp_flat` test failure (known since before Dec 12).
-7. **Next update (user, 2026-12-12):** new loading screens, and spawn somewhere other than Green Hills by default
-   (Forest or the highlands, which is probably Ridgelands: map styles are 0 Green Hills, 1 Ridgelands, 2 Badlands, 3 Forest;
-   `main.gd` `map_name`). **Wait for the user**, who is still testing which map.
+7. **Next update (user, 2026-12-12).** Deploy only once the user has finished testing.
+   - Done, not deployed: **pop pose fix** (ce67408). Holding pop squats down over the pedals, no longer back
+     onto the rear tyre (gap 0 -> 7 cm); TUCK fixed the same way.
+   - To do: **new loading screens**.
+   - To do: **spawn somewhere other than Green Hills by default**: Forest, or the highlands (probably
+     Ridgelands; map styles are 0 Green Hills, 1 Ridgelands, 2 Badlands, 3 Forest; `main.gd` `map_name`).
+     **Wait for the user**, who is still testing which map.
+   - Maybe: LANDING uses the same low-and-back values as the old pop pose and may sit on the tyre too.
 8. More riding poses to match physicsExampleB.mp4: carve (about 9-15 s), in the air, whips (about 7 s and 10.5-12 s) and landing. Only RIDING is tuned so far.
 
 # Handoff: physics and riding vs. the reference videos
