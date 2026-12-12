@@ -840,8 +840,10 @@ func _air_control(st: PhysicsDirectBodyState3D, fwd: Vector3, right: Vector3, up
 	if beta_whip:
 		# Front and rear can countersteer or work together. Holding them on
 		# opposite sides deliberately blends into the normal capped spin.
-		wanted_roll += deg_to_rad(in_rear_whip * 55.0 - in_steer * 13.0)
-		wanted_yaw += deg_to_rad(in_rear_whip * 48.0 - in_steer * 18.0)
+		# Analog whips (setting): off, any push of the rear whip lays it all the way, like the front
+		var rear := in_rear_whip if analog_whips else signf(in_rear_whip)
+		wanted_roll += deg_to_rad(rear * 55.0 - in_steer * 13.0)
+		wanted_yaw += deg_to_rad(rear * 48.0 - in_steer * 18.0)
 		wanted_roll = clampf(wanted_roll, -deg_to_rad(72.0), deg_to_rad(72.0))
 		wanted_yaw = clampf(wanted_yaw, -deg_to_rad(65.0), deg_to_rad(65.0))
 		spin_mix = smoothstep(0.65, 0.98, -in_steer * in_rear_whip)

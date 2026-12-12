@@ -14,13 +14,13 @@ const MARGIN := 56.0
 const TIP_TIME := 6.0
 
 const TIPS := [
-	"Hold Space to load up before a lip, let go at the top to pop.",
-	"Up and Down arrows shift your weight forward and back, in the air too.",
-	"Left and Right arrows (or Q and E) whip the bike sideways in the air.",
-	"Press R to get back on the trail.",
-	"V changes the camera.",
-	"B opens the Trail Workshop: dig, build jumps and shape your own lines.",
-	"Hold G to pick where your run starts.",
+	"Hold {pop|Space} to load up before a lip, let go at the top to pop.",
+	"{lean_forward|Up} and {lean_back|Down} shift your weight forward and back, in the air too.",
+	"{whip_left|Left} and {whip_right|Right} (or {whip_q|Q} and {whip_e|E}) whip the bike sideways in the air.",
+	"Press {reset|R} to get back on the trail.",
+	"{camera_cycle|V} changes the camera.",
+	"{build_toggle|B} opens the Trail Workshop: dig, build jumps and shape your own lines.",
+	"Hold {start_wheel|G} to pick where your run starts.",
 	"Lean the bike into a berm and keep your speed through the turn.",
 	"Land with both wheels together and the bike pointing down the slope.",
 	"After a run, open the replay to cut a video with transitions and titles.",
@@ -97,7 +97,7 @@ func _init(community_name: String, style: int) -> void:
 	info.add_child(_progress)
 
 	# bottom right: a tip, just text
-	_tip = UiStyle.label(TIPS[_tip_i], 15, UiStyle.DIM)
+	_tip = UiStyle.label(Keybinds.fill(TIPS[_tip_i]), 15, UiStyle.DIM)
 	_tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_tip.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	_tip.grow_horizontal = Control.GROW_DIRECTION_BEGIN
@@ -133,7 +133,7 @@ func _process(delta: float) -> void:
 	if _tip_t > TIP_TIME:
 		_tip_t = 0.0
 		_tip_i = (_tip_i + 1) % TIPS.size()
-		_tip.text = TIPS[_tip_i]
+		_tip.text = Keybinds.fill(TIPS[_tip_i])
 	_tip.modulate.a = smoothstep(0.0, 0.4, _tip_t) if _t > 0.5 else 1.0
 
 

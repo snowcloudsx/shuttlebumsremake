@@ -29,6 +29,7 @@ var terrain: Terrain
 var want := false                 # main: the player is riding
 var enabled := true               # setting: Ride online
 var show_riders := true           # setting: Show other riders
+var always_show := {}             # slots shown even with that off (your train: you spectate them)
 var state := State.OFF
 var status := ""                  # why not online / last error, for the HUD
 var map := {}                     # Race.map_identity
@@ -370,7 +371,7 @@ func _draw_riders() -> void:
 	for slot: int in players:
 		var p: Dictionary = players[slot]
 		var stale := now - float(p.heard) > STALE_MS
-		var fr: Array = (p.buf as NetBuffer).sample(now) if show_riders and not stale else []
+		var fr: Array = (p.buf as NetBuffer).sample(now) if (show_riders or always_show.has(slot)) and not stale else []
 		if fr.is_empty():
 			if p.rider:
 				(p.rider as Node3D).visible = false

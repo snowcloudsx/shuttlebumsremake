@@ -124,9 +124,9 @@ func _in_workshop() -> bool:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	var pad_l3: bool = event is InputEventJoypadButton and event.pressed \
-		and (event as InputEventJoypadButton).button_index == JOY_BUTTON_LEFT_STICK and not _in_workshop()
-	if pad_l3 or (event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_L):
+	# "flashlight" (L / L3 unless changed in Settings > Controls); not in the Workshop, which uses L3
+	if InputMap.has_action("flashlight") and event.is_action_pressed("flashlight") and not event.is_echo() \
+			and not _in_workshop():
 		flashlight_mode = (flashlight_mode + 1) % 3
 		get_viewport().set_input_as_handled()
 

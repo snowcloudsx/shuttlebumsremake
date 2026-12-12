@@ -13,6 +13,10 @@ extends Node
 const STOP_SPEED := 0.8           # m/s: slower than this ...
 const STOP_FOR := 6.0             # ... for this long (after the first few seconds) counts as down
 const SPECTATE_AFTER := 1.5       # seconds of your own crash before following someone else
+const COUNT := 3.0                # seconds of 3-2-1 everyone hears before the leader goes
+const INVITE_FOR := 25.0          # seconds an invite prompt stays up
+
+signal changed                    # membership, run or invite changed (TrainMenu rebuilds)
 
 var main: Node                    # main.gd: bike, cam, net, hud, train_place(), train_start_spec()
 
@@ -31,13 +35,20 @@ var _rode_t := 0.0                # seconds since this rider set off
 var _slow_t := 0.0
 var _down_at := -1.0              # msec this rider went down this run
 var _watch := 0                   # slot being spectated
+var _restart_ask := 0             # msec the leader last pressed reset while waiting
+var pending_invite := {}          # {name, at}: an invite you haven't answered
+var _count_at := -1.0             # msec the shared countdown ends (the leader's go)
+var _beeped := 99                 # last countdown second beeped
+var _beep: AudioStreamPlayer
+var _invite_box: PanelContainer
+var _invite_text: Label
 var _layer: CanvasLayer
 var _banner: Label
 var _status: Label
 
 
 func _ready() -> void:
-	process_mode = Node.PROCESS_MODE_PAUSABLE
+	process_mode = Node.PROCESS_MODE_ALWAYS     # sees the pause menu open (and sits the run out)
 	_layer = CanvasLayer.new()
 	_layer.layer = 4
 	add_child(_layer)
@@ -54,6 +65,7 @@ func _ready() -> void:
 	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_status.offset_right = -16
 	_status.offset_top = 50
+	_build_invite_box()
 	main.net.train_msg.connect(_on_msg)
 	main.bike.crashed.connect(func(_r: String) -> void: _go_down())
 
@@ -96,6 +108,7 @@ func name_of(slot: int) -> String:
 
 
 func _on_msg(msg: Dictionary) -> void:
+	changed.emit.call_deferred()
 	match str(msg.get("t", "")):
 		"train":
 			var was := id
@@ -104,23 +117,36 @@ func _on_msg(msg: Dictionary) -> void:
 				_clear()
 				return
 			leader = int(msg.get("leader", 0))
-			members = msg.get("members", [])
+			members = _ints(msg.get("members", []))
 			gap = float(msg.get("gap", 1.0))
 			run = int(msg.get("run", 0))
-			down = msg.get("down", [])
+			down = _ints(msg.get("down", []))
 			var was_running := running
 			running = bool(msg.get("running", false))
 			if was == 0:
+				pending_invite = {}       # in a train now (accepted here, by chat or in the menu)
 				_note("You're in %s's train. %s" % [name_of(leader),
-						"Reset (R / Y) to start a run" if is_leader() else "Wait for the leader to start a run"])
+						Keybinds.fill("Reset ({reset}) to start a run") if is_leader() else "Wait for the leader to start a run"])
 			if was_running and not running:
 				_end_watch()
 		"train_go":
 			_on_go(msg)
 		"train_invite":
-			_note("%s invited you to their train: /train accept or /train decline" % msg.get("name", "A rider"))
+			pending_invite = {"name": str(msg.get("name", "A rider")), "at": Time.get_ticks_msec()}
+			_note("%s invited you to their train" % pending_invite["name"])
+			_play(660.0, 0.12, 0.0)
+			_play(990.0, 0.18, 0.13)
 		"train_note":
 			_note(str(msg.get("text", "")))
+
+
+## Slot lists from the server: JSON numbers arrive as floats (1.0), and [1.0].has(1) is false.
+static func _ints(v: Variant) -> Array:
+	var out := []
+	if v is Array:
+		for x in v:
+			out.append(int(x))
+	return out
 
 
 func _clear() -> void:
@@ -148,6 +174,81 @@ func send(op: String, extra := {}) -> void:
 	main.net.send_json(m)
 
 
+## Invite a rider (makes a train first when you're not in one).
+func invite(who: String) -> void:
+	if id == 0:
+		send("create")
+	send("invite", {"name": who})
+
+
+func answer_invite(yes: bool) -> void:
+	if pending_invite.is_empty():
+		return
+	pending_invite = {}
+	send("accept" if yes else "decline")
+	changed.emit()
+
+
+## Pause menu > Train > Start run: close the menu first (an open menu sits you out), then go.
+func start_from_menu() -> void:
+	if main.hud.is_menu_open():
+		main.hud.toggle_menu()
+	start()
+
+
+## A short sine beep, `delay` seconds from now.
+func _play(freq: float, dur: float, delay := 0.0) -> void:
+	if delay > 0.0:
+		get_tree().create_timer(delay, true).timeout.connect(_play.bind(freq, dur))
+		return
+	var rate := 22050
+	var n := int(rate * dur)
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	for k in n:
+		var env := minf(1.0, minf(k / 220.0, (n - k) / 900.0))
+		data.encode_s16(k * 2, int(9000.0 * env * sin(TAU * freq * k / rate)))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = rate
+	w.data = data
+	if _beep == null:
+		_beep = AudioStreamPlayer.new()
+		_beep.process_mode = Node.PROCESS_MODE_ALWAYS
+		_beep.max_polyphony = 4
+		add_child(_beep)
+	_beep.stream = w
+	_beep.play()
+
+
+func _build_invite_box() -> void:
+	_invite_box = PanelContainer.new()
+	_invite_box.add_theme_stylebox_override("panel", UiStyle.panel())
+	_invite_box.anchor_left = 0.5
+	_invite_box.anchor_right = 0.5
+	_invite_box.anchor_top = 1.0
+	_invite_box.anchor_bottom = 1.0
+	_invite_box.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_invite_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_invite_box.offset_bottom = -120          # above the speed / gauges, clear of the banners
+	_invite_box.theme = UiStyle.theme()
+	_layer.add_child(_invite_box)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	_invite_box.add_child(row)
+	_invite_text = UiStyle.label("", 17)
+	_invite_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(_invite_text)
+	for yes in [true, false]:
+		var b := Button.new()
+		b.text = "Accept" if yes else "Decline"
+		UiStyle.style_button(b, 16, not yes)
+		b.focus_mode = Control.FOCUS_NONE     # riding: the keys stay on the bike
+		b.pressed.connect(answer_invite.bind(yes))
+		row.add_child(b)
+	_invite_box.hide()
+
+
 ## The leader's reset (or /train start, or a start flag): the next run, from the leader's start.
 func start() -> void:
 	if not is_leader():
@@ -165,11 +266,28 @@ func start() -> void:
 
 
 ## R / Y pressed. Returns true when the train took it (main doesn't reset the bike then).
+## In a run: still riding -> you're out (and watch the others); the leader, already out, presses
+## again within 3 s to restart everyone now.
 func handle_reset() -> bool:
 	if id == 0:
 		return false
 	if running:
-		_note(_waiting_text() if is_down() else "In a train run: ride it out (or /train leave)")
+		var me_out := is_down() or _down_at >= 0.0
+		if not me_out and _go_at < 0.0:
+			_go_down()
+			_note("You're out of this run: watching the others")
+		elif is_leader():
+			var now := Time.get_ticks_msec()
+			if now - _restart_ask < 3000:
+				_restart_ask = 0
+				send("stop")
+				running = false          # the server's reply comes after; start() checks this
+				start()
+			else:
+				_restart_ask = now
+				_note(_waiting_text() + Keybinds.fill(". Press {reset} again to restart everyone now"))
+		else:
+			_note(_waiting_text())
 		return true
 	if is_leader():
 		start()
@@ -194,22 +312,28 @@ func _on_go(msg: Dictionary) -> void:
 			Vector3(a[9], a[10], a[11]))
 	_v = Vector3(v[0], v[1], v[2])
 	run = int(msg.get("run", run))
-	var order: Array = msg.get("order", [])
+	var order := _ints(msg.get("order", []))
 	var i := order.find(main.net.you)
 	if i < 0:
+		return
+	if main.build.active or main.hud.is_menu_open():
+		_down_at = -1.0
+		_sit_out("In the Workshop: you sit this run out" if main.build.active else "Paused: you sit this run out")
 		return
 	_end_watch()
 	_down_at = -1.0
 	_rode_t = 0.0
 	_slow_t = 0.0
-	_go_at = Time.get_ticks_msec() + float(msg.get("gap", gap)) * 1000.0 * i
+	# everyone hears 3-2-1 together; the leader goes at the end of it, the next a gap later ...
+	_count_at = Time.get_ticks_msec() + COUNT * 1000.0
+	_beeped = 99
+	_go_at = _count_at + float(msg.get("gap", gap)) * 1000.0 * i
 	main.train_place(_xf, Vector3.ZERO, true)     # wait at the start
-	if i == 0:
-		_set_off()
 
 
 func _set_off() -> void:
 	_go_at = -1.0
+	_play(1175.0, 0.3)            # your go
 	main.train_place(_xf, _v, false)
 
 
@@ -226,11 +350,43 @@ func _go_down() -> void:
 	send("down", {"run": run})
 
 
+## Out of this run without riding it (pause menu, Workshop): also while still waiting your turn.
+func _sit_out(why: String) -> void:
+	if not running or is_down() or _down_at >= 0.0:
+		return
+	if _go_at >= 0.0:
+		_go_at = -1.0
+		main.bike.freeze = false
+	_down_at = Time.get_ticks_msec()
+	send("down", {"run": run})
+	_note(why)
+
+
 # ------------------------------------------------------------------ each frame
 
 func _process(delta: float) -> void:
 	var now := float(Time.get_ticks_msec())
 	var bike: Bike = main.bike
+	# the pause menu stops your bike (and the Workshop takes it away): the others ride on without you
+	var menu: bool = main.hud.is_menu_open()
+	if running and (menu or main.build.active):
+		_sit_out("Paused: you sit this run out" if menu else "In the Workshop: you sit this run out")
+	var keep := {}
+	for s in members:
+		keep[int(s)] = true
+	main.net.always_show = keep
+	if get_tree().paused:
+		_update_text(now)
+		return
+	if _count_at >= 0.0:
+		var left := ceili((_count_at - now) / 1000.0)
+		if left < _beeped and left >= 1:
+			_beeped = left
+			_play(587.0, 0.14)        # 3, 2, 1
+		if now >= _count_at:
+			_count_at = -1.0
+			if _go_at >= 0.0 and now < _go_at:
+				_play(880.0, 0.22)    # the leader's go (yours sounds when your turn comes)
 	if _go_at >= 0.0:
 		if now >= _go_at:
 			_set_off()
@@ -241,7 +397,7 @@ func _process(delta: float) -> void:
 		_slow_t = _slow_t + delta if bike.linear_velocity.length() < STOP_SPEED and _rode_t > 4.0 else 0.0
 		if _slow_t > STOP_FOR:
 			_go_down()
-			_note("Stopped: you're down for this run")
+			_note("Stopped: you're out of this run")
 	_update_watch(now)
 	_update_text(now)
 
@@ -292,6 +448,13 @@ func _end_watch() -> void:
 
 
 func _update_text(now: float) -> void:
+	if not pending_invite.is_empty() and now - float(pending_invite["at"]) > INVITE_FOR * 1000.0:
+		pending_invite = {}
+		changed.emit()
+	var ask: bool = not pending_invite.is_empty() and not main.hud.is_main_menu_open()
+	_invite_box.visible = ask and not main.hud.is_menu_open()
+	if ask:
+		_invite_text.text = "%s invited you to a train" % pending_invite["name"]
 	var show: bool = id != 0 and not main.hud.is_main_menu_open()
 	_status.visible = show
 	_banner.visible = show
@@ -300,16 +463,20 @@ func _update_text(now: float) -> void:
 	var pos := members.find(main.net.you) + 1
 	_status.text = "TRAIN  ·  %d rider%s  ·  %s  ·  %s s gap" % [members.size(), "" if members.size() == 1 else "s",
 			"you lead" if is_leader() else "you're #%d" % pos, str(snappedf(gap, 0.01))]
-	if _go_at >= 0.0:
+	if _count_at >= 0.0 and now < _count_at:
+		_banner.text = str(ceili((_count_at - now) / 1000.0))
+	elif _go_at >= 0.0:
 		_banner.text = "TRAIN  ·  GO IN %.1f" % maxf((_go_at - now) / 1000.0, 0.0)
+	elif running and _down_at < 0.0 and not is_down() and _slow_t > STOP_FOR - 3.0:
+		_banner.text = "Stopped: out in %d" % ceili(STOP_FOR - _slow_t)
 	elif running and _down_at < 0.0 and _rode_t < 1.2 and not is_down():
 		_banner.text = "GO!"
 	elif running and (is_down() or _down_at >= 0.0):
 		var cam: ChaseCam = main.cam
-		_banner.text = ("SPECTATING  %s   ·   steer to switch\n" % name_of(_watch) if cam.spectate != null else "") \
+		_banner.text = (Keybinds.fill("SPECTATING  %s   ·   {steer_left} / {steer_right} to switch\n") % name_of(_watch) if cam.spectate != null else "") \
 				+ _waiting_text()
 	elif not running and run > 0 and _down_at >= 0.0:
-		_banner.text = "Everyone's down  ·  %s" % ("R / Y for the next run" if is_leader()
+		_banner.text = "Everyone's down  ·  %s" % (Keybinds.fill("{reset} for the next run") if is_leader()
 				else "%s starts the next run" % name_of(leader))
 	else:
 		_banner.text = ""

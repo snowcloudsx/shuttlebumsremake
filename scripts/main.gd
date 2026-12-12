@@ -33,6 +33,7 @@ var race: Race
 var net: Net
 var net_hud: NetHud
 var train: TrainRun          # trains: party runs started together (chat: /train ...)
+var train_menu: TrainMenu    # pause menu > Train
 var touch: TouchControls
 var _touch_was_visible := false
 var _test_pad := Transform3D()
@@ -239,6 +240,12 @@ func _ready() -> void:
 	train.main = self
 	add_child(train)
 	net_hud.train = train
+	train_menu = TrainMenu.new()
+	train_menu.train = train
+	train_menu.net = net
+	add_child(train_menu)
+	train_menu.closed.connect(hud.refocus_train)
+	hud.train_menu_requested.connect(train_menu.open)
 	if not _auto and Account.signed_in():
 		# riders joining online share one merged bike and body meshes per outfit shape: build them
 		# now, on the loading screen, so the first rider to join doesn't stall the ride (~1 s)
@@ -299,6 +306,7 @@ func _ready() -> void:
 	if _web:
 		get_viewport().size_changed.connect(_apply_web_resolution)
 	await _load_step("Applying settings", 0.98)
+	Keybinds.capture_defaults()     # every action exists now (the Workshop's and the HUD's too)
 	_apply_settings()
 	reset_bike()
 	_mark("settings+reset")
@@ -553,6 +561,8 @@ func _add_action(action: String, events: Array) -> void:
 func _lean_stick(left: bool) -> void:
 	var axis := JOY_AXIS_LEFT_Y if left else JOY_AXIS_RIGHT_Y
 	for pair: Array in [["lean_forward", -1.0], ["lean_back", 1.0]]:
+		if Keybinds.is_custom(pair[0], true):
+			continue                # set by hand in Settings > Controls: that wins
 		for e: InputEvent in InputMap.action_get_events(pair[0]):
 			if e is InputEventJoypadMotion:
 				InputMap.action_erase_event(pair[0], e)
@@ -609,8 +619,11 @@ func _setup_input() -> void:
 	_add_action("steer_right", [_key(KEY_D), _joy_axis(JOY_AXIS_LEFT_X, 1.0)])
 	_add_action("lean_back", [_key(KEY_DOWN), _joy_axis(JOY_AXIS_RIGHT_Y, 1.0)])
 	_add_action("lean_forward", [_key(KEY_UP), _joy_axis(JOY_AXIS_RIGHT_Y, -1.0)])
-	_add_action("whip_left", [_key(KEY_LEFT), _joy_axis(JOY_AXIS_RIGHT_X, -1.0)])
-	_add_action("whip_right", [_key(KEY_RIGHT), _joy_axis(JOY_AXIS_RIGHT_X, 1.0)])
+	_add_action("whip_left", [_key(KEY_LEFT)])
+	_add_action("whip_right", [_key(KEY_RIGHT)])
+	# the right stick's whip on its own: front / rear controls can invert it (Invert stick rear whip)
+	_add_action("whip_stick_left", [_joy_axis(JOY_AXIS_RIGHT_X, -1.0)])
+	_add_action("whip_stick_right", [_joy_axis(JOY_AXIS_RIGHT_X, 1.0)])
 	_add_action("whip_q", [_key(KEY_Q), _joy_btn(JOY_BUTTON_LEFT_SHOULDER)])
 	_add_action("whip_e", [_key(KEY_E), _joy_btn(JOY_BUTTON_RIGHT_SHOULDER)])
 	_add_action("menu_back", [_joy_btn(JOY_BUTTON_B)])      # B: back out of menus (Esc does it on keys)
@@ -624,6 +637,7 @@ func _setup_input() -> void:
 	_add_action("start_wheel", [_key(KEY_G), _joy_btn(JOY_BUTTON_DPAD_DOWN)])   # hold: start-flag wheel
 	_add_action("keep_line", [_key(KEY_K), _joy_btn(JOY_BUTTON_DPAD_LEFT)])     # traced test ride: keep this line
 	_add_action("menu", [_key(KEY_ESCAPE), _joy_btn(JOY_BUTTON_START)])
+	_add_action("flashlight", [_key(KEY_L), _joy_btn(JOY_BUTTON_LEFT_STICK)])   # Weather: off / low / high
 	# your music app (Settings > Sound > Use my music app); on a controller the pause menu's
 	# player does it (every pad button is taken while riding)
 	_add_action("music_prev", [_key(KEY_F7)])
@@ -679,6 +693,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("menu") and not build.active:
 		_sync_race_menu()
 		hud.set_replay_available(replay.has_clip() and not build.active)
+		hud.set_train_available(net.state == Net.State.ONLINE and not build.active)
 		hud.set_roller_route(terrain.has_roller_line and not build.active, _use_rollers)
 		hud.toggle_menu()
 	elif build.active:
@@ -808,6 +823,8 @@ func _apply_settings() -> void:
 	bike.analog_whips = bool(s.get("analog_whips", false)) and not _auto
 	if media:
 		media.set_enabled(bool(s.get("music_app", false)) and not _auto)
+	if not _auto:
+		Keybinds.apply()            # Settings > Controls
 	_lean_stick(bool(s.get("left_stick_lean", false)) and not _auto)
 	bike.set_suspension_preset(Bike.SUSP_DEFAULT if _auto else int(s.get("susp_preset", Bike.SUSP_DEFAULT)))
 	if net:
@@ -861,8 +878,12 @@ func _physics_process(delta: float) -> void:
 		bike.in_brake = Input.get_action_strength("brake")
 		bike.in_steer = Input.get_axis("steer_left", "steer_right")
 		bike.in_pitch = Input.get_axis("lean_forward", "lean_back") * inv
-		bike.in_rear_whip = Input.get_axis("whip_left", "whip_right") if bike.beta_whip else 0.0
-		var standard_whip := 0.0 if bike.beta_whip else Input.get_axis("whip_left", "whip_right")
+		var stick_whip := Input.get_axis("whip_stick_left", "whip_stick_right")
+		if bike.beta_whip and bool(hud.settings.get("invert_rear_stick", true)):
+			stick_whip = -stick_whip     # the rear whip swings the tail: stick left turns the bike left like LB
+		var side_whip := clampf(Input.get_axis("whip_left", "whip_right") + stick_whip, -1.0, 1.0)
+		bike.in_rear_whip = side_whip if bike.beta_whip else 0.0
+		var standard_whip := 0.0 if bike.beta_whip else side_whip
 		var extra_whip := Input.get_axis("whip_q", "whip_e") if hud.settings["qe_whips"] else 0.0
 		bike.in_whip = clampf(standard_whip + extra_whip, -1.0, 1.0)
 		bike.in_pop = Input.is_action_pressed("pop")
@@ -902,7 +923,7 @@ func _process(delta: float) -> void:
 # ------------------------------------------------------------------ crash / reset
 
 func _on_crash(reason: String) -> void:
-	hud.show_crash(reason if train and train.in_run() else reason + "  -  Y / R to reset")
+	hud.show_crash(reason if train and train.in_run() else reason + Keybinds.fill("  -  {reset} to reset"))
 	ragdoll = Ragdoll.new()
 	ragdoll.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(ragdoll)

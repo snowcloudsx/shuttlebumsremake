@@ -12,8 +12,8 @@ const WorkshopPanel := preload("res://scripts/editor_panel.gd")
 const Features := preload("res://scripts/editor_features.gd")
 const TOOL_NAMES := ["Raise", "Lower", "Smooth", "Flatten", "Grade brush", "Erase paint",
 	"Roughen", "Paint", "Clear area", "Restore", "Draw trail", "Shape lip", "Build gap",
-	"Place object", "Timber deck", "Save start", "Berm", "Race gate", "Blocks", "Freeride"]
-const TOOL_CATEGORIES := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 1, 2, 1, 1]
+	"Place object", "Timber deck", "Save start", "Berm", "Race gate", "Blocks", "Freeride", "Delete"]
+const TOOL_CATEGORIES := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 1, 2, 1, 1, 2]
 const Shapes := preload("res://scripts/freeride_shapes.gd")
 const BlockSculpt := preload("res://scripts/block_sculpt.gd")
 
@@ -1391,7 +1391,10 @@ func _delete_target(at: Vector3) -> Dictionary:
 	var scen := _scenery_target(at)
 	if scen.is_empty() or placed.is_empty():
 		return placed if scen.is_empty() else scen
-	# the pointer right on a rock or a plant beats a placed thing a metre or more away
+	# the pointer right on a rock or a plant beats a placed thing a metre or more away (a placed
+	# thing the pointer is right on has d under 1: whichever of the two is nearer along the ray)
+	if float(placed.d) < 1.0 and float(scen.miss) <= 0.0:
+		return placed if float(placed.d) * 1000.0 < float(scen.t) else scen
 	return scen if float(scen.miss) <= 0.0 and float(placed.d) > 1.0 else placed
 
 
@@ -1434,6 +1437,11 @@ func _placed_target(at: Vector3) -> Dictionary:
 			d = minf(d, _flat(at).distance_to(_flat(pts[i])))
 			if i > 0:
 				d = minf(d, _seg_dist(_flat(at), _flat(pts[i - 1]), _flat(pts[i])))
+		# the pointer on the thing itself (a flag pole, a gate's post or banner) wins wherever the
+		# ground behind it is: the nearer along the ray, the better
+		var ray_t := _ray_hits_item(key, index)
+		if ray_t < INF:
+			d = minf(d, 0.001 * ray_t)
 		if d < float(found.d):
 			found.d = d
 			found.out = {"key": key, "index": index, "name": name, "points": pts, "d": d}
@@ -1454,11 +1462,35 @@ func _placed_target(at: Vector3) -> Dictionary:
 	var race: Dictionary = terrain.editor_data.get("race", {})
 	for key in ["start", "finish"]:
 		if race.has(key):
-			consider.call(key, 0, "race %s" % key, PackedVector3Array([race[key].point]))
+			consider.call(key, 0, "race %s" % key, _gate_span(race[key]))
 	var cps: Array = race.get("checkpoints", [])
 	for i in cps.size():
-		consider.call("checkpoint", i, "checkpoint %d" % (i + 1), PackedVector3Array([cps[i].point]))
+		consider.call("checkpoint", i, "checkpoint %d" % (i + 1), _gate_span(cps[i]))
 	return found.out
+
+
+## A race gate as its line from post to post (it can be 16 m wide: the middle is empty air).
+static func _gate_span(g: Dictionary) -> PackedVector3Array:
+	var p: Vector3 = g.get("point", Vector3.ZERO)
+	var h: Vector3 = g.get("heading", Vector3.FORWARD)
+	var side := Vector3(-h.z, 0.0, h.x).normalized() * float(g.get("width", 8.0)) * 0.5
+	return PackedVector3Array([p - side, p, p + side])
+
+
+## How far along the pointer's ray it first meets one of the item's drawn parts (INF: misses).
+func _ray_hits_item(key: String, index: int) -> float:
+	if _ray_from == Vector3.INF:
+		return INF
+	var best := INF
+	for g: GeometryInstance3D in features.nodes_for(key, index):
+		if not g.is_visible_in_tree():
+			continue
+		var inv := g.global_transform.affine_inverse()
+		var box := g.get_aabb().grow(0.12)
+		var hit: Variant = box.intersects_ray(inv * _ray_from, inv.basis * _ray_dir)
+		if hit != null:
+			best = minf(best, _ray_from.distance_to(g.global_transform * (hit as Vector3)))
+	return best
 
 
 func _seg_dist(p: Vector3, a: Vector3, b: Vector3) -> float:

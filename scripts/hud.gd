@@ -14,6 +14,7 @@ signal park_requested(station: int)      # Settings > Physics test park (physics
 signal leaderboard_requested            # race.gd
 signal race_requested(on: bool)         # race mode on / off (main.gd)
 signal look_changed                     # the Garage closed: outfit / paint may be new (Net)
+signal train_menu_requested             # pause menu > Train (main opens TrainMenu)
 
 const LANDING_EDGE := preload("res://scripts/landing_edge.gdshader")
 
@@ -24,7 +25,7 @@ var settings := {
 	"ride_motion": 0.8, "ride_volume": 0.8, "amb_volume": 0.7, "music_volume": 0.5,
 	"steer_sens": 1.0, "whip_strength": 1.0, "pop_strength": 1.0,
 	"invert_lean": false, "show_controls": true, "show_telemetry": false,
-	"qe_whips": true, "air_controls": true, "legacy_turning": false, "susp_preset": 1, "left_stick_lean": false, "analog_whips": false, "music_app": false, "ghost": true, "online": true, "show_riders": true,
+	"qe_whips": true, "air_controls": true, "legacy_turning": false, "susp_preset": 1, "left_stick_lean": false, "analog_whips": false, "invert_rear_stick": true, "music_app": false, "ghost": true, "online": true, "show_riders": true,
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true,
 	"pocket_pause": false, "misc_unlocked": false,
 }
@@ -55,6 +56,7 @@ var _settings_back: Button
 var _watch_replay: Button
 var _route_button: Button
 var _race_button: Button
+var _train_button: Button
 var _leaderboard_button: Button
 var _race_available := false
 var _race_active := false
@@ -161,6 +163,10 @@ func _label(t: String, size: int) -> Label:
 
 ## Switch the key hints to whichever device was used last.
 func _input(event: InputEvent) -> void:
+	if not _capture.is_empty():
+		_capture_input(event)         # Settings > Controls is waiting for a key / button
+		get_viewport().set_input_as_handled()
+		return
 	var pad := pad_active
 	if event is InputEventJoypadButton and event.pressed:
 		pad = true
@@ -360,6 +366,17 @@ func refresh_profile() -> void:
 		_main.update_profile()
 
 
+## Pause menu > Train shows while you're riding online.
+func set_train_available(available: bool) -> void:
+	_train_button.visible = available
+
+
+## Back from the Train page: the pause menu again, on its Train row.
+func refocus_train() -> void:
+	if _menu.visible and _train_button.visible:
+		_train_button.grab_focus()
+
+
 func set_replay_available(available: bool) -> void:
 	_watch_replay.disabled = not available
 
@@ -446,6 +463,7 @@ func _show_settings(open: bool) -> void:
 	_settings_page.visible = open
 	_menu.visible = not open
 	if open:
+		_refresh_binds()
 		# controller: start on the category last opened
 		_pick_category(_cat)
 		_cat_rows[_cat].grab_focus()
@@ -566,6 +584,8 @@ func _build_menu() -> void:
 	_race_button.hide()
 	_leaderboard_button = _menu_button(list, "Leaderboard", func() -> void: leaderboard_requested.emit())
 	_leaderboard_button.hide()
+	_train_button = _menu_button(list, "Train", func() -> void: train_menu_requested.emit())
+	_train_button.hide()
 	_now_button = _menu_button(list, "Now playing", _show_now.bind(true))
 	_menu_button(list, "Trail Workshop", func() -> void: editor_requested.emit())
 	_menu_button(list, "Community maps", func() -> void: community_requested.emit("maps"))
@@ -1152,22 +1172,29 @@ func _build_settings() -> void:
 	_slider(p, "Steering", "steer_sens", 0.4, 1.6, 0.05, false, _times)
 	_slider(p, "Whip strength", "whip_strength", 0.4, 1.6, 0.05, false, _times)
 	_slider(p, "Pop strength", "pop_strength", 0.5, 1.6, 0.05, false, _times)
-	_toggle(p, "Invert lean", "invert_lean", "Push forward to lean back, pull back to lean forward.")
-	_toggle(p, "Q / E whips", "qe_whips", "Whip with Q and E (LB and RB on a controller).")
 	_toggle(p, "Front / rear air controls", "air_controls")
 	_toggle(p, "Legacy turning", "legacy_turning", "The steadier handling from before December 11.")
-	_toggle(p, "Lean on left stick", "left_stick_lean",
-		"Controller: lean forward / back with the left stick's up / down instead of the right stick's. How far you push sets how far you lean.")
-	_toggle(p, "Analog whips", "analog_whips",
-		"In the air, how far you push the whip stick sets how far the bike lays over. Off: any push lays it all the way.")
 	_option(p, "Suspension", "susp_preset", Bike.SUSP_PRESETS.map(func(sp: Dictionary) -> String: return sp["name"]),
 		func(_i: int) -> void: pass,
 		"Firm: the default. Original: the softer setup from before December 12. Stiff: the least sag. Garage tuning still adjusts each.")
+
+	p = _category(list, pages, "CONTROLS", "Options, then every key and button (keyboard  ·  controller)")
+	_toggle(p, "Invert lean", "invert_lean", "Push forward to lean back, pull back to lean forward.")
+	_toggle(p, "Q / E whips", "qe_whips", "Whip with {key:whip_q|Q} and {key:whip_e|E} ({pad:whip_q|LB} and {pad:whip_e|RB} on a controller).")
+	_toggle(p, "Analog whips", "analog_whips",
+		"In the air, how far you push the whip stick sets how far the bike lays over. Off: any push lays it all the way.")
+	_toggle(p, "Lean on left stick", "left_stick_lean",
+		"Controller: lean forward / back with the left stick's up / down instead of the right stick's. How far you push sets how far you lean.")
+	var inv := _toggle(p, "Invert stick rear whip", "invert_rear_stick",
+		"Front / rear air controls: pushing the right stick left swings the bike left, the same way as LB. Off: the stick moves the tail that way instead.")
+	_invert_rear_row = inv.get_parent().get_parent() as Control
 	_toggle(p, "Controller vibration", "vibration")
+	_controls_gap(p, "KEYS AND BUTTONS  ·  pick one, then press the new key or button")
+	_build_controls(p)
 
 	p = _category(list, pages, "CAMERA", "What you see while riding")
 	_view_option = _option(p, "View", "cam_mode", ChaseCam.MODE_NAMES, func(_i: int) -> void: pass,
-		"Switch views while riding with V.")
+		"Switch views while riding with {camera_cycle|V}.")
 	_slider(p, "Distance", "cam_distance", 2.5, 9.0, 0.1, false, func(v: float) -> String: return "%.1f m" % v)
 	_slider(p, "Height", "cam_height", 0.5, 4.0, 0.1, false, func(v: float) -> String: return "%.1f m" % v)
 	_slider(p, "Field of view", "fov", 50.0, 100.0, 1.0, false, _degrees)
@@ -1188,12 +1215,12 @@ func _build_settings() -> void:
 	_slider(p, "Music", "music_volume", 0.0, 1.0, 0.05, false, _percent, "Plays in the menus.")
 	if MediaControl.supported():
 		_toggle(p, "Use my music app", "music_app",
-			"Control Spotify (or any music app on this computer): F7 / F8 / F9 for previous, play / pause and next, and the pause menu's player. The game's own music stays off.")
+			"Control Spotify (or any music app on this computer): {key:music_prev|F7} / {key:music_play_pause|F8} / {key:music_next|F9} for previous, play / pause and next, and the pause menu's player. The game's own music stays off.")
 
 	p = _category(list, pages, "SCREEN", "What shows while riding")
 	_toggle(p, "Control hints", "show_controls", "The key hints at the start of a run.")
 	_toggle(p, "Ghost in timed runs", "ghost")
-	_toggle(p, "Telemetry", "show_telemetry", "Speed, lean and steering numbers. T or the right stick click.")
+	_toggle(p, "Telemetry", "show_telemetry", "Speed, lean and steering numbers. {key:telemetry|T} or {pad:telemetry|R3}.")
 
 	p = _category(list, pages, "ONLINE", "Multiplayer and updates")
 	_toggle(p, "Ride online", "online", "Ride with others while signed in.")
@@ -1220,6 +1247,140 @@ func _build_settings() -> void:
 	list.add_child(_settings_back)
 	UiStyle.add_pointer(_settings_page)
 	_pick_category(0)
+
+
+# ------------------------------------------------------------------ Settings > Controls
+
+var _invert_rear_row: Control     # only with front / rear air controls (where the stick is the rear whip)
+var _capture := []                # [row id, controller slot?, its Button] while waiting for an input
+var _capture_n := 0
+var _bind_buttons := {}           # "id:key" / "id:pad" -> Button
+
+
+## A small heading inside a settings list.
+func _controls_gap(p: VBoxContainer, text: String) -> void:
+	var l := UiStyle.label(text, 13, UiStyle.DIM)
+	l.custom_minimum_size.y = 40
+	l.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	p.add_child(l)
+
+
+func _build_controls(p: VBoxContainer) -> void:
+	for r: Array in Keybinds.ROWS:
+		var box := HBoxContainer.new()
+		box.add_theme_constant_override("separation", 8)
+		var kb := _bind_button(r[0], false)
+		var pb := _bind_button(r[0], true)
+		box.add_child(kb)
+		box.add_child(pb)
+		var hint: String = r[4]
+		_setting_row(p, r[1], hint, box, kb)
+		pb.focus_entered.connect(func() -> void: _set_hint.text = hint)
+	var reset := Button.new()
+	reset.text = "Reset all"
+	reset.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_value_style(reset)
+	reset.pressed.connect(func() -> void:
+		Keybinds.reset_all()
+		_refresh_binds()
+		_set_hint.text = "Every control is back to its default."
+		settings_changed.emit())
+	_setting_row(p, "Default controls", "Put every key and button back the way the game came.", reset, reset)
+
+
+func _bind_button(id: String, pad: bool) -> Button:
+	var b := Button.new()
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.clip_text = true
+	b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_value_style(b, 17)
+	var box := StyleBoxFlat.new()
+	box.bg_color = Color(1, 1, 1, 0.06)
+	box.set_corner_radius_all(4)
+	box.content_margin_left = 6
+	box.content_margin_right = 6
+	var lit := box.duplicate() as StyleBoxFlat
+	lit.bg_color = Color(1, 1, 1, 0.14)
+	lit.border_width_bottom = 2
+	lit.border_color = UiStyle.ORANGE
+	for st in ["normal", "disabled"]:
+		b.add_theme_stylebox_override(st, box)
+	for st in ["hover", "focus", "pressed", "hover_pressed"]:
+		b.add_theme_stylebox_override(st, lit)
+	b.tooltip_text = "Controller" if pad else "Keyboard / mouse"
+	b.pressed.connect(_start_capture.bind(id, pad, b))
+	b.mouse_entered.connect(b.grab_focus)
+	_bind_buttons["%s:%s" % [id, "pad" if pad else "key"]] = b
+	_bind_text(b, id, pad)
+	return b
+
+
+func _bind_text(b: Button, id: String, pad: bool) -> void:
+	b.text = Keybinds.name_of(Keybinds.current(id, pad))
+	# changed from the default: in clay, so it's easy to see what you've moved
+	b.add_theme_color_override("font_color", UiStyle.ORANGE if Keybinds.is_custom(id, pad) else Color(UiStyle.TEXT, 0.85))
+
+
+func _refresh_binds() -> void:
+	for k: String in _bind_buttons:
+		var parts := k.split(":")
+		_bind_text(_bind_buttons[k], parts[0], parts[1] == "pad")
+
+
+func _start_capture(id: String, pad: bool, b: Button) -> void:
+	_capture = [id, pad, b, Time.get_ticks_msec()]
+	_capture_n += 1
+	var n := _capture_n
+	b.text = "Press a button…" if pad else "Press a key…"
+	_set_hint.text = ("Press the controller button, trigger or stick direction" if pad
+			else "Press the key or mouse button") + ". Esc cancels."
+	get_tree().create_timer(8.0, true).timeout.connect(func() -> void:
+		if _capture_n == n and not _capture.is_empty():
+			_end_capture("Nothing pressed: unchanged."))
+
+
+func _end_capture(note := "") -> void:
+	if _capture.is_empty():
+		return
+	var b: Button = _capture[2]
+	_capture = []
+	_refresh_binds()
+	if is_instance_valid(b):
+		b.grab_focus()
+	if note != "":
+		_set_hint.text = note
+
+
+func _capture_input(event: InputEvent) -> void:
+	var id: String = _capture[0]
+	var pad: bool = _capture[1]
+	if event is InputEventKey and (event as InputEventKey).pressed and (event as InputEventKey).physical_keycode == KEY_ESCAPE:
+		_end_capture("Unchanged.")
+		return
+	if Time.get_ticks_msec() - int(_capture[3]) < 250:
+		return                        # the press (A / Enter / click) that opened this
+	var mb := event as InputEventMouseButton
+	if mb:
+		if not mb.pressed or mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN,
+				MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT]:
+			return
+		if pad or mb.button_index == MOUSE_BUTTON_LEFT:
+			_end_capture("Unchanged.")   # a click somewhere: cancel
+			return
+	if Keybinds.is_pad(event) != pad:
+		return
+	if (event is InputEventKey or event is InputEventJoypadButton) and (not event.is_pressed() or event.is_echo()):
+		return
+	var e := Keybinds.from_event(event)
+	if e == null:
+		return
+	var swapped := Keybinds.bind(id, e)
+	_end_capture((Keybinds.name_of(e) + " set." if swapped == "" else
+			"%s set. %s gets the old one." % [Keybinds.name_of(e), swapped]))
+	settings_changed.emit()
+	if _controls:
+		_build_hints()
 
 
 ## A category: its row on the left and its (hidden until picked) list of settings.
@@ -1314,7 +1475,7 @@ func _setting_row(parent: Control, text: String, hint: String, ctrl: Control, fo
 	focus.focus_entered.connect(func() -> void:
 		row.add_theme_stylebox_override("panel", _bar_box(true, 0.05))
 		l.add_theme_color_override("font_color", Color.WHITE)
-		_set_hint.text = hint)
+		_set_hint.text = Keybinds.fill(hint))
 	focus.focus_exited.connect(func() -> void:
 		row.add_theme_stylebox_override("panel", _bar_box(false))
 		l.add_theme_color_override("font_color", Color(UiStyle.TEXT, 0.72)))
@@ -1584,6 +1745,8 @@ func _refresh_graphics() -> void:
 
 
 func _apply_visibility() -> void:
+	if _invert_rear_row:
+		_invert_rear_row.visible = bool(settings["air_controls"])
 	if _controls:
 		_build_hints()
 		var touch := DisplayServer.is_touchscreen_available() or OS.get_cmdline_user_args().has("--touch")
@@ -1603,30 +1766,30 @@ func _build_hints() -> void:
 		_controls.remove_child(c)
 		c.queue_free()
 	var beta := bool(settings["air_controls"])
-	var list: Array
-	if pad_active:
-		list = [["RT LT", "Pedal / brake"], ["L stick", "Steer"], ["A", "Pop"],
-			["R stick", "Rear / pitch" if beta else "Lean / whip"]]
-		if bool(settings["qe_whips"]):
-			list.append(["LB RB", "Whip"])
-		if tracing:
-			list.append(["D-pad left", "Keep line"])
-		list.append_array([["Y", "Reset"], ["D-pad up", "Camera"], ["D-pad down", "Starts"]])
-		if _net_online():
-			list.append(["D-pad right", "Chat (hold: riders)"])
-		list.append_array([["Back", "Workshop"], ["Start", "Menu"]])
-		for e: Array in list:
-			e[0] = Pad.glyphs(e[0])
+	var pad := pad_active
+	var k := func(id: String) -> String: return Keybinds.short(id, pad)
+	var two := func(a: String, b: String) -> String: return Keybinds.pair_name(a, b, pad)
+	var list: Array = [[two.call("throttle", "brake"), "Pedal / brake"], [two.call("steer_left", "steer_right"), "Steer"],
+		[k.call("pop"), "Pop"]]
+	var lean: String = two.call("lean_forward", "lean_back")
+	var whip: String = two.call("whip_left", "whip_right")
+	if lean == whip:
+		list.append([lean, "Rear / pitch" if beta else "Lean / whip"])
 	else:
-		list = [["W S", "Pedal / brake"], ["A D", "Steer"], ["Space", "Pop"],
-			["Arrows", "Rear / pitch" if beta else "Lean / whip"]]
-		if bool(settings["qe_whips"]):
-			list.append(["Q E", "Whip"])
-		if tracing:
-			list.append(["K", "Keep line"])
-		list.append_array([["R", "Reset"], ["G", "Starts"], ["B", "Workshop"], ["Esc", "Menu"]])
-		if bool(settings.get("music_app", false)) and MediaControl.supported():
-			list.append(["F7 F8 F9", "Music"])
+		list.append_array([[lean, "Lean"], [whip, "Rear whip" if beta else "Whip"]])
+	if bool(settings["qe_whips"]):
+		list.append([two.call("whip_q", "whip_e"), "Whip"])
+	if tracing:
+		list.append([k.call("keep_line"), "Keep line"])
+	list.append_array([[k.call("reset"), "Reset"], [k.call("camera_cycle"), "Camera"], [k.call("start_wheel"), "Starts"]])
+	if pad and _net_online():
+		list.append([Pad.glyphs("D-pad right"), "Chat (hold: riders)"])
+	list.append_array([[k.call("build_toggle"), "Workshop"], [k.call("menu"), "Menu"]])
+	if not pad and bool(settings.get("music_app", false)) and MediaControl.supported():
+		list.append(["%s %s %s" % [k.call("music_prev"), k.call("music_play_pause"), k.call("music_next")], "Music"])
+	for e: Array in list:
+		if e[0] == "—" or e[0] == "— —":
+			e[0] = "unbound"
 	for e: Array in list:
 		_controls.add_child(UiStyle.chip(e[0]))
 		var l := UiStyle.shadow(UiStyle.label(e[1], 13))
