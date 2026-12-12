@@ -56,7 +56,9 @@ const DEFAULTS := {
 	"lean_right": {"hang": 0.06, "hip_twist": 6.0},
 	"forward": {"fwd": -0.02, "chest": -40.0},
 	"back": {"fwd": 0.24, "lower": 0.09, "chest": -12.0},
-	"preload": {"lower": 0.18, "fwd": 0.12},
+	# squat down over the pedals, not back onto the rear tyre (was lower .18 / fwd .12: the seat
+	# bones sat on the tyre)
+	"preload": {"lower": 0.10, "fwd": 0.03, "chest": -4.0},
 	"landing": {"lower": 0.24, "fwd": 0.12},
 	# day2video4 0.4-2 s: hips dropped into the turn, inside knee out, outside leg long, chest low
 	"carve_left": {"lower": 0.14, "hang": -0.16, "hip_twist": -12.0, "chest": -34.0, "fwd": 0.12, "knee_out_l": 42.0, "knee_out_r": 0.0, "head_turn": -14.0},
@@ -75,7 +77,7 @@ const DEFAULTS := {
 	"air_back": {"fwd": 0.12, "chest": 8.0},
 	"table_left": {"lay_over": 70.0, "hip_twist": 20.0, "hang": 0.12, "lower": 0.22, "fwd": 0.02},
 	"table_right": {"lay_over": 70.0, "hip_twist": -20.0, "hang": -0.12, "lower": 0.22, "fwd": 0.02},
-	"tuck": {"lower": 0.24},
+	"tuck": {"lower": 0.16, "fwd": 0.0},
 }
 
 ## The riding stance under every pose that doesn't set its own value (inspiration clips: hinged at

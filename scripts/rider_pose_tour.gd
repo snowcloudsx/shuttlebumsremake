@@ -12,6 +12,8 @@ const SHOTS := [
 	[5.5, Vector3(3.2, 0.9, 0.0), "side_coast"],
 	[5.5, Vector3(2.2, 1.6, 2.6), "rear34_coast"],
 	[5.5, Vector3(-3.2, 0.9, 0.3), "side_left_coast"],
+	[6.6, Vector3(3.2, 0.9, 0.0), "side_pop"],
+	[6.6, Vector3(2.2, 1.6, 2.6), "rear34_pop"],
 ]
 
 
@@ -20,10 +22,11 @@ static func step(m: Node, t: float, delta: float) -> void:
 	if not r.active:
 		m.bike.in_throttle = 1.0 if t > 0.3 and t < 4.0 else 0.0
 		m.bike.in_steer = 0.0
+		m.bike.in_pop = t > 5.9 and t < 6.95
 		r.record(delta, m.ragdoll)
-	for pt: float in [3.0, 5.5]:
+	for pt: float in [3.0, 5.5, 6.6]:
 		if t >= pt and t - delta < pt:
-			_report(m.bike, "%.1fs %s" % [pt, "pedal" if pt < 4.0 else "coast"])
+			_report(m.bike, "%.1fs %s" % [pt, "pedal" if pt < 4.0 else ("coast" if pt < 6.0 else "pop")])
 	if t >= OPEN_T and t - delta < OPEN_T:
 		m.hud.hide()
 		r.open(m.ragdoll)
@@ -77,6 +80,9 @@ static func _report(bike: Node, what: String) -> void:
 		var fa: Array = rd.seg["fa_" + sn]
 		elbows.append("%.0f" % rad_to_deg(((ua[0] as Vector3) - (ua[1] as Vector3)).angle_to((fa[1] as Vector3) - (fa[0] as Vector3))))
 	var head: Vector3 = rd.seg["head"][0]
+	# seat bones (0.10 under the pelvis point) above the rear tyre (hub z 0.58, y 0, R 0.36)
+	var tyre_gap := Vector2(pel.z - 0.58, pel.y - 0.10).length() - 0.36
+	print("POSE   seat-to-rear-tyre gap=%.2f m" % tyre_gap)
 	print("POSE %-10s pelvis=(%.2f %.2f %.2f) neck=(%.2f %.2f) torso=%.0f deg fwd  knees=%s  elbows=%s  head z-grip=%.2f y-grip=%.2f  body_off=%s" % [
 		what, pel.x, pel.y, pel.z, neck.y, neck.z, tang, knees, elbows, head.z - (-0.274), head.y - 0.571,
 		rd.body_offset if rd.body_on else Vector3.ZERO])
