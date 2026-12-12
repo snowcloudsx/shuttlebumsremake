@@ -81,9 +81,7 @@ mp_server.py = multiplayer, prod service `mtbmp` on 8790, beta `mtbmp-beta` stil
   `ui_style.gd`: flat rows, light text (`INK` is light now; `INK_ON_CREAM` keeps the dark), body font Barlow Condensed Medium (OFL).
 
 ## Open items / ideas (none in progress)
-1. The user said "I feel like I'm sliding out too easy now". Not reproduced: turning is unchanged with Legacy off, and the edge feelers
-   never fire in the test corners (carve, descent_carve, bowl_carve). Next: log a real ride where it happens
-   (ask which map and corner), and look at berm transitions and the feelers on real map geometry.
+1. ~~"Sliding out too easy"~~: the user says it is fixed (2026-12-12).
 2. Phone lens: videos are still 16:9 with black bars. A true 1080x1920 video export would finish it.
 3. Replay lens presets "while riding" (the reference game applies camera presets to the live riding camera too). Not done.
 4. mtbmp-beta still runs the old mp_server.py (no beanie layer).
