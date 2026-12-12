@@ -52,6 +52,12 @@ var _recorded_crash := false
 var _replaying := false
 var _was_paused := false
 var _landing_duck := 0.0
+# wind gusts: a level that drifts toward a new random target every so often, so the wind loop's
+# volume and pitch never repeat the same way (user: the wind sounded like it was looping)
+var _gust := 1.0
+var _gust_to := 1.0
+var _gust_next := 0.0
+var _gust_rng := RandomNumberGenerator.new()
 var _web_mix_elapsed := 0.0
 var _web := OS.has_feature("web")
 
@@ -69,7 +75,7 @@ func _ready() -> void:
 	_bottom_out = _source(SoundBank.make("bottom_out", 0.37))
 	_crash = _source(SoundBank.make("crash", 0.83))
 	_wind = AudioStreamPlayer.new()
-	_wind.stream = SoundBank.make("wind", 3.2, true)
+	_wind.stream = SoundBank.make("wind", 9.0, true)
 	_wind.volume_db = QUIET
 	add_child(_wind)
 	_voices.append(_wind)
@@ -222,7 +228,14 @@ func mix_frame(frame: Frame, delta: float, rate: float) -> void:
 	var wind_gain := smoothstep(3.3, 27.0, frame.speed)
 	var wind_duck := 1.0 - _landing_duck * 0.58
 	# a camera on the helmet catches a lot more wind than one filming from behind
-	_mix(_wind, 0.21 * wind_gain * wind_duck * (1.0 + 0.9 * _onboard), lerpf(0.78, 1.14, wind_gain) * playback_pitch, delta)
+	_gust_next -= delta
+	if _gust_next <= 0.0:
+		_gust_to = _gust_rng.randf_range(0.7, 1.25)
+		_gust_next = _gust_rng.randf_range(0.5, 2.2)
+	_gust = lerpf(_gust, _gust_to, 1.0 - exp(-1.6 * delta))
+	var gust_pitch := 1.0 + (_gust - 1.0) * 0.12
+	_mix(_wind, 0.21 * wind_gain * wind_duck * _gust * (1.0 + 0.9 * _onboard),
+		lerpf(0.78, 1.14, wind_gain) * gust_pitch * playback_pitch, delta)
 	_landing_duck *= exp(-5.5 * delta)
 
 	for i in 2:

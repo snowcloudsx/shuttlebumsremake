@@ -15,6 +15,9 @@ var _sounds := {}                          # name -> AudioStreamWAV (filled in o
 var _todo: Array[String] = []
 var _rng := RandomNumberGenerator.new()
 var _callers: Array[AudioStreamPlayer3D] = []
+var _gust := 1.0
+var _gust_to := 1.0
+var _gust_next := 0.0
 var _leaves: AudioStreamPlayer
 var _night: AudioStreamPlayer
 var _next_call := 2.0
@@ -65,7 +68,14 @@ func _process(delta: float) -> void:
 	var v := volume
 	# wind in the leaves: always there a little, swells with the weather's wind and its gusts
 	var gust := 0.55 + 0.45 * sin(Time.get_ticks_msec() * 0.00037) * sin(Time.get_ticks_msec() * 0.00011 + 1.3)
-	_loop(_leaves, "leaves", v * (0.10 + 0.55 * wind) * gust, 0.9 + 0.25 * wind, delta)
+	# plus random gusts in level and pitch, so the 6 s loop doesn't repeat the same way
+	_gust_next -= delta
+	if _gust_next <= 0.0:
+		_gust_to = _rng.randf_range(0.75, 1.2)
+		_gust_next = _rng.randf_range(0.8, 3.0)
+	_gust = lerpf(_gust, _gust_to, 1.0 - exp(-1.2 * delta))
+	_loop(_leaves, "leaves", v * (0.10 + 0.55 * wind) * gust * _gust,
+		(0.9 + 0.25 * wind) * (1.0 + (_gust - 1.0) * 0.1), delta)
 	# night: crickets under everything
 	_loop(_night, "crickets", v * 0.22 * (1.0 - day) * calm, 1.0, delta)
 	# calls from the trees around the camera

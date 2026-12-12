@@ -89,8 +89,9 @@ static func synth(kind: String, duration: float, loop := false, cadence := 0) ->
 				var rub := sin(TAU * (1240.0 * t + gust * 0.022))
 				value = grit * (rub * 0.25 + (treble - mid) * 0.82)
 			"wind":
-				var buffet := 0.72 + 0.24 * sin(TAU * 0.63 * t)
-				value = (bass * 1.25 + mid * 0.31 + gust * 3.7) * buffet
+				# no built-in buffet: a fixed rhythm here repeats with the loop; RideAudio varies the
+				# wind's level and pitch while riding instead
+				value = (bass * 1.25 + mid * 0.31 + gust * 3.7) * 0.75
 			"bottom_out":
 				var body := sin(TAU * (62.0 * t - 34.0 * t * t)) * exp(-17.0 * t)
 				var click := sin(TAU * 620.0 * t) * exp(-78.0 * t)

@@ -11,6 +11,7 @@
   - **Launch screen:** "Snow" over "studios", in cream on black (`assets/studiologo.png`).
   - **Game icon:** "Loam" in cream with a clay underline on dark soil (`assets/icon.png` / `icon.ico`), shown in the window, the taskbar and on the Windows `.exe`.
 - **New UI fonts, for a raw, utility look:** IBM Plex Mono for buttons, labels and numbers, and IBM Plex Sans Bold for headings (OFL, `assets/fonts/OFL-IBMPlex.txt`). They replace Barlow Condensed and are set in one place, `UiStyle`.
+- **Wind sounds less like a loop.** The riding wind's clip is 9 s instead of 3.2 s, with no fixed "buffet" pulse built in. While riding it gets random gusts in volume and pitch, so the repeat never lines up. The wind in the leaves gets the same random gusts.
 - **Plainer loading screen.** It shows the picture, the map name at a normal size with one line of progress under it, the tip as dim text bottom right (no box), and a thin bar along the bottom edge.
 - **Loading screen tip** sits in a small box (clay edge on the left), same place, smaller text.
 - **Loading screen layout:**
