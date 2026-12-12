@@ -65,6 +65,8 @@ func _ready() -> void:
 	var ai := args.find("--autotest")
 	if ai >= 0:
 		_auto = true
+		if not args.has("--loading-shots"):
+			Terrain.default_style = Terrain.Style.GREEN_HILLS    # tests and tours keep riding Green Hills
 		_auto_dir = args[ai + 1] if args.size() > ai + 1 else "user://"
 		# fast-forward: run K physics ticks per real frame while each tick stays 1/120 s,
 		# so the physics is identical to the game, just simulated faster (not for screenshots)
@@ -1484,6 +1486,9 @@ func _tour(delta: float) -> void:
 	var shots := [0.6, 2.5, 5.0, 8.0]
 	if OS.get_cmdline_user_args().has("--replay-tour"):
 		_replay_tour(t, delta)
+		return
+	if OS.get_cmdline_user_args().has("--loading-shots"):
+		preload("res://scripts/loading_shots_tour.gd").step(self, t, delta)
 		return
 	if OS.get_cmdline_user_args().has("--pose-tour"):
 		preload("res://scripts/rider_pose_tour.gd").step(self, t, delta)

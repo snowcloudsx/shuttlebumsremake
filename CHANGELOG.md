@@ -3,7 +3,14 @@
 ## Beta — next update (not deployed yet)
 
 - **Pop pose:** holding pop squats down over the pedals, no longer back onto the rear tyre. The seat had been resting on the tyre; it now clears it by 7 cm. The tuck pose (holding pop in the air) is fixed the same way. Changed: `body_poses.gd` preload / tuck, and the crouch's backward shift in `rider.gd` (0.07 -> 0.02).
-- Planned: new loading screens, and a default spawn map other than Green Hills (Forest or the highlands, still being tested).
+- **New loading screens:**
+  - A full-screen picture of the map you're loading, slowly drifting in.
+  - The map's name and a line about it, a riding tip that changes every 5 s, and the progress along the bottom.
+  - Pictures are in `assets/loading/<map key>.jpg`, made with the dev tour `-- --autotest <dir> --tour --terrain --time 16.5 --loading-shots` (`scripts/loading_shots_tour.gd`).
+- **New players start on Ridgelands**, not Green Hills (`Terrain.default_style`).
+  - Players who already have a map save keep their map.
+  - Switching to Green Hills, or resetting it, keeps you there: a blank save now records Green Hills too.
+  - Autotests still ride Green Hills.
 
 ## Beta — 2026-12-12: riding posture
 

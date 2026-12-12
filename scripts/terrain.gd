@@ -55,6 +55,9 @@ enum Style { GREEN_HILLS, RIDGELANDS, BADLANDS, FOREST }
 const STYLE_NAMES := ["Green Hills", "Ridgelands", "Badlands", "Forest"]
 const STYLE_KEYS := ["green_hills", "ridgelands", "badlands", "forest"]
 const STYLE_FLAG := 8          # the style is stored as (style << 3) in the save's flags byte (8 = Ridgelands)
+## The map you start on with no save file (a new player, or after a reset of the default map).
+## Green Hills before 2026-12-12. Main sets it back to Green Hills for autotests.
+static var default_style: int = Style.RIDGELANDS
 # Badlands palette: pale clay in bands, grey and tan strata, orange dust stains
 const B_CREAM := Color(0.87, 0.83, 0.74)
 const B_GREY := Color(0.60, 0.59, 0.57)
@@ -1727,7 +1730,7 @@ static func clear_saved_edits() -> void:
 	var st := saved_style()
 	if FileAccess.file_exists(SAVE_PATH):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE_PATH))
-	if st != Style.GREEN_HILLS:
+	if st != default_style:
 		_write_blank(st)         # a reset keeps you on the same map
 
 
@@ -1738,13 +1741,15 @@ func map_title() -> String:
 ## Which ground the current save is for (no save = Green Hills).
 static func saved_style() -> int:
 	if not FileAccess.file_exists(SAVE_PATH):
-		return Style.GREEN_HILLS
+		return default_style
 	var f := FileAccess.open_compressed(SAVE_PATH, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
 	if f == null or f.get_length() < 9:
-		return Style.GREEN_HILLS
+		return default_style
 	var version := f.get_32()
-	if f.get_32() != N or version < ROLLER_SAVE:
-		return Style.GREEN_HILLS
+	if f.get_32() != N:
+		return default_style
+	if version < ROLLER_SAVE:
+		return Style.GREEN_HILLS     # saves from before map styles existed are all Green Hills
 	return clampi((f.get_8() >> 3) & 3, 0, Style.size() - 1)
 
 
@@ -1764,8 +1769,8 @@ static func switch_style(to: int) -> void:
 		DirAccess.rename_absolute(live, mine)
 	if FileAccess.file_exists(theirs):
 		DirAccess.rename_absolute(theirs, live)
-	elif to != Style.GREEN_HILLS:
-		_write_blank(to)
+	elif to != default_style:
+		_write_blank(to)         # no file at all means the default map
 
 
 ## An empty (no edits) save that only says which ground it's on.

@@ -100,10 +100,12 @@ mp_server.py = multiplayer, prod service `mtbmp` on 8790, beta `mtbmp-beta` stil
 7. **Next update (user, 2026-12-12).** Deploy only once the user has finished testing.
    - Done, not deployed: **pop pose fix** (ce67408). Holding pop squats down over the pedals, no longer back
      onto the rear tyre (gap 0 -> 7 cm); TUCK fixed the same way.
-   - To do: **new loading screens**.
-   - To do: **spawn somewhere other than Green Hills by default**: Forest, or the highlands (probably
-     Ridgelands; map styles are 0 Green Hills, 1 Ridgelands, 2 Badlands, 3 Forest; `main.gd` `map_name`).
-     **Wait for the user**, who is still testing which map.
+   - Done, not deployed: **new loading screens** (`loading_screen.gd`: map picture from `assets/loading/`,
+     map name + tagline, rotating tips, bottom progress bar).
+   - Done, not deployed: **new players start on Ridgelands** (user's pick). `Terrain.default_style` is the
+     map used when there's no save file; switching to Green Hills or resetting it writes a blank Green Hills
+     save. Autotests keep Green Hills. Multiplayer note: a web or old client with no save would still
+     default to Green Hills until it updates too.
    - Maybe: LANDING uses the same low-and-back values as the old pop pose and may sit on the tyre too.
 8. More riding poses to match physicsExampleB.mp4: carve (about 9-15 s), in the air, whips (about 7 s and 10.5-12 s) and landing. Only RIDING is tuned so far.
 
