@@ -84,7 +84,7 @@ mp_server.py = multiplayer, prod service `mtbmp` on 8790, beta `mtbmp-beta` stil
 1. ~~"Sliding out too easy"~~: the user says it is fixed (2026-12-12).
 2. Phone lens: videos are still 16:9 with black bars. A true 1080x1920 video export would finish it.
 3. Replay lens presets "while riding" (the reference game applies camera presets to the live riding camera too). Not done.
-4. mtbmp-beta still runs the old mp_server.py (no beanie layer).
+4. ~~mtbmp-beta on the old mp_server.py~~: updated 2026-12-12 to the same file as prod (backup mp_server.py.bak-20261212).
 5. ~~Credit the music~~: done (cobbomusic, CREDITS.md).
 6. `shlarp_flat` test failure (known since before Dec 12).
 
