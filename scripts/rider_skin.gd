@@ -971,7 +971,9 @@ static func _half_shell(am: ArrayMesh, hh: Vector3, r: float, w_head: Callable) 
 ## x round the head (0.5 = front, 0.25 the right side, seam at the back), y 0 at the crown to 1 at the cuff's lower
 ## edge; UV2.x part (0 crown, 1 cuff, 2 pom).
 const BEANIE_CUFF_V := 0.70
-static func _beanie(am: ArrayMesh, hc: Vector3, pom: bool, w_head: Callable) -> void:
+## cuff false: a toque, the knit runs straight down to a plain ribbed hem (same UV, so patterns and
+## art land the same; the hem is the part below BEANIE_CUFF_V).
+static func _beanie(am: ArrayMesh, hc: Vector3, pom: bool, w_head: Callable, cuff_on := true) -> void:
 	const NA := 48
 	const NE := 16
 	const NC := 5
@@ -999,7 +1001,7 @@ static func _beanie(am: ArrayMesh, hc: Vector3, pom: bool, w_head: Callable) -> 
 			for i in NA:
 				quad.call(rows[j][i], rows[j][i + 1], rows[j + 1][i], rows[j + 1][i + 1], part)
 	# crown: pole down to the top of the cuff (a gentle slouch: fuller at the back of the crown)
-	var cuff_h := 0.40
+	var cuff_h := 0.40 if cuff_on else 0.0
 	var crown := []
 	for j in NE + 1:
 		var ring := []
@@ -1009,9 +1011,39 @@ static func _beanie(am: ArrayMesh, hc: Vector3, pom: bool, w_head: Callable) -> 
 			var top: float = rim.call(az) + cuff_h
 			var el := lerpf(PI * 0.5, top, pow(f, 0.9))
 			var slouch := 1.0 + 0.05 * sin(f * PI) * maxf(0.0, -cos(az))
-			ring.append([pt.call(az, el, slouch), Vector2(1.0 - float(i) / NA, f * BEANIE_CUFF_V)])
+			var k := slouch
+			if not cuff_on:
+				k *= 1.0 + 0.018 * smoothstep(0.80, 1.0, f)      # the hem snug, just proud of the head
+			ring.append([pt.call(az, el, k), Vector2(1.0 - float(i) / NA, f * (BEANIE_CUFF_V if cuff_on else 1.0))])
 		crown.append(ring)
-	grid.call(crown, 0.0)
+	if not cuff_on:
+		# ribbed hem: the rows below BEANIE_CUFF_V as the cuff part (tighter ribs), then the edge tucked in
+		var split := ceili(NE * BEANIE_CUFF_V)
+		grid.call(crown.slice(0, split + 1), 0.0)
+		grid.call(crown.slice(split), 1.0)
+		var edge := [crown[NE]]
+		var tuck := []
+		for i in NA + 1:
+			var az := -PI + TAU * i / NA
+			tuck.append([pt.call(az, rim.call(az) + 0.04, 0.97), Vector2(1.0 - float(i) / NA, 1.0)])
+		edge.append(tuck)
+		grid.call(edge, 1.0)
+	else:
+		grid.call(crown, 0.0)
+	_beanie_rest(st, am, hc, rad, pt, rim, grid, NA, NC, cuff_h, pom, cuff_on)
+
+
+static func _beanie_rest(st: SurfaceTool, am: ArrayMesh, hc: Vector3, rad: Vector3, pt: Callable, rim: Callable,
+		grid: Callable, NA: int, NC: int, cuff_h: float, pom: bool, cuff_on: bool) -> void:
+	if not cuff_on:
+		_beanie_pom(st, hc, rad, grid, NA, pom)
+		_beanie_end(st, am)
+		return
+	var crown_end := []
+	for i in NA + 1:
+		var az := -PI + TAU * i / NA
+		var top: float = rim.call(az) + cuff_h
+		crown_end.append([pt.call(az, top, 1.0), Vector2(1.0 - float(i) / NA, BEANIE_CUFF_V)])
 	# the cuff: rolled lip out from the crown, rib band down to the edge, turned under
 	var cuff := []
 	for j in NC + 1:
@@ -1024,7 +1056,7 @@ static func _beanie(am: ArrayMesh, hc: Vector3, pom: bool, w_head: Callable) -> 
 			ring.append([pt.call(az, el, k), Vector2(1.0 - float(i) / NA, lerpf(BEANIE_CUFF_V, 1.0, f))])
 		cuff.append(ring)
 	var lip := []           # from the crown surface out to the cuff's top
-	lip.append(crown[NE])
+	lip.append(crown_end)
 	lip.append(cuff[0])
 	grid.call(lip, 1.0)
 	grid.call(cuff, 1.0)
@@ -1036,6 +1068,11 @@ static func _beanie(am: ArrayMesh, hc: Vector3, pom: bool, w_head: Callable) -> 
 		inner.append([pt.call(az, rim.call(az) + 0.05, 0.97), Vector2(1.0 - float(i) / NA, 1.0)])
 	under.append(inner)
 	grid.call(under, 1.0)
+	_beanie_pom(st, hc, rad, grid, NA, pom)
+	_beanie_end(st, am)
+
+
+static func _beanie_pom(st: SurfaceTool, hc: Vector3, rad: Vector3, grid: Callable, NA: int, pom: bool) -> void:
 	if pom:
 		# pom-pom: a lumpy ball of yarn on the crown
 		var pc := hc + Vector3(0, rad.y * 1.0 + 0.026, 0.004)
@@ -1059,6 +1096,9 @@ static func _beanie(am: ArrayMesh, hc: Vector3, pom: bool, w_head: Callable) -> 
 				ring.append([sp.call(az, el), Vector2(1.0 - float(i) / NA, j / 12.0)])
 			rows.append(ring)
 		grid.call(rows, 2.0)
+
+
+static func _beanie_end(st: SurfaceTool, am: ArrayMesh) -> void:
 	st.index()
 	st.generate_normals()
 	st.generate_tangents()
@@ -1443,7 +1483,7 @@ static func build_mesh() -> ArrayMesh:
 	var model := has_helmet_model()
 	var beanie := wears_beanie()
 	if beanie:
-		_beanie(am, hc, int(style.get("helmet", 0)) == 3, w_head)
+		_beanie(am, hc, int(style.get("helmet", 0)) == 3, w_head, int(style.get("beanie_cuff", 1)) != 0)
 	elif not model:
 		_half_shell(am, hh, r, w_head)
 	st = _begin()

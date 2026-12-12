@@ -434,9 +434,14 @@ func _build_rider() -> void:
 		_colors("Shell", "helmet_a", GarageLook.SWATCHES, true)
 		_colors("Stripe & visor", "helmet_b", GarageLook.SWATCHES, true)
 	if int(_look["helmet"]) >= 2:
-		_choice("Knit", "beanie_pattern", GarageLook.BEANIE_PATTERNS, true)
-		_colors("Beanie", "beanie_a", GarageLook.SWATCHES, true)
-		_colors("Cuff, stripes & pom-pom" if int(_look["helmet"]) == 3 else "Cuff & stripes", "beanie_b", GarageLook.SWATCHES, true)
+		_choice("Style", "beanie_cuff", GarageLook.BEANIE_STYLES, true)
+		var toque := int(_look["beanie_cuff"]) == 0
+		var patterns: Array = GarageLook.BEANIE_PATTERNS.duplicate()
+		if toque:
+			patterns = patterns.map(func(n: String) -> String: return n.replace("Cuff", "Hem").replace("cuff", "hem"))
+		_choice("Knit", "beanie_pattern", patterns, true)
+		_colors("Toque" if toque else "Beanie", "beanie_a", GarageLook.SWATCHES, true)
+		_colors(("Hem" if toque else "Cuff") + (", stripes & pom-pom" if int(_look["helmet"]) == 3 else " & stripes"), "beanie_b", GarageLook.SWATCHES, true)
 		_list.add_child(_text("Draw on it or put a photo of a real beanie on it in the Design and Upload tabs.", 12, Color(1, 1, 1, 0.55)))
 	else:
 		_colors("Goggle frame", "goggle", GarageLook.SWATCHES, true)
