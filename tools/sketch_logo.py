@@ -4,8 +4,7 @@
 
 Needs potrace and rsvg-convert on the PATH. Words are written in Caveat, a handwriting font
 (tools/fonts, OFL): rendered big, traced to outlines with potrace, then drawn like soft pencil -
-filled, a faint second pass a little to the side, and a thin wobbly edge with overlapping ends,
-on faint ruled lines with a pen underline. Fixed random seeds, so the same
+plain filled letters with one hand-drawn underline. Fixed random seeds, so the same
 input gives the same drawing.
 
 Writes: studiologo.png (1536x1024, the boot splash), icon.png (1024), icon.ico (16-256),
@@ -250,17 +249,13 @@ def studio_logo(out):
     studios, tbox = text_rings("studios", FONT_HAND, 220, tracking=18, weight=600)
     studios, tbox = place(studios, tbox, W / 2 + 120, 600, 380)
     # faint ruled lines, like the page it was written on
-    for y in (sbox[3] - 8,):
-        parts.append(guide((W / 2 - 430, y), (W / 2 + 430, y), rng, CREAM, 1.2, 0.14))
     # one pen underline flourish, drawn twice
     y = tbox[3] + 26
     flourish = bezier((tbox[0] - 40, y + 6), (tbox[0] + 80, y + 20), (tbox[2] - 60, y + 4), (tbox[2] + 50, y - 22))
-    for k in range(2):
-        d = sketch_path(flourish, rng, 0.4 if k == 0 else 0.8, closed=False, overshoot=6)
-        parts.append('<path d="%s" fill="none" stroke="%s" stroke-width="%.1f" stroke-opacity="%.2f" '
-                     'stroke-linecap="round"/>' % (d, CREAM, 5.0 if k == 0 else 2.0, 0.9 if k == 0 else 0.45))
-    parts.append(handwritten(snow, rng, CREAM, 2.2, 0.6))
-    parts.append(handwritten(studios, rng, CREAM, 1.6, 0.4, ghost=(2.0, 1.5)))
+    d = sketch_path(flourish, rng, 0.3, closed=False, overshoot=4)
+    parts.append('<path d="%s" fill="none" stroke="%s" stroke-width="5" stroke-linecap="round"/>' % (d, CREAM))
+    parts.append('<path d="%s" fill="%s" fill-rule="evenodd"/>' % (rings_d(snow), CREAM))
+    parts.append('<path d="%s" fill="%s" fill-rule="evenodd"/>' % (rings_d(studios), CREAM))
     s = svg(W, H, "\n".join(parts), bg="#000000")
     p = os.path.join(out, "studiologo.svg")
     open(p, "w").write(s)
@@ -272,16 +267,10 @@ def game_icon(out):
     S = 1024
     loam, box = text_rings("Loam", FONT_HAND, 520, weight=700)
     loam, box = place(loam, box, S / 2, S / 2 - 10, 780)
-    parts = []
-    # construction lines: baseline and cap height, past the letters
-    for y in (box[1], box[3]):
-        parts.append(guide((70, y), (S - 70, y), rng, CREAM, 2.0, 0.22))
-    parts.append(handwritten(loam, rng, CLAY, 5.0, 0.8, ghost=(7.0, 5.0)))
-    parts.append(outline(loam, rng, CREAM, 6.0, 0.9, passes=1))
-    # a small sketched line under the word, like a trail
+    parts = ['<path d="%s" fill="%s" fill-rule="evenodd"/>' % (rings_d(loam), CREAM)]
     trail = bezier((190, box[3] + 62), (380, box[3] + 86), (640, box[3] + 40), (850, box[3] + 58))
-    parts.append('<path d="%s" fill="none" stroke="%s" stroke-width="8" stroke-opacity="0.9" stroke-linecap="round"/>'
-                 % (sketch_path(trail, rng, 0.4, closed=False, overshoot=8), CREAM))
+    parts.append('<path d="%s" fill="none" stroke="%s" stroke-width="12" stroke-linecap="round"/>'
+                 % (sketch_path(trail, rng, 0.3, closed=False, overshoot=6), CLAY))
     s = svg(S, S, "\n".join(parts), bg=SOIL, radius=180)
     p = os.path.join(out, "icon.svg")
     open(p, "w").write(s)
@@ -289,8 +278,7 @@ def game_icon(out):
 
     # small sizes: no hatching (it turns to mush), solid clay letters with a cream edge
     loam_s, box_s = place(*text_rings("Loam", FONT_HAND, 520, weight=700), S / 2, S / 2, 880)
-    small = svg(S, S, '<path d="%s" fill="%s" fill-rule="evenodd" stroke="%s" stroke-width="22" '
-                'stroke-linejoin="round" paint-order="stroke"/>' % (rings_d(loam_s), CLAY, CREAM), bg=SOIL, radius=180)
+    small = svg(S, S, '<path d="%s" fill="%s" fill-rule="evenodd"/>' % (rings_d(loam_s), CREAM), bg=SOIL, radius=180)
     ps = os.path.join(out, "icon_small.svg")
     open(ps, "w").write(small)
     sizes = [16, 24, 32, 48, 64, 128, 256]

@@ -7,10 +7,11 @@
   - A full-screen picture of the map you're loading, slowly drifting in.
   - The map's name and a line about it, a riding tip that changes every 5 s, and the progress along the bottom.
   - Pictures are in `assets/loading/<map key>.jpg`, made with the dev tour `-- --autotest <dir> --tour --terrain --time 16.5 --loading-shots` (`scripts/loading_shots_tour.gd`).
-- **New logos, written by hand.** `tools/sketch_logo.py` draws them in the handwriting font Caveat (OFL, in `tools/fonts`), traced with potrace and drawn like soft pencil: letters filled, a faint second pass, a thin wobbly edge, faint ruled lines and a pen underline.
-  - **Launch screen:** "Snow" over "studios" with an underline. No sparkle, no swoosh (`assets/studiologo.png`).
-  - **Game icon:** "Loam" in clay with a cream edge on dark soil, underlined (`assets/icon.png` / `icon.ico`). Sizes of 48 px and below are plain filled letters.
-  - The icon shows in the window, the taskbar and on the Windows `.exe` (`config/icon`, `windows_native_icon`, and the Windows preset's `application/icon`).
+- **New logos, written by hand and kept simple.** `tools/sketch_logo.py` draws them in the handwriting font Caveat (OFL, in `tools/fonts`, which isn't bundled with the game): plain filled words with one hand-drawn underline.
+  - **Launch screen:** "Snow" over "studios", in cream on black (`assets/studiologo.png`).
+  - **Game icon:** "Loam" in cream with a clay underline on dark soil (`assets/icon.png` / `icon.ico`), shown in the window, the taskbar and on the Windows `.exe`.
+- **New UI fonts, for a raw, utility look:** IBM Plex Mono for buttons, labels and numbers, and IBM Plex Sans Bold for headings (OFL, `assets/fonts/OFL-IBMPlex.txt`). They replace Barlow Condensed and are set in one place, `UiStyle`.
+- **Plainer loading screen.** It shows the picture, the map name at a normal size with one line of progress under it, the tip as dim text bottom right (no box), and a thin bar along the bottom edge.
 - **Loading screen tip** sits in a small box (clay edge on the left), same place, smaller text.
 - **Loading screen layout:**
   - The line under the map name is gone, and the spacing is tighter.

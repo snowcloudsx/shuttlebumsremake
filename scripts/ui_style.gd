@@ -23,23 +23,30 @@ static var _heavy: Font
 static var _body: Font
 
 
-## Barlow Condensed (SIL OFL, assets/fonts): Bold for buttons, ExtraBold for headings.
+## IBM Plex (SIL OFL, assets/fonts, OFL-IBMPlex.txt): a raw, utility look. Plex Mono for
+## buttons, labels, numbers and body text; Plex Sans Bold for headings.
+## Plex Mono SemiBold: buttons and emphasised labels.
 static func bold_font() -> Font:
 	if _bold == null:
-		_bold = load("res://assets/fonts/BarlowCondensed-Bold.ttf")
+		_bold = load("res://assets/fonts/IBMPlexMono-SemiBold.ttf")
 	return _bold
 
 
-## Barlow Condensed Medium: body text (labels, hints, check boxes), so everything is one family.
+## Plex Mono Regular: body text (labels, hints, check boxes).
 static func body_font() -> Font:
 	if _body == null:
-		_body = load("res://assets/fonts/BarlowCondensed-Medium.ttf")
+		_body = load("res://assets/fonts/IBMPlexMono-Regular.ttf")
 	return _body
 
 
+## Plex Sans Bold (a weight of the variable font): headings.
 static func heavy_font() -> Font:
 	if _heavy == null:
-		_heavy = load("res://assets/fonts/BarlowCondensed-ExtraBold.ttf")
+		var v := FontVariation.new()
+		v.base_font = load("res://assets/fonts/IBMPlexSans.ttf")
+		var ts := TextServerManager.get_primary_interface()
+		v.variation_opentype = {ts.name_to_tag("wght"): 700, ts.name_to_tag("wdth"): 100}
+		_heavy = v
 	return _heavy
 
 

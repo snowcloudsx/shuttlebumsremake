@@ -351,6 +351,13 @@ func _rider_shots() -> void:
 		hud.call("_apply_pause_style")
 		get_tree().quit()
 		return
+	if OS.get_cmdline_user_args().has("--menu-shot"):   # the main menu as you start the game
+		hud.call("show_main_menu")
+		for i in 20:
+			await get_tree().process_frame
+		get_viewport().get_texture().get_image().save_png(_auto_dir.path_join("menu.png"))
+		get_tree().quit()
+		return
 	if OS.get_cmdline_user_args().has("--settings-shot"):   # the Settings page as opened from the main menu
 		hud.call("show_main_menu")
 		for i in 10:
