@@ -91,7 +91,8 @@ func _build() -> void:
 	var sz := _size()
 	_canvas.custom_minimum_size = Vector2(CANVAS_W, CANVAS_W * sz.y / sz.x)
 	_canvas.mouse_filter = Control.MOUSE_FILTER_STOP
-	_canvas.focus_mode = Control.FOCUS_CLICK
+	_canvas.focus_mode = Control.FOCUS_ALL
+	_canvas.set_meta("pad_cursor", true)       # Pad: on a controller the left stick moves a pointer, A paints
 	_canvas.mouse_default_cursor_shape = Control.CURSOR_CROSS
 	_canvas.draw.connect(_draw_canvas)
 	_canvas.gui_input.connect(_canvas_input)

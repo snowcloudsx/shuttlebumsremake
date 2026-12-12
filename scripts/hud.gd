@@ -429,9 +429,33 @@ func _show_settings(open: bool) -> void:
 	_settings_page.visible = open
 	_menu.reset_size()
 	if open:
-		_settings_back.grab_focus()
+		# controller: start on the first setting (top left), not on Back at the bottom
+		var first := _first_focusable(_settings_page)
+		(first if first else _settings_back).grab_focus()
 	else:
 		_settings_button.grab_focus()
+
+
+## The top-left control a controller can select under node (reading order).
+static func _first_focusable(node: Node) -> Control:
+	var best: Control = null
+	for c in node.find_children("*", "Control", true, false):
+		var cc := c as Control
+		if cc.focus_mode != Control.FOCUS_ALL or not cc.is_visible_in_tree():
+			continue
+		var r := cc.get_global_rect()
+		if best == null or r.position.x < best.get_global_rect().position.x - 40.0 \
+				or (absf(r.position.x - best.get_global_rect().position.x) <= 40.0 and r.position.y < best.get_global_rect().position.y):
+			best = cc
+	return best
+
+
+## After a full-screen panel closes (Community…): give the controller something selected again.
+func refocus() -> void:
+	if is_main_menu_open():
+		_main.refocus()
+	elif is_menu_open() and _first_button:
+		_first_button.grab_focus()
 
 
 func _build_menu() -> void:
@@ -865,6 +889,11 @@ func _apply_visibility() -> void:
 
 
 ## The key caps for the current input device and air-control scheme.
+func _net_online() -> bool:
+	var n := get_parent().get("net") as Net if get_parent() else null
+	return n != null and n.state == Net.State.ONLINE
+
+
 func _build_hints() -> void:
 	for c in _controls.get_children():
 		_controls.remove_child(c)
@@ -878,7 +907,12 @@ func _build_hints() -> void:
 			list.append(["LB RB", "Whip"])
 		if tracing:
 			list.append(["D-pad left", "Keep line"])
-		list.append_array([["Y", "Reset"], ["D-pad up", "Camera"], ["D-pad down", "Starts"], ["Select", "Workshop"], ["Start", "Menu"]])
+		list.append_array([["Y", "Reset"], ["D-pad up", "Camera"], ["D-pad down", "Starts"]])
+		if _net_online():
+			list.append(["D-pad right", "Chat (hold: riders)"])
+		list.append_array([["Back", "Workshop"], ["Start", "Menu"]])
+		for e: Array in list:
+			e[0] = Pad.glyphs(e[0])
 	else:
 		list = [["W S", "Pedal / brake"], ["A D", "Steer"], ["Space", "Pop"],
 			["Arrows", "Rear / pitch" if beta else "Lean / whip"]]

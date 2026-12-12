@@ -20,6 +20,7 @@ const ROW_W := 420.0
 
 var map_name := "Green Hills"
 var _rows: Array[Button] = []
+var _last_row: Button                  # refocus(): back to the row a controller left from
 var _race: Button
 var _list: VBoxContainer
 var _pfp: Button
@@ -89,6 +90,17 @@ func _ready() -> void:
 	hint.offset_left = 64
 	hint.offset_top = -48
 	add_child(hint)
+
+
+## Select the row last used (or the first) so a controller can carry on.
+func refocus() -> void:
+	var f := get_viewport().gui_get_focus_owner()
+	if f != null and f.is_visible_in_tree():
+		return
+	if is_instance_valid(_last_row) and _last_row.is_visible_in_tree():
+		_last_row.grab_focus()
+	elif not _rows.is_empty():
+		_rows[0].grab_focus()
 
 
 func open(_rollers_available := false) -> void:
@@ -277,6 +289,7 @@ func _row(label: String, hint: String, cb: Callable) -> Button:
 	b.text = label
 	UiStyle.style_button(b, 28, label == "QUIT")
 	b.mouse_entered.connect(b.grab_focus)
+	b.focus_entered.connect(func() -> void: _last_row = b)
 	b.pressed.connect(cb)
 	if hint != "":
 		var h := _text(hint, 14, Color(UiStyle.INK, 0.6))

@@ -307,6 +307,9 @@ func _set_active(on: bool) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	var pad_node := get_tree().root.get_node_or_null(Pad.NAME) as Pad
+	if pad_node and pad_node.is_keyboard_open():
+		return                                   # the on-screen keyboard has the controller
 	if event is InputEventKey and event.is_pressed() and not event.is_echo() \
 			and (event as InputEventKey).physical_keycode == KEY_TAB:
 		switch_camera()
@@ -321,8 +324,14 @@ func _input(event: InputEvent) -> void:
 	if event is not InputEventJoypadButton or not event.is_pressed():
 		return
 	_use_center = true
+	# controller layout: A build · B undo (LT+B redo) · X test here (LT+X last start) ·
+	# Y remove point / deselect / start flags · Start panel · R3 camera · LB RB tool · Back ride
+	var shift := Input.is_action_pressed("build_invert")
 	match event.button_index:
-		JOY_BUTTON_Y, JOY_BUTTON_START: _panel_focus = _ui.toggle_focus()
+		JOY_BUTTON_START: _panel_focus = _ui.toggle_focus()
+		JOY_BUTTON_RIGHT_STICK:
+			if not _panel_focus:
+				switch_camera()
 		JOY_BUTTON_LEFT_SHOULDER: select_tool((tool + TOOL_NAMES.size() - 1) % TOOL_NAMES.size())
 		JOY_BUTTON_RIGHT_SHOULDER: select_tool((tool + 1) % TOOL_NAMES.size())
 		_:
@@ -333,8 +342,17 @@ func _input(event: InputEvent) -> void:
 				return
 			match event.button_index:
 				JOY_BUTTON_A: commit_draft()
-				JOY_BUTTON_B: undo_edit()
-				JOY_BUTTON_X: test_cursor()
+				JOY_BUTTON_B:
+					if shift:
+						redo_edit()
+					else:
+						undo_edit()
+				JOY_BUTTON_X:
+					if shift:
+						test_last()
+					else:
+						test_cursor()
+				JOY_BUTTON_Y: _pad_y()
 				_: return
 	get_viewport().set_input_as_handled()
 
@@ -404,6 +422,19 @@ func _unhandled_input(event: InputEvent) -> void:
 						exit()
 				_: return
 		get_viewport().set_input_as_handled()
+
+
+## Controller Y: take back the last route point, else let go of a selected jump, else pick a
+## start flag to ride from.
+func _pad_y() -> void:
+	if not points.is_empty():
+		remove_point()
+	elif selected_jump >= 0:
+		selected_jump = -1
+		_dirty_preview = true
+		_ui.sync()
+	else:
+		test_spawn()
 
 
 func select_tool(index: int) -> void:
@@ -1897,7 +1928,8 @@ func _move_fly(delta: float) -> void:
 		var pan := Input.get_vector("build_pan_left", "build_pan_right", "build_pan_fwd", "build_pan_back")
 		var up := float(Input.is_physical_key_pressed(KEY_SPACE)) - float(Input.is_physical_key_pressed(KEY_C))
 		up += Input.get_axis("build_zoom_in", "build_zoom_out") * float(not _joy_look())
-		var boost := 3.0 if Input.is_physical_key_pressed(KEY_SHIFT) and not _painting else 1.0
+		var boost := 3.0 if (Input.is_physical_key_pressed(KEY_SHIFT) or Input.is_joy_button_pressed(0, JOY_BUTTON_LEFT_STICK)) \
+			and not _painting else 1.0
 		var speed := fly_speed * boost
 		if cam_mode == Cam.WALK:
 			# walk: move over the ground at eye height, looking freely

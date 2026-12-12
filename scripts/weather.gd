@@ -117,8 +117,16 @@ func attach_flashlight(bike: Node3D) -> void:
 	bike.add_child(_flashlight)
 
 
+## The Workshop hides the bike (and uses L3 itself): no flashlight toggling there.
+func _in_workshop() -> bool:
+	var b := _flashlight.get_parent() as Node3D if _flashlight else null
+	return b != null and not b.visible
+
+
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_L:
+	var pad_l3: bool = event is InputEventJoypadButton and event.pressed \
+		and (event as InputEventJoypadButton).button_index == JOY_BUTTON_LEFT_STICK and not _in_workshop()
+	if pad_l3 or (event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_L):
 		flashlight_mode = (flashlight_mode + 1) % 3
 		get_viewport().set_input_as_handled()
 

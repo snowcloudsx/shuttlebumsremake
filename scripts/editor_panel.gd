@@ -588,6 +588,7 @@ func sync() -> void:
 	_draft_note.text = "%d point%s · editing point %s" % [n, "" if n == 1 else "s",
 		str(editor.selected_point + 1) if editor.selected_point >= 0 else "–"]
 	_help.text = editor.tool_help()
+	_wire_pad_focus.call_deferred()
 	_commit.text = "BUILD"
 	_clear.text = "CLEAR DRAFT"
 	if tool == T.BLOCKS:
@@ -683,6 +684,38 @@ func _release_after_click(c: Control) -> void:
 	await get_tree().process_frame          # let the button handle the release first
 	if is_instance_valid(c) and c.has_focus() and not _focus_mode:
 		c.release_focus()
+
+
+## Controller: the tools sit in a row at the top and their settings in a column on the right,
+## too far apart for Godot's own direction search. Link them: down from a tool goes into the
+## settings column, the column runs top to bottom (into the test buttons), and left / up from
+## its top comes back to the selected tool.
+func _wire_pad_focus() -> void:
+	if editor == null or _item_buttons.is_empty() or not is_inside_tree():
+		return
+	var w := get_viewport().get_visible_rect().size.x
+	var column: Array[Control] = []
+	for c in find_children("*", "Control", true, false):
+		var cc := c as Control
+		if cc.is_visible_in_tree() and cc.focus_mode == Control.FOCUS_ALL and not cc is LineEdit \
+				and cc.get_global_rect().position.x > w * 0.6 and cc.get_global_rect().position.y > 120.0:
+			column.append(cc)
+	column.sort_custom(func(a: Control, b: Control) -> bool:
+		var ra := a.get_global_rect()
+		var rb := b.get_global_rect()
+		return ra.position.y < rb.position.y - 4.0 or (absf(ra.position.y - rb.position.y) <= 4.0 and ra.position.x < rb.position.x))
+	if column.is_empty():
+		return
+	var tool_b: Control = _item_buttons[_item]
+	for b in _item_buttons:
+		if b.is_visible_in_tree():
+			b.focus_neighbor_bottom = b.get_path_to(column[0])
+	for i in column.size():
+		var cc := column[i]
+		cc.focus_neighbor_left = cc.get_path_to(tool_b)
+		cc.focus_neighbor_top = cc.get_path_to(column[i - 1] if i > 0 else tool_b)
+		if i + 1 < column.size():
+			cc.focus_neighbor_bottom = cc.get_path_to(column[i + 1])
 
 
 func toggle_focus() -> bool:
@@ -786,7 +819,17 @@ func _update_prompts() -> void:
 	var list: Array
 	if _controller:
 		list = [["RT", "Raise" if raise else "Use"], ["LT", "Lower" if raise else "Opposite"],
-			["LB RB", "Tool"], ["Y", "Option"], ["B", "Undo"], ["X", "Test"], ["Back", "Ride"]]
+			["LB RB", "Tool"], ["D-pad", "Size / strength"]]
+		if editor.tool == T.BLOCKS:
+			list.append(["A", "Smooth in"])
+		elif editor.is_drafting():
+			list.append_array([["A", "Build"], ["Y", "Remove point"]])
+		else:
+			list.append(["Y", "Start flags"])
+		list.append_array([["B", "Undo"], ["LT+B", "Redo"], ["X", "Test here"], ["LT+X", "Last start"],
+			["R3", "Camera"], ["Start", "Panel"], ["Back", "Ride"]])
+		for e: Array in list:
+			e[0] = Pad.glyphs(str(e[0]).replace("+", " + ")).replace(" + ", "+")
 	else:
 		list = [["LMB", "Raise" if raise else "Use"], ["Shift", "Lower" if raise else "Opposite"],
 			["1-0", "Tool"], ["Ctrl Z", "Undo"], ["Tab", "Camera"], ["F5", "Test"], ["B", "Ride"]]

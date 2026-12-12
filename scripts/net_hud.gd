@@ -10,6 +10,7 @@ const FEED_FOR := 10.0            # seconds a line stays before fading
 var net: Net
 var hud: Hud
 var typing := false               # main: the bike gets no input while this is on
+var _dpad_t := -1.0                # controller: D-pad right held since (tap = chat, hold = rider list)
 
 var _chip: PanelContainer
 var _chip_dot: TextureRect
@@ -114,7 +115,8 @@ func _process(delta: float) -> void:
 	_feed.visible = show
 	if typing and not show:
 		_close_input()
-	_list.visible = show and net.state == Net.State.ONLINE and Input.is_physical_key_pressed(KEY_TAB) and not typing
+	var held := _dpad_t >= 0.0 and Time.get_ticks_msec() / 1000.0 - _dpad_t > 0.3
+	_list.visible = show and net.state == Net.State.ONLINE and (Input.is_physical_key_pressed(KEY_TAB) or held) and not typing
 	for line: Label in _feed.get_children():
 		var t: float = line.get_meta("t") - delta
 		line.set_meta("t", t)
@@ -124,6 +126,19 @@ func _process(delta: float) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventJoypadButton and (event as InputEventJoypadButton).button_index == JOY_BUTTON_DPAD_RIGHT \
+			and not typing and _riding():
+		var now := Time.get_ticks_msec() / 1000.0
+		if event.pressed:
+			_dpad_t = now
+		else:
+			if _dpad_t >= 0.0 and now - _dpad_t <= 0.3 and net.state == Net.State.ONLINE:
+				_open_input()
+				var pad := get_tree().root.get_node_or_null(Pad.NAME) as Pad
+				if pad:
+					pad.open_keyboard(_chat_edit)
+			_dpad_t = -1.0
+		return
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
 	var k := (event as InputEventKey).physical_keycode
@@ -133,11 +148,16 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		return
 	if (k == KEY_ENTER or k == KEY_KP_ENTER) and _riding() and net.state == Net.State.ONLINE:
-		typing = true
-		_input_box.visible = true
-		_chat_edit.text = ""
-		_chat_edit.grab_focus()
+		_open_input()
 		get_viewport().set_input_as_handled()
+
+
+func _open_input() -> void:
+	typing = true
+	_input_box.visible = true
+	_chat_edit.text = ""
+	_chat_edit.grab_focus()
+	_chat_edit.set_meta("on_keyboard_cancel", _close_input)
 
 
 func _send(text: String) -> void:
@@ -161,7 +181,7 @@ func _refresh() -> void:
 		_chip_dot.modulate = Color("#e0b23a") if net.state == Net.State.CONNECTING else Color("#8a8f96")
 	var names := net.rider_names()
 	_list_text.text = "RIDING HERE\n\n" + "\n".join(PackedStringArray([Account.user_name + "  (you)"] + names)) \
-		+ "\n\nEnter to chat"
+		+ "\n\n" + ("%s to chat" % Pad.glyphs("D-pad right") if Pad.using_pad else "Enter to chat")
 
 
 func _add_line(who: String, text: String) -> void:

@@ -101,6 +101,24 @@ func _unhandled_input(event: InputEvent) -> void:
 	if visible and (event.is_action_pressed("ui_cancel") or event.is_action_pressed("menu")):
 		close()
 		get_viewport().set_input_as_handled()
+	elif visible and event is InputEventJoypadButton and event.pressed:
+		# controller: LB / RB step through the tabs shown for this section
+		var d := 0
+		match (event as InputEventJoypadButton).button_index:
+			JOY_BUTTON_LEFT_SHOULDER: d = -1
+			JOY_BUTTON_RIGHT_SHOULDER: d = 1
+		if d == 0:
+			return
+		var shown: Array[String] = []
+		for t: String in _tab_buttons:
+			if (_tab_buttons[t] as Button).visible:
+				shown.append(t)
+		var i := shown.find(_tab)
+		if shown.size() > 1:
+			var next := shown[posmod(i + d, shown.size())]
+			_show_tab(next)
+			(_tab_buttons[next] as Button).grab_focus()
+		get_viewport().set_input_as_handled()
 
 
 func _request(method: int, path: String, body: Variant = null, raw := false) -> Array:

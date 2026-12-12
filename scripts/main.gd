@@ -173,6 +173,7 @@ func _ready() -> void:
 			net.refresh_map()   # sharing it makes it joinable by its id
 		hud.show()
 		hud.refresh_profile()
+		hud.refocus.call_deferred()
 		touch.visible = _touch_was_visible)
 	hud.community_requested.connect(func(section: String) -> void:
 		if build.active or community.visible:
@@ -207,6 +208,13 @@ func _ready() -> void:
 	net.bike = bike
 	net.terrain = terrain
 	add_child(net)
+	# controller layer (on-screen keyboard, pointer, scroll follow, PlayStation names)
+	var pad := Pad.ensure(get_tree())
+	if not pad.device_changed.is_connected(_on_pad_changed):
+		pad.device_changed.connect(_on_pad_changed)
+	net.changed.connect(func() -> void:
+		if hud and hud.pad_active and hud._controls:
+			hud._build_hints())
 	net_hud = NetHud.new()
 	net_hud.net = net
 	net_hud.hud = hud
@@ -713,6 +721,13 @@ func _physics_process(delta: float) -> void:
 			bike.in_pop = false
 	if bike.global_position.y < (-460.0 if _use_pad else -120.0):
 		reset_bike()
+
+
+func _on_pad_changed() -> void:
+	if hud and hud._controls:
+		hud._build_hints()
+	if build and build._ui:
+		build._ui._prompt_sig = ""
 
 
 ## Multiplayer is on while you're out riding or building: not on the main menu (or the Garage

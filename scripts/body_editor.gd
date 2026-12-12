@@ -96,6 +96,27 @@ func _ready() -> void:
 	_build_ui()
 	_setup_camera()
 	_select_pose(_pose_i)
+	_focus_first_slider.call_deferred()
+
+
+func _focus_first_slider() -> void:
+	for p: String in _rows:
+		var s := (_rows[p] as Array)[1] as HSlider
+		if s.is_visible_in_tree():
+			s.grab_focus()
+			return
+
+
+## Controller: LB / RB pose, X undo (B leaves, via the HUD).
+func _unhandled_input(event: InputEvent) -> void:
+	if not (event is InputEventJoypadButton and event.pressed):
+		return
+	match (event as InputEventJoypadButton).button_index:
+		JOY_BUTTON_LEFT_SHOULDER: _select_pose(_pose_i - 1)
+		JOY_BUTTON_RIGHT_SHOULDER: _select_pose(_pose_i + 1)
+		JOY_BUTTON_X: _do_undo()
+		_: return
+	get_viewport().set_input_as_handled()
 
 
 ## Esc / (B)
@@ -239,7 +260,6 @@ func _build_ui() -> void:
 		_slider_row(list, p)
 	var reset := Button.new()
 	reset.text = "Reset this pose"
-	reset.focus_mode = Control.FOCUS_NONE
 	reset.pressed.connect(func() -> void:
 		_push_undo()
 		BodyPoses.reset_pose(_pose_id())
@@ -384,7 +404,11 @@ func _slider_row(list: VBoxContainer, p: String) -> void:
 	s.step = 1.0 if info[3] == "deg" else 0.01
 	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	s.focus_mode = Control.FOCUS_NONE
+	s.focus_mode = Control.FOCUS_ALL            # controller: D-pad up / down picks, left / right sets
+	s.focus_entered.connect(func() -> void:
+		_select_param(p)
+		if Pad.using_pad:
+			_push_undo())                          # one undo step per slider visit
 	var track := _flat(Color(1, 1, 1, 0.12), 2)
 	track.content_margin_top = 2
 	track.content_margin_bottom = 2
