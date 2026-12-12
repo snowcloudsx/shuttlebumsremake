@@ -11,14 +11,16 @@ const ROW_ON := Color(0.55, 0.29, 0.14, 0.88)
 const PANEL := Color(0.07, 0.055, 0.042, 0.92)
 const TEXT := Color("#efe7da")
 const DIM := Color(0.94, 0.89, 0.80, 0.55)
-const CREAM := Color("#efe7da")               # button face
-const INK := Color("#2b211a")                 # text on cream
+const CREAM := Color("#efe7da")               # cream (headings; asked for as a button face it gives a flat row)
+const INK := Color("#efe7da")                 # text on a button (buttons are flat rows on the dark now)
+const INK_ON_CREAM := Color("#2b211a")        # dark text, for the few things still drawn on cream
 const BTN_DARK := Color(0.17, 0.13, 0.10, 0.96)   # secondary buttons (Main menu, Quit, Back)
 const UiPointer := preload("res://scripts/ui_pointer.gd")
 
 static var _theme: Theme
 static var _bold: Font
 static var _heavy: Font
+static var _body: Font
 
 
 ## Barlow Condensed (SIL OFL, assets/fonts): Bold for buttons, ExtraBold for headings.
@@ -28,19 +30,30 @@ static func bold_font() -> Font:
 	return _bold
 
 
+## Barlow Condensed Medium: body text (labels, hints, check boxes), so everything is one family.
+static func body_font() -> Font:
+	if _body == null:
+		_body = load("res://assets/fonts/BarlowCondensed-Medium.ttf")
+	return _body
+
+
 static func heavy_font() -> Font:
 	if _heavy == null:
 		_heavy = load("res://assets/fonts/BarlowCondensed-ExtraBold.ttf")
 	return _heavy
 
 
-## A solid rounded button face with a darker lip along the bottom.
+## A button face in the main menu's style: a flat, faintly lit row on the dark; a clay face
+## (selected / hovered / the main action) instead gets the menu's clay bar on its left and a
+## little more light. `c`'s alpha still fades it (disabled buttons).
 static func pill(c: Color) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
-	s.bg_color = c
-	s.set_corner_radius_all(7)
-	s.border_width_bottom = 3
-	s.border_color = c.darkened(0.28)
+	var clay := c.s > 0.45 and c.v > 0.5 and absf(c.h - ORANGE.h) < 0.07
+	s.bg_color = Color(1, 1, 1, (0.13 if clay else 0.06) * c.a)
+	s.set_corner_radius_all(2)
+	if clay:
+		s.border_width_left = 4
+		s.border_color = Color(ORANGE, c.a)
 	s.content_margin_left = 16
 	s.content_margin_right = 16
 	s.content_margin_top = 6
@@ -79,7 +92,8 @@ static func theme() -> Theme:
 	if _theme:
 		return _theme
 	var t := Theme.new()
-	t.default_font_size = 16
+	t.default_font = body_font()
+	t.default_font_size = 17
 	t.set_color("font_color", "Label", TEXT)
 
 	# buttons: cream faces, dark condensed text, clay when hovered / focused ("ButtonDark" variation:
@@ -113,8 +127,8 @@ static func theme() -> Theme:
 	for c in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color",
 			"font_hover_pressed_color"]:
 		t.set_color(c, "CheckBox", TEXT)
-	t.set_font_size("font_size", "CheckBox", 15)
-	t.set_font("font", "CheckBox", ThemeDB.fallback_font)   # plain text like the slider labels
+	t.set_font_size("font_size", "CheckBox", 17)
+	t.set_font("font", "CheckBox", body_font())
 	t.set_constant("h_separation", "CheckBox", 10)
 	t.set_icon("unchecked", "CheckBox", _check_icon(false, 1.0))
 	t.set_icon("checked", "CheckBox", _check_icon(true, 1.0))

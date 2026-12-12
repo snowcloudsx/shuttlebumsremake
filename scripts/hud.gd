@@ -26,6 +26,7 @@ var settings := {
 	"invert_lean": false, "show_controls": true, "show_telemetry": false,
 	"qe_whips": true, "air_controls": true, "legacy_turning": false, "ghost": true, "online": true, "show_riders": true,
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true,
+	"pocket_pause": false, "misc_unlocked": false,
 }
 
 ## True while the player is using a controller (last input came from a pad): the key hints
@@ -175,7 +176,9 @@ func _input(event: InputEvent) -> void:
 
 ## B on the pause menu: settings page -> pause page -> back to riding.
 func menu_back() -> void:
-	if _settings_page.visible:
+	if _now_page.visible and _menu.visible:
+		_show_now(false)
+	elif _settings_page.visible:
 		_show_settings(false)
 	elif _menu.visible:
 		toggle_menu()
@@ -194,6 +197,9 @@ func _process(delta: float) -> void:
 	_crash.visible = _crash.text != "" and not is_menu_open()
 	if not visible:
 		return
+	if _menu.visible:
+		_update_screen(delta)
+	_gauges.modulate.a = 0.0 if is_menu_open() else 1.0   # menus read clean
 	if _impact_warmup > 0:
 		_impact_warmup -= 1
 	elif _impact_screen.visible:
@@ -291,7 +297,7 @@ func _build_main_menu() -> void:
 	_main.map_name = map_name
 	_main.hide()
 	add_child(_main)
-	move_child(_main, _menu.get_parent().get_index())   # under the settings panel
+	move_child(_main, _menu.get_index())   # under the pause menu and settings
 	_main.ride_pressed.connect(func() -> void:
 		_leave_main_menu()
 		ride_requested.emit(false))
@@ -361,7 +367,7 @@ func set_replay_available(available: bool) -> void:
 func set_roller_route(available: bool, selected: bool) -> void:
 	_rollers_available = available
 	_route_button.visible = available
-	_route_button.text = "Start main line" if selected else "Start roller line"
+	_set_row_text(_route_button, "Start main line" if selected else "Start roller line")
 
 
 ## Main: whether this map has a track, whether race mode is on, and whether it has a leaderboard.
@@ -370,7 +376,7 @@ func set_race(available: bool, active: bool, ranked: bool) -> void:
 	_race_active = active
 	_race_ranked = ranked
 	_race_button.visible = available
-	_race_button.text = "Leave race mode" if active else "Race mode"
+	_set_row_text(_race_button, "Leave race mode" if active else "Race mode")
 	_leaderboard_button.visible = available and ranked
 	_main.set_race(available, ranked)
 
@@ -402,18 +408,28 @@ func toggle_menu() -> void:
 	if _settings_page.visible:
 		_show_settings(false)
 		return
+	if _menu.visible and _now_page.visible:
+		_show_now(false)
+		return
 	if is_main_menu_open():
 		_leave_main_menu()
 		return
 	_menu.visible = not _menu.visible
 	get_tree().paused = _menu.visible
 	if _menu.visible:
-		_stats[0].text = "%d:%02d" % [floori(_run_time / 60.0), int(_run_time) % 60]
-		_stats[1].text = "%.0f" % _top_speed
-		_stats[2].text = "%.0f m" % _distance if _distance < 1000.0 else "%.1f km" % (_distance / 1000.0)
-		_stats[3].text = "%.1f s" % _longest_air
+		for st: Array[Label] in [_stats, _stats_full]:
+			st[0].text = "%d:%02d" % [floori(_run_time / 60.0), int(_run_time) % 60]
+			st[1].text = "%.0f" % _top_speed
+			st[2].text = "%.0f m" % _distance if _distance < 1000.0 else "%.1f km" % (_distance / 1000.0)
+			st[3].text = "%.1f s" % _longest_air
 		_pause_map.text = map_name.to_upper()
+		_pause_sub.text = map_name
+		_apply_pause_style()
 		_show_settings(false)
+		_now_page.hide()
+		_pause_page.show()
+		_update_screen(0.0)
+		_pause_list_scroll.set_deferred("scroll_vertical", 0)
 		_first_button.grab_focus()
 	else:
 		_save()
@@ -460,74 +476,518 @@ func refocus() -> void:
 
 
 func _build_menu() -> void:
+	# The pause menu, full screen: by default in the main menu's style (PAUSED top left, this
+	# run's numbers, the actions as text rows); Settings > Misc can make it a pocket music player
+	# held up over the world (pocket_player.gd). The same row buttons move between the two.
 	_menu = PanelContainer.new()
 	_menu.theme = UiStyle.theme()
-	var center := CenterContainer.new()
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(center)
-	center.add_child(_menu)
+	_menu.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	_menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(_menu)
+	_build_pause_full()
+	_pocket_wrap = CenterContainer.new()
+	_pocket_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_menu.add_child(_pocket_wrap)
 
-	# ---- pause page: title, map, this run's numbers, then the actions
+	# ---- pocket player: a status bar, this run's numbers and the menu list on its screen,
+	# the click wheel below
+	_player = PocketPlayer.new()
+	_pocket_wrap.add_child(_player)
+	_player.scrolled.connect(_wheel_scroll)
+	_player.select_pressed.connect(_wheel_select)
+	_player.menu_pressed.connect(func() -> void:
+		if _now_page.visible:
+			_show_now(false)
+		else:
+			toggle_menu())
+	_player.play_pressed.connect(_music_play_pause)
+	_player.prev_pressed.connect(_music_restart)
+	_player.next_pressed.connect(_music_restart)
+	var scr := VBoxContainer.new()
+	scr.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scr.add_theme_constant_override("separation", 0)
+	scr.mouse_filter = Control.MOUSE_FILTER_PASS
+	_player.screen.add_child(scr)
+	scr.add_child(_status_bar())
+
 	_pause_page = VBoxContainer.new()
-	_pause_page.add_theme_constant_override("separation", 6)
-	_pause_page.custom_minimum_size = Vector2(440, 0)
-	_menu.add_child(_pause_page)
-	_pause_page.add_child(UiStyle.heading("PAUSED", 46))
-	_pause_map = UiStyle.label(map_name.to_upper(), 14, UiStyle.ORANGE)
-	_pause_page.add_child(_pause_map)
+	_pause_page.add_theme_constant_override("separation", 0)
+	_pause_page.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_pause_page.mouse_filter = Control.MOUSE_FILTER_PASS
+	scr.add_child(_pause_page)
 	var stats := HBoxContainer.new()
 	stats.add_theme_constant_override("separation", 0)
-	for name: String in ["Time", "Top km/h", "Distance", "Longest air"]:
+	for name: String in ["Time", "Top km/h", "Distance", "Air"]:
 		var cell := VBoxContainer.new()
 		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		cell.add_theme_constant_override("separation", 0)
-		var v := UiStyle.label("-", 24, Color.WHITE)
+		cell.add_theme_constant_override("separation", -4)
+		var v := _ink_label("-", 18, 1.0)
+		v.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		cell.add_child(v)
-		cell.add_child(UiStyle.label(name.to_upper(), 11, UiStyle.DIM))
+		var cap := _ink_label(name.to_upper(), 10, 0.5)
+		cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		cell.add_child(cap)
 		stats.add_child(cell)
 		_stats.append(v)
-	var stats_box := MarginContainer.new()
-	stats_box.add_theme_constant_override("margin_top", 14)
-	stats_box.add_theme_constant_override("margin_bottom", 14)
+	var stats_box := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0, 0, 0, 0)
+	sb.border_width_bottom = 1
+	sb.border_color = Color(UiStyle.INK_ON_CREAM, 0.15)
+	sb.content_margin_top = 5
+	sb.content_margin_bottom = 5
+	stats_box.add_theme_stylebox_override("panel", sb)
 	stats_box.add_child(stats)
 	_pause_page.add_child(stats_box)
-	_first_button = _menu_button(_pause_page, "Resume", toggle_menu)
-	_menu_button(_pause_page, "Restart run", func() -> void:
+	_pause_list_scroll = ScrollContainer.new()
+	_pause_list_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_pause_list_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	_pause_list_scroll.follow_focus = true
+	_pause_list_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_pause_list_scroll.mouse_filter = Control.MOUSE_FILTER_PASS
+	_pause_page.add_child(_pause_list_scroll)
+	_pause_rows = VBoxContainer.new()
+	var list := _pause_rows
+	list.add_theme_constant_override("separation", 0)
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.mouse_filter = Control.MOUSE_FILTER_PASS
+	_pause_list_scroll.add_child(list)
+	_first_button = _menu_button(list, "Resume", toggle_menu)
+	_menu_button(list, "Restart run", func() -> void:
 		toggle_menu()
 		reset_requested.emit())
-	_watch_replay = _menu_button(_pause_page, "Watch replay", func() -> void: replay_requested.emit())
+	_watch_replay = _menu_button(list, "Watch replay", func() -> void: replay_requested.emit())
 	_watch_replay.disabled = true
-	_route_button = _menu_button(_pause_page, "", func() -> void: route_requested.emit())
+	_route_button = _menu_button(list, "", func() -> void: route_requested.emit())
 	_route_button.hide()
-	_race_button = _menu_button(_pause_page, "Race mode", func() -> void:
+	_race_button = _menu_button(list, "Race mode", func() -> void:
 		toggle_menu()
 		race_requested.emit(not _race_active))
 	_race_button.hide()
-	_leaderboard_button = _menu_button(_pause_page, "Leaderboard", func() -> void: leaderboard_requested.emit())
+	_leaderboard_button = _menu_button(list, "Leaderboard", func() -> void: leaderboard_requested.emit())
 	_leaderboard_button.hide()
-	_menu_button(_pause_page, "Trail Workshop", func() -> void: editor_requested.emit())
-	_menu_button(_pause_page, "Community maps", func() -> void: community_requested.emit("maps"))
-	_settings_button = _menu_button(_pause_page, "Settings", _show_settings.bind(true))
-	_menu_button(_pause_page, "Main menu", func() -> void: main_menu_requested.emit()).theme_type_variation = "ButtonDark"
+	_now_button = _menu_button(list, "Now playing", _show_now.bind(true))
+	_menu_button(list, "Trail Workshop", func() -> void: editor_requested.emit())
+	_menu_button(list, "Community maps", func() -> void: community_requested.emit("maps"))
+	_settings_button = _menu_button(list, "Settings", _show_settings.bind(true))
+	_menu_button(list, "Main menu", func() -> void: main_menu_requested.emit())
 	if OS.get_name() != "Web":
-		_menu_button(_pause_page, "Quit", func() -> void: get_tree().quit()).theme_type_variation = "ButtonDark"
+		_menu_button(list, "Quit", func() -> void: get_tree().quit())
+	_build_now_page(scr)
 	UiStyle.add_pointer(_menu)
 	_build_settings()
+	_apply_pause_style()
 	_menu.hide()
 
 
+## A list row on the player's screen: dark text, a clay bar across when selected, › on the right.
 func _menu_button(parent: Control, text: String, cb: Callable) -> Button:
 	var b := Button.new()
-	b.text = text.to_upper()
-	b.custom_minimum_size.y = 44
-	b.add_theme_font_size_override("font_size", 23)
+	b.set_meta("label", text)
+	b.text = text
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.custom_minimum_size.y = 34
+	b.mouse_filter = Control.MOUSE_FILTER_PASS      # the mouse wheel reaches the player
+	b.add_theme_font_override("font", UiStyle.bold_font())
+	b.add_theme_font_size_override("font_size", 21)
+	b.add_theme_color_override("font_color", UiStyle.INK_ON_CREAM)
+	for k in ["font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color"]:
+		b.add_theme_color_override(k, Color.WHITE)
+	b.add_theme_color_override("font_disabled_color", Color(UiStyle.INK_ON_CREAM, 0.32))
+	var plain := StyleBoxEmpty.new()
+	plain.content_margin_left = 12
+	var lit := StyleBoxFlat.new()
+	lit.bg_color = UiStyle.ORANGE
+	lit.content_margin_left = 12
+	for st in ["normal", "disabled"]:
+		b.add_theme_stylebox_override(st, plain)
+	for st in ["hover", "focus", "pressed", "hover_pressed"]:
+		b.add_theme_stylebox_override(st, lit)
+	var arrow := _ink_label("›", 24, 0.45)
+	arrow.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
+	arrow.offset_left = -24
+	arrow.offset_top = -3
+	arrow.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	b.add_child(arrow)
+	b.set_meta("arrow", arrow)
+	b.focus_entered.connect(func() -> void: arrow.add_theme_color_override("font_color", Color.WHITE))
+	b.focus_exited.connect(func() -> void: arrow.add_theme_color_override("font_color", Color(UiStyle.INK_ON_CREAM, 0.45)))
 	b.mouse_entered.connect(func() -> void:
 		if not b.disabled:
 			b.grab_focus())
 	b.pressed.connect(cb)
 	parent.add_child(b)
 	return b
+
+
+func _ink_label(text: String, size_px: int, alpha: float) -> Label:
+	var l := UiStyle.label(text, size_px, Color(UiStyle.INK_ON_CREAM, alpha))
+	l.add_theme_font_override("font", UiStyle.bold_font())
+	return l
+
+
+# ------------------------------------------------------------------ main-menu-style pause screen
+
+var _pause_full: Control
+var _pause_sub: Label
+var _stats_full: Array[Label] = []
+var _full_rows: ScrollContainer
+var _pause_rows: VBoxContainer
+var _pocket_wrap: CenterContainer
+var _misc_row: Button
+var _misc_clicks := 0
+
+
+func _build_pause_full() -> void:
+	_pause_full = Control.new()
+	_pause_full.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_menu.add_child(_pause_full)
+	var g := Gradient.new()
+	g.set_color(0, Color(0.04, 0.03, 0.02, 0.82))
+	g.set_color(1, Color(0.04, 0.03, 0.02, 0.0))
+	var gt := GradientTexture2D.new()
+	gt.gradient = g
+	gt.fill_to = Vector2(1, 0)
+	var bg := TextureRect.new()
+	bg.texture = gt
+	bg.stretch_mode = TextureRect.STRETCH_SCALE
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bg.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+	bg.offset_right = 900
+	_pause_full.add_child(bg)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 0)
+	col.anchor_bottom = 1.0
+	col.offset_left = 72
+	col.offset_top = 72
+	col.offset_right = 72 + 520
+	col.offset_bottom = -32
+	_pause_full.add_child(col)
+	var title := UiStyle.shadow(UiStyle.heading("PAUSED", 88, UiStyle.TEXT))
+	title.add_theme_constant_override("line_spacing", -18)
+	col.add_child(title)
+	_pause_sub = UiStyle.shadow(UiStyle.label(map_name, 18, UiStyle.DIM))
+	col.add_child(_pause_sub)
+	var stats := HBoxContainer.new()
+	stats.add_theme_constant_override("separation", 34)
+	for name: String in ["Time", "Top km/h", "Distance", "Longest air"]:
+		var cell := VBoxContainer.new()
+		cell.add_theme_constant_override("separation", -6)
+		var v := UiStyle.shadow(UiStyle.label("-", 30, Color.WHITE))
+		v.add_theme_font_override("font", UiStyle.bold_font())
+		cell.add_child(v)
+		var cap := UiStyle.shadow(UiStyle.label(name.to_upper(), 13, UiStyle.DIM))
+		cap.add_theme_font_override("font", UiStyle.bold_font())
+		cell.add_child(cap)
+		stats.add_child(cell)
+		_stats_full.append(v)
+	var sm := MarginContainer.new()
+	sm.add_theme_constant_override("margin_top", 22)
+	sm.add_theme_constant_override("margin_bottom", 22)
+	sm.add_theme_constant_override("margin_left", 2)
+	sm.add_child(stats)
+	col.add_child(sm)
+	_full_rows = ScrollContainer.new()
+	_full_rows.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_full_rows.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	_full_rows.follow_focus = true
+	_full_rows.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(_full_rows)
+
+
+## Puts the pause rows in the chosen menu (main-menu style or the pocket player) and styles them.
+func _apply_pause_style() -> void:
+	if _pause_rows == null:
+		return
+	var pocket := bool(settings["pocket_pause"])
+	_pocket_wrap.visible = pocket
+	_pause_full.visible = not pocket
+	var target: Control = _pause_list_scroll if pocket else _full_rows
+	if _pause_rows.get_parent() != target:
+		var had := _pause_rows.get_viewport().gui_get_focus_owner() if _pause_rows.is_inside_tree() else null
+		_pause_rows.reparent(target, false)
+		if had and is_instance_valid(had) and had.is_visible_in_tree():
+			had.grab_focus()
+	_pause_rows.add_theme_constant_override("separation", 0 if pocket else 2)
+	for c in _pause_rows.get_children():
+		var b := c as Button
+		if b:
+			_style_pause_row(b, pocket)
+	_now_button.visible = pocket
+	if not pocket and _now_page.visible:
+		_now_page.hide()
+		_pause_page.show()
+
+
+func _set_row_text(b: Button, t: String) -> void:
+	b.set_meta("label", t)
+	b.text = t if bool(settings["pocket_pause"]) else t.to_upper()
+
+
+func _style_pause_row(b: Button, pocket: bool) -> void:
+	_set_row_text(b, String(b.get_meta("label", b.text)))
+	(b.get_meta("arrow") as Control).visible = pocket
+	if pocket:
+		b.custom_minimum_size = Vector2(0, 34)
+		b.add_theme_font_size_override("font_size", 21)
+		b.add_theme_color_override("font_color", UiStyle.INK_ON_CREAM)
+		b.add_theme_color_override("font_disabled_color", Color(UiStyle.INK_ON_CREAM, 0.32))
+		b.remove_theme_color_override("font_shadow_color")
+		var plain := StyleBoxEmpty.new()
+		plain.content_margin_left = 12
+		var lit := StyleBoxFlat.new()
+		lit.bg_color = UiStyle.ORANGE
+		lit.content_margin_left = 12
+		for st in ["normal", "disabled"]:
+			b.add_theme_stylebox_override(st, plain)
+		for st in ["hover", "focus", "pressed", "hover_pressed"]:
+			b.add_theme_stylebox_override(st, lit)
+	else:
+		# the main menu's rows: dim capitals, white with a short clay bar when selected
+		var quiet: bool = b.get_meta("label") in ["Main menu", "Quit"]
+		b.custom_minimum_size = Vector2(380, 44)
+		b.add_theme_font_size_override("font_size", 28)
+		b.add_theme_color_override("font_color", Color(UiStyle.TEXT, 0.42 if quiet else 0.62))
+		b.add_theme_color_override("font_disabled_color", Color(UiStyle.TEXT, 0.22))
+		b.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.45))
+		b.add_theme_constant_override("shadow_offset_y", 2)
+		for st in ["normal", "disabled"]:
+			b.add_theme_stylebox_override(st, _bar_box(false))
+		for st in ["hover", "focus", "pressed", "hover_pressed"]:
+			b.add_theme_stylebox_override(st, _bar_box(true))
+
+
+# ------------------------------------------------------------------ the player's screen
+
+var _player: PocketPlayer
+var _pause_list_scroll: ScrollContainer
+var _now_button: Button
+var _now_page: VBoxContainer
+var _clock: Label
+var _now_time: Label
+var _now_left: Label
+var _now_bar: ProgressBar
+var _now_vol: ProgressBar
+var _now_state: Label
+var _vol_shown := 0.0           # seconds the volume bar stays up after a turn of the wheel
+
+
+class Battery extends Control:
+	func _init() -> void:
+		custom_minimum_size = Vector2(26, 12)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		var ink := Color(UiStyle.INK_ON_CREAM, 0.8)
+		draw_rect(Rect2(0, 1, 22, 11), ink, false, 1.5)
+		draw_rect(Rect2(22, 4, 2.5, 5), ink)
+		draw_rect(Rect2(2.5, 3.5, 15, 6), Color(UiStyle.MOSS.darkened(0.25)))
+
+
+## Time on the left, the map in the middle, a battery on the right (like a player's top bar).
+func _status_bar() -> Control:
+	var bar := PanelContainer.new()
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color("#e3dbcd")
+	st.border_width_bottom = 1
+	st.border_color = Color(UiStyle.INK_ON_CREAM, 0.25)
+	st.content_margin_left = 8
+	st.content_margin_right = 8
+	st.content_margin_top = 2
+	st.content_margin_bottom = 2
+	st.corner_radius_top_left = 4
+	st.corner_radius_top_right = 4
+	bar.add_theme_stylebox_override("panel", st)
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var h := HBoxContainer.new()
+	bar.add_child(h)
+	_clock = _ink_label("", 14, 0.85)
+	_clock.custom_minimum_size.x = 60
+	h.add_child(_clock)
+	_pause_map = _ink_label(map_name.to_upper(), 14, 0.85)
+	_pause_map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_pause_map.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	h.add_child(_pause_map)
+	var right := HBoxContainer.new()
+	right.custom_minimum_size.x = 60
+	right.alignment = BoxContainer.ALIGNMENT_END
+	var bat := Battery.new()
+	bat.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	right.add_child(bat)
+	h.add_child(right)
+	return bar
+
+
+## "Now playing": the background music (main.gd's music player): title, a progress bar with the
+## time gone and left; turning the wheel shows the volume (Settings > Sound > Music).
+func _build_now_page(scr: Control) -> void:
+	_now_page = VBoxContainer.new()
+	_now_page.add_theme_constant_override("separation", 6)
+	_now_page.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_now_page.hide()
+	scr.add_child(_now_page)
+	var head := _ink_label("Now Playing", 15, 0.7)
+	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_now_page.add_child(head)
+	var m := MarginContainer.new()
+	for side in ["margin_left", "margin_right"]:
+		m.add_theme_constant_override(side, 14)
+	_now_page.add_child(m)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	m.add_child(row)
+	# cover: a clay square with the wordmark
+	var art := PanelContainer.new()
+	var ast := StyleBoxFlat.new()
+	ast.bg_color = UiStyle.ORANGE
+	ast.set_corner_radius_all(3)
+	ast.shadow_color = Color(0, 0, 0, 0.25)
+	ast.shadow_size = 4
+	art.add_theme_stylebox_override("panel", ast)
+	art.custom_minimum_size = Vector2(104, 104)
+	var word := UiStyle.heading("LOAM", 34, UiStyle.CREAM)
+	word.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	word.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	art.add_child(word)
+	row.add_child(art)
+	var info := VBoxContainer.new()
+	info.add_theme_constant_override("separation", 0)
+	info.alignment = BoxContainer.ALIGNMENT_CENTER
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(info)
+	info.add_child(_ink_label("Background music", 21, 1.0))
+	info.add_child(_ink_label("Loam", 17, 0.6))
+	_now_state = _ink_label("", 14, 0.5)
+	info.add_child(_now_state)
+	var gap := Control.new()
+	gap.custom_minimum_size.y = 14
+	_now_page.add_child(gap)
+	var bars := MarginContainer.new()
+	for side in ["margin_left", "margin_right"]:
+		bars.add_theme_constant_override(side, 18)
+	_now_page.add_child(bars)
+	var bv := VBoxContainer.new()
+	bv.add_theme_constant_override("separation", 2)
+	bars.add_child(bv)
+	_now_bar = _thin_bar(Color(UiStyle.INK_ON_CREAM, 0.75))
+	_now_vol = _thin_bar(UiStyle.ORANGE)
+	_now_vol.hide()
+	bv.add_child(_now_bar)
+	bv.add_child(_now_vol)
+	var times := HBoxContainer.new()
+	_now_time = _ink_label("0:00", 13, 0.6)
+	_now_time.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	times.add_child(_now_time)
+	_now_left = _ink_label("-0:00", 13, 0.6)
+	times.add_child(_now_left)
+	bv.add_child(times)
+	var hint := _ink_label("Turn the wheel for volume", 12, 0.4)
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_now_page.add_child(hint)
+
+
+func _thin_bar(fill: Color) -> ProgressBar:
+	var p := ProgressBar.new()
+	p.show_percentage = false
+	p.custom_minimum_size.y = 9
+	p.max_value = 1.0
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(UiStyle.INK_ON_CREAM, 0.12)
+	bg.set_corner_radius_all(2)
+	var fg := StyleBoxFlat.new()
+	fg.bg_color = fill
+	fg.set_corner_radius_all(2)
+	p.add_theme_stylebox_override("background", bg)
+	p.add_theme_stylebox_override("fill", fg)
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return p
+
+
+func _show_now(open: bool) -> void:
+	_now_page.visible = open
+	_pause_page.visible = not open
+	_vol_shown = 0.0
+	if open:
+		_now_button.release_focus()
+		_update_screen(0.0)
+	else:
+		_now_button.grab_focus()
+
+
+func _music() -> AudioStreamPlayer:
+	var m := get_tree().current_scene
+	return m.get("music") as AudioStreamPlayer if m else null
+
+
+## Clock, and on Now playing the song position and the volume bar.
+func _update_screen(delta: float) -> void:
+	var t := Time.get_time_dict_from_system()
+	_clock.text = "%d:%02d" % [int(t["hour"]), int(t["minute"])]
+	if not _now_page.visible:
+		return
+	var mu := _music()
+	var held: bool = get_tree().current_scene.get("music_hold") == true
+	_now_state.text = "Paused" if held else "1 of 1"
+	if mu and mu.stream:
+		var length := maxf(mu.stream.get_length(), 0.01)
+		var pos := mu.get_playback_position()
+		_now_bar.value = pos / length
+		_now_time.text = "%d:%02d" % [int(pos) / 60, int(pos) % 60]
+		var left := length - pos
+		_now_left.text = "-%d:%02d" % [int(left) / 60, int(left) % 60]
+	_vol_shown -= delta
+	_now_vol.visible = _vol_shown > 0.0
+	_now_bar.visible = not _now_vol.visible
+	_now_vol.value = float(settings["music_volume"])
+
+
+## Ring turned (or mouse wheel): moves the selection down / up the list; on Now playing it's
+## the music volume.
+func _wheel_scroll(step: int) -> void:
+	if _now_page.visible:
+		settings["music_volume"] = clampf(float(settings["music_volume"]) + step * 0.05, 0.0, 1.0)
+		if _w_sliders.has("music_volume"):
+			var e: Array = _w_sliders["music_volume"]
+			(e[0] as HSlider).set_value_no_signal(settings["music_volume"])
+			(e[1] as Label).text = (e[2] as Callable).call(float(settings["music_volume"]))
+		_vol_shown = 1.6
+		_update_screen(0.0)
+		settings_changed.emit()
+		return
+	var rows: Array[Button] = []
+	for c in (_pause_list_scroll.get_child(0) as Node).get_children():
+		var b := c as Button
+		if b and b.visible and not b.disabled:
+			rows.append(b)
+	if rows.is_empty():
+		return
+	var f := get_viewport().gui_get_focus_owner() as Button
+	var i := rows.find(f)
+	i = 0 if i < 0 else clampi(i + step, 0, rows.size() - 1)
+	rows[i].grab_focus()
+
+
+func _wheel_select() -> void:
+	if _now_page.visible:
+		_music_play_pause()
+		return
+	var f := get_viewport().gui_get_focus_owner() as Button
+	if f and not f.disabled and f.is_visible_in_tree():
+		f.pressed.emit()
+
+
+func _music_play_pause() -> void:
+	var m := get_tree().current_scene
+	if m and "music_hold" in m:
+		m.set("music_hold", not bool(m.get("music_hold")))
+	_update_screen(0.0)
+
+
+func _music_restart() -> void:
+	var mu := _music()
+	if mu:
+		mu.seek(0.0)
+	_update_screen(0.0)
 
 
 # ------------------------------------------------------------------ settings page
@@ -578,6 +1038,17 @@ func _build_settings() -> void:
 	var title := UiStyle.heading("SETTINGS", 88, UiStyle.TEXT)
 	title.add_theme_constant_override("line_spacing", -18)
 	UiStyle.shadow(title)
+	# the hidden Misc tab: click the title five times
+	title.mouse_filter = Control.MOUSE_FILTER_STOP
+	title.gui_input.connect(func(e: InputEvent) -> void:
+		var mb := e as InputEventMouseButton
+		if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and not _misc_row.visible:
+			_misc_clicks += 1
+			if _misc_clicks >= 5:
+				settings["misc_unlocked"] = true
+				_misc_row.show()
+				_misc_row.grab_focus()
+				_save())
 	col.add_child(title)
 	_cat_sub = UiStyle.shadow(UiStyle.label("", 18, UiStyle.DIM))
 	col.add_child(_cat_sub)
@@ -662,6 +1133,12 @@ func _build_settings() -> void:
 	_toggle(p, "Invert look up / down", "ed_invert")
 	_toggle(p, "Start in fly mode", "ed_start_fly")
 	_build_park(p)
+
+	p = _category(list, pages, "MISC", "Odds and ends")
+	_misc_row = _cat_rows[_cat_rows.size() - 1]
+	_misc_row.visible = bool(settings["misc_unlocked"])
+	_toggle(p, "Pocket player pause menu", "pocket_pause",
+		"The pause menu as a click-wheel music player, with Now playing.", _apply_pause_style)
 
 	_settings_back = _cat_button("BACK", 0.42)
 	_settings_back.pressed.connect(_show_settings.bind(false))

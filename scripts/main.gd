@@ -23,6 +23,7 @@ const MUSIC_FADE_IN := 1.5
 const MUSIC_FADE_OUT := 1.0
 var _music_volume := 0.5     # the Music slider (Settings > Sound)
 var _music_fade := 0.0       # 0 = silent .. 1 = full volume
+var music_hold := false      # paused with the pause menu player's play / pause
 var build: BuildMode
 var ride_audio: RideAudio
 var replay: RideReplay
@@ -325,6 +326,28 @@ func _rider_shots() -> void:
 		GarageLook.apply_rider(look)
 		for i in 5:
 			await get_tree().process_frame
+	if OS.get_cmdline_user_args().has("--pause-shot"):   # the pause menu player: list, then Now playing
+		hud.set_replay_available(true)
+		hud.toggle_menu()
+		for i in 10:
+			await get_tree().process_frame
+		get_viewport().get_texture().get_image().save_png(_auto_dir.path_join("pause_open.png"))
+		hud.settings["pocket_pause"] = true      # then the pocket player (Settings > Misc)
+		hud.call("_apply_pause_style")
+		hud.call("_wheel_scroll", 1)
+		hud.call("_wheel_scroll", 1)
+		for i in 6:
+			await get_tree().process_frame
+		get_viewport().get_texture().get_image().save_png(_auto_dir.path_join("pause.png"))
+		hud.call("_show_now", true)
+		hud.call("_wheel_scroll", -1)
+		for i in 10:
+			await get_tree().process_frame
+		get_viewport().get_texture().get_image().save_png(_auto_dir.path_join("pause_now.png"))
+		hud.settings["pocket_pause"] = false
+		hud.call("_apply_pause_style")
+		get_tree().quit()
+		return
 	if OS.get_cmdline_user_args().has("--settings-shot"):   # the Settings page as opened from the main menu
 		hud.call("show_main_menu")
 		for i in 10:
@@ -678,7 +701,7 @@ func _update_music(delta: float) -> void:
 	if not music:
 		return
 	var in_menu := hud.is_menu_open() or community.visible
-	var target := 1.0 if in_menu and _music_volume > 0.0 else 0.0
+	var target := 1.0 if in_menu and _music_volume > 0.0 and not music_hold else 0.0
 	var fade_time := MUSIC_FADE_IN if target > _music_fade else MUSIC_FADE_OUT
 	_music_fade = move_toward(_music_fade, target, delta / fade_time)
 	music.stream_paused = _music_fade <= 0.0
