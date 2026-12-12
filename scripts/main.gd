@@ -24,6 +24,7 @@ const MUSIC_FADE_OUT := 1.0
 var _music_volume := 0.5     # the Music slider (Settings > Sound)
 var _music_fade := 0.0       # 0 = silent .. 1 = full volume
 var music_hold := false      # paused with the pause menu player's play / pause
+var media: MediaControl      # Settings > Sound > Use my music app (Spotify etc. on this computer)
 var build: BuildMode
 var ride_audio: RideAudio
 var replay: RideReplay
@@ -31,6 +32,7 @@ var community: Community
 var race: Race
 var net: Net
 var net_hud: NetHud
+var train: TrainRun          # trains: party runs started together (chat: /train ...)
 var touch: TouchControls
 var _touch_was_visible := false
 var _test_pad := Transform3D()
@@ -233,6 +235,17 @@ func _ready() -> void:
 	net_hud.net = net
 	net_hud.hud = hud
 	add_child(net_hud)
+	train = TrainRun.new()
+	train.main = self
+	add_child(train)
+	net_hud.train = train
+	if not _auto and Account.signed_in():
+		# riders joining online share one merged bike and body meshes per outfit shape: build them
+		# now, on the loading screen, so the first rider to join doesn't stall the ride (~1 s)
+		var warm := RemoteRider.new()
+		add_child(warm)
+		warm.build(bike, {}, "")
+		warm.queue_free()
 	_mark("net")
 	hud.look_changed.connect(net.look_changed)
 	community.join_requested.connect(func(rider: String) -> void:
@@ -516,6 +529,10 @@ func _setup_env() -> void:
 		add_child(music)
 		music.play()
 		music.stream_paused = true     # _update_music fades it in when a menu opens
+	media = MediaControl.new()
+	media.name = "MediaControl"
+	media.process_mode = Node.PROCESS_MODE_ALWAYS    # the pause menu's player works it while paused
+	add_child(media)
 	weather.setup(env, sun)
 	if canopy:
 		canopy.weather = weather
@@ -528,6 +545,18 @@ func _add_action(action: String, events: Array) -> void:
 		InputMap.add_action(action, 0.15)
 	for e: InputEvent in events:
 		InputMap.action_add_event(action, e)
+
+
+## Settings > Riding > Lean on left stick: forward / back lean moves from the right stick's
+## up / down to the left stick's (the left stick then steers and leans, the right one only
+## whips). Either way the lean follows how far the stick is pushed.
+func _lean_stick(left: bool) -> void:
+	var axis := JOY_AXIS_LEFT_Y if left else JOY_AXIS_RIGHT_Y
+	for pair: Array in [["lean_forward", -1.0], ["lean_back", 1.0]]:
+		for e: InputEvent in InputMap.action_get_events(pair[0]):
+			if e is InputEventJoypadMotion:
+				InputMap.action_erase_event(pair[0], e)
+		InputMap.action_add_event(pair[0], _joy_axis(axis, pair[1]))
 
 
 func _key(k: Key) -> InputEventKey:
@@ -595,6 +624,11 @@ func _setup_input() -> void:
 	_add_action("start_wheel", [_key(KEY_G), _joy_btn(JOY_BUTTON_DPAD_DOWN)])   # hold: start-flag wheel
 	_add_action("keep_line", [_key(KEY_K), _joy_btn(JOY_BUTTON_DPAD_LEFT)])     # traced test ride: keep this line
 	_add_action("menu", [_key(KEY_ESCAPE), _joy_btn(JOY_BUTTON_START)])
+	# your music app (Settings > Sound > Use my music app); on a controller the pause menu's
+	# player does it (every pad button is taken while riding)
+	_add_action("music_prev", [_key(KEY_F7)])
+	_add_action("music_play_pause", [_key(KEY_F8)])
+	_add_action("music_next", [_key(KEY_F9)])
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -623,6 +657,19 @@ func _unhandled_input(event: InputEvent) -> void:
 		hud.sync_camera_view()
 		get_viewport().set_input_as_handled()
 		return
+	if media and media.enabled and not build.active:
+		var hit := true
+		if event.is_action_pressed("music_play_pause"):
+			media.play_pause()
+		elif event.is_action_pressed("music_next"):
+			media.next()
+		elif event.is_action_pressed("music_prev"):
+			media.previous()
+		else:
+			hit = false
+		if hit:
+			get_viewport().set_input_as_handled()
+			return
 	if event.is_action_pressed("build_toggle") and not hud.is_menu_open():
 		if build.active:
 			build.exit()
@@ -643,7 +690,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_open_start_wheel(true)
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("reset") and not hud.is_menu_open():
-		reset_bike()
+		if not (train and train.handle_reset()):
+			reset_bike()
 
 
 # ------------------------------------------------------------------ start flags
@@ -687,15 +735,23 @@ func _on_start_picked(e: Dictionary) -> void:
 			build.exit()
 			_ride_route(kind == "rollers")
 		return
+	if train and train.in_run():
+		train.handle_reset()                    # mid-run: says who's still riding
+		return
 	if kind == "flag":
 		race.leave()
 		_use_rollers = false
 		_use_pad = false
 		var sx: Transform3D = e["xf"]
 		_editor_start = {"spawn": sx, "velocity": -sx.basis.z * float(e.get("speed", 0.0))}
-		reset_bike()                            # R keeps restarting from this flag
+		if train and train.is_leader():
+			train.start()                       # the whole train goes from this flag
+		else:
+			reset_bike()                        # R keeps restarting from this flag
 	else:
 		_ride_route(kind == "rollers")
+		if train and train.is_leader():
+			train.start()
 
 
 func _ride_route(rollers: bool) -> void:
@@ -711,7 +767,9 @@ func _update_music(delta: float) -> void:
 	if not music:
 		return
 	var in_menu := hud.is_menu_open() or community.visible
-	var target := 1.0 if in_menu and _music_volume > 0.0 and not music_hold else 0.0
+	# your own music app instead: the game's music stays quiet
+	var own_app := media != null and media.enabled
+	var target := 1.0 if in_menu and _music_volume > 0.0 and not music_hold and not own_app else 0.0
 	var fade_time := MUSIC_FADE_IN if target > _music_fade else MUSIC_FADE_OUT
 	_music_fade = move_toward(_music_fade, target, delta / fade_time)
 	music.stream_paused = _music_fade <= 0.0
@@ -747,6 +805,10 @@ func _apply_settings() -> void:
 	# front / rear air controls: out of beta, on by default (new key, so old "off" saves switch on too)
 	bike.beta_whip = bool(s.get("air_controls", true)) and not _auto
 	bike.legacy_turning = bool(s.get("legacy_turning", false)) and not _auto
+	bike.analog_whips = bool(s.get("analog_whips", false)) and not _auto
+	if media:
+		media.set_enabled(bool(s.get("music_app", false)) and not _auto)
+	_lean_stick(bool(s.get("left_stick_lean", false)) and not _auto)
 	bike.set_suspension_preset(Bike.SUSP_DEFAULT if _auto else int(s.get("susp_preset", Bike.SUSP_DEFAULT)))
 	if net:
 		net.enabled = bool(s.get("online", true))
@@ -840,7 +902,7 @@ func _process(delta: float) -> void:
 # ------------------------------------------------------------------ crash / reset
 
 func _on_crash(reason: String) -> void:
-	hud.show_crash(reason + "  -  Y / R to reset")
+	hud.show_crash(reason if train and train.in_run() else reason + "  -  Y / R to reset")
 	ragdoll = Ragdoll.new()
 	ragdoll.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(ragdoll)
@@ -851,21 +913,38 @@ func _on_crash(reason: String) -> void:
 
 
 func reset_bike() -> void:
+	var spec := train_start_spec()
+	if not _use_pad and not (race != null and race.active) and not _editor_start.is_empty() and build.trace_on:
+		build.tracer.begin_attempt()          # each restart is a new traced attempt
+	_place_bike(spec[0], spec[1])
+	if train:
+		train.on_free_reset()
+
+
+## Where R puts you: [spawn Transform3D, starting velocity]. A train's leader sends this.
+func train_start_spec() -> Array:
+	if _use_pad:
+		return [_test_pad, Vector3.ZERO]
+	if race != null and race.active:
+		return [race.spawn(), Vector3.ZERO]
+	if not _editor_start.is_empty():
+		return [_editor_start.spawn, _editor_start.velocity]
+	return [terrain.roller_spawn_transform() if _use_rollers else terrain.spawn_transform(), Vector3.ZERO]
+
+
+## A train run puts you at its start: `hold` waits there (frozen) until your turn.
+func train_place(xf: Transform3D, velocity: Vector3, hold: bool) -> void:
+	bike.freeze = false
+	_place_bike(xf, velocity)
+	bike.freeze = hold
+
+
+func _place_bike(xf: Transform3D, velocity: Vector3) -> void:
 	if ragdoll:
 		ragdoll.queue_free()
 		ragdoll = null
 	cam.crash_focus = null
-	var spawn := terrain.roller_spawn_transform() if _use_rollers else terrain.spawn_transform()
-	if _use_pad:
-		bike.reset_to(_test_pad)
-	elif race != null and race.active:
-		bike.reset_to(race.spawn())
-	elif not _editor_start.is_empty():
-		bike.reset_to(_editor_start.spawn, _editor_start.velocity)
-		if build.trace_on:
-			build.tracer.begin_attempt()      # each restart is a new traced attempt
-	else:
-		bike.reset_to(spawn)
+	bike.reset_to(xf, velocity)
 	if race:
 		race.on_reset()
 	ride_audio.reset()

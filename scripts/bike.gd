@@ -167,6 +167,9 @@ var beta_whip := false
 ## The constants above are the current (fast) values. With all of it the bike holds a shlarp on
 ## flat ground again (the shlarp_flat test fails with any one of the Dec 11 changes left in).
 var legacy_turning := false
+## Settings > Riding > Analog whips: in the air, how far the whip stick is pushed sets how far
+## the bike lays over (off: any push past the deadzone lays it the whole way, the pose's lay-over).
+var analog_whips := false
 
 # ---- inputs (written by Main every frame)
 var in_throttle := 0.0
@@ -832,7 +835,7 @@ func _air_control(st: PhysicsDirectBodyState3D, fwd: Vector3, right: Vector3, up
 	if BodyPoses.use_whips_in_air and not _pose_target.is_empty() and not _pose_state.begins_with("fp_"):
 		# the pose's lay-over sets how far the whip lays the bike down (39° -> the classic 68°)
 		var lay := clampf(float(_pose_target.get("lay_over", 0.0)) * WHIP_ROLL_PER_LAY, 0.0, 85.0)
-		wanted_roll = signf(in_whip) * deg_to_rad(lay)
+		wanted_roll = (in_whip if analog_whips else signf(in_whip)) * deg_to_rad(lay)
 	var wanted_yaw := -in_whip * deg_to_rad(40.0)
 	if beta_whip:
 		# Front and rear can countersteer or work together. Holding them on

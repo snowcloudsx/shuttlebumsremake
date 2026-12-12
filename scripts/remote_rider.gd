@@ -26,6 +26,8 @@ var _shadows := true
 static var _plain: StandardMaterial3D        # untextured parts, coloured per vertex
 static var _tyre: StandardMaterial3D
 static var _hub: StandardMaterial3D
+static var _merge_cache := {}     # bike model (its meshes) -> {group path: [mesh, shadow mesh or null, wheel box]}
+static var _shadow_cache := {}    # rider body mesh -> its one-surface shadow stand-in
 
 
 func build(src: Bike, look: Dictionary, who: String) -> void:
@@ -100,6 +102,11 @@ func pose(fr: Array, eye: Vector3) -> void:
 		sk.set_bone_pose(k, fr[3][k])
 
 
+## Where their bike is (trains: the spectator camera follows it).
+func bike_xf() -> Transform3D:
+	return _bike.global_transform if _bike else global_transform
+
+
 func position_now() -> Vector3:
 	return _bike.global_position if _bike else global_position
 
@@ -119,9 +126,14 @@ func _finish(root: Node) -> void:
 		var body := rider.mesh_instance
 		var shadow := MeshInstance3D.new()
 		shadow.name = "ShadowBody"
-		shadow.mesh = body.mesh
 		shadow.skin = body.skin
-		Race.GhostRider._merge_surfaces(shadow)
+		if not _shadow_cache.has(body.mesh):
+			if _shadow_cache.size() >= 8:
+				_shadow_cache.erase(_shadow_cache.keys()[0])
+			shadow.mesh = body.mesh
+			Race.GhostRider._merge_surfaces(shadow)
+			_shadow_cache[body.mesh] = shadow.mesh
+		shadow.mesh = _shadow_cache[body.mesh]
 		shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 		shadow.visibility_range_end = SHADOW_NEAR + 5.0
 		body.get_parent().add_child(shadow)
@@ -147,10 +159,50 @@ func _merge_bike() -> void:
 		_hub.roughness = 0.7
 	var groups: Array[Node3D] = [_bike]
 	groups.append_array(_parts)
+	var meshes := _bike.find_children("*", "MeshInstance3D", true, false)
+	# merging walks every vertex in GDScript (~0.5 s): done once per bike model, then shared (the
+	# paint goes on per-rider override materials, so the meshes themselves are the same for all)
+	var sig := []
+	for n in meshes:
+		var mm := (n as MeshInstance3D).mesh
+		sig.append(mm.get_rid().get_id() if mm else 0)
+	var key := hash(sig)
+	if not _merge_cache.has(key):
+		if _merge_cache.size() >= 4:
+			_merge_cache.erase(_merge_cache.keys()[0])
+		_merge_cache[key] = _merge_meshes(groups, meshes)
+	var built: Dictionary = _merge_cache[key]
+	for n in meshes:
+		(n as MeshInstance3D).mesh = null      # the originals: replaced by the merged meshes
+		(n as MeshInstance3D).visible = false
+	for g in groups:
+		var e: Array = built.get(String(_bike.get_path_to(g)), [])
+		if e.is_empty():
+			continue
+		var merged := MeshInstance3D.new()
+		merged.mesh = e[0]
+		merged.name = "RemoteMerged"
+		merged.visibility_range_end = FAR
+		merged.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		g.add_child(merged)
+		if String(g.name).ends_with("Spin"):
+			merged.visibility_range_end = WHEEL_NEAR
+			_stand_in_wheel(g, e[2])     # its tyre also casts the wheel's shadow
+		elif e[1] != null:
+			var shadow := MeshInstance3D.new()
+			shadow.name = "ShadowPart"
+			shadow.mesh = e[1]
+			shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			shadow.visibility_range_end = SHADOW_NEAR + 5.0
+			g.add_child(shadow)
+
+
+## The merged meshes of one bike model: {group path: [mesh, shadow mesh or null, wheel box]}.
+func _merge_meshes(groups: Array[Node3D], meshes: Array[Node]) -> Dictionary:
+	var out := {}
 	var buckets := {}           # group -> {material -> [verts, normals, tangents, uvs, indices, colours]}
 	for g in groups:
 		buckets[g] = {}
-	var meshes := _bike.find_children("*", "MeshInstance3D", true, false)
 	for n in meshes:
 		var mi := n as MeshInstance3D
 		if mi.has_meta("batched"):
@@ -234,12 +286,6 @@ func _merge_bike() -> void:
 				arrays[Mesh.ARRAY_COLOR] = bk[5]
 			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 			mesh.surface_set_material(mesh.get_surface_count() - 1, m)
-		var merged := MeshInstance3D.new()
-		merged.mesh = mesh
-		merged.name = "RemoteMerged"
-		merged.visibility_range_end = FAR
-		merged.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		g.add_child(merged)
 		var all := PackedVector3Array()
 		var all_idx := PackedInt32Array()
 		for m: Variant in mats:
@@ -247,33 +293,25 @@ func _merge_bike() -> void:
 			all.append_array(mats[m][0])
 			for x: int in mats[m][4]:
 				all_idx.append(base + x)
+		var shadow_mesh: ArrayMesh = null
+		var box := AABB()
 		if String(g.name).ends_with("Spin"):
-			merged.visibility_range_end = WHEEL_NEAR
-			_stand_in_wheel(g, all)     # its tyre also casts the wheel's shadow
+			box = AABB(all[0], Vector3.ZERO)
+			for p in all:
+				box = box.expand(p)
 		elif g.name not in ["PedalL", "PedalR"]:
 			var arrays := []
 			arrays.resize(Mesh.ARRAY_MAX)
 			arrays[Mesh.ARRAY_VERTEX] = all
 			arrays[Mesh.ARRAY_INDEX] = all_idx
-			var sm := ArrayMesh.new()
-			sm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-			var shadow := MeshInstance3D.new()
-			shadow.name = "ShadowPart"
-			shadow.mesh = sm
-			shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
-			shadow.visibility_range_end = SHADOW_NEAR + 5.0
-			g.add_child(shadow)
-	# leftover empty MeshInstances cost nothing to draw, but hide them so they're skipped
-	for n in meshes:
-		if (n as MeshInstance3D).mesh == null:
-			(n as MeshInstance3D).visible = false
+			shadow_mesh = ArrayMesh.new()
+			shadow_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		out[String(_bike.get_path_to(g))] = [mesh, shadow_mesh, box]
+	return out
 
 
 ## Past WHEEL_NEAR a spoked wheel (~10k triangles) reads the same as a tyre ring and a faint hub disc.
-func _stand_in_wheel(g: Node3D, v: PackedVector3Array) -> void:
-	var box := AABB(v[0], Vector3.ZERO)
-	for p in v:
-		box = box.expand(p)
+func _stand_in_wheel(g: Node3D, box: AABB) -> void:
 	var axis := 0                   # the thin side is the axle
 	for k in 3:
 		if box.size[k] < box.size[axis]:

@@ -77,6 +77,7 @@ const GOGGLE_STRAP := {0: Vector2(0.146, 0.176), 1: Vector2(0.140, 0.162)}
 const GOGGLE_BAND_SHADER := preload("res://scripts/goggle_band.gdshader")
 
 static var _mesh: ArrayMesh
+static var _other_meshes := {}    # other riders' body meshes by outfit shape (for_other_rider)
 static var _mats := {}
 ## Garage choices that change geometry (set by GarageLook before skins are built):
 ## "top_style" 0 tee / 1 long-sleeve jersey, "helmet" 0 full face / 1 half shell,
@@ -207,8 +208,14 @@ static func for_other_rider(their_style: Dictionary) -> RiderSkin:
 	var keep_style := style
 	var keep_mesh := _mesh
 	style = GarageLook.geometry_style(their_style)
-	_mesh = null
+	# the body mesh is built in GDScript (~0.4 s): one per outfit shape, shared by riders wearing it
+	var shape_key := JSON.stringify(style, "", true) + "|%s|%s" % [_fit_val, _fit_extra]
+	_mesh = _other_meshes.get(shape_key)
 	var sk := RiderSkin.new()
+	if not _other_meshes.has(shape_key):
+		if _other_meshes.size() >= 8:
+			_other_meshes.erase(_other_meshes.keys()[0])
+		_other_meshes[shape_key] = _mesh
 	sk.own_style = style
 	style = keep_style
 	_mesh = keep_mesh

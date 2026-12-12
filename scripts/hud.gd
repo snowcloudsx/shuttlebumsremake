@@ -24,7 +24,7 @@ var settings := {
 	"ride_motion": 0.8, "ride_volume": 0.8, "amb_volume": 0.7, "music_volume": 0.5,
 	"steer_sens": 1.0, "whip_strength": 1.0, "pop_strength": 1.0,
 	"invert_lean": false, "show_controls": true, "show_telemetry": false,
-	"qe_whips": true, "air_controls": true, "legacy_turning": false, "susp_preset": 1, "ghost": true, "online": true, "show_riders": true,
+	"qe_whips": true, "air_controls": true, "legacy_turning": false, "susp_preset": 1, "left_stick_lean": false, "analog_whips": false, "music_app": false, "ghost": true, "online": true, "show_riders": true,
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true,
 	"pocket_pause": false, "misc_unlocked": false,
 }
@@ -501,8 +501,8 @@ func _build_menu() -> void:
 		else:
 			toggle_menu())
 	_player.play_pressed.connect(_music_play_pause)
-	_player.prev_pressed.connect(_music_restart)
-	_player.next_pressed.connect(_music_restart)
+	_player.prev_pressed.connect(_music_skip.bind(-1))
+	_player.next_pressed.connect(_music_skip.bind(1))
 	var scr := VBoxContainer.new()
 	scr.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	scr.add_theme_constant_override("separation", 0)
@@ -769,6 +769,9 @@ var _now_left: Label
 var _now_bar: ProgressBar
 var _now_vol: ProgressBar
 var _now_state: Label
+var _now_title: Label
+var _now_artist: Label
+var _now_hint: Label
 var _vol_shown := 0.0           # seconds the volume bar stays up after a turn of the wheel
 
 
@@ -855,8 +858,14 @@ func _build_now_page(scr: Control) -> void:
 	info.alignment = BoxContainer.ALIGNMENT_CENTER
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(info)
-	info.add_child(_ink_label("Background music", 21, 1.0))
-	info.add_child(_ink_label("Loam", 17, 0.6))
+	_now_title = _ink_label("Background music", 21, 1.0)
+	_now_title.clip_text = true
+	_now_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	info.add_child(_now_title)
+	_now_artist = _ink_label("Loam", 17, 0.6)
+	_now_artist.clip_text = true
+	_now_artist.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	info.add_child(_now_artist)
 	_now_state = _ink_label("", 14, 0.5)
 	info.add_child(_now_state)
 	var gap := Control.new()
@@ -881,9 +890,9 @@ func _build_now_page(scr: Control) -> void:
 	_now_left = _ink_label("-0:00", 13, 0.6)
 	times.add_child(_now_left)
 	bv.add_child(times)
-	var hint := _ink_label("Turn the wheel for volume", 12, 0.4)
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_now_page.add_child(hint)
+	_now_hint = _ink_label("Turn the wheel for volume", 12, 0.4)
+	_now_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_now_page.add_child(_now_hint)
 
 
 func _thin_bar(fill: Color) -> ProgressBar:
@@ -914,6 +923,13 @@ func _show_now(open: bool) -> void:
 		_now_button.grab_focus()
 
 
+## The player's own music app, when Settings > Sound > Use my music app is on; else null.
+func _media() -> MediaControl:
+	var m := get_tree().current_scene
+	var mc: MediaControl = m.get("media") as MediaControl if m else null
+	return mc if mc and mc.enabled else null
+
+
 func _music() -> AudioStreamPlayer:
 	var m := get_tree().current_scene
 	return m.get("music") as AudioStreamPlayer if m else null
@@ -925,6 +941,13 @@ func _update_screen(delta: float) -> void:
 	_clock.text = "%d:%02d" % [int(t["hour"]), int(t["minute"])]
 	if not _now_page.visible:
 		return
+	var media := _media()
+	if media:
+		_update_media_screen(media)
+		return
+	_now_title.text = "Background music"
+	_now_artist.text = "Loam"
+	_now_hint.text = "Turn the wheel for volume"
 	var mu := _music()
 	var held: bool = get_tree().current_scene.get("music_hold") == true
 	_now_state.text = "Paused" if held else "1 of 1"
@@ -941,9 +964,33 @@ func _update_screen(delta: float) -> void:
 	_now_vol.value = float(settings["music_volume"])
 
 
+## Now playing with the player's own music app: its song, artist, app and where the song is.
+func _update_media_screen(media: MediaControl) -> void:
+	var d := media.info()
+	var has_song := str(d.get("title", "")) != ""
+	_now_title.text = str(d["title"]) if has_song else "Nothing playing"
+	_now_artist.text = str(d.get("artist", "")) if has_song else "Start a song in your music app"
+	if has_song:
+		_now_state.text = ("Playing" if d.get("playing", false) else "Paused") + \
+				(" · " + str(d["app"]) if str(d.get("app", "")) != "" else "")
+	else:
+		_now_state.text = str(d.get("error", ""))
+	var length: float = d.get("length", 0.0)
+	var pos := media.position()
+	_now_bar.visible = has_song and length > 0.0
+	_now_vol.visible = false
+	_now_bar.value = pos / maxf(length, 0.01)
+	_now_time.text = "%d:%02d" % [int(pos) / 60, int(pos) % 60] if has_song and length > 0.0 else ""
+	var left := maxf(length - pos, 0.0)
+	_now_left.text = "-%d:%02d" % [int(left) / 60, int(left) % 60] if has_song and length > 0.0 else ""
+	_now_hint.text = "Volume: in your music app"
+
+
 ## Ring turned (or mouse wheel): moves the selection down / up the list; on Now playing it's
-## the music volume.
+## the music volume (the game's own music; your music app keeps its own).
 func _wheel_scroll(step: int) -> void:
+	if _now_page.visible and _media():
+		return
 	if _now_page.visible:
 		settings["music_volume"] = clampf(float(settings["music_volume"]) + step * 0.05, 0.0, 1.0)
 		if _w_sliders.has("music_volume"):
@@ -977,10 +1024,28 @@ func _wheel_select() -> void:
 
 
 func _music_play_pause() -> void:
+	var media := _media()
+	if media:
+		media.play_pause()
+		_update_screen(0.0)
+		return
 	var m := get_tree().current_scene
 	if m and "music_hold" in m:
 		m.set("music_hold", not bool(m.get("music_hold")))
 	_update_screen(0.0)
+
+
+## The wheel's previous / next: the music app's songs, or (the game's one track) back to its start.
+func _music_skip(dir: int) -> void:
+	var media := _media()
+	if media:
+		if dir > 0:
+			media.next()
+		else:
+			media.previous()
+		_update_screen(0.0)
+		return
+	_music_restart()
 
 
 func _music_restart() -> void:
@@ -1091,6 +1156,10 @@ func _build_settings() -> void:
 	_toggle(p, "Q / E whips", "qe_whips", "Whip with Q and E (LB and RB on a controller).")
 	_toggle(p, "Front / rear air controls", "air_controls")
 	_toggle(p, "Legacy turning", "legacy_turning", "The steadier handling from before December 11.")
+	_toggle(p, "Lean on left stick", "left_stick_lean",
+		"Controller: lean forward / back with the left stick's up / down instead of the right stick's. How far you push sets how far you lean.")
+	_toggle(p, "Analog whips", "analog_whips",
+		"In the air, how far you push the whip stick sets how far the bike lays over. Off: any push lays it all the way.")
 	_option(p, "Suspension", "susp_preset", Bike.SUSP_PRESETS.map(func(sp: Dictionary) -> String: return sp["name"]),
 		func(_i: int) -> void: pass,
 		"Firm: the default. Original: the softer setup from before December 12. Stiff: the least sag. Garage tuning still adjusts each.")
@@ -1117,6 +1186,9 @@ func _build_settings() -> void:
 	_slider(p, "Ride", "ride_volume", 0.0, 1.0, 0.05, false, _percent, "Tyres, freehub, suspension and wind.")
 	_slider(p, "Ambience", "amb_volume", 0.0, 1.0, 0.05, false, _percent, "Birds, trees and weather.")
 	_slider(p, "Music", "music_volume", 0.0, 1.0, 0.05, false, _percent, "Plays in the menus.")
+	if MediaControl.supported():
+		_toggle(p, "Use my music app", "music_app",
+			"Control Spotify (or any music app on this computer): F7 / F8 / F9 for previous, play / pause and next, and the pause menu's player. The game's own music stays off.")
 
 	p = _category(list, pages, "SCREEN", "What shows while riding")
 	_toggle(p, "Control hints", "show_controls", "The key hints at the start of a run.")
@@ -1553,6 +1625,8 @@ func _build_hints() -> void:
 		if tracing:
 			list.append(["K", "Keep line"])
 		list.append_array([["R", "Reset"], ["G", "Starts"], ["B", "Workshop"], ["Esc", "Menu"]])
+		if bool(settings.get("music_app", false)) and MediaControl.supported():
+			list.append(["F7 F8 F9", "Music"])
 	for e: Array in list:
 		_controls.add_child(UiStyle.chip(e[0]))
 		var l := UiStyle.shadow(UiStyle.label(e[1], 13))

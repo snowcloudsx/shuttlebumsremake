@@ -26,6 +26,22 @@ Protocol (one WebSocket per rider):
     {"t":"art","slot","layer","h","d"}   relayed live, and stored ones sent to a newcomer
   server -> client, binary: u8 sender slot + the sender's pose packet
 
+Trains (riding rooms only): a party inside a room that starts runs together. The leader picks
+the start; the riders spawn there one after another (leader first, then join order, "gap"
+seconds apart). A rider who crashes or stops is "down" and spectates; the next run starts when
+everyone is down and the leader resets.
+  client -> server: {"t":"train","op":...}
+    create | leave | disband | accept | decline
+    invite {"name"} | kick {"name"}            leader only; invites go to riders in this room
+    settings {"gap"}                            leader only, 0.5 .. 5 s
+    go {"xf":[12 numbers],"v":[3 numbers]}      leader only, when no run is going (or all are down)
+    down                                        this rider crashed / stopped / finished
+    stop                                        leader only: ends the run for everyone
+  server -> client:
+    {"t":"train","id","leader","members":[slots],"gap","run","running","down":[slots]}  (id 0: not in one)
+    {"t":"train_invite","id","name"}   {"t":"train_go","run","order":[slots],"gap","xf","v"}
+    {"t":"train_note","text"}          why something didn't happen / what changed
+
 Build sessions (Workshop co-editing): map key "build-<CODE>" (6 letters / digits). "host": true
 opens the session (the code must be free), anyone else needs an open session with that code.
 The first rider is the host; when the host leaves the next lowest slot takes over. In a build
@@ -66,6 +82,7 @@ MAX_LOOK = 4096           # bytes of look JSON
 ART_LAYERS = ("shirt", "pants", "helmet", "beanie")
 MAX_ART = 62000           # base64 chars of one artwork layer (WebP)
 ART_RATE = (6, 20.0)      # at most 6 artwork messages per 20 s per rider
+TRAIN_GAP = (0.5, 5.0)
 ART_HASH_RE = re.compile(r"[0-9a-f]{1,32}")
 MAP_KEY_RE = re.compile(r"(map-\d{1,9}@v\d{1,6}|sig-[0-9a-f]{16}|build-[A-Z0-9]{6})")
 BUILD_RELAY = ("cells", "data", "snap")
@@ -73,6 +90,7 @@ BUILD_RELAY = ("cells", "data", "snap")
 _db: sqlite3.Connection
 _rooms: dict = {}         # map key -> list of Room
 _by_user: dict = {}       # user id -> Client
+_next_train = 1
 _next_room = 1
 
 
@@ -88,12 +106,37 @@ class Room:
         self.host = 0
         m = re.match(r"map-(\d+)@", key)
         self.map_id = int(m.group(1)) if m else 0     # friends without the map download it to join
+        self.trains: dict = {}            # id -> Train
 
     def free_slot(self) -> int:
         for s in range(1, ROOM_SIZE + 1):
             if s not in self.players:
                 return s
         return 0
+
+
+class Train:
+    def __init__(self, leader):
+        global _next_train
+        self.id = _next_train
+        _next_train += 1
+        self.members = [leader]           # Clients, in start order; members[0] leads
+        self.gap = 1.0
+        self.run = 0
+        self.running = False
+        self.down: set = set()            # slots done with this run
+
+    def state(self) -> dict:
+        return {"t": "train", "id": self.id, "leader": self.members[0].slot,
+                "members": [m.slot for m in self.members], "gap": self.gap, "run": self.run,
+                "running": self.running, "down": sorted(self.down)}
+
+    def tell(self, obj) -> None:
+        for m in self.members:
+            m.send_json(obj)
+
+    def note(self, text: str) -> None:
+        self.tell({"t": "train_note", "text": text})
 
 
 class Client:
@@ -112,6 +155,8 @@ class Client:
         self.tokens = float(POSE_RATE)
         self.refill = time.monotonic()
         self.closed = False
+        self.train = None
+        self.invite = 0                   # train id this rider was last invited to
 
     # ---------------------------------------------------------------- sending
     def send_frame(self, opcode: int, payload: bytes, droppable=False) -> None:
@@ -230,6 +275,7 @@ def leave(client: Client) -> None:
     room = client.room
     if room is None:
         return
+    train_leave(client, "left")
     room.players.pop(client.slot, None)
     for other in room.players.values():
         other.send_json({"t": "leave", "slot": client.slot})
@@ -436,10 +482,159 @@ def on_text(c: Client, msg: dict) -> None:
         for o in c.room.players.values():
             if o is not c:
                 o.send_json({"t": "look", "slot": c.slot, "look": c.look})
+    elif t == "train" and not c.room.build:
+        on_train(c, msg)
     elif t == "art" and not c.room.build:
         on_art(c, msg)
     elif c.room.build:
         on_build(c, t, msg)
+
+
+# -------------------------------------------------------------------- trains
+
+def _rider(room: Room, name) -> "Client | None":
+    name = str(name or "").strip().lower()
+    for o in room.players.values():
+        if o.name.lower() == name:
+            return o
+    return None
+
+
+def _check_run(tr: Train) -> None:
+    """A run ends when every member is down: tell them (the leader can reset now)."""
+    if tr.running and all(m.slot in tr.down for m in tr.members):
+        tr.running = False
+        tr.tell(tr.state())
+        tr.note("Everyone's down: %s can start the next run" % tr.members[0].name)
+
+
+def train_leave(c: Client, why: str) -> None:
+    tr = c.train
+    if tr is None:
+        return
+    c.train = None
+    was_leader = tr.members[0] is c
+    tr.members.remove(c)
+    tr.down.discard(c.slot)
+    c.send_json({"t": "train", "id": 0})
+    if not tr.members:
+        c.room.trains.pop(tr.id, None)
+        return
+    tr.note("%s %s the train" % (c.name, why) +
+            ("; %s leads now" % tr.members[0].name if was_leader else ""))
+    tr.tell(tr.state())
+    _check_run(tr)
+
+
+def on_train(c: Client, msg: dict) -> None:
+    op = msg.get("op")
+    room = c.room
+    tr = c.train
+    leader = tr is not None and tr.members[0] is c
+
+    def no(text):
+        c.send_json({"t": "train_note", "text": text})
+
+    if op == "create":
+        if tr is not None:
+            return no("You're already in a train (/train leave first)")
+        tr = Train(c)
+        room.trains[tr.id] = tr
+        c.train = tr
+        c.send_json(tr.state())
+    elif op == "invite":
+        if tr is None:
+            return no("Make a train first: /train create")
+        if not leader:
+            return no("Only the leader can invite")
+        o = _rider(room, msg.get("name"))
+        if o is None or o is c:
+            return no("No rider called %s here" % str(msg.get("name", ""))[:20])
+        if o.train is tr:
+            return no("%s is already in your train" % o.name)
+        if len(tr.members) >= ROOM_SIZE:
+            return no("The train is full")
+        o.invite = tr.id
+        o.send_json({"t": "train_invite", "id": tr.id, "name": c.name})
+        no("Invited %s" % o.name)
+    elif op in ("accept", "decline"):
+        inv = room.trains.get(c.invite)
+        c.invite = 0
+        if inv is None:
+            return no("No invite to answer")
+        if op == "decline":
+            inv.members[0].send_json({"t": "train_note", "text": "%s said no to the train" % c.name})
+            return
+        if len(inv.members) >= ROOM_SIZE:
+            return no("That train is full")
+        train_leave(c, "left")
+        inv.members.append(c)
+        c.train = inv
+        if inv.running:
+            inv.down.add(c.slot)          # joins in for the next run; spectates this one
+        inv.note("%s joined the train" % c.name)
+        inv.tell(inv.state())
+    elif tr is None:
+        return no("You're not in a train")
+    elif op == "leave":
+        train_leave(c, "left")
+    elif op == "disband":
+        if not leader:
+            return no("Only the leader can disband the train")
+        for m in list(tr.members):
+            m.train = None
+            m.send_json({"t": "train", "id": 0})
+            m.send_json({"t": "train_note", "text": "%s ended the train" % c.name})
+        room.trains.pop(tr.id, None)
+    elif op == "kick":
+        if not leader:
+            return no("Only the leader can kick")
+        o = _rider(room, msg.get("name"))
+        if o is None or o.train is not tr or o is c:
+            return no("%s isn't in your train" % str(msg.get("name", ""))[:20])
+        train_leave(o, "was kicked from")
+        o.send_json({"t": "train_note", "text": "%s took you off the train" % c.name})
+    elif op == "settings":
+        if not leader:
+            return no("Only the leader can change the settings")
+        try:
+            gap = float(msg.get("gap"))
+        except (TypeError, ValueError):
+            return no("Gap is in seconds, e.g. /train settings gap 1.5")
+        if gap != gap:
+            return
+        tr.gap = round(min(max(gap, TRAIN_GAP[0]), TRAIN_GAP[1]), 2)
+        tr.note("Gap between riders: %g s" % tr.gap)
+        tr.tell(tr.state())
+    elif op == "go":
+        if not leader:
+            return no("Only the leader starts a run")
+        if tr.running:
+            left = [m.name for m in tr.members if m.slot not in tr.down]
+            return no("Still riding: " + ", ".join(left))
+        xf, v = msg.get("xf"), msg.get("v")
+        if not (isinstance(xf, list) and len(xf) == 12 and isinstance(v, list) and len(v) == 3
+                and all(isinstance(x, (int, float)) and abs(x) < 1e6 for x in xf + v)):
+            return
+        tr.run += 1
+        tr.running = True
+        tr.down = set()
+        tr.tell(tr.state())
+        tr.tell({"t": "train_go", "run": tr.run, "order": [m.slot for m in tr.members],
+                 "gap": tr.gap, "xf": xf, "v": v})
+    elif op == "down":
+        if tr.running and msg.get("run") == tr.run and c.slot not in tr.down:
+            tr.down.add(c.slot)
+            tr.tell(tr.state())
+            _check_run(tr)
+    elif op == "stop":
+        if not leader:
+            return no("Only the leader can stop the run")
+        if tr.running:
+            tr.running = False
+            tr.down = {m.slot for m in tr.members}
+            tr.tell(tr.state())
+            tr.note("%s stopped the run" % c.name)
 
 
 def on_art(c: Client, msg: dict) -> None:

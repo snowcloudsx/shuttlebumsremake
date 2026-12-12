@@ -1,5 +1,16 @@
 # Changelog
 
+## Next build — 2026-12-12 evening (Windows + Linux, then web)
+
+- **Suspension presets** (Settings > Riding > Suspension): Original, Firm (the new default: firmer and progressive, so small rocks no longer bottom it out) and Stiff.
+- **Workshop Delete** removes the map's own rocks, roots, plants and trees too, with a red outline on whatever it will delete.
+- **Controller options** (Settings > Riding): *Analog whips* (how far the right stick goes sideways is how far the whip goes, up to the keyboard's limit) and *Lean on left stick* (forward / back lean moves to the left stick).
+- **First-person view** looks 10° higher, like a chest / helmet GoPro: more trail, still the bars.
+- **Use my music app** (Settings > Sound): control Spotify or any player on the computer. F7 / F8 / F9 for previous, play / pause and next; the pause menu's player shows the song and works its buttons. The game's own music stays off while it's on. Linux: MPRIS (gdbus). Windows: system media controls through a hidden PowerShell helper (`media_control.gd`), untested on real Windows.
+- **Trains** (multiplayer): ride a run with friends from chat commands. `/train create`, `/train invite <name>`, `/train accept`; the leader's reset puts everyone at the leader's start and sends them off one gap apart (`/train settings gap 1.5`). Crash or stop and you spectate someone still riding (steer to switch); the next run starts when everyone is down and the leader resets. Also `/help`, `/riders`, `/join <name>`, `/clear`. Needs the new `server/mp_server.py` on the server.
+- **No more freeze when a rider joins online:** their bike and body meshes are shared and cached (about 1 s -> under 0.1 s; a new outfit shape still costs ~0.4 s once).
+- **Online chip** sits in the top-right corner, with the train line under it.
+
 ## Build 202612121812 — deployed to production 2026-12-12 (Windows + Linux)
 
 - **Pop pose:** holding pop squats down over the pedals, no longer back onto the rear tyre. The seat had been resting on the tyre; it now clears it by 7 cm. The tuck pose (holding pop in the air) is fixed the same way. Changed: `body_poses.gd` preload / tuck, and the crouch's backward shift in `rider.gd` (0.07 -> 0.02).

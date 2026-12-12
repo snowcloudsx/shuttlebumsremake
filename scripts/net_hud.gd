@@ -4,11 +4,12 @@ extends CanvasLayer
 ## left), the chat box (Enter to type, Enter to send, Esc to cancel) and, while Tab is held,
 ## the list of riders in your room.
 
-const FEED_LINES := 6
+const FEED_LINES := 8
 const FEED_FOR := 10.0            # seconds a line stays before fading
 
 var net: Net
 var hud: Hud
+var train: TrainRun
 var typing := false               # main: the bike gets no input while this is on
 var _dpad_t := -1.0                # controller: D-pad right held since (tap = chat, hold = rider list)
 
@@ -35,8 +36,8 @@ func _ready() -> void:
 	_chip.add_theme_stylebox_override("panel", _panel(0.62, 14))
 	_chip.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	_chip.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_chip.offset_right = -18
-	_chip.offset_top = 70
+	_chip.offset_right = -14
+	_chip.offset_top = 14
 	_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_chip)
 	var row := HBoxContainer.new()
@@ -161,8 +162,109 @@ func _open_input() -> void:
 
 
 func _send(text: String) -> void:
-	net.send_chat(text)
+	if text.strip_edges().begins_with("/"):
+		command(text.strip_edges())
+	else:
+		net.send_chat(text)
 	_close_input()
+
+
+## A grey line in the chat feed that only you see.
+func add_note(text: String) -> void:
+	if text != "":
+		_add_line("", text)
+
+
+# ------------------------------------------------------------------ chat commands
+
+const HELP := [
+	"/train create · invite <name> · accept · decline · leave",
+	"/train start · stop · list · settings [gap <seconds>] · kick <name> · disband",
+	"/riders  who's here    /join <name>  ride in their room    /clear  empty the chat",
+]
+
+
+## Lines that start with "/": run here, not sent as chat.
+func command(line: String) -> void:
+	var words := line.substr(1).split(" ", false)
+	var cmd := words[0].to_lower() if words.size() > 0 else ""
+	var arg := " ".join(words.slice(1)) if words.size() > 1 else ""
+	match cmd:
+		"help", "?", "commands":
+			for h: String in HELP:
+				add_note(h)
+		"train", "t":
+			_train_command(words.slice(1))
+		"riders", "who", "list":
+			add_note("Riding here: " + ", ".join(PackedStringArray([Account.user_name + " (you)"] + net.rider_names())))
+		"join":
+			if arg == "":
+				add_note("/join <rider name>")
+			else:
+				add_note("Joining %s…" % arg)
+				net.join(arg)
+		"clear":
+			for c in _feed.get_children():
+				c.queue_free()
+		_:
+			add_note("No command /%s: /help lists them" % cmd)
+
+
+func _train_command(words: PackedStringArray) -> void:
+	var sub := words[0].to_lower() if words.size() > 0 else "list"
+	var arg := " ".join(words.slice(1)) if words.size() > 1 else ""
+	match sub:
+		"create", "new":
+			train.send("create")
+		"invite", "inv", "add":
+			if arg == "":
+				add_note("/train invite <rider name>")
+			else:
+				train.send("invite", {"name": arg})
+		"accept", "yes", "join":
+			train.send("accept")
+		"decline", "no":
+			train.send("decline")
+		"leave", "quit":
+			train.send("leave")
+		"disband", "end":
+			train.send("disband")
+		"kick", "remove":
+			if arg == "":
+				add_note("/train kick <rider name>")
+			else:
+				train.send("kick", {"name": arg})
+		"start", "go":
+			if not train.active():
+				add_note("You're not in a train: /train create")
+			else:
+				train.start()
+		"stop":
+			train.send("stop")
+		"settings", "set":
+			if words.size() >= 3 and words[1].to_lower() == "gap":
+				train.send("settings", {"gap": words[2].to_float()})
+			elif not train.active():
+				add_note("You're not in a train: /train create")
+			else:
+				add_note("Gap between riders: %s s. Leader: /train settings gap <0.5 – 5>" % str(snappedf(train.gap, 0.01)))
+		"list", "info", "":
+			if not train.active():
+				add_note("You're not in a train. /train create, then /train invite <name>")
+				return
+			var names := PackedStringArray()
+			for i in train.members.size():
+				var s := int(train.members[i])
+				var tag := " (leads)" if s == train.leader else ""
+				if train.running:
+					tag += " – down" if train.down.has(s) else " – riding"
+				names.append("%d. %s%s" % [i + 1, train.name_of(s), tag])
+			add_note("Train (%s s gap): %s" % [str(snappedf(train.gap, 0.01)), ", ".join(names)])
+		"help":
+			for h: String in HELP.slice(0, 2):
+				add_note(h)
+		_:
+			add_note("No /train %s: /help lists the commands" % sub)
 
 
 func _close_input() -> void:

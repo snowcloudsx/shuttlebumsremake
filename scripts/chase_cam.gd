@@ -70,6 +70,8 @@ func snap() -> void:
 
 
 func _target() -> Vector3:
+	if _spectating():
+		return spectate.bike_xf() * Vector3(0, 0.45, 0)
 	if _crash_focus():
 		return crash_focus.get_global_transform_interpolated().origin
 	var xf := bike.get_global_transform_interpolated()
@@ -78,6 +80,14 @@ func _target() -> Vector3:
 
 ## After a crash the camera follows the rider's body (the ragdoll torso), not the empty bike.
 var crash_focus: RigidBody3D
+## Trains: down for this run, the camera follows another rider (a chase view) instead.
+var spectate: RemoteRider
+var _spec_pos := Vector3.INF
+var _spec_vel := Vector3.ZERO
+
+
+func _spectating() -> bool:
+	return spectate != null and is_instance_valid(spectate) and spectate.visible
 
 
 func _crash_focus() -> bool:
@@ -86,11 +96,13 @@ func _crash_focus() -> bool:
 
 ## What the camera follows moves at this velocity (the bike, or the rider once they've come off).
 func _subject_velocity() -> Vector3:
+	if _spectating():
+		return _spec_vel
 	return crash_focus.linear_velocity if _crash_focus() else bike.linear_velocity
 
 
 func _bike_fwd() -> Vector3:
-	var f := -bike.get_global_transform_interpolated().basis.z
+	var f := -(spectate.bike_xf().basis.z if _spectating() else bike.get_global_transform_interpolated().basis.z)
 	f.y = 0.0
 	return f.normalized() if f.length() > 0.1 else _heading
 
@@ -134,8 +146,19 @@ func set_mode(m: int) -> void:
 func _process(delta: float) -> void:
 	if bike == null:
 		return
-	# riding views need the rider on the bike; after a crash they fall back to the chase cam
-	var onboard := mode in [Mode.HELMET, Mode.CHIN] and not bike.is_crashed
+	# spectating (trains): the other rider's speed, from how their bike moves
+	var spec := _spectating()
+	if spec:
+		var sp := spectate.bike_xf().origin
+		if _spec_pos != Vector3.INF and delta > 0.0 and sp.distance_to(_spec_pos) < 20.0:
+			_spec_vel = _spec_vel.lerp((sp - _spec_pos) / delta, 1.0 - exp(-6.0 * delta))
+		_spec_pos = sp
+	else:
+		_spec_pos = Vector3.INF
+		_spec_vel = Vector3.ZERO
+	# riding views need the rider on the bike; after a crash (or spectating) they fall back to the chase cam
+	var follow := bike.is_crashed or spec
+	var onboard := mode in [Mode.HELMET, Mode.CHIN] and not follow
 	set_meta("onboard", 1.0 if onboard else 0.0)
 	if _fisheye:
 		_fisheye.visible = onboard and HeadCam.fisheye > 0.001
@@ -146,31 +169,31 @@ func _process(delta: float) -> void:
 		bike.rider.skin.set_pov(onboard)       # leaves the face out: the camera is inside the head
 	if not onboard:
 		_head.reset()
-	if mode == Mode.CLOSE and not bike.is_crashed:
+	if mode == Mode.CLOSE and not follow:
 		_close(delta)
 		return
-	if mode == Mode.HIGH and not bike.is_crashed:
+	if mode == Mode.HIGH and not follow:
 		_high(delta)
 		return
-	if mode == Mode.DRONE:
+	if mode == Mode.DRONE and not spec:
 		_drone(delta)
 		return
-	if mode != Mode.CHASE and not bike.is_crashed:
+	if mode != Mode.CHASE and not follow:
 		_point_of_view(delta, mode == Mode.HELMET)
 		return
 	var t := _target()
 	var lv := _subject_velocity()
 	var hv := Vector3(lv.x, 0, lv.z)
 	var want_dir := _heading
-	if hv.length() > 1.5 and (bike.is_crashed or hv.normalized().dot(_bike_fwd()) > -0.2):
+	if hv.length() > 1.5 and (follow or hv.normalized().dot(_bike_fwd()) > -0.2):
 		want_dir = hv.normalized()
-	elif not bike.is_crashed:
+	elif not follow or spec:
 		want_dir = _bike_fwd()
 	# nlerp, not slerp: slerp has no defined axis when the two headings are opposite
 	var h := _heading.lerp(want_dir, 1.0 - exp(-2.6 * delta))
 	if h.length() > 0.05:
 		_heading = h.normalized()
-	var riding := not bike.is_crashed and not bike.freeze
+	var riding := not bike.is_crashed and not bike.freeze and not spec
 	var speed_target := smoothstep(5.0, 23.0, hv.length()) if not bike.freeze else 0.0
 	var brake_target := bike.in_brake * smoothstep(1.5, 14.0, bike.contact_speed.length()) if riding else 0.0
 	_speed_effect = lerpf(_speed_effect, speed_target, 1.0 - exp(-3.2 * delta))

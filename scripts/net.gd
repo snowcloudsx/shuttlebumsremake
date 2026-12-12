@@ -13,6 +13,7 @@ extends Node
 
 signal changed                                    # state, riders or map changed
 signal chat_received(who: String, text: String)
+signal train_msg(msg: Dictionary)                  # trains (TrainRun): train / train_go / train_invite / train_note
 
 const SEND_HZ := 15.0
 const STALE_MS := 6000.0          # nothing from a rider this long: hide them
@@ -195,7 +196,12 @@ func _disconnect(why: String) -> void:
 	room = 0
 	for slot: int in players.keys():
 		_drop(slot)
+	train_msg.emit({"t": "train", "id": 0})        # a train lives in the room: gone with it
 	changed.emit()
+
+
+func send_json(obj: Dictionary) -> void:
+	_send_json(obj)
 
 
 func _send_json(obj: Dictionary) -> void:
@@ -290,6 +296,8 @@ func _on_json(text: String) -> void:
 			_refresh_art(slot)
 		"chat":
 			chat_received.emit(str(msg.get("name", "")), str(msg.get("text", "")))
+		"train", "train_go", "train_invite", "train_note":
+			train_msg.emit(msg)
 		"error":
 			status = str(msg.get("error", "Multiplayer error"))
 			if status.contains("sign in"):

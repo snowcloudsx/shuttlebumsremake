@@ -12,6 +12,9 @@ const FISHEYE := 0.3            # default barrel strength of the post pass (Sett
 const LOOK_DIST := 5.0           # metres ahead on the ground the head looks at
 const MAX_ROLL := deg_to_rad(10.0)
 const FRAME_DOWN := 40.0         # deg below the bike's pitch the view rests at: bars along the bottom
+## deg every look mode is tipped up from that: an action cam looks down the trail, with the
+## bars just across the bottom edge, not down at the ground in front of the wheel
+const GOPRO_UP := 10.0
 const FLAT_GAZE := -6.0          # deg: where the eyes look on flat trail (the far trail, below level)
 const LIFT_MAX := 26.0           # how far the head lifts / dips from rest after the eyes
 const DIP_MAX := 22.0
@@ -121,7 +124,7 @@ func update(delta: float, eye: Vector3, bike_basis: Basis, vel: Vector3, terrain
 	# (on a downhill the eyes are expected down the slope, so only a real drop dips the view)
 	var expect := deg_to_rad(FLAT_GAZE) + minf(bike_pitch, 0.0)
 	var lift := clampf(look_pitch - expect, -deg_to_rad(DIP_MAX), deg_to_rad(LIFT_MAX))
-	look_pitch = lerpf(classic_pitch, bike_pitch - deg_to_rad(FRAME_DOWN) + lift, amount)
+	look_pitch = lerpf(classic_pitch, bike_pitch - deg_to_rad(FRAME_DOWN) + lift, amount) + deg_to_rad(GOPRO_UP)
 	# neck: the head can only turn so far from the bike
 	var rel := clampf(wrapf(look_yaw - atan2(-fwd_h.x, -fwd_h.z), -PI, PI), -NECK_YAW, NECK_YAW)
 	look_yaw = atan2(-fwd_h.x, -fwd_h.z) + rel
