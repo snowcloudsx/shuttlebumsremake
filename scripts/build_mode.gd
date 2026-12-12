@@ -516,7 +516,8 @@ func tool_help() -> String:
 		Terrain.Tool.GATE: return _gate_help()
 		Terrain.Tool.FREERIDE: return _fr_help()
 		Terrain.Tool.BLOCKS: return "Click to stack blocks (Shift removes, Alt = quarter-height blocks). Build the rough shape of a lip or bump step by step, then press Enter to smooth it into the ground."
-		Terrain.Tool.CLEAR: return "Remove paint and scenery from an area."
+		Terrain.Tool.CLEAR: return "Brush away paint and scenery: trees, bushes, rocks, ferns and placed objects. Restore brings the map's own scenery back."
+		Terrain.Tool.DELETE: return "Point at a placed object (red ring) and click or press RT to delete it: objects, North Shore, kickers, bank fences, start flags and race gates. Ctrl+Z brings it back."
 		Terrain.Tool.RESTORE: return "Restore the original ground shape and surface under the brush."
 		Terrain.Tool.ROUGHEN: return "Add texture to the ground. Shift or LT smooths it."
 	return "Hold LMB or RT to brush. Shift or LT reverses height and paint tools."
@@ -531,6 +532,7 @@ func visible_fields() -> Array:
 		Terrain.Tool.WOOD: return ["width", "lift", "bank", "gap", "wood_style", "supports", "blend_ends", "point_lift", "point_bank"]
 		Terrain.Tool.OBJECT: return ["prop_type", "scale", "rotation"]
 		Terrain.Tool.SPAWN: return []
+		Terrain.Tool.DELETE: return []
 		Terrain.Tool.GATE: return ["gate_width"]
 		Terrain.Tool.BLOCKS: return ["block_mode", "block_brush", "block_h", "block_smooth", "surface"]
 		Terrain.Tool.FREERIDE:
@@ -683,7 +685,8 @@ func _finish_edit() -> void:
 	_redo.clear()
 	_dirty_preview = true
 	_save_t = 0.75
-	_message = "Changes pending save."
+	if tool != Terrain.Tool.DELETE:
+		_message = "Changes pending save."
 	_ui.sync()
 
 
@@ -1367,6 +1370,114 @@ func _place_gate(hit: Vector3, reverse: bool) -> void:
 	features.rebuild()
 
 
+# ------------------------------------------------------------------ delete tool
+
+const DELETE_REACH := 8.0
+var _del_sig := ""
+var _del_said := 0               # msec: when "Deleted the ..." was shown (kept up a moment)
+
+
+## The placed thing nearest `at` (within DELETE_REACH): {key, index, name, points}, or {}.
+## key is "objects", "spawns" or a race gate ("start", "finish", "checkpoint").
+func _delete_target(at: Vector3) -> Dictionary:
+	var found := {"d": DELETE_REACH, "out": {}}      # lambdas copy locals: keep the best in a dictionary
+	var consider := func(key: String, index: int, name: String, pts: PackedVector3Array) -> void:
+		var d := INF
+		for i in pts.size():
+			d = minf(d, _flat(at).distance_to(_flat(pts[i])))
+			if i > 0:
+				d = minf(d, _seg_dist(_flat(at), _flat(pts[i - 1]), _flat(pts[i])))
+		if d < float(found.d):
+			found.d = d
+			found.out = {"key": key, "index": index, "name": name, "points": pts}
+	var objects: Array = terrain.editor_data.get("objects", [])
+	for i in objects.size():
+		var item: Dictionary = objects[i]
+		var pts: PackedVector3Array = item["points"] if item.has("points") else PackedVector3Array([item.get("point", Vector3.INF)])
+		var name := "object"
+		match item.get("kind", ""):
+			"prop": name = String(Features.PROP_NAMES[clampi(int(item.get("type", 0)), 0, Features.PROP_NAMES.size() - 1)]).to_lower()
+			"wood": name = "North Shore section"
+			"dirt": name = "landing" if item.get("role", "kicker") == "landing" else "kicker"
+			"bankfence": name = "bank fence"
+		consider.call("objects", i, name, pts)
+	var spawns: Array = terrain.editor_data.get("spawns", [])
+	for i in spawns.size():
+		consider.call("spawns", i, "start flag \"%s\"" % start_name(spawns, i), PackedVector3Array([spawns[i]["point"]]))
+	var race: Dictionary = terrain.editor_data.get("race", {})
+	for key in ["start", "finish"]:
+		if race.has(key):
+			consider.call(key, 0, "race %s" % key, PackedVector3Array([race[key].point]))
+	var cps: Array = race.get("checkpoints", [])
+	for i in cps.size():
+		consider.call("checkpoint", i, "checkpoint %d" % (i + 1), PackedVector3Array([cps[i].point]))
+	return found.out
+
+
+func _seg_dist(p: Vector3, a: Vector3, b: Vector3) -> float:
+	var ab := b - a
+	var t := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 0.0001), 0.0, 1.0)
+	return p.distance_to(a + ab * t)
+
+
+func _delete_at(hit: Vector3) -> void:
+	var t := _delete_target(hit)
+	if t.is_empty():
+		_message = "Nothing placed here to delete."
+		_ui.sync()
+		return
+	var key: String = t.key
+	if key in ["objects", "spawns"]:
+		var items: Array = (terrain.editor_data.get(key, []) as Array).duplicate()
+		if key == "spawns":
+			# the other flags keep their names (numbered ones get theirs written in first)
+			for k in items.size():
+				var it: Dictionary = (items[k] as Dictionary).duplicate()
+				it["name"] = start_name(items, k)
+				items[k] = it
+		items.remove_at(int(t.index))
+		terrain.editor_data[key] = items
+	else:
+		var race: Dictionary = terrain.editor_data.get("race", {}).duplicate(true)
+		if key == "checkpoint":
+			(race["checkpoints"] as Array).remove_at(int(t.index))
+		else:
+			race.erase(key)
+		terrain.editor_data["race"] = race
+	features.rebuild()
+	_del_said = Time.get_ticks_msec()
+	_message = "Deleted the %s (Ctrl+Z brings it back)." % t.name
+	_ui.sync()
+
+
+## Delete tool cursor: a red ring on what a click would delete.
+func _draw_delete_cursor() -> void:
+	_brush_im.clear_surfaces()
+	_cursor_point = Vector3.INF
+	var t := _delete_target(_hit) if _hit != null else {}
+	var sig := "%s:%s" % [t.get("key", ""), t.get("index", -1)]
+	if sig != _del_sig and Time.get_ticks_msec() - _del_said > 1800:
+		_del_sig = sig
+		_message = ("Click to delete the %s." % t.name) if not t.is_empty() else "Point at something you placed to delete it."
+		_ui.sync()
+	if t.is_empty():
+		if _hit != null:
+			_ring(_hit, 0.6, Color(1, 1, 1, 0.5))
+		return
+	var red := Color("#ff4a3d")
+	var pts: PackedVector3Array = t.points
+	for p: Vector3 in pts:
+		_ring(p, 1.6 if pts.size() == 1 else 0.9, red)
+	for i in range(1, pts.size()):
+		var a := pts[i - 1]
+		var b := pts[i]
+		var steps := clampi(int(a.distance_to(b) / 0.8), 1, 200)
+		for k in steps:
+			if k % 2 == 0:
+				var p := a.lerp(b, (k + 0.5) / steps)
+				_disc(Vector3(p.x, terrain.get_height(p.x, p.z), p.z), 0.18, red)
+
+
 func _clear_props(hit: Vector3) -> void:
 	var items: Array = terrain.editor_data.get("objects", [])
 	var remaining := items.filter(func(item: Dictionary) -> bool:
@@ -1755,6 +1866,8 @@ func _process(delta: float) -> void:
 				_place_gate(hit, reverse)
 			elif tool in [Terrain.Tool.OBJECT, Terrain.Tool.SPAWN]:
 				_place_object(hit, reverse)
+			elif tool == Terrain.Tool.DELETE:
+				_delete_at(hit)
 		if _moving_jump:
 			_drag_jump(hit)
 		elif _lip_from != Vector3.INF:
@@ -1769,7 +1882,7 @@ func _process(delta: float) -> void:
 				_dirty_preview = true
 		elif tool == Terrain.Tool.BLOCKS:
 			_block_stroke(reverse)
-		elif tool not in [Terrain.Tool.OBJECT, Terrain.Tool.SPAWN, Terrain.Tool.GATE]:
+		elif tool not in [Terrain.Tool.OBJECT, Terrain.Tool.SPAWN, Terrain.Tool.GATE, Terrain.Tool.DELETE]:
 			_paint(hit, reverse, delta)
 	elif _was_painting:
 		if _lip_from != Vector3.INF:
@@ -1980,6 +2093,9 @@ func _pointer_on_ui(h: Control) -> bool:
 func _draw_cursor(visible_cursor: bool) -> void:
 	if tool == Terrain.Tool.BLOCKS:
 		visible_cursor = false               # the block outline (BlockSculpt.show_target) is the cursor
+	if tool == Terrain.Tool.DELETE and visible_cursor:
+		_draw_delete_cursor()
+		return
 	if not visible_cursor or _hit == null:
 		if _brush_im.get_surface_count() > 0:
 			_brush_im.clear_surfaces()

@@ -45,6 +45,7 @@ const ITEMS := [
 	["", "Drop", T.FREERIDE],
 	["", "Hip", T.FREERIDE],
 	["", "Bench", T.FREERIDE],
+	["", "Delete objects", T.DELETE],
 ]
 ## Freeride item captions -> FreerideShapes.Shape (ITEMS share the FREERIDE tool).
 const FREERIDE_ITEMS := {"Spine": 0, "Chute": 1, "Drop": 2, "Bench": 3, "Hip": 4}
@@ -54,7 +55,7 @@ const GROUPS := [
 	["TRAILS & JUMPS", [3, 4, 5, 21, 13, 14, 15, 12]],
 	["FREERIDE", [22, 23, 24, 25, 26]],
 	["PAINT", [7, 8, 16]],
-	["OBJECTS & RIDING", [11, 17, 18, 19, 20]],
+	["OBJECTS & RIDING", [11, 27, 17, 18, 19, 20]],
 ]
 const ITEM_KEYS := {KEY_1: 0, KEY_2: 1, KEY_3: 2, KEY_4: 3, KEY_5: 4, KEY_6: 5, KEY_7: 6,
 	KEY_8: 7, KEY_9: 8, KEY_0: 9, KEY_R: 10, KEY_I: 11, KEY_N: 12}
@@ -536,7 +537,7 @@ func sync() -> void:
 		return
 	var tool: int = editor.tool
 	if tool == T.FREERIDE:
-		_item = ITEMS.size() - 5 + [0, 1, 2, 4, 3][editor.fr_shape()]
+		_item = 22 + [0, 1, 2, 4, 3][editor.fr_shape()]          # Spine, Chute, Drop, Hip, Bench
 	elif ITEMS[_item][2] != _canonical(tool):
 		for i in ITEMS.size():
 			if ITEMS[i][2] == _canonical(tool):

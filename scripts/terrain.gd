@@ -43,7 +43,11 @@ const DIRT := Color(0.66, 0.50, 0.38)
 const DIRT_DARK := Color(0.50, 0.37, 0.25)
 const LOAM := Color(0.27, 0.23, 0.18)       # dark grey-brown loam round the trail (day2video3 #9)
 
-enum Tool { RAISE, LOWER, SMOOTH, FLATTEN, TRAIL, ERASE, ROUGHEN, PAINT, CLEAR, RESTORE, PATH, LIP, JUMP, OBJECT, WOOD, SPAWN, BERM, GATE, BLOCKS, FREERIDE }
+enum Tool { RAISE, LOWER, SMOOTH, FLATTEN, TRAIL, ERASE, ROUGHEN, PAINT, CLEAR, RESTORE, PATH, LIP, JUMP, OBJECT, WOOD, SPAWN, BERM, GATE, BLOCKS, FREERIDE, DELETE }
+## How far Clear sinks untouched ground. The map's own scenery (trees, shrubs, rocks, ferns) hides
+## wherever the ground moved more than 3 cm from the generated height, so this clears it: undo,
+## saving, co-editing and Restore (which brings it back) all come for free. 5 cm is not felt riding.
+const CLEAR_SINK := 0.05
 
 ## Map styles. The style travels in the save file (flag STYLE_FLAG), so shared / co-edited /
 ## backed-up maps load on the right ground; the other style's edits wait in user://maps.
@@ -1119,8 +1123,14 @@ func apply_brush(center: Vector3, radius: float, strength: float, tool: int, dt:
 					h = lerpf(src[si], avg2, clampf(w * dt * 1.5, 0.0, 1.0))
 				Tool.PAINT:
 					d = move_toward(d, paint, w * strength * dt * 0.75)
-				Tool.ERASE, Tool.CLEAR:
+				Tool.ERASE:
 					d = move_toward(d, 0.0, w * strength * dt * 0.75)
+				Tool.CLEAR:
+					d = move_toward(d, 0.0, w * strength * dt * 0.75)
+					if w > 0.01 and _original_heights.size() == heights.size():      # all inside the ring
+						var o := _original_heights[idx]
+						if absf(h - o) < CLEAR_SINK * 0.8:
+							h = o - CLEAR_SINK
 				Tool.RESTORE:
 					h = move_toward(h, _original_heights[idx], strength * w * dt * 2.0)
 					d = move_toward(d, _original_dirt[idx], w * strength * dt)
