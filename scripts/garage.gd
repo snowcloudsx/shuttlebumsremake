@@ -401,12 +401,14 @@ func _build_rider() -> void:
 	_kits("Stock kit", GarageLook.KITS, "kit", func(i: int) -> void: GarageLook.use_kit(_look, i))
 	_fold("TOP")
 	_choice("Style", "top_style", GarageLook.TOP_STYLES, true)
+	_fit_row("top_fit")
 	_choice("Pattern", "top_pattern", GarageLook.TOP_PATTERNS, true)
 	_colors("Main colour", "top_a", GarageLook.SWATCHES, true)
 	_colors("Second colour", "top_b", GarageLook.SWATCHES, true)
 	_colors("Accent colour", "top_c", GarageLook.SWATCHES, true)
 	_fold("TROUSERS")
 	_choice("Style", "bottom_style", GarageLook.BOTTOM_STYLES, true)
+	_fit_row("bottom_fit")
 	_choice("Pattern", "bottom_pattern", GarageLook.BOTTOM_PATTERNS, true)
 	_colors("Main colour", "bottom_a", GarageLook.SWATCHES, true)
 	_colors("Second colour", "bottom_b", GarageLook.SWATCHES, true)
@@ -828,6 +830,57 @@ func _tune_row(label: String, key: String, lo: int, hi: int, help: String) -> vo
 		v.text = "%d%%" % int(x)
 		_changed())
 	_list.add_child(row)
+
+
+## Bagginess slider: 0 skin tight .. 30 as the style is cut .. 100 the baggiest thing ever.
+## The mesh is rebuilt when you let go of the slider (or on each step from keys / a pad).
+func _fit_row(key: String) -> void:
+	var row := HBoxContainer.new()
+	var l := _text("Bagginess", 15, Color.WHITE)
+	l.custom_minimum_size = Vector2(150, 0)
+	row.add_child(l)
+	var s := HSlider.new()
+	s.min_value = 0
+	s.max_value = 100
+	s.step = 1
+	s.value = float(_look.get(key, RiderSkin.FIT_DEFAULT))
+	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	s.tooltip_text = "Skin tight on the left, as the style is cut in the middle-left, the baggiest thing ever on the right."
+	row.add_child(s)
+	var v := _text(_fit_name(int(s.value)), 15, Color.WHITE)
+	v.custom_minimum_size = Vector2(110, 0)
+	v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	row.add_child(v)
+	var apply := func() -> void:
+		if int(_look.get(key, -1)) != int(s.value):
+			_look[key] = int(s.value)
+			_changed()
+	s.value_changed.connect(func(x: float) -> void:
+		v.text = _fit_name(int(x))
+		if not s.has_meta("dragging"):
+			apply.call())
+	s.drag_started.connect(func() -> void: s.set_meta("dragging", true))
+	s.drag_ended.connect(func(_c: bool) -> void:
+		s.remove_meta("dragging")
+		apply.call())
+	_list.add_child(row)
+
+
+static func _fit_name(x: int) -> String:
+	if x <= 5:
+		return "Skin tight"
+	if x < 22:
+		return "Fitted"
+	if x <= 38:
+		return "As cut"
+	if x < 55:
+		return "Loose"
+	if x < 75:
+		return "Baggy"
+	if x < 95:
+		return "Huge"
+	return "Baggiest ever"
 
 
 ## A colour that can be "stock" (from the kit) or custom: the row says which; the palette has

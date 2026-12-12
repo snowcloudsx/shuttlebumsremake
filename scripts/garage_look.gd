@@ -26,7 +26,7 @@ const BOTTOM_PATTERNS := ["Solid", "Side stripe", "Knee panels", "Two-tone", "Ca
 const BOTTOM_STYLES := ["Riding pants", "Baggy jeans", "Work pants", "Baggy shorts"]
 const ARMOR := ["None", "Chest protector", "Knee pads", "Chest protector + knee pads"]
 ## Garage keys that change the rider's geometry (RiderSkin.style; a change rebuilds the mesh).
-const GEOMETRY_KEYS := ["top_style", "helmet", "bottom_style", "armor", "hair_style", "beanie_cuff"]
+const GEOMETRY_KEYS := ["top_style", "helmet", "bottom_style", "armor", "hair_style", "beanie_cuff", "top_fit", "bottom_fit"]
 ## Hair (personal: stock kits leave it alone).
 const HAIR_STYLES := ["Buzzed", "Short", "Flow", "Long"]
 ## Gear every stock kit resets unless it sets it.
@@ -53,7 +53,7 @@ const DEFAULT := {
 	"gloves": "#101010", "shoes": "#101010", "soles": "#404143",
 	"helmet": 0, "helmet_a": "#f2f2f3", "helmet_b": "#0b0b0d",
 	"lens": "#08080a", "goggle": "#0b0b0d",
-	"beanie_a": "#151618", "beanie_b": "#f06a1d", "beanie_pattern": 1, "beanie_cuff": 1,
+	"beanie_a": "#151618", "beanie_b": "#f06a1d", "beanie_pattern": 1, "beanie_cuff": 1, "top_fit": 30, "bottom_fit": 30,
 	"fh_shell_on": false, "fh_shell": "#151618", "fh_accent_on": false, "fh_accent": "#c6e43a",
 	"fh_clean": false, "fh_stickers": true, "fh_finish": 0,
 	"skin": "#dba98a", "hair": "#2a1c14", "hair_style": 1,
@@ -135,7 +135,7 @@ const BIKE_KITS := [
 
 const RIDER_KEYS := ["name", "top_style", "top_pattern", "top_a", "top_b", "top_c", "bottom_pattern", "bottom_a",
 	"bottom_b", "bottom_c", "bottom_style", "armor", "armor_a", "armor_b", "gloves", "shoes", "soles", "helmet", "helmet_a", "helmet_b", "lens", "goggle",
-	"beanie_a", "beanie_b", "beanie_pattern", "beanie_cuff", "skin", "hair", "hair_style", "fh_shell_on", "fh_shell", "fh_accent_on", "fh_accent", "fh_clean", "fh_stickers", "fh_finish"]
+	"beanie_a", "beanie_b", "beanie_pattern", "beanie_cuff", "top_fit", "bottom_fit", "skin", "hair", "hair_style", "fh_shell_on", "fh_shell", "fh_accent_on", "fh_accent", "fh_clean", "fh_stickers", "fh_finish"]
 const BIKE_KEYS := ["frame_on", "frame", "accent_on", "accent", "decal_on", "decal", "fork_on", "fork", "finish", "hub"]
 
 ## Artwork sent to other riders: WebP, small enough for one multiplayer message.

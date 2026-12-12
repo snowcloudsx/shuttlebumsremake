@@ -710,9 +710,84 @@ static func _w_foot(_p: Vector3, s: float) -> Array:
 
 ## Lofted tube along local +Y through rings [y, rx, rz, (cx, cz)], transformed by xf.
 ## Rings are Catmull-Rom subdivided; folds adds cloth wrinkles. wfn(world_pos) -> weights.
+## Bagginess (Garage "Fit" sliders, 0 skin tight .. FIT_DEFAULT as designed .. 100 the baggiest
+## thing ever). While _fit_body is set, _loft pulls each ring toward the body under the clothes
+## or blows it out: tight shrinks the fabric's room to nothing, baggy multiplies it and adds more,
+## weighted from the first ring (w0) to the last (w1) (a flared hem, a collar that stays put).
+const FIT_DEFAULT := 30
+## the body under the clothes: [y, rx, rz], linear between rows
+const BODY_TORSO := [[PEL_Y - 0.17, 0.150, 0.108], [PEL_Y + 0.05, 0.150, 0.110], [PEL_Y + 0.20, 0.158, 0.116],
+	[PEL_Y + 0.33, 0.172, 0.120], [SH_Y - 0.06, 0.178, 0.114], [SH_Y - 0.005, 0.168, 0.104],
+	[SH_Y + 0.035, 0.132, 0.088], [NECK_Y + 0.005, 0.080, 0.066], [NECK_Y + 0.025, 0.062, 0.056]]
+const BODY_ARM := [[SH_Y + 0.025, 0.046, 0.050], [SH_Y + 0.005, 0.052, 0.054], [SH_Y - 0.04, 0.061, 0.058],
+	[SH_Y - 0.10, 0.059, 0.056], [SH_Y - 0.19, 0.052, 0.050], [ELB_Y + 0.03, 0.046, 0.045],
+	[ELB_Y - 0.09, 0.051, 0.045], [WR_Y + 0.08, 0.040, 0.034], [WR_Y + 0.03, 0.035, 0.030]]
+const BODY_SEAT := [[PEL_Y - 0.13, 0.140, 0.100], [PEL_Y + 0.08, 0.134, 0.095]]
+const BODY_LEG := [[PEL_Y + 0.01, 0.064, 0.070], [PEL_Y - 0.06, 0.082, 0.086], [PEL_Y - 0.22, 0.077, 0.078],
+	[KNEE_Y + 0.04, 0.064, 0.066], [KNEE_Y - 0.05, 0.062, 0.064], [KNEE_Y - 0.20, 0.056, 0.057],
+	[ANK_Y + 0.10, 0.050, 0.052], [ANK_Y + 0.02, 0.054, 0.057], [ANK_Y - 0.06, 0.058, 0.062]]
+static var _fit_body: Array = []
+static var _fit_val := FIT_DEFAULT
+static var _fit_extra := 0.0
+static var _fit_w := Vector2.ONE
+
+
+static func _set_fit(body: Array, fit_val: int, extra := 0.0, w0 := 1.0, w1 := 1.0) -> void:
+	_fit_body = body
+	_fit_val = clampi(fit_val, 0, 100)
+	_fit_extra = extra
+	_fit_w = Vector2(w0, w1)
+
+
+static func _body_at(body: Array, y: float) -> Vector2:
+	# rows run either way in y: find the pair that brackets it
+	var lo: Array = body[0]
+	var hi: Array = body[body.size() - 1]
+	if lo[0] > hi[0]:
+		var t: Array = lo
+		lo = hi
+		hi = t
+	if y <= lo[0]:
+		return Vector2(lo[1], lo[2])
+	if y >= hi[0]:
+		return Vector2(hi[1], hi[2])
+	for i in body.size() - 1:
+		var a: Array = body[i]
+		var b: Array = body[i + 1]
+		if (y - a[0]) * (y - b[0]) <= 0.0:
+			var k: float = (y - a[0]) / (b[0] - a[0]) if absf(b[0] - a[0]) > 1e-5 else 0.0
+			return Vector2(lerpf(a[1], b[1], k), lerpf(a[2], b[2], k))
+	return Vector2(lo[1], lo[2])
+
+
+static func _fit_rings(rings: Array) -> Array:
+	if _fit_body.is_empty() or _fit_val == FIT_DEFAULT:
+		return rings
+	var out := []
+	var n := rings.size()
+	for i in n:
+		var r: Array = (rings[i] as Array).duplicate()
+		var b := _body_at(_fit_body, r[0]) + Vector2(0.003, 0.003)
+		var room := Vector2(r[1], r[2]) - b
+		var size: Vector2
+		if _fit_val < FIT_DEFAULT:
+			var k := float(_fit_val) / FIT_DEFAULT
+			size = b + room.max(Vector2.ZERO) * k
+			size = size.min(Vector2(r[1], r[2]))
+		else:
+			var u := float(_fit_val - FIT_DEFAULT) / (100 - FIT_DEFAULT)
+			var w := lerpf(_fit_w.x, _fit_w.y, float(i) / maxf(n - 1, 1))
+			var add := _fit_extra * pow(u, 1.3) * w
+			size = b + room.max(Vector2.ZERO) * (1.0 + 1.5 * u * w) + Vector2(add, add)
+		r[1] = size.x
+		r[2] = size.y
+		out.append(r)
+	return out
+
+
 static func _loft(st: SurfaceTool, rings_in: Array, segs: int, wfn: Callable, xf := Transform3D(),
 		folds := 0.0, seed_f := 0.0, subdiv := 3, caps := 3) -> void:
-	var rings := _smooth_rings(rings_in, subdiv)
+	var rings := _smooth_rings(_fit_rings(rings_in), subdiv)
 	var rows := []
 	for r: Array in rings:
 		var row := PackedVector3Array()
@@ -1349,8 +1424,11 @@ static func build_mesh() -> ArrayMesh:
 	var long_sleeves := int(style.get("top_style", 0)) == 1
 	var bottom := int(style.get("bottom_style", 0))
 	var armor := int(style.get("armor", 0))
+	var top_fit := int(style.get("top_fit", FIT_DEFAULT))
+	var bottom_fit := int(style.get("bottom_fit", FIT_DEFAULT))
 	var st := _begin()
 	_part = 0.0
+	_set_fit(BODY_TORSO, top_fit, 0.16, 1.0, 0.12)        # hem billows, collar stays near the neck
 	if long_sleeves:
 		# fitted race jersey: follows the chest, tapers to the waist
 		_loft(st, [
@@ -1383,6 +1461,7 @@ static func build_mesh() -> ArrayMesh:
 		var ws := func(p: Vector3) -> Array: return _w_arm(p, s)
 		# sleeve hangs from the shoulder, roughly along the upper arm
 		_part = 1.0
+		_set_fit(BODY_ARM, top_fit, 0.10, 0.35, 1.2)
 		if long_sleeves:
 			_loft(st, [
 				[SH_Y + 0.025, 0.048, 0.052, SH_X * s - 0.012 * s, 0.0],
@@ -1400,6 +1479,7 @@ static func build_mesh() -> ArrayMesh:
 				[SH_Y - 0.08, 0.079, 0.076, SH_X * s + 0.006 * s, 0.0],
 				[SH_Y - 0.175, 0.077, 0.073, SH_X * s + 0.008 * s, 0.0],
 			], 22, ws, Transform3D(), 0.07, 0.7 + s, 3, 1)
+	_set_fit([], FIT_DEFAULT)
 	_commit(am, st, "shirt")
 	_part = 4.0
 
@@ -1449,7 +1529,9 @@ static func build_mesh() -> ArrayMesh:
 		seat = [[PEL_Y - 0.13, 0.166, 0.124, 0.0, 0.012], [PEL_Y - 0.03, 0.160, 0.116, 0.0, 0.005], [PEL_Y + 0.08, 0.146, 0.104]]
 	elif bottom == 2:    # work pants: relaxed
 		seat = [[PEL_Y - 0.09, 0.158, 0.114, 0.0, 0.007], [PEL_Y, 0.153, 0.109, 0.0, 0.003], [PEL_Y + 0.08, 0.142, 0.102]]
+	_set_fit(BODY_SEAT, bottom_fit, 0.13, 0.9, 0.75)
 	_loft(st, seat, 24, w_torso)
+	_set_fit(BODY_LEG, bottom_fit, 0.20, 0.65, 1.2)       # legs flare out toward the hem
 	for s: float in [-1.0, 1.0]:
 		var wl := func(p: Vector3) -> Array: return _w_leg(p, s)
 		_part = 3.0
@@ -1485,6 +1567,7 @@ static func build_mesh() -> ArrayMesh:
 					[ANK_Y + 0.10, 0.066, 0.068, cx], [ANK_Y + 0.02, 0.072, 0.075, cx],
 					[ANK_Y - 0.02, 0.074, 0.078, cx],
 				], 20, wl, Transform3D(), 0.045, 2.1 + s)
+	_set_fit([], FIT_DEFAULT)
 	_commit(am, st, "pants")
 	_part = 4.0
 
