@@ -715,13 +715,15 @@ func _physics_process(delta: float) -> void:
 		reset_bike()
 
 
-## Multiplayer is on while you're out riding: not on the main menu (or the Garage behind it),
-## in the Workshop or watching a replay. The pause menu and Community keep you connected.
+## Multiplayer is on while you're out riding or building: not on the main menu (or the Garage
+## behind it) or watching a replay. The pause menu and Community keep you connected.
 func _process(_delta: float) -> void:
 	if _auto and _bench_on:
 		_bench_frame()
 	if net:
-		var riding := not hud.is_main_menu_open() and not build.active and not replay.active
+		# online in the Workshop too (user: see the people riding while you build); the hidden,
+		# frozen bike isn't sent, so others just don't see you until you ride again
+		var riding := not hud.is_main_menu_open() and not replay.active
 		net.want = riding and (not _auto or OS.get_cmdline_user_args().has("--online"))
 
 

@@ -259,6 +259,14 @@ func enter(at: Vector3, heading: Vector3, guide := PackedVector3Array()) -> void
 		_message = "Traced line: %s" % tracer.kept_info
 	_set_active(true)
 	cam.make_current()
+	# coming back from a test ride: drop any hover left over from riding / the button that started
+	# it, and redraw the cursor and previews from scratch
+	var vp := get_viewport()
+	if vp.has_method("update_mouse_cursor_state"):
+		vp.call("update_mouse_cursor_state")
+	_cursor_point = Vector3.INF
+	_cursor_radius = -1.0
+	_analysis_t = 0.0
 
 
 func exit() -> void:
@@ -1657,7 +1665,7 @@ func _process(delta: float) -> void:
 	_move_camera(delta)
 	var vp := get_viewport()
 	var pointer := vp.get_visible_rect().size * 0.5 if _use_center else vp.get_mouse_position()
-	var over_panel := not _use_center and vp.gui_get_hovered_control() != null
+	var over_panel := not _use_center and _pointer_on_ui(vp.gui_get_hovered_control())
 	if not over_panel:
 		_hit = terrain.raycast(cam.project_ray_origin(pointer), cam.project_ray_normal(pointer))
 	if _painting and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
@@ -1922,6 +1930,19 @@ func _move_fly(delta: float) -> void:
 ## than driving the zoom action).
 func _joy_look() -> bool:
 	return absf(Input.get_joy_axis(0, JOY_AXIS_RIGHT_Y)) > 0.2
+
+
+## Is the mouse really on a panel the Workshop should yield to? Only a control that's on screen
+## counts: a stale hover left on something hidden (the HUD, a closed menu, a button that just
+## started a test ride) used to hide the brush cursor and stop the aim until the mouse moved
+## onto and off a panel again.
+func _pointer_on_ui(h: Control) -> bool:
+	if h == null or not h.is_visible_in_tree():
+		return false
+	var n: Node = h
+	while n != null and not (n is CanvasLayer):
+		n = n.get_parent()
+	return n == null or (n as CanvasLayer).visible
 
 
 func _draw_cursor(visible_cursor: bool) -> void:
