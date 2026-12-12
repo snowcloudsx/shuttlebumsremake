@@ -66,7 +66,7 @@ mp_server.py = multiplayer, prod service `mtbmp` on 8790, beta `mtbmp-beta` stil
 - Shirt and trousers move (airflow, flutter, swing). A **Bagginess** slider for the top and trousers (skin tight to "Baggiest ever", default 30, with a tick and snap).
 - **MakeHuman body** (CC0) for the face, neck, arms and shins, baked onto our 16-bone rider skeleton by `tools/bake_rider_body.gd`
   (source `assets/rider/rider.fbx`, result `assets/rider/rider_body.res`). The old shapes remain as a fallback.
-- Background music `assets/audio/loam bg music.mp3` loops, with a volume slider at Settings > Sound > Music. **The music's author and licence are unknown**: ask the user before crediting it.
+- Background music `assets/audio/loam bg music.mp3` loops, with a volume slider at Settings > Sound > Music. Made for the game by **cobbomusic** (Discord), credited in CREDITS.md. The user arranges any payment with him; don't put deal terms in the repo.
 - Pollen and snow specks are round (they were squares).
 - Settings rebuilt in the main menu's style (full screen, categories as rows). New rider stance, pedalling and idle motion, and an "about to land" air pose (`body_poses.gd`).
 - **Pop crouch** is a squat now, not a fold over the bars (`rider.gd rest_pelvis` / `_torso_dir`).
@@ -87,7 +87,7 @@ mp_server.py = multiplayer, prod service `mtbmp` on 8790, beta `mtbmp-beta` stil
 2. Phone lens: videos are still 16:9 with black bars. A true 1080x1920 video export would finish it.
 3. Replay lens presets "while riding" (the reference game applies camera presets to the live riding camera too). Not done.
 4. mtbmp-beta still runs the old mp_server.py (no beanie layer).
-5. Credit the music once the user names the author and licence.
+5. ~~Credit the music~~: done (cobbomusic, CREDITS.md).
 6. `shlarp_flat` test failure (known since before Dec 12).
 
 # Handoff: physics and riding vs. the reference videos

@@ -24,6 +24,9 @@
 
 ## Audio
 
+- **Background music** (`assets/audio/loam bg music.mp3`) by **cobbomusic**, made for Loam
+  and used with his permission.
+
 - **"BMX bike pedaling and wheel hub spinning or fishing reel"** by
   [byjoshberry](https://freesound.org/people/byjoshberry/), from
   [Freesound](https://freesound.org/people/byjoshberry/sounds/460345/), licensed under
