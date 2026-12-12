@@ -156,7 +156,7 @@ func _target() -> Vector3:
 			var hip: Vector3 = (bone.call(RiderSkin.B.PELVIS) as Transform3D).origin
 			var knees: Vector3 = ((bone.call(RiderSkin.B.SH_L) as Transform3D).origin + (bone.call(RiderSkin.B.SH_R) as Transform3D).origin) * 0.5
 			return hip.lerp(knees, 0.6)
-		"helmet":
+		"helmet", "beanie":
 			return (bone.call(RiderSkin.B.HEAD) as Transform3D) * Vector3(0, 0.19, 0)
 	return bike.global_position + Vector3.UP * 0.62
 
@@ -357,8 +357,8 @@ func _show_tab(i: int) -> void:
 		d.view_requested.connect(func(yaw: float) -> void: _want_yaw = yaw)
 		_list.add_child(d)
 		_designer = d
-		_want_dist = {"shirt": 1.7, "pants": 2.1, "helmet": 1.0}[_design]
-		_want_yaw = 0.55 if _design == "helmet" else 0.0
+		_want_dist = {"shirt": 1.7, "pants": 2.1, "helmet": 1.0, "beanie": 0.9}[_design]
+		_want_yaw = {"helmet": 0.55, "beanie": 0.35}.get(_design, 0.0)
 		_pitch = 0.12
 	else:
 		match i:
@@ -422,8 +422,8 @@ func _build_rider() -> void:
 	_colors("Gloves", "gloves", GarageLook.SWATCHES, true)
 	_colors("Shoes", "shoes", GarageLook.SWATCHES, true)
 	_colors("Soles", "soles", GarageLook.SWATCHES, true)
-	_fold("HELMET & GOGGLES")
-	_choice("Helmet", "helmet", GarageLook.HELMETS, true)
+	_fold("HEADWEAR & GOGGLES")
+	_choice("Headwear", "helmet", GarageLook.HELMETS, true)
 	if int(_look["helmet"]) == 0:
 		_paint_row("Shell", "fh_shell_on", "fh_shell", true)
 		_paint_row("Visor & accents", "fh_accent_on", "fh_accent", true)
@@ -433,8 +433,14 @@ func _build_rider() -> void:
 	if int(_look["helmet"]) == 1:
 		_colors("Shell", "helmet_a", GarageLook.SWATCHES, true)
 		_colors("Stripe & visor", "helmet_b", GarageLook.SWATCHES, true)
-	_colors("Goggle frame", "goggle", GarageLook.SWATCHES, true)
-	_colors("Lens", "lens", ["#08080a", "#c9a227", "#d8452a", "#2a7de1", "#7a3fc4", "#3fa34d", "#b9bcbf"], true)
+	if int(_look["helmet"]) >= 2:
+		_choice("Knit", "beanie_pattern", GarageLook.BEANIE_PATTERNS, true)
+		_colors("Beanie", "beanie_a", GarageLook.SWATCHES, true)
+		_colors("Cuff, stripes & pom-pom" if int(_look["helmet"]) == 3 else "Cuff & stripes", "beanie_b", GarageLook.SWATCHES, true)
+		_list.add_child(_text("Draw on it or put a photo of a real beanie on it in the Design and Upload tabs.", 12, Color(1, 1, 1, 0.55)))
+	else:
+		_colors("Goggle frame", "goggle", GarageLook.SWATCHES, true)
+		_colors("Lens", "lens", ["#08080a", "#c9a227", "#d8452a", "#2a7de1", "#7a3fc4", "#3fa34d", "#b9bcbf"], true)
 	_fold("RIDER")
 	_colors("Skin tone", "skin", GarageLook.SKIN_TONES, true)
 	_choice("Hair style", "hair_style", GarageLook.HAIR_STYLES, true, false)
@@ -459,6 +465,8 @@ func _build_design() -> void:
 	var layers: Array = [["Shirt", "shirt"], ["Trousers", "pants"]]
 	if int(_look["helmet"]) == 0:
 		layers.append(["Helmet", "helmet"])
+	elif int(_look["helmet"]) >= 2:
+		layers.append(["Beanie", "beanie"])
 	for pair: Array in layers:
 		var layer: String = pair[1]
 		var drawn := not GarageLook.art_blank(layer)
@@ -468,8 +476,8 @@ func _build_design() -> void:
 		b.custom_minimum_size = Vector2(0, 44)
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		_list.add_child(b)
-	if int(_look["helmet"]) != 0:
-		_list.add_child(_text("The open-face helmet can't be drawn on (pick the full face on the Rider tab).", 12, Color(1, 1, 1, 0.55)))
+	if int(_look["helmet"]) == 1:
+		_list.add_child(_text("The open-face helmet can't be drawn on (pick the full face or a beanie on the Rider tab).", 12, Color(1, 1, 1, 0.55)))
 
 
 func _name_row() -> void:
@@ -490,17 +498,22 @@ func _name_row() -> void:
 
 func _build_upload() -> void:
 	_section("A PICTURE ON YOUR GEAR")
-	_list.add_child(_wrap("Pick a photo of a real shirt or trousers: it's cut out and fitted onto your rider. You can touch it up in the drawing tools after."))
+	_list.add_child(_wrap("Pick a photo of a real shirt, trousers or beanie: it's cut out and fitted onto your rider. You can touch it up in the drawing tools after."))
 	var grid := GridContainer.new()
 	grid.columns = 2
 	grid.add_theme_constant_override("h_separation", 6)
 	grid.add_theme_constant_override("v_separation", 6)
 	_list.add_child(grid)
 	for e: Array in [["Shirt front", "shirt", false], ["Shirt back", "shirt", true],
-			["Trousers front", "pants", false], ["Trousers back", "pants", true]]:
+			["Trousers front", "pants", false], ["Trousers back", "pants", true],
+			["Beanie front", "beanie", false], ["Beanie back", "beanie", true]]:
 		var layer: String = e[1]
 		var back_side: bool = e[2]
 		var b := _button("Photo on " + String(e[0]).to_lower(), func() -> void:
+			if layer == "beanie" and int(_look["helmet"]) < 2:
+				_look["helmet"] = 2             # put a beanie on to show the photo
+				_look["kit"] = -1
+				_changed()
 			_design = layer
 			_show_tab(_tab)
 			if _designer:
@@ -544,7 +557,8 @@ func _outfit_payload() -> Dictionary:
 	if thumb.is_empty():
 		# no drawing: a swatch strip of the outfit's colours
 		var img := Image.create(192, 96, false, Image.FORMAT_RGB8)
-		var keys := ["top_a", "top_b", "top_c", "bottom_a", "helmet_a" if int(_look["helmet"]) == 1 else "fh_shell"]
+		var keys := ["top_a", "top_b", "top_c", "bottom_a",
+			["fh_shell", "helmet_a", "beanie_a", "beanie_a"][clampi(int(_look["helmet"]), 0, 3)]]
 		for i in keys.size():
 			img.fill_rect(Rect2i(i * 192 / keys.size(), 0, 192 / keys.size() + 1, 96), GarageLook.col(_look, keys[i]))
 		thumb = img.save_png_to_buffer()

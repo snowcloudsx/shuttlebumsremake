@@ -13,6 +13,8 @@ const ART := {
 	"pants": {"size": Vector2i(512, 512), "xr": 0.25, "y0": 0.06, "y1": 1.10, "path": "user://garage_art_pants.png"},
 	# full-face lid: wrapped round the head instead (RiderSkin.helmet_art_uv)
 	"helmet": {"size": Vector2i(512, 256), "wrap": true, "path": "user://garage_art_helmet.png"},
+	# knit beanie: round the head (front in the middle), crown at the top, cuff at the bottom
+	"beanie": {"size": Vector2i(512, 256), "wrap": true, "path": "user://garage_art_beanie.png"},
 }
 ## Full-face helmet paint keys (reset to stock by every stock kit unless the kit sets them).
 const FH_KEYS := ["fh_shell_on", "fh_shell", "fh_accent_on", "fh_accent", "fh_clean", "fh_stickers", "fh_finish"]
@@ -29,7 +31,8 @@ const GEOMETRY_KEYS := ["top_style", "helmet", "bottom_style", "armor", "hair_st
 const HAIR_STYLES := ["Buzzed", "Short", "Flow", "Long"]
 ## Gear every stock kit resets unless it sets it.
 const GEAR_KEYS := ["bottom_style", "armor", "armor_a", "armor_b"]
-const HELMETS := ["Full face", "Half shell"]
+const HELMETS := ["Full face", "Half shell", "Beanie", "Beanie with pom-pom"]
+const BEANIE_PATTERNS := ["Solid", "Contrast cuff", "Stripes", "Cuff stripe"]
 const FINISHES := ["Stock", "Gloss", "Satin", "Matte"]
 const FINISH_ROUGH := [-1.0, 0.18, 0.45, 0.85]
 
@@ -48,6 +51,7 @@ const DEFAULT := {
 	"gloves": "#101010", "shoes": "#101010", "soles": "#404143",
 	"helmet": 0, "helmet_a": "#f2f2f3", "helmet_b": "#0b0b0d",
 	"lens": "#08080a", "goggle": "#0b0b0d",
+	"beanie_a": "#151618", "beanie_b": "#f06a1d", "beanie_pattern": 1,
 	"fh_shell_on": false, "fh_shell": "#151618", "fh_accent_on": false, "fh_accent": "#c6e43a",
 	"fh_clean": false, "fh_stickers": true, "fh_finish": 0,
 	"skin": "#dba98a", "hair": "#2a1c14", "hair_style": 1,
@@ -129,7 +133,7 @@ const BIKE_KITS := [
 
 const RIDER_KEYS := ["name", "top_style", "top_pattern", "top_a", "top_b", "top_c", "bottom_pattern", "bottom_a",
 	"bottom_b", "bottom_c", "bottom_style", "armor", "armor_a", "armor_b", "gloves", "shoes", "soles", "helmet", "helmet_a", "helmet_b", "lens", "goggle",
-	"skin", "hair", "hair_style", "fh_shell_on", "fh_shell", "fh_accent_on", "fh_accent", "fh_clean", "fh_stickers", "fh_finish"]
+	"beanie_a", "beanie_b", "beanie_pattern", "skin", "hair", "hair_style", "fh_shell_on", "fh_shell", "fh_accent_on", "fh_accent", "fh_clean", "fh_stickers", "fh_finish"]
 const BIKE_KEYS := ["frame_on", "frame", "accent_on", "accent", "decal_on", "decal", "fork_on", "fork", "finish", "hub"]
 
 ## Artwork sent to other riders: WebP, small enough for one multiplayer message.
@@ -358,6 +362,11 @@ static func apply_rider_to(look: Dictionary, mat: Callable, with_art: bool, othe
 	hm.set_shader_parameter("clean_mud", bool(look["fh_clean"]))
 	hm.set_shader_parameter("hide_stickers", not bool(look["fh_stickers"]))
 	hm.set_shader_parameter("finish", FINISH_ROUGH[clampi(int(look["fh_finish"]), 0, 3)])
+	var knit := mat.call("beanie") as ShaderMaterial
+	if knit:
+		knit.set_shader_parameter("color_a", col(look, "beanie_a"))
+		knit.set_shader_parameter("color_b", col(look, "beanie_b"))
+		knit.set_shader_parameter("pattern", int(look["beanie_pattern"]))
 	var pants := mat.call("pants") as ShaderMaterial
 	pants.set_shader_parameter("pattern", int(look["bottom_pattern"]))
 	pants.set_shader_parameter("color_a", col(look, "bottom_a"))

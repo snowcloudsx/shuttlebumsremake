@@ -117,6 +117,11 @@ func _init() -> void:
 	_skins.append(weakref(self))
 
 
+## Helmet choice 2 / 3: a knit beanie (no helmet, no goggles), 3 with a pom-pom.
+static func wears_beanie() -> bool:
+	return int(style.get("helmet", 0)) >= 2
+
+
 static func has_helmet_model() -> bool:
 	return int(style.get("helmet", 0)) == 0 and ResourceLoader.exists(HELMET_PATH)
 
@@ -227,7 +232,7 @@ static func _bend_strap(src: Mesh, xf: Transform3D, x0: float, x_back: float, sx
 ## Hang the goggles model on the head bone: frame on the face at eye level, strap stretched
 ## round the helmet that is on.
 func _attach_goggles(head_rest: Transform3D) -> void:
-	if not has_goggles_model():
+	if not has_goggles_model() or wears_beanie():
 		return
 	var scene := load(GOGGLES_PATH) as PackedScene
 	if scene == null:
@@ -562,6 +567,11 @@ static func mat(key: String) -> Material:
 			model.free()
 		_mats[key] = bm
 		return bm
+	if key == "beanie":
+		var knit := ShaderMaterial.new()
+		knit.shader = preload("res://scripts/garage_beanie.gdshader")
+		_mats[key] = knit
+		return knit
 	if key in ["shirt", "pants"]:
 		var sm := ShaderMaterial.new()
 		sm.shader = preload("res://scripts/garage_cloth.gdshader")
@@ -955,6 +965,107 @@ static func _half_shell(am: ArrayMesh, hh: Vector3, r: float, w_head: Callable) 
 	_commit(am, dark, "hstripe")
 
 
+## Knit beanie over the skull (hc = head centre, R the skull radii of build_mesh): a soft dome
+## from the crown down to a turned-up rib cuff that sits on the brow, over the tops of the ears
+## and low at the back; optional pom-pom. UV for garage_beanie.gdshader and the Garage art:
+## x round the head (0.5 = front, 0.25 the right side, seam at the back), y 0 at the crown to 1 at the cuff's lower
+## edge; UV2.x part (0 crown, 1 cuff, 2 pom).
+const BEANIE_CUFF_V := 0.70
+static func _beanie(am: ArrayMesh, hc: Vector3, pom: bool, w_head: Callable) -> void:
+	const NA := 48
+	const NE := 16
+	const NC := 5
+	var rad := Vector3(0.082 + 0.017, (0.102 + 0.017) * 1.04, 0.094 + 0.017)
+	var rim := func(az: float) -> float:          # lower edge elevation: brow, ear tops, nape
+		var c := cos(az)
+		return c * 0.30 if c >= 0.0 else c * 0.34
+	var pt := func(az: float, el: float, k: float) -> Vector3:
+		return hc + Vector3(sin(az) * cos(el) * rad.x * k, sin(el) * rad.y * k, -cos(az) * cos(el) * rad.z * k)
+	var st := _begin()
+	var put := func(p: Vector3, uv: Vector2, part: float) -> void:
+		var w: Array = w_head.call(p)
+		st.set_bones(w[0])
+		st.set_weights(w[1])
+		st.set_uv(uv)
+		st.set_uv2(Vector2(part, 0.0))
+		st.add_vertex(p)
+	var quad := func(a: Array, b: Array, c: Array, d: Array, part: float) -> void:
+		# a b over c d (each [pos, uv]); two triangles facing out
+		for tri: Array in [[a, d, c], [a, b, d]]:
+			for v: Array in tri:
+				put.call(v[0], v[1], part)
+	var grid := func(rows: Array, part: float) -> void:
+		for j in rows.size() - 1:
+			for i in NA:
+				quad.call(rows[j][i], rows[j][i + 1], rows[j + 1][i], rows[j + 1][i + 1], part)
+	# crown: pole down to the top of the cuff (a gentle slouch: fuller at the back of the crown)
+	var cuff_h := 0.40
+	var crown := []
+	for j in NE + 1:
+		var ring := []
+		var f := float(j) / NE
+		for i in NA + 1:
+			var az := -PI + TAU * i / NA
+			var top: float = rim.call(az) + cuff_h
+			var el := lerpf(PI * 0.5, top, pow(f, 0.9))
+			var slouch := 1.0 + 0.05 * sin(f * PI) * maxf(0.0, -cos(az))
+			ring.append([pt.call(az, el, slouch), Vector2(1.0 - float(i) / NA, f * BEANIE_CUFF_V)])
+		crown.append(ring)
+	grid.call(crown, 0.0)
+	# the cuff: rolled lip out from the crown, rib band down to the edge, turned under
+	var cuff := []
+	for j in NC + 1:
+		var ring := []
+		var f := float(j) / NC
+		for i in NA + 1:
+			var az := -PI + TAU * i / NA
+			var el := lerpf(rim.call(az) + cuff_h + 0.03, rim.call(az), f)
+			var k := 1.075 - 0.012 * f
+			ring.append([pt.call(az, el, k), Vector2(1.0 - float(i) / NA, lerpf(BEANIE_CUFF_V, 1.0, f))])
+		cuff.append(ring)
+	var lip := []           # from the crown surface out to the cuff's top
+	lip.append(crown[NE])
+	lip.append(cuff[0])
+	grid.call(lip, 1.0)
+	grid.call(cuff, 1.0)
+	var under := []         # the folded edge, back in towards the head
+	under.append(cuff[NC])
+	var inner := []
+	for i in NA + 1:
+		var az := -PI + TAU * i / NA
+		inner.append([pt.call(az, rim.call(az) + 0.05, 0.97), Vector2(1.0 - float(i) / NA, 1.0)])
+	under.append(inner)
+	grid.call(under, 1.0)
+	if pom:
+		# pom-pom: a lumpy ball of yarn on the crown
+		var pc := hc + Vector3(0, rad.y * 1.0 + 0.026, 0.004)
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 4242
+		var bumps: Array[Vector3] = []
+		for n in 22:
+			bumps.append(Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)).normalized())
+		var sp := func(az: float, el: float) -> Vector3:
+			var d := Vector3(sin(az) * cos(el), sin(el), -cos(az) * cos(el))
+			var r := 0.036
+			for b in bumps:
+				r += 0.006 * pow(maxf(0.0, d.dot(b)), 10.0)
+			return pc + d * Vector3(r, r * 0.92, r)
+		var rows := []
+		for j in 13:
+			var ring := []
+			var el := lerpf(PI * 0.5, -PI * 0.5, j / 12.0)
+			for i in NA + 1:
+				var az := -PI + TAU * i / NA
+				ring.append([sp.call(az, el), Vector2(1.0 - float(i) / NA, j / 12.0)])
+			rows.append(ring)
+		grid.call(rows, 2.0)
+	st.index()
+	st.generate_normals()
+	st.generate_tangents()
+	st.commit(am)
+	am.surface_set_material(am.get_surface_count() - 1, mat("beanie"))
+
+
 static func _begin() -> SurfaceTool:
 	var st := SurfaceTool.new()
 	st.set_skin_weight_count(SurfaceTool.SKIN_4_WEIGHTS)
@@ -1063,6 +1174,8 @@ static func _hair(st: SurfaceTool, hc: Vector3, hs: int, wfn: Callable) -> void:
 			var front := a > 2.15
 			if el > (0.62 if front else 0.5):
 				continue
+			if front and wears_beanie():
+				continue          # the fringe is tucked under the beanie's cuff
 			# length by style and where on the head
 			var back_k := 1.0 - smoothstep(0.85, 1.7, a)           # 1 at the back, 0 by the ears
 			var length := 0.04
@@ -1328,18 +1441,21 @@ static func build_mesh() -> ArrayMesh:
 	var r := 0.12
 	var hh := Vector3(0, NECK_Y + 0.19, 0.008)
 	var model := has_helmet_model()
-	if not model:
+	var beanie := wears_beanie()
+	if beanie:
+		_beanie(am, hc, int(style.get("helmet", 0)) == 3, w_head)
+	elif not model:
 		_half_shell(am, hh, r, w_head)
 	st = _begin()
 	# MX goggles (built ones only when the goggles model is missing): one wrap-around frame
 	# following the face, a single wide lens with a nose cut-out, and the strap
 	var ey := hc.y + 0.004
 	var st_lens := _begin()
-	if not has_goggles_model():
+	if not has_goggles_model() and not beanie:
 		_goggles(st, st_lens, Vector3(0, ey, hc.z + 0.004), w_head)
-	if not model and not has_goggles_model():
+	if not model and not has_goggles_model() and not beanie:
 		_loft(st, [[ey - 0.017, 0.088, 0.099, 0.0, hc.z + 0.006], [ey + 0.017, 0.088, 0.099, 0.0, hc.z + 0.006]], 24, w_head, Transform3D(), 0.0, 0.0, 1, 0)
-	if not has_goggles_model():
+	if not has_goggles_model() and not beanie:
 		_commit(am, st, "stripe")
 		_commit(am, st_lens, "lens")
 	_mesh = am

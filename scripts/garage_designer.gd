@@ -62,7 +62,7 @@ func _size() -> Vector2i:
 
 func _build() -> void:
 	var head := HBoxContainer.new()
-	var title := _label("PAINT THE " + {"shirt": "SHIRT", "pants": "TROUSERS", "helmet": "HELMET"}[layer], 13, Color(0.95, 0.47, 0.16))
+	var title := _label("PAINT THE " + {"shirt": "SHIRT", "pants": "TROUSERS", "helmet": "HELMET", "beanie": "BEANIE"}[layer], 13, Color(0.95, 0.47, 0.16))
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(title)
 	head.add_child(_btn("‹ Back", func() -> void: finished.emit()))
@@ -188,14 +188,14 @@ func _build() -> void:
 		_img.fill(Color(0, 0, 0, 0))
 		_changed()))
 	add_child(acts)
-	if not _wrap():
+	if not _wrap() or layer == "beanie":
 		var photo := HBoxContainer.new()
 		photo.add_theme_constant_override("separation", 6)
 		photo.add_child(_label("From a photo", 14, Color.WHITE))
 		photo.add_child(_btn("Photo on front", func() -> void: _pick_photo(false)))
 		photo.add_child(_btn("Photo on back", func() -> void: _pick_photo(true)))
 		add_child(photo)
-		add_child(_label("Best: the garment laid flat on a plain background.", 12, Color(1, 1, 1, 0.5)))
+		add_child(_label("Best: the " + ("beanie" if layer == "beanie" else "garment") + " laid flat on a plain background.", 12, Color(1, 1, 1, 0.5)))
 	var hint := _label("Click/drag on the garment · fill on a blank side colours the whole side · Ctrl+Z undo", 12, Color(1, 1, 1, 0.5))
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.custom_minimum_size = Vector2(CANVAS_W, 0)
@@ -301,6 +301,9 @@ static func _edges(g: Image) -> Image:
 
 ## The lid's shell + visor triangles through RiderSkin.helmet_art_uv (the shader's wrap).
 func _build_helmet_guide() -> void:
+	if layer == "beanie":
+		_build_beanie_guide()
+		return
 	var sz := _size()
 	var g := Image.create_empty(sz.x, sz.y, false, Image.FORMAT_RGBA8)
 	var look := GarageLook.get_look()
@@ -493,6 +496,7 @@ func build_pick(skin: RiderSkin) -> void:
 		mats.append(sk.global_transform * sk.get_bone_global_pose(i) * rests[i].affine_inverse())
 	var mesh := skin.mesh_instance.mesh
 	var want := RiderSkin.mat(layer) if layer != "helmet" else null
+	var knit := layer == "beanie"
 	var none := Vector2(-1, -1)
 	for si in mesh.get_surface_count():
 		var arr := mesh.surface_get_arrays(si)
@@ -517,7 +521,16 @@ func build_pick(skin: RiderSkin) -> void:
 			var b := idx[t + 1]
 			var c := idx[t + 2]
 			_pick_tris.append_array([world[a], world[b], world[c]])
-			if ours:
+			if ours and knit:
+				# the beanie's own UV is the canvas (round the head); not the pom-pom
+				var ka := uv[a] * sz
+				var kb := uv[b] * sz
+				var kc := uv[c] * sz
+				if uv2[a].x > 1.5 or maxf(maxf(ka.x, kb.x), kc.x) - minf(minf(ka.x, kb.x), kc.x) > sz.x * 0.5:
+					_pick_uv.append_array([none, none, none])
+				else:
+					_pick_uv.append_array([ka, kb, kc])
+			elif ours:
 				var front := (uv2[a].x + uv2[b].x + uv2[c].x) < 0.0
 				_pick_uv.append_array([_canvas_pt(uv[a], front, sz), _canvas_pt(uv[b], front, sz), _canvas_pt(uv[c], front, sz)])
 			else:
@@ -865,6 +878,85 @@ static func _decode_photo(bytes: PackedByteArray, mime: String) -> Image:
 ## Copy a garment photo onto the front (or back) half: cut the garment out of its
 ## background, stretch it onto the in-game silhouette, and fill the rest with its main
 ## colour. A blank back also gets that colour, so a single front photo makes a whole top.
+## The beanie's guide: its crown and cuff triangles in their own UV (crown in the body
+## colour, cuff in the cuff colour when it contrasts).
+func _build_beanie_guide() -> void:
+	var sz := _size()
+	var g := Image.create_empty(sz.x, sz.y, false, Image.FORMAT_RGBA8)
+	var look := GarageLook.get_look()
+	var lift := func(c: Color) -> Color: return c.lerp(Color(0.5, 0.5, 0.53), 0.4) if c.get_luminance() < 0.25 else c
+	var body: Color = lift.call(GarageLook.col(look, "beanie_a"))
+	var cuff: Color = lift.call(GarageLook.col(look, "beanie_b")) if int(look["beanie_pattern"]) == 1 else body
+	var mesh: ArrayMesh = RiderSkin._mesh if RiderSkin._mesh else RiderSkin.build_mesh()
+	var want := RiderSkin.mat("beanie")
+	for si in mesh.get_surface_count():
+		if mesh.surface_get_material(si) != want:
+			continue
+		var arr := mesh.surface_get_arrays(si)
+		var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
+		var uv2: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV2]
+		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+		for t in range(0, idx.size(), 3):
+			var a := idx[t]
+			var b := idx[t + 1]
+			var c := idx[t + 2]
+			if uv2[a].x > 1.5:
+				continue                                   # pom-pom
+			var pa := uv[a] * Vector2(sz)
+			var pb := uv[b] * Vector2(sz)
+			var pc := uv[c] * Vector2(sz)
+			if maxf(maxf(pa.x, pb.x), pc.x) - minf(minf(pa.x, pb.x), pc.x) > sz.x * 0.5:
+				continue
+			_raster_tri(g, pa, pb, pc, cuff if (uv[a].y + uv[b].y + uv[c].y) / 3.0 > RiderSkin.BEANIE_CUFF_V else body)
+	_guide_img = g
+	_guide = ImageTexture.create_from_image(g)
+	_outline = ImageTexture.create_from_image(_edges(g))
+
+
+## A photo of a real beanie, wrapped round: the front photo across the front half of the
+## canvas (back for a back photo), each row stretched from the beanie's left edge to its right;
+## the crown takes the top of the photo. The other half, if still blank, takes the main colour.
+func _beanie_photo(img: Image, mask: PackedByteArray, box: Rect2i, main: Color, back: bool) -> void:
+	var w := img.get_width()
+	var sz := _size()
+	var quarter := sz.x / 4
+	const TOP := 0.14            # the crown above what a photo from the front shows
+	var row_span := func(py: int) -> Vector2i:
+		for d in box.size.y:
+			for yy: int in [py - d, py + d]:
+				if yy < box.position.y or yy >= box.end.y:
+					continue
+				var x0 := -1
+				var x1 := -1
+				for x in range(box.position.x, box.end.x):
+					if mask[yy * w + x] == 1:
+						if x0 < 0:
+							x0 = x
+						x1 = x
+				if x0 >= 0:
+					return Vector2i(x0, x1)
+		return Vector2i(box.position.x, box.end.x - 1)
+	for cy in sz.y:
+		var f := float(cy) / float(sz.y - 1)
+		var py := box.position.y + int(clampf((f - TOP) / (1.0 - TOP), 0.0, 1.0) * float(box.size.y - 1))
+		var span: Vector2i = row_span.call(py)
+		for k in quarter * 2:
+			var t := float(k) / float(quarter * 2 - 1)
+			var px := clampi(int(lerpf(span.x, span.y, t)), 0, w - 1)
+			var c := img.get_pixel(px, py)
+			if mask[py * w + px] != 1:
+				c = main
+			var cx := (quarter + k) if not back else (3 * quarter + k) % sz.x
+			_img.set_pixel(cx, cy, Color(c, 1.0))
+	# the other half: the beanie's main colour where nothing is drawn yet
+	for cy in sz.y:
+		for k in quarter * 2:
+			var cx := (3 * quarter + k) % sz.x if not back else quarter + k
+			if _img.get_pixel(cx, cy).a < 0.05:
+				_img.set_pixel(cx, cy, Color(main, 1.0))
+	_changed()
+
+
 func apply_photo(src: Image, back: bool) -> void:
 	var img := src.duplicate() as Image
 	if img.is_compressed():
@@ -890,6 +982,9 @@ func apply_photo(src: Image, back: bool) -> void:
 	var main := _main_colour(img, mask)
 
 	_push_undo()
+	if layer == "beanie":
+		_beanie_photo(img, mask, box, main, back)
+		return
 	var sz := _size()
 	var half := sz.x / 2
 	var x0 := half if back else 0

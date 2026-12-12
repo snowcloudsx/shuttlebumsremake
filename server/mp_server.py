@@ -16,7 +16,7 @@ Protocol (one WebSocket per rider):
     {"t":"hello","token","map","map_name","look"?,"join"?}   first message: sign in + pick room
     {"t":"chat","text"}                                       <= 120 chars, 1 per second
     {"t":"look","look"}                                       outfit / paint changed
-    {"t":"art","layer","h","d"}    outfit artwork (shirt/pants/helmet), base64 WebP <= 62000 chars;
+    {"t":"art","layer","h","d"}    outfit artwork (shirt/pants/helmet/beanie), base64 WebP <= 62000 chars;
                                    the look names each layer by hash ("art_<layer>": h or "")
   client -> server, binary: one pose packet (<= 1500 bytes, <= 25 a second)
   server -> client, text JSON:
@@ -63,7 +63,7 @@ SESSION_DAYS = 90
 IDLE_SECS = 25.0          # nothing heard (not even a pong) for this long: drop
 PING_SECS = 8.0
 MAX_LOOK = 4096           # bytes of look JSON
-ART_LAYERS = ("shirt", "pants", "helmet")
+ART_LAYERS = ("shirt", "pants", "helmet", "beanie")
 MAX_ART = 62000           # base64 chars of one artwork layer (WebP)
 ART_RATE = (6, 20.0)      # at most 6 artwork messages per 20 s per rider
 ART_HASH_RE = re.compile(r"[0-9a-f]{1,32}")
