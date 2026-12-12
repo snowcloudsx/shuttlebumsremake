@@ -50,6 +50,9 @@ const RAY_LEN := SUSP_UP + SUSP_DOWN + R
 ## down, in the wheel plane). A rock face or square step is met where the tyre really touches
 ## it, and the wheel rolls up it, instead of the tyre sinking in until the hub is over the edge.
 const EDGE_FEELERS := [30.0, 52.0, 74.0]
+static var edge_feelers_on := true      # test switch
+var edge_ticks := 0                     # physics ticks a wheel rode on an edge contact (telemetry)
+var edge_lean_ticks := 0                # ... of them while leaned past 15 deg
 const K_SPRING := 12000.0
 const C_COMP := 750.0
 const C_REB := 950.0
@@ -494,7 +497,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		var x_best := RAY_LEN - origin.distance_to(hit.position) if not hit.is_empty() else -1.0
 		var ground_n: Vector3 = hit.normal if not hit.is_empty() else Vector3.ZERO
 		var edge_n := Vector3.ZERO
-		if ctrl:
+		if ctrl and edge_feelers_on:
 			var travel := fwd if lv.dot(fwd) >= -0.3 else -fwd
 			var axis := right if travel == fwd else -right
 			var hub_w := xf * hub
@@ -526,6 +529,10 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		n_ground += 1
 		var p: Vector3 = hit.position
 		var n: Vector3 = hit.normal if edge_n == Vector3.ZERO else edge_n
+		if edge_n != Vector3.ZERO:
+			edge_ticks += 1
+			if absf(lean) > deg_to_rad(15.0):
+				edge_lean_ticks += 1
 		if not ctrl and up.dot(n) < 0.45:
 			# riderless and on its side: the wheel feeler grazes the ground and would read a
 			# huge compression. The frame / wheel collision shapes slide and tumble it instead.
