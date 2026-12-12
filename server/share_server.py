@@ -39,7 +39,8 @@ API (JSON; CORS is open so the web build can call it):
     GET  /api/times?track=<id>&limit=20      {times: [{id, rank, name, ms, splits, created}], total, version}
     GET  /api/times/<id>/ghost               the run's ghost (binary, see GHOST_MAGIC)
     POST /api/times  (auth) {track, version, ms, splits, ghost}  -> {id, rank, total, best, improved}
-  admin (header X-Admin-Token):
+  admin (header X-Admin-Token, or signed in as an account with users.admin = 1, set on the server:
+         sqlite3 share.db "UPDATE users SET admin = 1 WHERE id = <id>"; GET /api/me says admin: true):
     GET  /api/admin/reported
     POST /api/admin/items/<id>/hide | /unhide | /delete
     POST /api/admin/times/<id>/delete
@@ -152,7 +153,8 @@ def init_db(path: str) -> None:
     # columns added after the first release
     for table, col, decl in (("items", "owner", "INTEGER"), ("items", "version", "INTEGER NOT NULL DEFAULT 1"),
                              ("items", "updated", "REAL"), ("times", "user", "INTEGER"),
-                             ("users", "riding", "TEXT")):   # riding: set by mp_server.py while connected
+                             ("users", "riding", "TEXT"),    # riding: set by mp_server.py while connected
+                             ("users", "admin", "INTEGER NOT NULL DEFAULT 0")):  # moderator: may delete / hide anything
         have = [r["name"] for r in _db.execute("PRAGMA table_info(%s)" % table)]
         if col not in have:
             _db.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, col, decl))
@@ -332,8 +334,12 @@ class Handler(BaseHTTPRequestHandler):
         return u
 
     def is_admin(self) -> bool:
+        """The admin token, or a signed-in moderator account (users.admin = 1)."""
         tok = self.headers.get("X-Admin-Token", "")
-        return bool(ADMIN_TOKEN) and secrets.compare_digest(tok, ADMIN_TOKEN)
+        if ADMIN_TOKEN and tok and secrets.compare_digest(tok, ADMIN_TOKEN):
+            return True
+        u = self.user()
+        return u is not None and bool(u["admin"])
 
     def do_OPTIONS(self):
         self.send_response(204)
@@ -628,7 +634,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         with _db_lock:
             pending = _db.execute("SELECT COUNT(*) FROM friends WHERE b = ? AND accepted = 0", (u["id"],)).fetchone()[0]
-        self.reply(200, {"user": public_user(u), "friends_pending": pending})
+        self.reply(200, {"user": public_user(u), "friends_pending": pending, "admin": bool(u["admin"])})
 
     def change_password(self, ip: str):
         u = self.need_user()

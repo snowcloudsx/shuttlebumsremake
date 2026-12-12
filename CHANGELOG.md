@@ -7,6 +7,16 @@
   - A full-screen picture of the map you're loading, slowly drifting in.
   - The map's name and a line about it, a riding tip that changes every 5 s, and the progress along the bottom.
   - Pictures are in `assets/loading/<map key>.jpg`, made with the dev tour `-- --autotest <dir> --tour --terrain --time 16.5 --loading-shots` (`scripts/loading_shots_tour.gd`).
+- **Loading screen tip** sits in a small box (clay edge on the left), same place, smaller text.
+- **Community screen** in the main menu's style:
+  - Full screen, with a big title and a line under it, flat tabs, and Back.
+  - Maps show as picture cards in a grid (3 across on most screens): name, maker, likes, downloads, code, Ride / like / Report.
+  - My posts, Friends, Live rides and Account work as before inside the new layout.
+- **Moderators:** an account with `users.admin = 1` on the share server can delete anyone's map or outfit.
+  - The game shows Delete on every map card and every community outfit in the Garage to moderators.
+  - The server checks the account on every request, and `GET /api/me` returns `admin`.
+  - Moderators can also use the `/api/admin/*` endpoints (reported list, hide, unhide, delete times) with their sign-in.
+  - Meant for ogu. The flag is set on the server against that account's id, so another account named like it can't get it.
 - **New players start on Ridgelands**, not Green Hills (`Terrain.default_style`).
   - Players who already have a map save keep their map.
   - Switching to Green Hills, or resetting it, keeps you there: a blank save now records Green Hills too.

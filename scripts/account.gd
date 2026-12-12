@@ -11,6 +11,9 @@ const CFG := "user://account.cfg"
 static var token := ""
 static var user_name := ""
 static var user_id := 0
+## A moderator account (users.admin on the share server): may delete anyone's maps and outfits.
+## Read from GET /api/me by refresh_me(); never trusted by the server, only used to show buttons.
+static var is_admin := false
 static var server := ""
 static var _loaded := false
 static var _override := ""
@@ -59,6 +62,7 @@ static func _forget() -> void:
 	token = ""
 	user_name = ""
 	user_id = 0
+	is_admin = false
 	_save()
 
 
@@ -112,3 +116,14 @@ static func sign_out(host: Node) -> void:
 	if token != "":
 		await request(host, HTTPClient.METHOD_POST, "/api/auth/logout", {})
 	_forget()
+
+
+## Asks the server who you are (and marks you online); updates is_admin. Returns is_admin.
+static func refresh_me(host: Node) -> bool:
+	if not signed_in():
+		is_admin = false
+		return false
+	var r := await request(host, HTTPClient.METHOD_GET, "/api/me")
+	if r[0]:
+		is_admin = bool(r[2].get("admin", false))
+	return is_admin

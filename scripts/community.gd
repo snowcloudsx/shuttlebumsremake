@@ -35,7 +35,9 @@ var _live_t := 0.0
 var _sort := "new"
 var _offset := 0
 var _profile := ""            # browsing this rider's maps (from a name or the friends list)
-var _root: PanelContainer
+var _root: Control
+var _subtitle: Label
+var _grid: GridContainer      # browse: the map cards
 var _list: VBoxContainer
 var _status: Label
 var _search: LineEdit
@@ -90,6 +92,15 @@ func open(section := "maps") -> void:
 	var first := "map" if maps else ("live" if mp else ("friends" if Account.signed_in() else "account"))
 	_show_tab(first)
 	(_tab_buttons[first] as Button).grab_focus()
+	_check_admin()
+
+
+## Moderators get Delete on everything: ask the server, and redraw the cards if it changed.
+func _check_admin() -> void:
+	var was := Account.is_admin
+	await Account.refresh_me(self)
+	if Account.is_admin != was and visible and _tab == "map":
+		_refresh()
 
 
 func close() -> void:
@@ -161,6 +172,11 @@ func _update_account_tab() -> void:
 	(_tab_buttons["account"] as Button).text = "Account" if Account.signed_in() else "Sign in"
 	_title.text = "COMMUNITY MAPS" if _section == "maps" else ("MULTIPLAYER" if _section == "multiplayer" else (
 		Account.user_name.to_upper() if Account.signed_in() else "PROFILE"))
+	_subtitle.text = {"maps": "Trails built by other riders. Ride one, or share yours.",
+		"multiplayer": "See who's riding online and ride with them.",
+		"profile": "Your friends, your posts and your account."}.get(_section, "")
+	if Account.is_admin:
+		_subtitle.text += "   (moderator)"
 
 
 # ================================================================== browse
@@ -182,15 +198,111 @@ func _refresh(append := false) -> void:
 		return
 	if _profile != "" and not append:
 		_list.add_child(_profile_header(_profile))
+	if not append or _grid == null or not is_instance_valid(_grid):
+		_grid = GridContainer.new()
+		_grid.columns = _card_columns()
+		_grid.add_theme_constant_override("h_separation", 14)
+		_grid.add_theme_constant_override("v_separation", 14)
+		_list.add_child(_grid)
 	var items: Array = r[2].get("items", [])
 	for it: Dictionary in items:
-		_list.add_child(_item_row(it))
+		_grid.add_child(_item_card(it))
 	_offset += items.size()
 	_more.visible = bool(r[2].get("more", false))
 	if items.is_empty() and not append:
 		_set_status("%s hasn't shared any yet." % _profile if _profile != "" else "Nothing shared yet. Be the first!")
 	else:
 		_set_status("")
+
+
+func _card_columns() -> int:
+	var w := get_viewport().get_visible_rect().size.x
+	return 4 if w >= 2200.0 else (3 if w >= 1150.0 else 2)
+
+
+func _card_width() -> float:
+	var w := get_viewport().get_visible_rect().size.x - MARGIN_X * 2.0 - 24.0
+	var n := _card_columns()
+	return floorf((w - 14.0 * (n - 1)) / n)
+
+
+## A map in the browse grid: big picture, name, maker and counts, then Ride, like and report
+## (and Delete for moderators).
+func _item_card(it: Dictionary) -> Control:
+	var card := PanelContainer.new()
+	var sb := UiStyle.box(UiStyle.ROW, false)
+	sb.content_margin_left = 0
+	sb.content_margin_right = 0
+	sb.content_margin_top = 0
+	sb.content_margin_bottom = 10
+	card.add_theme_stylebox_override("panel", sb)
+	var w := _card_width()
+	card.custom_minimum_size.x = w
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 6)
+	card.add_child(col)
+	var thumb := TextureRect.new()
+	thumb.custom_minimum_size = Vector2(w, roundf(w * 9.0 / 16.0))
+	thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	thumb.clip_contents = true
+	col.add_child(thumb)
+	if it.get("has_thumb", false):
+		_load_thumb(int(it.id), thumb)
+	var body := VBoxContainer.new()
+	body.add_theme_constant_override("separation", 2)
+	var pad := MarginContainer.new()
+	for side: String in ["left", "right"]:
+		pad.add_theme_constant_override("margin_" + side, 12)
+	pad.add_child(body)
+	col.add_child(pad)
+	var title := UiStyle.label(str(it.name), 22, UiStyle.TEXT)
+	title.add_theme_font_override("font", UiStyle.bold_font())
+	title.clip_text = true
+	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	body.add_child(title)
+	var meta := HBoxContainer.new()
+	meta.add_theme_constant_override("separation", 10)
+	body.add_child(meta)
+	if it.get("owned", false):
+		var by := LinkButton.new()
+		by.text = "by " + str(it.author)
+		by.add_theme_font_size_override("font_size", 15)
+		by.add_theme_color_override("font_color", UiStyle.ORANGE)
+		by.tooltip_text = "See everything %s shared" % it.author
+		by.pressed.connect(func() -> void: _open_profile(str(it.author)))
+		meta.add_child(by)
+	else:
+		meta.add_child(UiStyle.label("by %s" % it.author, 15, UiStyle.DIM))
+	meta.add_child(Icons.stats([["heart", str(int(it.likes))], ["download", str(int(it.downloads))],
+		["", "code %s" % it.code]], 14, UiStyle.DIM))
+	var acts := HBoxContainer.new()
+	acts.add_theme_constant_override("separation", 6)
+	body.add_child(acts)
+	var ride := _button("Ride" if it.kind == "map" else "Wear")
+	ride.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ride.pressed.connect(func() -> void: _download(int(it.id), str(it.name)))
+	acts.add_child(ride)
+	var like := _button("")
+	Icons.on_button(like, "heart", 16)
+	like.tooltip_text = "Like"
+	like.custom_minimum_size.x = 44
+	like.pressed.connect(func() -> void:
+		var r := await _request(HTTPClient.METHOD_POST, "/api/items/%d/like" % int(it.id), {})
+		_set_status("Liked “%s”" % it.name if r[0] else str(r[2].get("error", ""))))
+	acts.add_child(like)
+	var report := _button("Report")
+	report.pressed.connect(func() -> void:
+		var r := await _request(HTTPClient.METHOD_POST, "/api/items/%d/report" % int(it.id), {})
+		_set_status("Reported. Thanks!" if r[0] else str(r[2].get("error", ""))))
+	acts.add_child(report)
+	if Account.is_admin:
+		var del := _button("Delete")
+		del.tooltip_text = "Moderator: delete this for everyone"
+		del.add_theme_color_override("font_color", UiStyle.ORANGE)
+		del.pressed.connect(func() -> void: _delete_item(it, del))
+		acts.add_child(del)
+	return card
 
 
 func _item_row(it: Dictionary, mine := false) -> Control:
@@ -509,14 +621,17 @@ func _delete_item(it: Dictionary, button: Button) -> void:
 	if _confirm_delete != int(it.id):
 		_confirm_delete = int(it.id)
 		button.text = "Sure?"
-		_set_status("Press Sure? to delete “%s” for everyone (its leaderboard goes too)." % it.name)
+		_set_status("Press Sure? to delete “%s” by %s for everyone (its leaderboard goes too)." % [it.name, it.author])
 		return
 	_confirm_delete = 0
 	var r := await _request(HTTPClient.METHOD_POST, "/api/items/%d/delete" % int(it.id), {})
 	if not r[0]:
 		_set_status(str(r[2].get("error", "delete failed")))
 		return
-	await _show_mine()
+	if _tab == "mine":
+		await _show_mine()
+	else:
+		await _refresh()
 	_set_status("Deleted “%s”." % it.name)
 
 
@@ -896,24 +1011,48 @@ func _note(text: String) -> Label:
 	return l
 
 
+const MARGIN_X := 72.0
+
+
 func _build() -> void:
-	_root = PanelContainer.new()
+	# full screen in the main menu's style: dark over the world, big title top left, flat tabs
+	_root = ColorRect.new()
+	(_root as ColorRect).color = Color(0.035, 0.028, 0.022, 0.94)
 	_root.theme = UiStyle.theme()
-	_root.add_theme_stylebox_override("panel", UiStyle.panel())
-	_root.set_anchors_preset(Control.PRESET_CENTER)
-	_root.custom_minimum_size = Vector2(880, 620)
-	_root.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_root.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_root.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(_root)
+	var margin := MarginContainer.new()
+	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	margin.add_theme_constant_override("margin_left", int(MARGIN_X))
+	margin.add_theme_constant_override("margin_right", int(MARGIN_X))
+	margin.add_theme_constant_override("margin_top", 48)
+	margin.add_theme_constant_override("margin_bottom", 36)
+	_root.add_child(margin)
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 8)
-	_root.add_child(col)
+	col.add_theme_constant_override("separation", 10)
+	margin.add_child(col)
 
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 6)
-	_title = UiStyle.label("COMMUNITY", 26, Color.WHITE)
-	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(_title)
+	var titles := VBoxContainer.new()
+	titles.add_theme_constant_override("separation", -4)
+	titles.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(titles)
+	_title = UiStyle.heading("COMMUNITY", 72)
+	titles.add_child(_title)
+	_subtitle = UiStyle.label("", 18, UiStyle.DIM)
+	titles.add_child(_subtitle)
+	var close_b := _button("Back")
+	close_b.custom_minimum_size = Vector2(110, 40)
+	close_b.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	close_b.pressed.connect(close)
+	head.add_child(close_b)
+	col.add_child(head)
+
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 6)
+	col.add_child(tabs)
 	for e: Array in [["map", "Browse"], ["live", "Live rides"], ["friends", "Friends"], ["mine", "My maps"], ["account", "Sign in"]]:
 		var b := _button(e[1])
 		b.toggle_mode = true
@@ -922,11 +1061,12 @@ func _build() -> void:
 			_profile = ""
 			_show_tab(t))
 		_tab_buttons[t] = b
-		head.add_child(b)
-	var close_b := _button("Close")
-	close_b.pressed.connect(close)
-	head.add_child(close_b)
-	col.add_child(head)
+		b.custom_minimum_size = Vector2(120, 38)
+		tabs.add_child(b)
+	var rule := ColorRect.new()
+	rule.color = Color(1, 1, 1, 0.08)
+	rule.custom_minimum_size.y = 1
+	col.add_child(rule)
 
 	_share_row = HBoxContainer.new()
 	_share_row.add_theme_constant_override("separation", 6)
@@ -984,7 +1124,7 @@ func _build() -> void:
 	_more.pressed.connect(func() -> void: _refresh(true))
 	inner.add_child(_more)
 
-	_status = UiStyle.label("", 14, UiStyle.ORANGE)
+	_status = UiStyle.label("", 16, UiStyle.ORANGE)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(_status)
 

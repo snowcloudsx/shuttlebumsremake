@@ -108,23 +108,34 @@ func _init(map_name: String) -> void:
 	var line := UiStyle.label(str(TAGLINES.get(map_name, "")), 26, UiStyle.TEXT)
 	info.add_child(line)
 
-	# bottom right: a riding tip
+	# bottom right: a riding tip in a small box
+	var tip_panel := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.035, 0.028, 0.022, 0.72)
+	sb.border_width_left = 3            # a clay accent down the left edge only
+	sb.border_color = UiStyle.ORANGE
+	sb.set_corner_radius_all(4)
+	sb.content_margin_left = 14
+	sb.content_margin_right = 14
+	sb.content_margin_top = 8
+	sb.content_margin_bottom = 10
+	tip_panel.add_theme_stylebox_override("panel", sb)
+	tip_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	tip_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	tip_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	tip_panel.offset_right = -MARGIN
+	tip_panel.offset_bottom = -MARGIN - 64.0
+	tip_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(tip_panel)
 	var tip_box := VBoxContainer.new()
-	tip_box.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	tip_box.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	tip_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	tip_box.offset_right = -MARGIN
-	tip_box.offset_bottom = -MARGIN - 64.0
-	tip_box.add_theme_constant_override("separation", 4)
-	_root.add_child(tip_box)
-	var tip_head := UiStyle.label("TIP", 20, UiStyle.ORANGE)
+	tip_box.add_theme_constant_override("separation", 2)
+	tip_panel.add_child(tip_box)
+	var tip_head := UiStyle.label("TIP", 14, UiStyle.ORANGE)
 	tip_head.add_theme_font_override("font", UiStyle.bold_font())
-	tip_head.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	tip_box.add_child(tip_head)
-	_tip = UiStyle.label(TIPS[_tip_i], 24, UiStyle.TEXT)
-	_tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_tip = UiStyle.label(TIPS[_tip_i], 17, UiStyle.TEXT)
 	_tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_tip.custom_minimum_size = Vector2(520, 0)
+	_tip.custom_minimum_size = Vector2(340, 0)
 	tip_box.add_child(_tip)
 
 	# along the bottom: what's loading, how far, and the bar

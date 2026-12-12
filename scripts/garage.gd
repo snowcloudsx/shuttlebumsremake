@@ -615,17 +615,17 @@ func _update_outfit(it: Dictionary) -> void:
 	_say("Updated “%s” with what you're wearing now." % it.name)
 
 
-func _delete_outfit(it: Dictionary, button: Button) -> void:
+func _delete_outfit(it: Dictionary, button: Button, mine := true) -> void:
 	if _confirm_delete != int(it.id):
 		_confirm_delete = int(it.id)
 		button.text = "Sure?"
-		_say("Press Sure? to delete “%s” for everyone." % it.name)
+		_say("Press Sure? to delete “%s” by %s for everyone." % [it.name, it.author])
 		return
 	var r := await Account.request(self, HTTPClient.METHOD_POST, "/api/items/%d/delete" % int(it.id), {})
 	if not r[0]:
 		_say(str(r[2].get("error", "delete failed")))
 		return
-	_show_tab(UPLOAD)
+	_show_tab(UPLOAD if mine else OUTFITS)
 	_say("Deleted “%s”." % it.name)
 
 
@@ -657,6 +657,9 @@ func _build_outfits() -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
 	_list.add_child(box)
+	await Account.refresh_me(self)       # moderators get Delete on every outfit
+	if not is_instance_valid(box):
+		return
 	var q := "/api/items?kind=outfit&sort=%s&limit=40" % _outfit_sort
 	if _outfit_search != "":
 		q += "&q=" + _outfit_search.uri_encode()
@@ -712,6 +715,11 @@ func _outfit_row(it: Dictionary, mine: bool) -> Control:
 	h.add_child(like)
 	var wear := _button("Wear", func() -> void: _wear(it), 14, true)
 	h.add_child(wear)
+	if Account.is_admin:
+		var del := _button("Delete", Callable(), 13)
+		del.tooltip_text = "Moderator: delete this for everyone"
+		del.pressed.connect(func() -> void: _delete_outfit(it, del, false))
+		h.add_child(del)
 	return row
 
 
