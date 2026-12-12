@@ -833,11 +833,12 @@ func _tune_row(label: String, key: String, lo: int, hi: int, help: String) -> vo
 
 
 ## Bagginess slider: 0 skin tight .. 30 as the style is cut .. 100 the baggiest thing ever.
-## The mesh is rebuilt when you let go of the slider (or on each step from keys / a pad).
+## A tick marks the default (as cut), the slider snaps to it when dragged close, and Default
+## puts it back. The mesh is rebuilt when you let go of the slider (or on each step from keys / a pad).
 func _fit_row(key: String) -> void:
 	var row := HBoxContainer.new()
 	var l := _text("Bagginess", 15, Color.WHITE)
-	l.custom_minimum_size = Vector2(150, 0)
+	l.custom_minimum_size = Vector2(110, 0)
 	row.add_child(l)
 	var s := HSlider.new()
 	s.min_value = 0
@@ -846,10 +847,21 @@ func _fit_row(key: String) -> void:
 	s.value = float(_look.get(key, RiderSkin.FIT_DEFAULT))
 	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	s.tooltip_text = "Skin tight on the left, as the style is cut in the middle-left, the baggiest thing ever on the right."
+	s.tooltip_text = "Skin tight on the left, the default (as the style is cut) at the tick, the baggiest thing ever on the right."
 	row.add_child(s)
+	var tick := Control.new()
+	tick.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tick.set_anchors_preset(Control.PRESET_FULL_RECT)
+	tick.draw.connect(func() -> void:
+		var g := s.get_theme_icon("grabber").get_width()
+		var x := lerpf(g * 0.5, tick.size.x - g * 0.5, float(RiderSkin.FIT_DEFAULT) / 100.0)
+		var my := tick.size.y * 0.5
+		tick.draw_line(Vector2(x, my - 9.0), Vector2(x, my - 4.0), Color(1, 1, 1, 0.8), 2.0)
+		tick.draw_line(Vector2(x, my + 4.0), Vector2(x, my + 9.0), Color(1, 1, 1, 0.8), 2.0))
+	tick.resized.connect(tick.queue_redraw)
+	s.add_child(tick)
 	var v := _text(_fit_name(int(s.value)), 15, Color.WHITE)
-	v.custom_minimum_size = Vector2(110, 0)
+	v.custom_minimum_size = Vector2(84, 0)
 	v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	row.add_child(v)
 	var apply := func() -> void:
@@ -857,6 +869,9 @@ func _fit_row(key: String) -> void:
 			_look[key] = int(s.value)
 			_changed()
 	s.value_changed.connect(func(x: float) -> void:
+		if s.has_meta("dragging") and x != RiderSkin.FIT_DEFAULT and absf(x - RiderSkin.FIT_DEFAULT) <= 3.0:
+			s.value = RiderSkin.FIT_DEFAULT          # snap onto the default
+			return
 		v.text = _fit_name(int(x))
 		if not s.has_meta("dragging"):
 			apply.call())
@@ -864,6 +879,18 @@ func _fit_row(key: String) -> void:
 	s.drag_ended.connect(func(_c: bool) -> void:
 		s.remove_meta("dragging")
 		apply.call())
+	var reset := Button.new()
+	reset.text = "Default"
+	reset.flat = true
+	reset.add_theme_font_size_override("font_size", 13)
+	for st: String in ["font_color", "font_focus_color"]:
+		reset.add_theme_color_override(st, Color(1, 1, 1, 0.6))
+	for st: String in ["font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
+		reset.add_theme_color_override(st, Color(1, 1, 1))
+	reset.focus_mode = Control.FOCUS_ALL
+	reset.tooltip_text = "Back to the default bagginess (as the style is cut)."
+	reset.pressed.connect(func() -> void: s.value = RiderSkin.FIT_DEFAULT)
+	row.add_child(reset)
 	_list.add_child(row)
 
 

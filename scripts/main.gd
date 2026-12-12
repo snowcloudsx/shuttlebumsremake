@@ -13,6 +13,9 @@ var cam: ChaseCam
 var hud: Hud
 var ragdoll: Ragdoll
 var ambience: Ambience
+## Background music: loops through the menus and while riding (Settings > Sound > Music).
+var music: AudioStreamPlayer
+const MUSIC_PATH := "res://assets/audio/loam bg music.mp3"
 var build: BuildMode
 var ride_audio: RideAudio
 var replay: RideReplay
@@ -443,6 +446,14 @@ func _setup_env() -> void:
 	ambience = Ambience.new()
 	ambience.weather = weather
 	add_child(ambience)
+	if ResourceLoader.exists(MUSIC_PATH) and not _auto:
+		music = AudioStreamPlayer.new()
+		music.name = "Music"
+		music.stream = load(MUSIC_PATH)
+		music.process_mode = Node.PROCESS_MODE_ALWAYS     # keeps playing in paused menus
+		music.volume_db = _music_db(0.5)
+		add_child(music)
+		music.play()
 	weather.setup(env, sun)
 	if canopy:
 		canopy.weather = weather
@@ -633,6 +644,11 @@ func _ride_route(rollers: bool) -> void:
 	reset_bike()
 
 
+## Music slider 0..1 -> dB, a little under the ride sounds at the default 0.5.
+static func _music_db(v: float) -> float:
+	return linear_to_db(maxf(v, 0.0001) * 0.7)
+
+
 func _apply_settings() -> void:
 	var s := hud.settings
 	if _web:
@@ -649,6 +665,10 @@ func _apply_settings() -> void:
 	ride_audio.volume = s["ride_volume"]
 	if ambience:
 		ambience.volume = float(s.get("amb_volume", 0.7))
+	if music:
+		var mv := float(s.get("music_volume", 0.5))
+		music.volume_db = _music_db(mv)
+		music.stream_paused = mv <= 0.0
 	bike.steer_sensitivity = s["steer_sens"]
 	bike.whip_strength = s["whip_strength"]
 	bike.pop_strength = s["pop_strength"]

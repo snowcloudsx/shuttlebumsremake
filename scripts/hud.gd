@@ -21,7 +21,7 @@ const HINTS_FOR := 10.0          # seconds the control hints stay up at the star
 
 var settings := {
 	"cam_distance": 4.3, "cam_height": 1.6, "fov": 70.0, "fisheye": 0.3, "head_look": 1,
-	"ride_motion": 0.8, "ride_volume": 0.8, "amb_volume": 0.7,
+	"ride_motion": 0.8, "ride_volume": 0.8, "amb_volume": 0.7, "music_volume": 0.5,
 	"steer_sens": 1.0, "whip_strength": 1.0, "pop_strength": 1.0,
 	"invert_lean": false, "show_controls": true, "show_telemetry": false,
 	"qe_whips": true, "air_controls": true, "legacy_turning": false, "ghost": true, "online": true, "show_riders": true,
@@ -536,6 +536,7 @@ func _build_menu() -> void:
 	left.add_child(UiStyle.section("Sound"))
 	_slider(left, "Ride volume", "ride_volume", 0.0, 1.0, 0.05)
 	_slider(left, "Ambience", "amb_volume", 0.0, 1.0, 0.05)
+	_slider(left, "Music", "music_volume", 0.0, 1.0, 0.05)
 	left.add_child(UiStyle.section("Riding"))
 	_slider(left, "Steering", "steer_sens", 0.4, 1.6, 0.05)
 	_slider(left, "Whip strength", "whip_strength", 0.4, 1.6, 0.05)
