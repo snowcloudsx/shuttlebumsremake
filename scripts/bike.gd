@@ -1331,6 +1331,13 @@ func _process(delta: float) -> void:
 	rider.crank = _crank
 	if airborne and not body_pose.is_empty():   # feet level the cranks the way the pose says
 		_crank = lerp_angle(_crank, deg_to_rad(float(body_pose["cranks"])), 1.0 - exp(-6.0 * delta))
+	elif not body_pose.is_empty() and not is_crashed and in_throttle <= 0.05:
+		# coasting: the feet bring the pedals level (physicsExampleB: standing on level cranks),
+		# whichever foot is nearer the front stays in front
+		var want := deg_to_rad(float(body_pose["cranks"]))
+		if absf(angle_difference(_crank, want + PI)) < absf(angle_difference(_crank, want)):
+			want += PI
+		_crank = lerp_angle(_crank, want, 1.0 - exp(-4.0 * delta))
 	_apply_body_to_rider()
 	if rider.visible:
 		rider.update_pose()

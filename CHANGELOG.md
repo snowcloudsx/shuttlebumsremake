@@ -1,5 +1,16 @@
 # Changelog
 
+## Beta — 2026-12-12: riding posture
+
+The riding stance is matched to the physicsExampleB clip: standing over the bike in the attack position, no longer squatting low and hunched.
+
+- **Hips higher and back** over the rear, legs long. The pelvis rises about 5 cm, and the front knee straightens from about 125° to 160°.
+- **Back hinged forward about 52°**, down from 61°, and flat rather than curled: the pelvis follows the back more (rider_skin.gd 0.40/0.60 → 0.65/0.35). The head stays up.
+- **Arms reach longer to the bars:** the elbows open from about 90° to 115°, and point out wider (elbow-out 36° → 50°).
+- **Level pedals when coasting:** the feet bring the cranks level as soon as you stop pedalling, keeping whichever foot was in front. Before, the cranks stayed wherever pedalling left them, so one knee often folded up high.
+- Air, carve, preload, landing and weight-back poses keep their own values. The lean and weight-forward poses inherit the new stance.
+- Dev tool: `-- --autotest <dir> --tour --pose-tour [--tag x]` photographs the rider pedalling and coasting from the side, three-quarter rear and front, and prints the pelvis, torso, knee and elbow angles (`scripts/rider_pose_tour.gd`).
+
 ## Beta — 2026-12-12: replay clip editor
 
 The replay is now edited as a video: a list of **clips** (parts of runs) in any order. Camera cuts, slow motion and keyframes stay attached to the footage, so they move with a clip. Titles sit on the video's own clock.

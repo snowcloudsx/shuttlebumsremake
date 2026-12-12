@@ -1485,6 +1485,9 @@ func _tour(delta: float) -> void:
 	if OS.get_cmdline_user_args().has("--replay-tour"):
 		_replay_tour(t, delta)
 		return
+	if OS.get_cmdline_user_args().has("--pose-tour"):
+		preload("res://scripts/rider_pose_tour.gd").step(self, t, delta)
+		return
 	if OS.get_cmdline_user_args().has("--editor-tour"):
 		preload("res://scripts/replay_editor_tour.gd").step(self, t, delta)
 		return

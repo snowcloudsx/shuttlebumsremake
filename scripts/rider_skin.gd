@@ -761,7 +761,7 @@ func _pose(ends: Callable, level_feet: bool) -> void:
 	var thigh: Vector3 = ((tl[1] as Vector3) - (tl[0] as Vector3)) + ((tr[1] as Vector3) - (tr[0] as Vector3))
 	var pel_y := y
 	if thigh.length_squared() > 1e-4:
-		pel_y = (y * 0.40 - thigh.normalized() * 0.60).normalized()
+		pel_y = (y * 0.65 - thigh.normalized() * 0.35).normalized()
 	var pel_x := (x - pel_y * x.dot(pel_y)).normalized()
 	var pelvis := Basis(pel_x, pel_y, pel_x.cross(pel_y))
 	var chest := spine * Basis(Vector3.RIGHT, -BACK_ROUND)   # rounding of the upper back (shoulders hunched)

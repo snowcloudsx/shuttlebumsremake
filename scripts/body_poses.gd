@@ -82,8 +82,8 @@ const DEFAULTS := {
 ## the hips - hips high and back, legs long, chest low over the bars; the old stance stood bolt
 ## upright).
 ## Body params only for the ground poses; the elbow / knee look for every pose.
-const STANCE := {"chest": -22.0, "lower": 0.07, "fwd": 0.12}
-const STANCE_LOOK := {"elbow_out_l": 36.0, "elbow_out_r": 36.0, "knee_out_l": 15.0, "knee_out_r": 15.0}
+const STANCE := {"chest": -13.0, "lower": 0.0, "fwd": 0.14}
+const STANCE_LOOK := {"elbow_out_l": 50.0, "elbow_out_r": 50.0, "knee_out_l": 15.0, "knee_out_r": 15.0}
 
 ## settings toggles ("WHIPS IN THE AIR")
 static var use_whips_in_air := true
