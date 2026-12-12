@@ -80,7 +80,8 @@ func _ready() -> void:
 	if not _auto and render_job == "":
 		# loading screen: the world is built a step at a time with a frame drawn in between;
 		# nothing rides or reads input until it's done
-		_loader = LoadingScreen.new(Terrain.STYLE_NAMES[clampi(Terrain.saved_style(), 0, Terrain.STYLE_NAMES.size() - 1)])
+		var style := clampi(Terrain.saved_style(), 0, Terrain.STYLE_NAMES.size() - 1)
+		_loader = LoadingScreen.new(Race.community_map_name(), style)
 		get_tree().root.add_child.call_deferred(_loader)
 		_was_paused = get_tree().paused
 		get_tree().paused = true

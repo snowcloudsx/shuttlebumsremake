@@ -8,6 +8,11 @@
   - The map's name and a line about it, a riding tip that changes every 5 s, and the progress along the bottom.
   - Pictures are in `assets/loading/<map key>.jpg`, made with the dev tour `-- --autotest <dir> --tour --terrain --time 16.5 --loading-shots` (`scripts/loading_shots_tour.gd`).
 - **Loading screen tip** sits in a small box (clay edge on the left), same place, smaller text.
+- **Loading screen layout:**
+  - The line under the map name is gone, and the spacing is tighter.
+  - A downloaded community map shows its own name under "LOAM · COMMUNITY MAP" (`Race.community_map_name()`). It shows only while the map file is the one downloaded: `track.cfg` keeps the file's sha256.
+  - Long names shrink to fit beside the tip.
+  - Maps downloaded before this update show the ground's name until they're downloaded again.
 - **Community screen** in the main menu's style:
   - Full screen, with a big title and a line under it, flat tabs, and Back.
   - Maps show as picture cards in a grid (3 across on most screens): name, maker, likes, downloads, code, Ride / like / Report.

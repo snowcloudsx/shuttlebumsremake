@@ -213,7 +213,26 @@ static func remember_map(id: int, map_name: String, sig := "", version := 1) -> 
 	cf.set_value("map", "name", map_name)
 	cf.set_value("map", "sig", sig)
 	cf.set_value("map", "version", version)
+	cf.set_value("map", "file", _save_file_hash())
 	cf.save(TRACK_FILE)
+
+
+## The community map's name if the map on disk is still exactly that download / share (its save
+## file unchanged since), else "". Read before the world is built (the loading screen).
+static func community_map_name() -> String:
+	var cf := ConfigFile.new()
+	if cf.load(TRACK_FILE) != OK or int(cf.get_value("map", "id", 0)) <= 0:
+		return ""
+	var want := str(cf.get_value("map", "file", ""))
+	if want == "" or want != _save_file_hash():
+		return ""
+	return str(cf.get_value("map", "name", ""))
+
+
+static func _save_file_hash() -> String:
+	if not FileAccess.file_exists(Terrain.SAVE_PATH):
+		return ""
+	return FileAccess.get_sha256(Terrain.SAVE_PATH)
 
 
 ## Which map this is, for riding together (Net): {key, name}. A shared map, unchanged since
