@@ -136,6 +136,9 @@ var steer_sensitivity := 1.0
 var whip_strength := 1.0
 var pop_strength := 1.0
 var beta_whip := false
+## Settings > Riding > Legacy turning: the pre-December-11 handling (36 deg lean cap, slower
+## lean-in, no turn-in assist, plain grip). The constants above are the current (fast) values.
+var legacy_turning := false
 
 # ---- inputs (written by Main every frame)
 var in_throttle := 0.0
@@ -373,7 +376,8 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 	var bank := 0.0
 	if since_ground < 0.25 and flat_right.length_squared() > 0.01:
 		bank = asin(clampf(avg_normal.dot(flat_right.normalized()), -1.0, 1.0)) * turn_side
-	var lean_cap := clampf(deg_to_rad(LEAN_FLAT) + maxf(bank, 0.0) * 0.9, deg_to_rad(LEAN_FLAT), deg_to_rad(LEAN_MAX))
+	var lean_flat := deg_to_rad(36.0 if legacy_turning else LEAN_FLAT)
+	var lean_cap := clampf(lean_flat + maxf(bank, 0.0) * 0.9, lean_flat, deg_to_rad(LEAN_MAX))
 	# shlarp: throw it in past the grip with the brake on (rear tyre's grip goes to braking, so
 	# the back steps out); scales in over ~0.25 s, out over ~0.4 s
 	# triggered on purpose: steer + body lean (arrows / whip input) toward the turn. Braking in a
@@ -385,9 +389,10 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 	lean_cap = lerpf(lean_cap, minf(lean_cap + deg_to_rad(SLIDE_EXTRA), deg_to_rad(SLIDE_LEAN)), slide)
 	var max_lean := lean_cap * f_spd
 	# coming back up out of a shlarp the rider lifts the bike slowly (user: slower return)
-	var lean_rate_max := LEAN_IN_RATE
+	var lean_in_rate := 3.4 if legacy_turning else LEAN_IN_RATE
+	var lean_rate_max := lean_in_rate
 	if slide > 0.0 and absf(steer_cmd * max_lean) < absf(lean_target):
-		lean_rate_max = lerpf(LEAN_IN_RATE, SLIDE_LIFT_RATE, smoothstep(0.0, 0.3, slide))
+		lean_rate_max = lerpf(lean_in_rate, SLIDE_LIFT_RATE, smoothstep(0.0, 0.3, slide))
 	lean_target = move_toward(lean_target, steer_cmd * max_lean, dt * lean_rate_max)
 	# laid over relative to the ground, the fork's steer turns the bike less along the ground
 	# (by ~cos of that lean): steer more to match, or the bike leans a lot but turns wide
@@ -421,7 +426,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 	# (a banked berm holds far more turn than flat ground: count the bank's support too, or at
 	# speed the fork is clamped to ~4 deg and the bike can neither bite into the berm nor flick
 	# from one lean to the other)
-	var grip_acc := 9.81 * (MU * lerpf(CORNER_GRIP, 1.0, slide) * 0.95 + tan(clampf(absf(bank), 0.0, deg_to_rad(LEAN_MAX))))
+	var grip_acc := 9.81 * (MU * lerpf(_corner_grip(), 1.0, slide) * 0.95 + tan(clampf(absf(bank), 0.0, deg_to_rad(LEAN_MAX))))
 	max_st = minf(max_st, atan(WHEELBASE * grip_acc / (maxf(spd * spd, 0.01) * rel_cos)))
 	if not ctrl:
 		st_cmd = 0.0
@@ -599,7 +604,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		var assist := _land_k * (1.0 - smoothstep(deg_to_rad(40.0), deg_to_rad(60.0), crossed))
 		var fv := Vector2(f_lat * lerpf(1.0, LAND_SCRUB, assist), f_long)
 		var fmax := MU * fs
-		var cg := lerpf(CORNER_GRIP, 1.0, sl)
+		var cg := lerpf(_corner_grip(), 1.0, sl)
 		var fe := Vector2(fv.x / cg, fv.y)
 		if fe.length() > fmax:
 			fe = fe.normalized() * fmax
@@ -715,7 +720,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			tq -= signf(rel_lean) * guard * (2600.0 + 500.0 * maxf(lean_rate * signf(lean), 0.0))
 			st.apply_torque(fwd * tq)
 			# turn-in assist: on both wheels, steering, not sliding
-			if TURN_ASSIST > 0.0 and riding > 0.0 and slide < 0.05 and spd > 2.0:
+			if not legacy_turning and TURN_ASSIST > 0.0 and riding > 0.0 and slide < 0.05 and spd > 2.0:
 				var want_yaw := -9.81 * tan(lean_target) / maxf(spd, 3.0)
 				var have_yaw := av.dot(avg_normal)
 				var t_turn := clampf((want_yaw - have_yaw) * TURN_ASSIST_GAIN, -TURN_ASSIST_MAX, TURN_ASSIST_MAX)
@@ -773,6 +778,10 @@ func air_pitch_input() -> float:
 	if beta_whip:
 		return clampf(in_brake - in_throttle + in_pitch * 0.55, -1.0, 1.0)
 	return in_pitch
+
+
+func _corner_grip() -> float:
+	return 1.0 if legacy_turning else CORNER_GRIP
 
 
 func _air_control(st: PhysicsDirectBodyState3D, fwd: Vector3, right: Vector3, up: Vector3, lv: Vector3, av: Vector3) -> void:

@@ -24,7 +24,7 @@ var settings := {
 	"ride_motion": 0.8, "ride_volume": 0.8, "amb_volume": 0.7,
 	"steer_sens": 1.0, "whip_strength": 1.0, "pop_strength": 1.0,
 	"invert_lean": false, "show_controls": true, "show_telemetry": false,
-	"qe_whips": true, "air_controls": true, "ghost": true, "online": true, "show_riders": true,
+	"qe_whips": true, "air_controls": true, "legacy_turning": false, "ghost": true, "online": true, "show_riders": true,
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true,
 }
 
@@ -544,6 +544,7 @@ func _build_menu() -> void:
 	_check(left, "Q / E whips (LB / RB)", "qe_whips")
 	_check(left, "Controller vibration", "vibration")
 	_check(left, "Front / rear air controls", "air_controls")
+	_check(left, "Legacy turning (slower, before the Dec 11 update)", "legacy_turning")
 	_check(left, "Show control hints", "show_controls")
 	_check(left, "Show ghost in timed runs", "ghost")
 	_check(left, "Show telemetry (T / R stick click)", "show_telemetry")
