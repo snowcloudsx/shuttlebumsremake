@@ -1,5 +1,13 @@
 # Changelog
 
+## Build 202612122317 — deployed to production 2026-12-12 night (Windows + Linux + web)
+
+- **Trains fixed:** slot numbers arrive from JSON as floats, so nobody's turn matched and runs never reset (`TrainRun._ints()`).
+- **Pause > Train** (`train_menu.gd`): invite riders, kick, start run, gap, leave, disband. Invite prompt with a chime and Accept / Decline; shared 3-2-1 with beeps; "Stopped: out in N" warning. Pausing or opening the Workshop during a run sits you out; train riders always show.
+- **Settings > Controls** (`keybinds.gd`, `user://keybinds.cfg`): rebind keyboard and controller, hints and tips follow the binds. Controller options moved from Riding to Controls; Invert stick rear whip shows only with front / rear air controls.
+- **Stick rear whip** direction fixed (Invert stick rear whip, on by default); Analog whips covers the rear whip in the air.
+- **Workshop Delete:** "Delete" was missing from `TOOL_NAMES`, so the tool couldn't be picked. Flags and gates can be picked by pointing at them; gates count along their full width.
+
 ## Build 202612122133 — deployed to production 2026-12-12 evening (Windows + Linux + web)
 
 - **Suspension presets** (Settings > Riding > Suspension): Original, Firm (the new default: firmer and progressive, so small rocks no longer bottom it out) and Stiff.
