@@ -26,8 +26,8 @@ const SEAT_CLUSTER := Vector3(0, 0.45, 0.24)
 # ---- V10 visual model (visual only; physics still uses the raycast wheels above)
 # assets/v10/v10.glb is baked (topped out, both wheels fully extended) with its hubs on
 # HUB_REAR / HUB_FRONT in *model* space. The suspension tops out at _hub_y = -SUSP_DOWN, so the
-# model is mounted V10_DROP lower in bike space; at ride sag (~-0.06) the fork/shock are ~20%
-# into their travel and the lowers never slide out of the stanchions.
+# model is mounted V10_DROP lower in bike space; at ride sag (fork ~9%, shock ~17%) the fork/shock
+# are only that far into their travel and the lowers never slide out of the stanchions.
 # Rig nodes: Frame, Swingarm/RearWheel/RearSpin, Steer/{ForkUpper, Bars, ForkLower/FrontWheel/FrontSpin}, Cranks/{PedalL, PedalR}
 # Model credit: "Santa Cruz V10 DH bicycle" (Sketchfab, CC-BY), see CREDITS.md
 const V10_SCENE := "res://assets/v10/v10.glb"
@@ -53,11 +53,34 @@ const EDGE_FEELERS := [30.0, 52.0, 74.0]
 static var edge_feelers_on := true      # test switch
 var edge_ticks := 0                     # physics ticks a wheel rode on an edge contact (telemetry)
 var edge_lean_ticks := 0                # ... of them while leaned past 15 deg
-const K_SPRING := 12000.0
-const C_COMP := 750.0
+## Stock suspension, chosen in Settings > Riding > Suspension (the garage tuning multiplies it):
+##  k: spring rate at the top of the stroke (N/m per wheel)
+##  prog: progression, the rate climbs through the stroke (like a DH frame's rising leverage)
+##    and ends (1 + prog) x stiffer at full travel than at the top
+##  comp: compression damping; bottom_x: where the bottom-out bumper starts (m of travel)
+## Firm (Dec 12): ~9 / 17 % ride sag (fork / shock), 4-12 cm rocks use ~20-25 % of the travel.
+## Original: the softer setup before it (~12 / 26 % sag; small rocks ~30-40 %).
+## Stiff: the least sag and firmest over small rocks, harsher on square edges.
+const SUSP_PRESETS := [
+	{"name": "Original", "k": 12000.0, "prog": 0.0, "comp": 750.0, "bottom_x": 0.18},
+	{"name": "Firm", "k": 16000.0, "prog": 1.5, "comp": 1000.0, "bottom_x": 0.20},
+	{"name": "Stiff", "k": 17000.0, "prog": 2.0, "comp": 900.0, "bottom_x": 0.20},
+]
+const SUSP_DEFAULT := 1
+var k_spring := 16000.0
+var k_prog := 1.5
+var c_comp := 1000.0
+var bottom_x0 := 0.20
 const C_REB := 950.0
-const K_BOTTOM := 120000.0         # bottom-out bumper past BOTTOM_X of travel
-const BOTTOM_X := 0.18
+const K_BOTTOM := 120000.0         # bottom-out bumper past bottom_x0 of travel
+
+
+func set_suspension_preset(i: int) -> void:
+	var sp: Dictionary = SUSP_PRESETS[clampi(i, 0, SUSP_PRESETS.size() - 1)]
+	k_spring = sp["k"]
+	k_prog = sp["prog"]
+	c_comp = sp["comp"]
+	bottom_x0 = sp["bottom_x"]
 
 ## Garage suspension tuning, per wheel (0 = rear shock, 1 = fork): multipliers on the stock
 ## spring, compression / rebound damping and bottom-out resistance.
@@ -548,7 +571,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		compression_speed = maxf(compression_speed, x_dot)
 		var normal_speed := maxf(-vc.dot(n), 0.0)
 		var matched_landing := 0.0
-		var compression_damping := C_COMP * susp_comp[wi]
+		var compression_damping := c_comp * susp_comp[wi]
 		if landing_contact:
 			var grade := smoothstep(0.05, 0.40, -fwd.y)
 			var alignment := smoothstep(0.65, 0.97, up.dot(n))
@@ -557,9 +580,12 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			compression_damping += 500.0 * matched_landing * smoothstep(0.02, 0.13, x)
 			landing_load = maxf(landing_load, normal_speed * lerpf(1.12, 0.72, matched_landing))
 			landing_normal_speed = maxf(landing_normal_speed, normal_speed)
-		var fs := K_SPRING * susp_spring[wi] * x + (compression_damping if x_dot > 0.0 else C_REB * susp_reb[wi]) * x_dot
+		# progression stops climbing at full travel: laid over, the feeler can read past it, and
+		# an ever-rising rate there catapults the bike (past full travel the bumper takes over)
+		var prog := 1.0 + k_prog * 0.5 * minf(x, SUSP_UP + SUSP_DOWN) / (SUSP_UP + SUSP_DOWN)
+		var fs := k_spring * susp_spring[wi] * x * prog + (compression_damping if x_dot > 0.0 else C_REB * susp_reb[wi]) * x_dot
 		# bottom-out resistance: a firmer bumper that also starts a little earlier in the travel
-		var bottom_x := BOTTOM_X - 0.03 * clampf(susp_bottom[wi] - 1.0, 0.0, 1.0)
+		var bottom_x := bottom_x0 - 0.03 * clampf(susp_bottom[wi] - 1.0, 0.0, 1.0)
 		if ctrl and x > bottom_x:
 			fs += K_BOTTOM * susp_bottom[wi] * (x - bottom_x)
 		if not ctrl:

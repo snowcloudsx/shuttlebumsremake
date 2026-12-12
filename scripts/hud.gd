@@ -24,7 +24,7 @@ var settings := {
 	"ride_motion": 0.8, "ride_volume": 0.8, "amb_volume": 0.7, "music_volume": 0.5,
 	"steer_sens": 1.0, "whip_strength": 1.0, "pop_strength": 1.0,
 	"invert_lean": false, "show_controls": true, "show_telemetry": false,
-	"qe_whips": true, "air_controls": true, "legacy_turning": false, "ghost": true, "online": true, "show_riders": true,
+	"qe_whips": true, "air_controls": true, "legacy_turning": false, "susp_preset": 1, "ghost": true, "online": true, "show_riders": true,
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true,
 	"pocket_pause": false, "misc_unlocked": false,
 }
@@ -1091,6 +1091,9 @@ func _build_settings() -> void:
 	_toggle(p, "Q / E whips", "qe_whips", "Whip with Q and E (LB and RB on a controller).")
 	_toggle(p, "Front / rear air controls", "air_controls")
 	_toggle(p, "Legacy turning", "legacy_turning", "The steadier handling from before December 11.")
+	_option(p, "Suspension", "susp_preset", Bike.SUSP_PRESETS.map(func(sp: Dictionary) -> String: return sp["name"]),
+		func(_i: int) -> void: pass,
+		"Firm: the default. Original: the softer setup from before December 12. Stiff: the least sag. Garage tuning still adjusts each.")
 	_toggle(p, "Controller vibration", "vibration")
 
 	p = _category(list, pages, "CAMERA", "What you see while riding")
