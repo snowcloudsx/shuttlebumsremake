@@ -107,9 +107,8 @@ mp_server.py = multiplayer, prod service `mtbmp` on 8790, beta `mtbmp-beta` stil
      save. Autotests keep Green Hills. Multiplayer note: a web or old client with no save would still
      default to Green Hills until it updates too.
    - Done, not deployed: loading-screen tip in a small box; **Community screen restyle** (full screen, map cards);
-     **moderator accounts** (server `users.admin`, client `Account.is_admin`). The share server needs deploying
-     (server/share_server.py to the VPS, restart) and `UPDATE users SET admin = 1 WHERE id = <ogu's id>`:
-     both need the user's OK. Old clients are unaffected (the column and the `admin` field are additive).
+     **moderator accounts** (server `users.admin`, client `Account.is_admin`). The prod share server is updated
+     (2026-12-12) and ogu (users.id 2) is admin; the game side ships with the next client deploy.
    - Maybe: LANDING uses the same low-and-back values as the old pop pose and may sit on the tyre too.
 8. More riding poses to match physicsExampleB.mp4: carve (about 9-15 s), in the air, whips (about 7 s and 10.5-12 s) and landing. Only RIDING is tuned so far.
 

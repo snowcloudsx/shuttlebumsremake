@@ -99,6 +99,7 @@ func open(section := "maps") -> void:
 func _check_admin() -> void:
 	var was := Account.is_admin
 	await Account.refresh_me(self)
+	_update_account_tab()
 	if Account.is_admin != was and visible and _tab == "map":
 		_refresh()
 
