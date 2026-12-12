@@ -443,7 +443,8 @@ func follow_bodies(bodies: Dictionary, seg: Dictionary) -> void:
 	call_deferred("_process", 0.0)
 
 
-func _process(_dt: float) -> void:
+func _process(dt: float) -> void:
+	_cloth(dt)
 	if _bodies.is_empty():
 		return
 	var inv := global_transform.affine_inverse()
@@ -455,6 +456,54 @@ func _process(_dt: float) -> void:
 		var h: float = _half[n]
 		return [t * Vector3(0, -h, 0), t * Vector3(0, h, 0)]
 	_pose(ends, false)
+
+
+# ---------------------------------------------------------------- moving cloth
+
+const CLOTH_K := 140.0       # spring of the loose cloth (1.9 Hz swing)
+const CLOTH_C := 8.0         # its damping (a couple of wobbles after a bump)
+const CLOTH_MAX := 0.07      # metres the hem can swing out
+var _cl_pos := Vector3.INF
+var _cl_vel := Vector3.ZERO
+var _cl_lag := Vector3.ZERO
+var _cl_lag_v := Vector3.ZERO
+var _cl_wind := Vector3.ZERO
+
+
+## Shirt and trousers: airflow from how fast this rider moves and a spring-damper lag from how
+## it accelerates (cloth lifts in the air, swings on landings and bumps, trails into the wind).
+func _cloth(dt: float) -> void:
+	if dt <= 0.0 or not is_visible_in_tree() or mesh_instance == null:
+		return
+	var pos := mesh_instance.global_position
+	if not _bodies.is_empty() and _bodies.has("torso") and is_instance_valid(_bodies["torso"]):
+		pos = (_bodies["torso"] as RigidBody3D).global_position          # crashed: the body flies
+	if _cl_pos == Vector3.INF or pos.distance_to(_cl_pos) > 4.0:
+		_cl_pos = pos                       # first frame or a reset / teleport: start at rest
+		_cl_vel = Vector3.ZERO
+		_cl_lag = Vector3.ZERO
+		_cl_lag_v = Vector3.ZERO
+		return
+	# frame-to-frame positions jitter (physics ticks don't line up with frames): smooth the
+	# velocity before taking its change, or every frame reads as a jolt
+	var raw := (pos - _cl_pos) / dt
+	var vel := _cl_vel.lerp(raw, 1.0 - exp(-dt * 14.0))
+	var acc := ((vel - _cl_vel) / dt).limit_length(40.0)
+	_cl_pos = pos
+	_cl_vel = vel
+	var h := minf(dt, 1.0 / 30.0)
+	_cl_lag_v += (-CLOTH_K * _cl_lag - CLOTH_C * _cl_lag_v - acc) * h
+	_cl_lag += _cl_lag_v * h
+	if _cl_lag.length() > CLOTH_MAX:
+		_cl_lag = _cl_lag.limit_length(CLOTH_MAX)
+		_cl_lag_v *= 0.5
+	_cl_wind = _cl_wind.lerp(-vel, 1.0 - exp(-dt * 8.0))
+	var to_mesh := mesh_instance.global_basis.inverse()
+	for key: String in ["shirt", "pants"]:
+		var m := own_mats.get(key, _mats.get(key)) as ShaderMaterial
+		if m:
+			m.set_shader_parameter("cloth_wind", to_mesh * _cl_wind)
+			m.set_shader_parameter("cloth_lag", to_mesh * _cl_lag)
 
 
 func _pose(ends: Callable, level_feet: bool) -> void:

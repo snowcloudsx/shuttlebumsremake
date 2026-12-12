@@ -21,6 +21,13 @@ uniform sampler2D art_tex : source_color, filter_nearest, repeat_disable;
 uniform bool has_art = false;
 uniform vec3 art_rect = vec3(0.34, 0.84, 1.56);
 
+// moving cloth (RiderSkin._cloth): air flowing past (m/s) and the inertial swing of the loose
+// parts (m), both in the mesh's own space; the hem, sleeve ends and trouser legs move, the
+// shoulders and waistband stay put
+uniform vec3 cloth_wind = vec3(0.0);
+uniform vec3 cloth_lag = vec3(0.0);
+uniform float cloth_amount = 1.0;
+
 const float SH_Y = 1.44;
 const float KNEE_Y = 0.56;
 const float PEL_Y = 1.0;
@@ -199,6 +206,49 @@ vec4 art(vec3 p) {
 	u = p.z < 0.0 ? 0.5 * (1.0 - u) : 0.5 + 0.5 * u;
 	float v = (art_rect.z - p.y) / (art_rect.z - art_rect.y);
 	return texture(art_tex, vec2(clamp(u, 0.0005, 0.9995), clamp(v, 0.0, 1.0)));
+}
+
+// how free this bit of cloth is to move (0 pinned .. 1 loose)
+float looseness(vec3 p, float part) {
+	if (pants) {
+		if (part < 2.5)
+			return 0.0;                                              // seat / waistband
+		float loose = fabric == 0 ? 0.35 : (fabric == 1 ? 1.0 : (fabric == 2 ? 0.7 : 0.85));
+		float down = fabric == 3 ? clamp((PEL_Y - 0.1 - p.y) / 0.35, 0.0, 1.0)
+				: clamp((PEL_Y - 0.05 - p.y) / (PEL_Y - ANK_Y), 0.0, 1.0);
+		float ankle = 1.0 - 0.55 * smoothstep(ANK_Y + 0.14, ANK_Y + 0.02, p.y);   // the hem hugs the shoe
+		return loose * down * sqrt(down) * ankle;
+	}
+	float loose = fabric == 1 ? 1.0 : 0.8;
+	if (part > 0.5 && part < 1.5) {                                // sleeves: the open end
+		// the open end, fading out toward the armpit seam (where it joins the body)
+		float end = smoothstep(SH_Y - 0.02, cuff_y, p.y) * smoothstep(0.2, 0.28, abs(p.x));
+		return loose * end * (top_long ? 0.25 : 0.9);
+	}
+	float hem = smoothstep(PEL_Y + 0.38, PEL_Y - 0.06, p.y);       // the lower back and hem
+	return loose * hem * (0.55 + 0.45 * smoothstep(-0.12, 0.12, p.z));
+}
+
+void vertex() {
+	vec3 p = vec3(UV.x, UV.y, UV2.x);
+	float w = looseness(p, UV2.y) * cloth_amount;
+	if (w > 0.001) {
+		float spd = length(cloth_wind);
+		vec3 flow = spd > 0.05 ? cloth_wind / spd : vec3(0.0);
+		// pushed downwind, then a flutter that travels with the flow and quickens with speed
+		vec3 disp = flow * min(spd, 22.0) * 0.0011;
+		float phase = dot(p, vec3(7.0, 15.0, 9.0)) - TIME * (5.0 + spd * 1.3);
+		float flap = clamp(spd / 11.0, 0.0, 1.0) * 0.011;
+		// out from the limb / body axis (rest space; the flutter is ~1 cm, so the pose's bend
+		// doesn't matter): one smooth direction field, so seams with split normals don't tear
+		vec3 axis = pants ? vec3(sign(p.x) * 0.1, p.y, 0.0)
+				: (UV2.y > 0.5 && UV2.y < 1.5 ? vec3(sign(p.x) * 0.24, p.y, 0.0) : vec3(0.0, p.y, 0.0));
+		vec3 out_rest = p - axis;
+		out_rest = length(out_rest) > 1e-4 ? normalize(out_rest) : vec3(0.0, 0.0, 1.0);
+		disp += out_rest * (sin(phase) + 0.45 * sin(phase * 2.31 + 1.7)) * flap;
+		disp += cloth_lag;
+		VERTEX += disp * w;
+	}
 }
 
 void fragment() {
