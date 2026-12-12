@@ -754,6 +754,8 @@ func _place_camera(mode: int, crashed: bool, delta: float) -> void:
 	if onboard:
 		HeadCam.sync_fisheye(_fisheye)
 	_camera.set_cull_mask_value(20, not onboard)
+	if _visual_rider:
+		_visual_rider.set_pov(onboard)          # leaves the face out: the camera is inside the head
 	if not onboard:
 		_head.reset()
 	else:

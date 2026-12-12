@@ -16,6 +16,13 @@ var ambience: Ambience
 ## Background music: loops through the menus and while riding (Settings > Sound > Music).
 var music: AudioStreamPlayer
 const MUSIC_PATH := "res://assets/audio/loam bg music.mp3"
+## The music plays only while a menu is open (pause menu, settings, main menu, Garage,
+## Community): it fades in over MUSIC_FADE_IN seconds when one opens and out over
+## MUSIC_FADE_OUT when you close it, then pauses (and carries on from there next time).
+const MUSIC_FADE_IN := 1.5
+const MUSIC_FADE_OUT := 1.0
+var _music_volume := 0.5     # the Music slider (Settings > Sound)
+var _music_fade := 0.0       # 0 = silent .. 1 = full volume
 var build: BuildMode
 var ride_audio: RideAudio
 var replay: RideReplay
@@ -318,6 +325,27 @@ func _rider_shots() -> void:
 		GarageLook.apply_rider(look)
 		for i in 5:
 			await get_tree().process_frame
+	if OS.get_cmdline_user_args().has("--settings-shot"):   # the Settings page as opened from the main menu
+		hud.call("show_main_menu")
+		for i in 10:
+			await get_tree().process_frame
+		(hud.get("_main") as Node).emit_signal("settings_pressed")
+		for i in 20:
+			await get_tree().process_frame
+		get_viewport().get_texture().get_image().save_png(_auto_dir.path_join("settings.png"))
+		var cats: Array = hud.get("_cat_rows")
+		for ci in cats.size():      # every category, its second row selected
+			(cats[ci] as Control).grab_focus()
+			await get_tree().process_frame
+			var page: Control = (hud.get("_cat_pages") as Array)[ci]
+			var rows := page.get_children()
+			if rows.size() > 1:
+				(rows[1] as Control).emit_signal("mouse_entered")
+			for i in 6:
+				await get_tree().process_frame
+			get_viewport().get_texture().get_image().save_png(_auto_dir.path_join("settings_%d.png" % ci))
+		get_tree().quit()
+		return
 	if OS.get_cmdline_user_args().has("--garage-shot"):
 		hud.call("_open_garage")
 		for i in 30:
@@ -451,9 +479,10 @@ func _setup_env() -> void:
 		music.name = "Music"
 		music.stream = load(MUSIC_PATH)
 		music.process_mode = Node.PROCESS_MODE_ALWAYS     # keeps playing in paused menus
-		music.volume_db = _music_db(0.5)
+		music.volume_db = _music_db(0.0)
 		add_child(music)
 		music.play()
+		music.stream_paused = true     # _update_music fades it in when a menu opens
 	weather.setup(env, sun)
 	if canopy:
 		canopy.weather = weather
@@ -644,6 +673,18 @@ func _ride_route(rollers: bool) -> void:
 	reset_bike()
 
 
+## Fades the music in while a menu is open and out when it closes (see MUSIC_FADE_IN).
+func _update_music(delta: float) -> void:
+	if not music:
+		return
+	var in_menu := hud.is_menu_open() or community.visible
+	var target := 1.0 if in_menu and _music_volume > 0.0 else 0.0
+	var fade_time := MUSIC_FADE_IN if target > _music_fade else MUSIC_FADE_OUT
+	_music_fade = move_toward(_music_fade, target, delta / fade_time)
+	music.stream_paused = _music_fade <= 0.0
+	music.volume_db = _music_db(_music_volume * _music_fade)
+
+
 ## Music slider 0..1 -> dB, a little under the ride sounds at the default 0.5.
 static func _music_db(v: float) -> float:
 	return linear_to_db(maxf(v, 0.0001) * 0.7)
@@ -666,9 +707,7 @@ func _apply_settings() -> void:
 	if ambience:
 		ambience.volume = float(s.get("amb_volume", 0.7))
 	if music:
-		var mv := float(s.get("music_volume", 0.5))
-		music.volume_db = _music_db(mv)
-		music.stream_paused = mv <= 0.0
+		_music_volume = float(s.get("music_volume", 0.5))   # _update_music applies it
 	bike.steer_sensitivity = s["steer_sens"]
 	bike.whip_strength = s["whip_strength"]
 	bike.pop_strength = s["pop_strength"]
@@ -753,7 +792,8 @@ func _on_pad_changed() -> void:
 
 ## Multiplayer is on while you're out riding or building: not on the main menu (or the Garage
 ## behind it) or watching a replay. The pause menu and Community keep you connected.
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	_update_music(delta)
 	if _auto and _bench_on:
 		_bench_frame()
 	if net:

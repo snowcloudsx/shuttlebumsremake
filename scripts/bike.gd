@@ -86,7 +86,7 @@ const SLIDE_LEAN := 85.0        # deg, most a shlarp lays it over (world)
 const SLIDE_MIN_SPEED := 6.0    # m/s
 const SLIDE_RETURN := 1.1       # /s: how fast the slide fades once you let go (~0.9 s)
 const SLIDE_LIFT_RATE := 0.8    # rad/s the bike is lifted back up out of a shlarp (normal lean: LEAN_IN_RATE)
-const LEAN_IN_RATE := 5.0       # rad/s the asked-for lean moves (user: faster turning; was 3.4, 2.0)
+const LEAN_IN_RATE := 4.4       # rad/s the asked-for lean moves (user: ~30% quicker than 3.4; was 5.0, 3.4, 2.0)
 ## Turn-in assist (user: "make the turning faster"): a yaw torque about the ground normal that
 ## brings the turn rate up to what the asked-for lean will hold (g tan(lean) / v), while the
 ## bike is still rolling in, so it starts turning straight away instead of after the lean.
@@ -94,7 +94,7 @@ const TURN_ASSIST := 1.0
 ## Cornering grip: the tyres hold this much more sideways than along (an elliptic friction
 ## circle), so a carve can lean further and turn tighter without washing out. A shlarp keeps
 ## the plain grip (the slide still breaks loose).
-const CORNER_GRIP := 1.28
+const CORNER_GRIP := 1.40      # user: more sideways grip (was 1.28)
 const TURN_ASSIST_GAIN := 110.0  # N m per rad/s short of the wanted turn rate
 const TURN_ASSIST_MAX := 140.0   # N m
 const TURN_MATCH := 0.35        # extra steer per rad of (asked lean - lean the real turn needs)
@@ -136,8 +136,10 @@ var steer_sensitivity := 1.0
 var whip_strength := 1.0
 var pop_strength := 1.0
 var beta_whip := false
-## Settings > Riding > Legacy turning: the pre-December-11 handling (36 deg lean cap, slower
-## lean-in, no turn-in assist, plain grip). The constants above are the current (fast) values.
+## Settings > Riding > Legacy turning: the pre-December-11 handling (36 deg lean cap, the old
+## slow lean-in, the old countersteer and rider lean stiffness, no turn-in assist, plain grip).
+## The constants above are the current (fast) values. With all of it the bike holds a shlarp on
+## flat ground again (the shlarp_flat test fails with any one of the Dec 11 changes left in).
 var legacy_turning := false
 
 # ---- inputs (written by Main every frame)
@@ -389,7 +391,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 	lean_cap = lerpf(lean_cap, minf(lean_cap + deg_to_rad(SLIDE_EXTRA), deg_to_rad(SLIDE_LEAN)), slide)
 	var max_lean := lean_cap * f_spd
 	# coming back up out of a shlarp the rider lifts the bike slowly (user: slower return)
-	var lean_in_rate := 3.4 if legacy_turning else LEAN_IN_RATE
+	var lean_in_rate := 2.0 if legacy_turning else LEAN_IN_RATE
 	var lean_rate_max := lean_in_rate
 	if slide > 0.0 and absf(steer_cmd * max_lean) < absf(lean_target):
 		lean_rate_max = lerpf(lean_in_rate, SLIDE_LIFT_RATE, smoothstep(0.0, 0.3, slide))
@@ -413,7 +415,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 	else:
 		_turn_lean = lerpf(_turn_lean, lean, 0.2)
 	_prev_lv = lv
-	st_cmd += (0.75 * (lean - lean_target) + 0.07 * lean_rate) * f_spd   # countersteer kick (was 0.6: snappier turn-in)
+	st_cmd += ((0.6 if legacy_turning else 0.75) * (lean - lean_target) + 0.07 * lean_rate) * f_spd   # countersteer kick (was 0.6: snappier turn-in)
 	# rear stepped out (shlarp, washed-out carve): steer toward where the bike is going, like the
 	# riders hold the drift in the videos, so it slides and comes back instead of spinning round
 	# (rear out = nose turned in past the travel: yaw_off has the opposite sign to the lean)
@@ -707,9 +709,10 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			var pick := smoothstep(0.02, 0.25, over) * riding
 			# (user: more nimble) rider body lean ~40% stiffer, damping scaled to match so it doesn't
 			# wobble; only riding on both wheels (in a wheelie / loop-out it would hold the bike up)
-			var tq_cap := lerpf(760.0, 1000.0, riding) + 2200.0 * pick
-			var tq := clampf((lerpf(1500.0, 2100.0, riding) + 4000.0 * pick) * (lean_target - lean)
-					- (lerpf(380.0, 450.0, riding) + 450.0 * pick) * lean_rate,
+			var nimble := 0.0 if legacy_turning else riding      # legacy: the old, softer body lean
+			var tq_cap := lerpf(760.0, 1000.0, nimble) + 2200.0 * pick
+			var tq := clampf((lerpf(1500.0, 2100.0, nimble) + 4000.0 * pick) * (lean_target - lean)
+					- (lerpf(380.0, 450.0, nimble) + 450.0 * pick) * lean_rate,
 					-tq_cap, tq_cap) * g
 			# hard guard: never lay it down far enough for the rider to touch (torso ~75 deg)
 			# (relative to the ground: on a berm wall the bike can lie much further over)
@@ -958,7 +961,7 @@ func _physics_process(delta: float) -> void:
 	var point_vel := linear_velocity + angular_velocity.cross(point - next_com)
 	var travel := Vector3(linear_velocity.x, 0.0, linear_velocity.z)
 	travel = travel.normalized() if travel.length() > 2.0 else Vector3.ZERO
-	var air_pose := _pose_state == "air" or _pose_state == "tuck"
+	var air_pose := _pose_state == "air" or _pose_state == "air_land" or _pose_state == "tuck"
 	var roll_w := smoothstep(0.05, 0.6, absf(_pose_stick.x)) if air_pose and BodyPoses.use_whips_in_air else 0.0
 	_body_frame = frame
 	_body_frame_ok = true
@@ -992,18 +995,40 @@ static func _pose_offset(p: Dictionary, body_rel: Basis) -> Vector3:
 	return upright * Vector3(float(p["hang"]), -float(p["lower"]), float(p["fwd"]))
 
 
-## Which pose context the rider is in: ground, preload, landing, air, tuck.
+## Which pose context the rider is in: ground, preload, landing, air, air_land, tuck.
 func _body_pose_state() -> String:
 	var airborne := since_ground > 0.08
 	if not airborne and BodyPoses.start_on_lip and grounded[0] and not grounded[1] and fwd_speed > 4.0 			and absf(in_whip) > 0.2:
 		airborne = true     # "Start on the lip": whip positions begin as the front wheel leaves
 	if airborne:
-		return "tuck" if in_pop else "air"
+		if in_pop:
+			return "tuck"
+		return "air_land" if _landing_soon() else "air"
 	if in_pop:
 		return "preload"
 	if _landing_crouch > 0.3:
 		return "landing"
 	return "ground"
+
+
+## Seconds of flight ahead the rider starts reaching for the landing (ABOUT TO LAND pose).
+const LAND_REACH_TIME := 0.35
+
+## Coming down and the ground is less than LAND_REACH_TIME of flight away: one ray along the fall
+## from the bike to where it will be then (plus the wheels' reach below the frame). Called from
+## _physics_process, so the physics space can be read.
+func _landing_soon() -> bool:
+	if linear_velocity.y > -0.5 or since_ground < 0.15:
+		return false
+	var t := LAND_REACH_TIME
+	var from := global_position
+	var to := from + linear_velocity * t + Vector3(0.0, -4.9 * t * t - 0.6, 0.0)
+	_reach_ray.from = from
+	_reach_ray.to = to
+	_reach_ray.exclude = [get_rid()]
+	return not get_world_3d().direct_space_state.intersect_ray(_reach_ray).is_empty()
+
+var _reach_ray := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.DOWN, 1)
 
 
 func _update_pose_target(delta: float) -> void:
@@ -1286,12 +1311,13 @@ func _process(delta: float) -> void:
 	_vis_pitch = lerpf(_vis_pitch, air_pitch_input() if airborne else in_pitch, k)
 	_landing_crouch *= exp(-5.5 * delta)
 	var pop_crouch := clampf(load_t / 0.25, 0.0, 1.0) if in_pop else 0.0
-	rider.crouch = lerpf(rider.crouch, maxf(pop_crouch, _landing_crouch), 1.0 - exp(-22.0 * delta))
+	var life := _rider_life(delta, airborne)
+	rider.crouch = lerpf(rider.crouch, maxf(pop_crouch, _landing_crouch) + life.y, 1.0 - exp(-22.0 * delta))
 	rider.lean_fb = _vis_pitch
 	rider.body_lean = _vis_body_lean
 	rider.counter_roll = _vis_counter_roll
 	rider.counter_yaw = _vis_counter_yaw
-	rider.hip_shift = lerpf(rider.hip_shift, clampf(_vis_counter_roll * 0.16, -0.12, 0.12), k)
+	rider.hip_shift = lerpf(rider.hip_shift, clampf(_vis_counter_roll * 0.16, -0.12, 0.12) + life.x, k)
 	var extension := smoothstep(0.08, 0.30, since_ground) * (1.0 - pop_crouch) if airborne else 0.0
 	rider.air_extension = lerpf(rider.air_extension, extension * maxf(whip_pose, 0.25), k)
 	rider.steer = lerpf(_ip_steer, steer, _ip_fraction())
@@ -1562,6 +1588,29 @@ func _ip_fraction() -> float:
 	if freeze or not is_inside_tree() or get_tree().paused or not get_tree().physics_interpolation:
 		return 1.0
 	return clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
+
+
+## Small moves that keep the rider from looking frozen (inspiration clips: a rider is never still).
+## Returns (hip sway m, extra crouch 0..1):
+##  - pedalling: the hips swing side to side with each stroke and dip twice per turn of the cranks
+##  - riding along: slow, small weight shifts and knee bend, so the stance is never a statue
+## None of it in the air or in a first-person view (it would bob the camera).
+var _pedal_amt := 0.0
+var _life_t := 0.0
+func _rider_life(delta: float, airborne: bool) -> Vector2:
+	var pedalling: bool = in_throttle > 0.05 and grounded[0] and not is_crashed and not airborne
+	_pedal_amt = lerpf(_pedal_amt, in_throttle if pedalling else 0.0, 1.0 - exp(-6.0 * delta))
+	_life_t += delta
+	var cam := get_viewport().get_camera_3d()
+	if airborne or is_crashed or (cam and bool(cam.get_meta("onboard", false))):
+		return Vector2.ZERO
+	var sway := sin(_crank) * 0.035 * _pedal_amt
+	var dip := (0.5 - 0.5 * cos(2.0 * _crank)) * 0.14 * _pedal_amt
+	var t := _life_t
+	var idle := 1.0 - 0.6 * _pedal_amt
+	sway += (sin(t * 1.9) * 0.6 + sin(t * 3.1 + 1.3) * 0.4) * 0.012 * idle
+	dip += (0.5 + 0.5 * sin(t * 1.3 + 0.7)) * 0.08 * idle
+	return Vector2(sway, dip)
 
 
 func _update_bike_visual() -> void:

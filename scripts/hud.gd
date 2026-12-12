@@ -45,7 +45,7 @@ var _telemetry_box: PanelContainer
 var _gauges: Gauges
 var _menu: PanelContainer
 var _pause_page: VBoxContainer
-var _settings_page: VBoxContainer
+var _settings_page: Control
 var _stats: Array[Label] = []     # time, top speed, distance, longest air
 var _pause_map: Label
 var _first_button: Button
@@ -175,11 +175,9 @@ func _input(event: InputEvent) -> void:
 
 ## B on the pause menu: settings page -> pause page -> back to riding.
 func menu_back() -> void:
-	if not _menu.visible:
-		return
 	if _settings_page.visible:
 		_show_settings(false)
-	else:
+	elif _menu.visible:
 		toggle_menu()
 
 
@@ -214,7 +212,7 @@ func _process(delta: float) -> void:
 		if not get_tree().paused:
 			_controls_t += delta
 		var fade := clampf((HINTS_FOR - _controls_t) / 1.5, 0.0, 1.0)
-		_controls.modulate.a = 0.0 if _menu.visible else fade
+		_controls.modulate.a = 0.0 if is_menu_open() else fade
 	_telemetry_delay -= delta
 	if not _telemetry_box.visible or _telemetry_delay > 0.0:
 		return
@@ -236,17 +234,18 @@ func show_crash(msg: String) -> void:
 
 ## True while the pause menu, its settings page or the main menu is up.
 func is_menu_open() -> bool:
-	return _menu.visible or is_main_menu_open()
+	return _menu.visible or _settings_page.visible or is_main_menu_open()
 
 
 func is_main_menu_open() -> bool:
-	return (_main != null and _main.visible) or _garage != null or _body_editor != null
+	return (_main != null and _main.visible) or _settings_from_main or _garage != null or _body_editor != null
 
 
 ## Title screen: pauses the world behind it and hides the ride HUD.
 func show_main_menu(rollers_available := _rollers_available) -> void:
 	_rollers_available = rollers_available
 	_menu.hide()
+	_settings_page.hide()
 	get_tree().paused = true
 	_main.map_name = map_name
 	_main.open(rollers_available)
@@ -272,6 +271,7 @@ func leave_main_menu() -> void:
 func _leave_main_menu() -> void:
 	_main.hide()
 	_menu.hide()
+	_settings_page.hide()
 	get_tree().paused = false
 	_set_ride_hud(true)
 	_save()
@@ -303,8 +303,7 @@ func _build_main_menu() -> void:
 	_main.profile_pressed.connect(func() -> void: community_requested.emit("profile"))
 	_main.settings_pressed.connect(func() -> void:
 		_settings_from_main = true
-		_main.set_interactive(false)
-		_menu.show()
+		_main.hide()
 		_show_settings(true))
 	_main.quit_pressed.connect(func() -> void: get_tree().quit())
 	_main.garage_pressed.connect(_open_garage)
@@ -400,6 +399,9 @@ func reset_run() -> void:
 
 
 func toggle_menu() -> void:
+	if _settings_page.visible:
+		_show_settings(false)
+		return
 	if is_main_menu_open():
 		_leave_main_menu()
 		return
@@ -421,17 +423,16 @@ func toggle_menu() -> void:
 func _show_settings(open: bool) -> void:
 	if not open and _settings_from_main:
 		_settings_from_main = false
-		_menu.hide()
+		_settings_page.hide()
 		_save()
 		_main.open(_rollers_available)
 		return
-	_pause_page.visible = not open
 	_settings_page.visible = open
-	_menu.reset_size()
+	_menu.visible = not open
 	if open:
-		# controller: start on the first setting (top left), not on Back at the bottom
-		var first := _first_focusable(_settings_page)
-		(first if first else _settings_back).grab_focus()
+		# controller: start on the category last opened
+		_pick_category(_cat)
+		_cat_rows[_cat].grab_focus()
 	else:
 		_settings_button.grab_focus()
 
@@ -512,74 +513,8 @@ func _build_menu() -> void:
 	if OS.get_name() != "Web":
 		_menu_button(_pause_page, "Quit", func() -> void: get_tree().quit()).theme_type_variation = "ButtonDark"
 	UiStyle.add_pointer(_menu)
-
-	# ---- settings page: three columns of sections
-	_settings_page = VBoxContainer.new()
-	_settings_page.add_theme_constant_override("separation", 10)
-	_menu.add_child(_settings_page)
-	_settings_page.add_child(UiStyle.heading("SETTINGS", 38))
-	# (the back button below returns to whichever menu opened settings)
-	var cols := HBoxContainer.new()
-	cols.add_theme_constant_override("separation", 40)
-	_settings_page.add_child(cols)
-	var left := _column(cols)
-	var mid := _column(cols)
-	var right := _column(cols)
-
-	left.add_child(UiStyle.section("Camera"))
-	_slider(left, "Distance", "cam_distance", 2.5, 9.0, 0.1)
-	_slider(left, "Height", "cam_height", 0.5, 4.0, 0.1)
-	_slider(left, "Field of view", "fov", 50.0, 100.0, 1.0)
-	_slider(left, "Camera motion", "ride_motion", 0.0, 1.0, 0.05)
-	_slider(left, "Helmet cam fisheye", "fisheye", 0.0, 0.4, 0.05)
-	_option(left, "Head movement", "head_look", HeadCam.LOOK_MODES, func(_i: int) -> void: pass)
-	left.add_child(UiStyle.section("Sound"))
-	_slider(left, "Ride volume", "ride_volume", 0.0, 1.0, 0.05)
-	_slider(left, "Ambience", "amb_volume", 0.0, 1.0, 0.05)
-	_slider(left, "Music", "music_volume", 0.0, 1.0, 0.05)
-	left.add_child(UiStyle.section("Riding"))
-	_slider(left, "Steering", "steer_sens", 0.4, 1.6, 0.05)
-	_slider(left, "Whip strength", "whip_strength", 0.4, 1.6, 0.05)
-	_slider(left, "Pop strength", "pop_strength", 0.5, 1.6, 0.05)
-	_check(left, "Invert lean (back / forward)", "invert_lean")
-	_check(left, "Q / E whips (LB / RB)", "qe_whips")
-	_check(left, "Controller vibration", "vibration")
-	_check(left, "Front / rear air controls", "air_controls")
-	_check(left, "Legacy turning (slower, before the Dec 11 update)", "legacy_turning")
-	_check(left, "Show control hints", "show_controls")
-	_check(left, "Show ghost in timed runs", "ghost")
-	_check(left, "Show telemetry (T / R stick click)", "show_telemetry")
-	if OS.has_feature("pc") and not OS.has_feature("web"):
-		_check(left, "Auto-update (new versions download in the background)", "auto_update")
-	left.add_child(UiStyle.section("Multiplayer"))
-	_check(left, "Ride online with others (signed in)", "online")
-	_check(left, "Show other riders", "show_riders")
-
-	_build_graphics(mid)
-	if OS.has_feature("web"):
-		_add_web_quality(mid)
-	_build_park(mid)
-
-	_build_weather(right)
-
-	var back_row := HBoxContainer.new()
-	back_row.alignment = BoxContainer.ALIGNMENT_END
-	_settings_back = Button.new()
-	_settings_back.text = "BACK"
-	_settings_back.custom_minimum_size = Vector2(200, 40)
-	_settings_back.pressed.connect(_show_settings.bind(false))
-	back_row.add_child(_settings_back)
-	_settings_page.add_child(back_row)
-	_settings_page.hide()
+	_build_settings()
 	_menu.hide()
-
-
-func _column(parent: Control) -> VBoxContainer:
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 6)
-	v.custom_minimum_size = Vector2(340, 0)
-	parent.add_child(v)
-	return v
 
 
 func _menu_button(parent: Control, text: String, cb: Callable) -> Button:
@@ -595,30 +530,392 @@ func _menu_button(parent: Control, text: String, cb: Callable) -> Button:
 	return b
 
 
+# ------------------------------------------------------------------ settings page
+# Full screen in the main menu's style: SETTINGS top left, the categories under it as plain text
+# rows, and the picked category's settings to the right, one row each (name left, value right).
+# The selected row lights up with the clay bar; a hint line under the list explains it.
+
+const SET_ROW_H := 46.0
+const SET_VALUE_W := 300.0
+const SET_LEFT := 500.0
+
+var _cat_rows: Array[Button] = []
+var _cat_pages: Array[VBoxContainer] = []
+var _cat := 0
+var _cat_sub: Label
+var _set_scroll: ScrollContainer
+var _set_hint: Label
+
+
+func _build_settings() -> void:
+	_settings_page = Control.new()
+	_settings_page.theme = UiStyle.theme()
+	_settings_page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_settings_page.mouse_filter = Control.MOUSE_FILTER_STOP
+	_settings_page.hide()
+	add_child(_settings_page)
+	# the main menu's dark gradient, carried further right so the settings read over the world
+	var g := Gradient.new()
+	g.offsets = PackedFloat32Array([0.0, 0.72, 1.0])
+	g.colors = PackedColorArray([Color(0.04, 0.03, 0.02, 0.88), Color(0.04, 0.03, 0.02, 0.78),
+		Color(0.04, 0.03, 0.02, 0.0)])
+	var gt := GradientTexture2D.new()
+	gt.gradient = g
+	gt.fill_from = Vector2(0, 0)
+	gt.fill_to = Vector2(1, 0)
+	var bg := TextureRect.new()
+	bg.texture = gt
+	bg.stretch_mode = TextureRect.STRETCH_SCALE
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bg.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+	bg.offset_right = 1700
+	_settings_page.add_child(bg)
+
+	var col := VBoxContainer.new()
+	col.position = Vector2(72, 72)
+	col.add_theme_constant_override("separation", 0)
+	_settings_page.add_child(col)
+	var title := UiStyle.heading("SETTINGS", 88, UiStyle.TEXT)
+	title.add_theme_constant_override("line_spacing", -18)
+	UiStyle.shadow(title)
+	col.add_child(title)
+	_cat_sub = UiStyle.shadow(UiStyle.label("", 18, UiStyle.DIM))
+	col.add_child(_cat_sub)
+	var gap := Control.new()
+	gap.custom_minimum_size = Vector2(0, 40)
+	col.add_child(gap)
+	var list := VBoxContainer.new()
+	list.add_theme_constant_override("separation", 2)
+	col.add_child(list)
+
+	_set_scroll = ScrollContainer.new()
+	_set_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_set_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	_set_scroll.follow_focus = true
+	_set_scroll.anchor_bottom = 1.0
+	_set_scroll.offset_left = SET_LEFT
+	_set_scroll.offset_right = SET_LEFT + 640.0
+	_set_scroll.offset_bottom = -120.0
+	_settings_page.add_child(_set_scroll)
+	var pages := VBoxContainer.new()
+	pages.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_set_scroll.add_child(pages)
+	# the list starts level with the first category row
+	list.item_rect_changed.connect(func() -> void: _set_scroll.offset_top = list.global_position.y - 2.0)
+	_set_hint = UiStyle.shadow(UiStyle.label("", 17, UiStyle.DIM))
+	_set_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_set_hint.anchor_top = 1.0
+	_set_hint.anchor_bottom = 1.0
+	_set_hint.offset_left = SET_LEFT + 18.0
+	_set_hint.offset_right = SET_LEFT + 640.0
+	_set_hint.offset_top = -104.0
+	_set_hint.offset_bottom = -48.0
+	_settings_page.add_child(_set_hint)
+
+	var p := _category(list, pages, "RIDING", "How the bike handles")
+	_slider(p, "Steering", "steer_sens", 0.4, 1.6, 0.05, false, _times)
+	_slider(p, "Whip strength", "whip_strength", 0.4, 1.6, 0.05, false, _times)
+	_slider(p, "Pop strength", "pop_strength", 0.5, 1.6, 0.05, false, _times)
+	_toggle(p, "Invert lean", "invert_lean", "Push forward to lean back, pull back to lean forward.")
+	_toggle(p, "Q / E whips", "qe_whips", "Whip with Q and E (LB and RB on a controller).")
+	_toggle(p, "Front / rear air controls", "air_controls")
+	_toggle(p, "Legacy turning", "legacy_turning", "The steadier handling from before December 11.")
+	_toggle(p, "Controller vibration", "vibration")
+
+	p = _category(list, pages, "CAMERA", "What you see while riding")
+	_view_option = _option(p, "View", "cam_mode", ChaseCam.MODE_NAMES, func(_i: int) -> void: pass,
+		"Switch views while riding with V.")
+	_slider(p, "Distance", "cam_distance", 2.5, 9.0, 0.1, false, func(v: float) -> String: return "%.1f m" % v)
+	_slider(p, "Height", "cam_height", 0.5, 4.0, 0.1, false, func(v: float) -> String: return "%.1f m" % v)
+	_slider(p, "Field of view", "fov", 50.0, 100.0, 1.0, false, _degrees)
+	_slider(p, "Camera motion", "ride_motion", 0.0, 1.0, 0.05, false, _percent,
+		"Shake and sway from bumps and landings.")
+	_slider(p, "Helmet cam fisheye", "fisheye", 0.0, 0.4, 0.05, false, _percent)
+	_option(p, "Head movement", "head_look", HeadCam.LOOK_MODES, func(_i: int) -> void: pass)
+
+	p = _category(list, pages, "GRAPHICS", "Looks and frame rate")
+	_build_graphics(p)
+
+	p = _category(list, pages, "WEATHER", "Sky, light and weather")
+	_build_weather(p)
+
+	p = _category(list, pages, "SOUND", "Volume")
+	_slider(p, "Ride", "ride_volume", 0.0, 1.0, 0.05, false, _percent, "Tyres, freehub, suspension and wind.")
+	_slider(p, "Ambience", "amb_volume", 0.0, 1.0, 0.05, false, _percent, "Birds, trees and weather.")
+	_slider(p, "Music", "music_volume", 0.0, 1.0, 0.05, false, _percent, "Plays in the menus.")
+
+	p = _category(list, pages, "SCREEN", "What shows while riding")
+	_toggle(p, "Control hints", "show_controls", "The key hints at the start of a run.")
+	_toggle(p, "Ghost in timed runs", "ghost")
+	_toggle(p, "Telemetry", "show_telemetry", "Speed, lean and steering numbers. T or the right stick click.")
+
+	p = _category(list, pages, "ONLINE", "Multiplayer and updates")
+	_toggle(p, "Ride online", "online", "Ride with others while signed in.")
+	_toggle(p, "Show other riders", "show_riders")
+	if OS.has_feature("pc") and not OS.has_feature("web"):
+		_toggle(p, "Auto-update", "auto_update", "New versions download in the background.")
+
+	p = _category(list, pages, "WORKSHOP", "Trail editor camera and test park")
+	_slider(p, "Fly speed", "ed_fly_speed", 3.0, 60.0, 1.0, false, func(v: float) -> String: return "%d m/s" % roundi(v))
+	_slider(p, "Look sensitivity", "ed_look_sens", 0.3, 2.5, 0.05, false, _times)
+	_slider(p, "Field of view", "ed_fov", 40.0, 100.0, 1.0, false, _degrees)
+	_toggle(p, "Invert look up / down", "ed_invert")
+	_toggle(p, "Start in fly mode", "ed_start_fly")
+	_build_park(p)
+
+	_settings_back = _cat_button("BACK", 0.42)
+	_settings_back.pressed.connect(_show_settings.bind(false))
+	list.add_child(_settings_back)
+	UiStyle.add_pointer(_settings_page)
+	_pick_category(0)
+
+
+## A category: its row on the left and its (hidden until picked) list of settings.
+func _category(list: VBoxContainer, pages: VBoxContainer, title: String, sub: String) -> VBoxContainer:
+	var page := VBoxContainer.new()
+	page.add_theme_constant_override("separation", 2)
+	page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page.set_meta("sub", sub)
+	page.hide()
+	pages.add_child(page)
+	var i := _cat_pages.size()
+	var b := _cat_button(title, 0.62)
+	b.focus_entered.connect(_pick_category.bind(i))
+	b.pressed.connect(func() -> void:
+		var first := _first_focusable(page)
+		if first:
+			first.grab_focus())
+	list.add_child(b)
+	_cat_rows.append(b)
+	_cat_pages.append(page)
+	return page
+
+
+## A main-menu row: dim condensed capitals, white with the clay bar when selected.
+func _cat_button(title: String, dim: float) -> Button:
+	var b := Button.new()
+	b.custom_minimum_size = Vector2(360, 46)
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.text = title
+	b.add_theme_font_override("font", UiStyle.bold_font())
+	b.add_theme_font_size_override("font_size", 30)
+	b.add_theme_color_override("font_color", Color(UiStyle.TEXT, dim))
+	for k in ["font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color"]:
+		b.add_theme_color_override(k, Color.WHITE)
+	b.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.45))
+	b.add_theme_constant_override("shadow_offset_y", 2)
+	for st in ["normal", "disabled"]:
+		b.add_theme_stylebox_override(st, _bar_box(false))
+	for st in ["hover", "focus", "pressed", "hover_pressed"]:
+		b.add_theme_stylebox_override(st, _bar_box(true))
+	b.mouse_entered.connect(b.grab_focus)
+	return b
+
+
+func _bar_box(lit: bool, fill := 0.0) -> StyleBox:
+	var s := StyleBoxFlat.new()
+	s.bg_color = Color(1, 1, 1, fill)
+	s.content_margin_left = 18
+	s.content_margin_right = 14
+	if lit:
+		s.border_width_left = 4
+		s.border_color = UiStyle.ORANGE
+	return s
+
+
+func _pick_category(i: int) -> void:
+	_cat = i
+	for j in _cat_pages.size():
+		_cat_pages[j].visible = j == i
+		var b := _cat_rows[j]
+		# the open category stays lit while you're in its list
+		b.add_theme_stylebox_override("normal", _bar_box(j == i))
+		b.add_theme_color_override("font_color", Color.WHITE if j == i else Color(UiStyle.TEXT, 0.62))
+	_cat_sub.text = String(_cat_pages[i].get_meta("sub"))
+	_set_hint.text = ""
+	_set_scroll.scroll_vertical = 0
+
+
+## One setting: its name on the left, `ctrl` on the right; lights up while `focus` has focus
+## (the mouse over the row gives it focus) and shows `hint` under the list.
+func _setting_row(parent: Control, text: String, hint: String, ctrl: Control, focus: Control) -> PanelContainer:
+	var row := PanelContainer.new()
+	row.custom_minimum_size.y = SET_ROW_H
+	row.mouse_filter = Control.MOUSE_FILTER_PASS
+	row.add_theme_stylebox_override("panel", _bar_box(false))
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 16)
+	row.add_child(h)
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_override("font", UiStyle.bold_font())
+	l.add_theme_font_size_override("font_size", 22)
+	l.add_theme_color_override("font_color", Color(UiStyle.TEXT, 0.72))
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	h.add_child(l)
+	ctrl.custom_minimum_size.x = SET_VALUE_W
+	ctrl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	h.add_child(ctrl)
+	parent.add_child(row)
+	focus.focus_entered.connect(func() -> void:
+		row.add_theme_stylebox_override("panel", _bar_box(true, 0.05))
+		l.add_theme_color_override("font_color", Color.WHITE)
+		_set_hint.text = hint)
+	focus.focus_exited.connect(func() -> void:
+		row.add_theme_stylebox_override("panel", _bar_box(false))
+		l.add_theme_color_override("font_color", Color(UiStyle.TEXT, 0.72)))
+	row.mouse_entered.connect(func() -> void:
+		if not focus.has_focus():
+			focus.grab_focus())
+	return row
+
+
+## Value text on the right of a row (drop-down lists, on / off, numbers).
+func _value_style(c: Control, size_px := 22) -> void:
+	c.add_theme_font_override("font", UiStyle.bold_font())
+	c.add_theme_font_size_override("font_size", size_px)
+	c.add_theme_color_override("font_color", Color(UiStyle.TEXT, 0.85))
+	for k in ["font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color"]:
+		c.add_theme_color_override(k, Color.WHITE)
+	var plain := StyleBoxEmpty.new()
+	plain.content_margin_right = 4
+	if c is OptionButton:
+		plain.content_margin_right = 30     # room for the arrow
+	for st in ["normal", "hover", "pressed", "hover_pressed", "focus", "disabled"]:
+		c.add_theme_stylebox_override(st, plain)
+
+
+func _option(parent: Control, text: String, key: String, items: Array, on_change: Callable, hint := "") -> OptionButton:
+	var ob := OptionButton.new()
+	for it: String in items:
+		ob.add_item(it)
+	ob.select(clampi(int(settings[key]), 0, items.size() - 1))
+	ob.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	ob.fit_to_longest_item = false
+	_value_style(ob)
+	ob.item_selected.connect(func(i: int) -> void:
+		settings[key] = i
+		on_change.call(i)
+		settings_changed.emit())
+	_setting_row(parent, text, hint, ob, ob)
+	_gfx_options[key] = ob
+	return ob
+
+
+## On / off: the value reads On or Off; clicking anywhere on the row flips it.
+func _toggle(parent: Control, text: String, key: String, hint := "", on_change := Callable()) -> Button:
+	var b := Button.new()
+	b.toggle_mode = true
+	b.button_pressed = settings[key]
+	b.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_value_style(b)
+	_toggle_text(b)
+	b.toggled.connect(func(on: bool) -> void:
+		_toggle_text(b)
+		settings[key] = on
+		_apply_visibility()
+		if on_change.is_valid():
+			on_change.call()
+		settings_changed.emit())
+	var row := _setting_row(parent, text, hint, b, b)
+	row.gui_input.connect(func(e: InputEvent) -> void:
+		var mb := e as InputEventMouseButton
+		if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			b.button_pressed = not b.button_pressed)
+	return b
+
+
+func _toggle_text(b: Button) -> void:
+	b.text = "On" if b.button_pressed else "Off"
+	b.add_theme_color_override("font_color", Color(UiStyle.TEXT, 0.9) if b.button_pressed else Color(UiStyle.TEXT, 0.45))
+
+
+func _slider(parent: Control, text: String, key: String, lo: float, hi: float, step: float, gfx := false,
+		fmt := Callable(), hint := "", weather := false) -> HSlider:
+	var f: Callable = fmt if fmt.is_valid() else func(v: float) -> String: return "%.2f" % v
+	var box := HBoxContainer.new()
+	box.add_theme_constant_override("separation", 14)
+	var s := HSlider.new()
+	s.min_value = lo
+	s.max_value = hi
+	s.step = step
+	s.value = float(settings[key])
+	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var val := UiStyle.label(f.call(float(settings[key])), 20, Color(UiStyle.TEXT, 0.85))
+	val.add_theme_font_override("font", UiStyle.bold_font())
+	val.custom_minimum_size = Vector2(72, 0)
+	val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	s.value_changed.connect(func(x: float) -> void:
+		var changed := not is_equal_approx(float(settings[key]), x)
+		settings[key] = x
+		val.text = f.call(x)
+		if gfx and changed:
+			_gfx_custom()
+		if weather:
+			_weather_custom()
+		settings_changed.emit())
+	box.add_child(s)
+	box.add_child(val)
+	_setting_row(parent, text, hint, box, s)
+	_w_sliders[key] = [s, val, f]
+	return s
+
+
+## A row that does something (the value side reads like a link).
+func _action(parent: Control, text: String, value: String, cb: Callable, hint := "") -> Button:
+	var b := Button.new()
+	b.text = value
+	b.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_value_style(b)
+	b.add_theme_color_override("font_color", UiStyle.ORANGE)
+	b.pressed.connect(cb)
+	_setting_row(parent, text, hint, b, b)
+	return b
+
+
+static func _percent(v: float) -> String:
+	return "%d%%" % roundi(v * 100.0)
+
+
+static func _times(v: float) -> String:     # 1.0 = the normal amount
+	return "%d%%" % roundi(v * 100.0)
+
+
+static func _degrees(v: float) -> String:
+	return "%d°" % roundi(v)
+
+
 # ------------------------------------------------------------------ physics test park
 # (third-claude; the park itself lives in physics_park.gd, main.gd spawns the rider there)
 
+var _park_station := 0
+
+
 func _build_park(parent: Control) -> void:
-	parent.add_child(UiStyle.section("Physics test park"))
-	var row := HBoxContainer.new()
-	var stations := OptionButton.new()
+	var stations: Array = []
 	for t: String in PhysicsPark.station_titles():
-		stations.add_item(t)
-	stations.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(stations)
-	var go := Button.new()
-	go.text = "Ride it"
-	go.pressed.connect(func() -> void: _go_park(stations.selected))
-	row.add_child(go)
-	parent.add_child(row)
+		stations.append(t)
+	var ob := OptionButton.new()
+	for t: String in stations:
+		ob.add_item(t)
+	ob.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	ob.fit_to_longest_item = false
+	_value_style(ob)
+	ob.item_selected.connect(func(i: int) -> void: _park_station = i)
+	_setting_row(parent, "Test park station", "Physics test stations: flat pads, drops, steps and berms.", ob, ob)
+	_action(parent, "Ride the test park", "Ride it", func() -> void: _go_park(_park_station))
 
 
 ## Close whatever menu Settings was opened from and send the rider to a park station.
 func _go_park(station: int) -> void:
+	var from_main := _settings_from_main
 	_settings_from_main = false
 	_settings_page.hide()
 	_pause_page.show()
-	if _main.visible:
+	if from_main:
 		_main.set_interactive(true)
 		_leave_main_menu()
 	else:
@@ -629,18 +926,8 @@ func _go_park(station: int) -> void:
 
 
 func _add_web_quality(parent: Control) -> void:
-	var row := HBoxContainer.new()
-	row.add_child(_row_label("Web rendering"))
-	var options := OptionButton.new()
-	for label in ["Performance", "Balanced", "Native resolution"]:
-		options.add_item(label)
-	options.select(clampi(int(settings["web_quality"]), 0, 2))
-	options.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(options)
-	parent.add_child(row)
-	options.item_selected.connect(func(index: int) -> void:
-		settings["web_quality"] = index
-		settings_changed.emit())
+	_option(parent, "Web rendering", "web_quality", ["Performance", "Balanced", "Native resolution"],
+		func(_i: int) -> void: pass)
 
 
 # ------------------------------------------------------------------ graphics settings
@@ -651,25 +938,27 @@ var _gfx_scale: HSlider
 
 func _build_graphics(parent: Control) -> void:
 	var web := OS.has_feature("web")
-	parent.add_child(UiStyle.section("Graphics"))
 	# Realistic: filmic light and colour, surface detail (+ ambient occlusion, finer shadows on desktop)
-	_option(parent, "Graphics style", "gfx_style", Graphics.STYLES, func(_i: int) -> void: pass)
+	_option(parent, "Style", "gfx_style", Graphics.STYLES, func(_i: int) -> void: pass,
+		"Realistic: filmic light and colour, more surface detail.")
 	var presets: Array = Graphics.PRESETS.duplicate()
 	presets.append("Custom")
-	_option(parent, "Quality preset", "gfx_preset", presets, func(i: int) -> void:
+	_option(parent, "Quality", "gfx_preset", presets, func(i: int) -> void:
 		if i < Graphics.PRESETS.size():
 			Graphics.use_preset(settings, i)
 			_refresh_graphics())
 	if not web:
-		_gfx_scale = _slider(parent, "Render scale", "gfx_scale", 0.5, 1.0, 0.05, true)
+		_gfx_scale = _slider(parent, "Render scale", "gfx_scale", 0.5, 1.0, 0.05, true, _percent)
 	_option(parent, "Anti-aliasing", "gfx_aa", Graphics.AA, _gfx_custom)
 	_option(parent, "View distance", "gfx_view", Graphics.VIEW, _gfx_custom)
-	_check(parent, "Dust roosts (spray off the rear tyre in hard turns)", "dust_roost")
 	_option(parent, "Level of detail", "gfx_lod", Graphics.LOD, _gfx_custom)
 	_option(parent, "Shadows", "gfx_shadows", Graphics.SHADOWS, _gfx_custom)
+	_toggle(parent, "Dust roosts", "dust_roost", "Dirt sprays off the rear tyre in hard turns.")
 	if not web:
-		_check(parent, "VSync", "gfx_vsync")
+		_toggle(parent, "VSync", "gfx_vsync")
 		_option(parent, "FPS limit", "gfx_fps", Graphics.FPS, func(_i: int) -> void: pass)
+	else:
+		_add_web_quality(parent)
 
 
 func _gfx_custom(_i := 0) -> void:
@@ -677,12 +966,12 @@ func _gfx_custom(_i := 0) -> void:
 	_refresh_graphics()
 
 
-# ------------------------------------------------------------------ weather + editor camera
-# (added by an earlier session; Weather lives in weather.gd, the editor camera in build_mode.gd)
+# ------------------------------------------------------------------ weather
+# (Weather lives in weather.gd, the editor camera in build_mode.gd)
 
 var _w_sliders := {}        # key -> [HSlider, value Label, format Callable]
 var _w_preset: OptionButton
-var _w_lightning: CheckBox
+var _w_lightning: Button
 var _view_option: OptionButton
 
 
@@ -694,104 +983,27 @@ func sync_camera_view() -> void:
 
 
 func _build_weather(parent: Control) -> void:
-	parent.add_child(UiStyle.section("Weather"))
-	var row := HBoxContainer.new()
-	var l := _row_label("Preset")
-	row.add_child(l)
-	_w_preset = OptionButton.new()
-	for p: String in Weather.PRESETS:
-		_w_preset.add_item(p)
-	_w_preset.add_item("Custom")
-	_w_preset.select(clampi(int(settings["w_preset"]), 0, Weather.PRESETS.size()))
-	_w_preset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_w_preset.item_selected.connect(func(i: int) -> void:
+	var presets: Array = Weather.PRESETS.duplicate()
+	presets.append("Custom")
+	_w_preset = _option(parent, "Weather", "w_preset", presets, func(i: int) -> void:
 		if i < Weather.PRESETS.size():
 			Weather.use_preset(settings, i)
-			_refresh_weather()
-		settings["w_preset"] = i
-		settings_changed.emit())
-	row.add_child(_w_preset)
-	parent.add_child(row)
+			_refresh_weather())
+	_gfx_options.erase("w_preset")
 	var clock := func(v: float) -> String: return "%02d:%02d" % [int(v) % 24, int(fmod(v, 1.0) * 60.0)]
-	var pct := func(v: float) -> String: return "%d%%" % roundi(v * 100.0)
-	_w_slider(parent, "Time of day", "w_time", 0.0, 24.0, 0.25, clock, false)
-	_w_slider(parent, "Time speed", "w_speed", 0.0, 600.0, 10.0,
-		func(v: float) -> String: return "paused" if v <= 0.0 else "%d×" % roundi(v), false)
-	_w_slider(parent, "Clouds", "w_clouds", 0.0, 1.0, 0.05, pct, true)
-	_w_slider(parent, "Rain", "w_rain", 0.0, 1.0, 0.05, pct, true)
-	_w_slider(parent, "Snow", "w_snow", 0.0, 1.0, 0.05, pct, true)
-	_w_slider(parent, "Fog", "w_fog", 0.0, 1.0, 0.05, pct, true)
-	_w_slider(parent, "Wind", "w_wind", 0.0, 1.0, 0.05, pct, true)
-	_w_lightning = CheckBox.new()
-	_w_lightning.text = "Lightning (with rain)"
-	_w_lightning.button_pressed = settings["w_lightning"]
-	_w_lightning.toggled.connect(func(on: bool) -> void:
-		settings["w_lightning"] = on
-		_weather_custom()
-		settings_changed.emit())
-	parent.add_child(_w_lightning)
-	var sky_row := HBoxContainer.new()
-	var sl := _row_label("Sky colour")
-	sky_row.add_child(sl)
-	var sky := OptionButton.new()
-	for c: String in Weather.SKY_COLOURS:
-		sky.add_item(c)
-	sky.select(clampi(int(settings["w_sky"]), 0, Weather.SKY_COLOURS.size() - 1))
-	sky.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sky.item_selected.connect(func(i: int) -> void:
-		settings["w_sky"] = i
-		settings_changed.emit())
-	sky_row.add_child(sky)
-	parent.add_child(sky_row)
-	_w_slider(parent, "Sky colour strength", "w_sky_amt", 0.0, 1.0, 0.05, pct, false)
-
-	var view_row := HBoxContainer.new()
-	var vl := _row_label("Camera view (V)")
-	view_row.add_child(vl)
-	_view_option = OptionButton.new()
-	for n: String in ChaseCam.MODE_NAMES:
-		_view_option.add_item(n)
-	_view_option.select(clampi(int(settings["cam_mode"]), 0, ChaseCam.MODE_NAMES.size() - 1))
-	_view_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_view_option.item_selected.connect(func(i: int) -> void:
-		settings["cam_mode"] = i
-		settings_changed.emit())
-	view_row.add_child(_view_option)
-	parent.add_child(view_row)
-
-	parent.add_child(UiStyle.section("Editor camera"))
-	_w_slider(parent, "Fly speed", "ed_fly_speed", 3.0, 60.0, 1.0,
-		func(v: float) -> String: return "%d m/s" % roundi(v), false)
-	_w_slider(parent, "Look sensitivity", "ed_look_sens", 0.3, 2.5, 0.05,
-		func(v: float) -> String: return "%.2f" % v, false)
-	_w_slider(parent, "Field of view", "ed_fov", 40.0, 100.0, 1.0,
-		func(v: float) -> String: return "%d°" % roundi(v), false)
-	_check(parent, "Invert look up / down", "ed_invert")
-	_check(parent, "Start the editor in fly mode", "ed_start_fly")
-
-
-func _w_slider(parent: Control, text: String, key: String, lo: float, hi: float, step: float,
-		fmt: Callable, weather: bool) -> void:
-	var row := HBoxContainer.new()
-	row.add_child(_row_label(text))
-	var s := HSlider.new()
-	s.min_value = lo
-	s.max_value = hi
-	s.step = step
-	s.value = float(settings[key])
-	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var val := _value_label(fmt.call(float(settings[key])))
-	s.value_changed.connect(func(x: float) -> void:
-		settings[key] = x
-		val.text = fmt.call(x)
-		if weather:
-			_weather_custom()
-		settings_changed.emit())
-	row.add_child(s)
-	row.add_child(val)
-	parent.add_child(row)
-	_w_sliders[key] = [s, val, fmt]
+	_slider(parent, "Time of day", "w_time", 0.0, 24.0, 0.25, false, clock)
+	_slider(parent, "Time speed", "w_speed", 0.0, 600.0, 10.0, false,
+		func(v: float) -> String: return "paused" if v <= 0.0 else "%d×" % roundi(v),
+		"How fast the clock runs: paused keeps the light where it is.")
+	_slider(parent, "Clouds", "w_clouds", 0.0, 1.0, 0.05, false, _percent, "", true)
+	_slider(parent, "Rain", "w_rain", 0.0, 1.0, 0.05, false, _percent, "", true)
+	_slider(parent, "Snow", "w_snow", 0.0, 1.0, 0.05, false, _percent, "", true)
+	_slider(parent, "Fog", "w_fog", 0.0, 1.0, 0.05, false, _percent, "", true)
+	_slider(parent, "Wind", "w_wind", 0.0, 1.0, 0.05, false, _percent, "", true)
+	_w_lightning = _toggle(parent, "Lightning", "w_lightning", "Only while it rains.", _weather_custom)
+	_option(parent, "Sky colour", "w_sky", Weather.SKY_COLOURS, func(_i: int) -> void: pass)
+	_gfx_options.erase("w_sky")
+	_slider(parent, "Sky colour strength", "w_sky_amt", 0.0, 1.0, 0.05, false, _percent)
 
 
 func _weather_custom() -> void:
@@ -802,10 +1014,13 @@ func _weather_custom() -> void:
 
 func _refresh_weather() -> void:
 	for key: String in _w_sliders:
+		if not key.begins_with("w_"):
+			continue
 		var entry: Array = _w_sliders[key]
 		(entry[0] as HSlider).set_value_no_signal(float(settings[key]))
 		(entry[1] as Label).text = (entry[2] as Callable).call(float(settings[key]))
 	_w_lightning.set_pressed_no_signal(settings["w_lightning"])
+	_toggle_text(_w_lightning)
 
 
 func _refresh_graphics() -> void:
@@ -814,71 +1029,6 @@ func _refresh_graphics() -> void:
 	if _gfx_scale:
 		_gfx_scale.set_value_no_signal(float(settings["gfx_scale"]))
 		_gfx_scale.value_changed.emit(_gfx_scale.value)
-
-
-func _option(parent: Control, text: String, key: String, items: Array, on_change: Callable) -> void:
-	var row := HBoxContainer.new()
-	row.add_child(_row_label(text))
-	var ob := OptionButton.new()
-	for it: String in items:
-		ob.add_item(it)
-	ob.select(clampi(int(settings[key]), 0, items.size() - 1))
-	ob.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ob.item_selected.connect(func(i: int) -> void:
-		settings[key] = i
-		on_change.call(i)
-		settings_changed.emit())
-	row.add_child(ob)
-	parent.add_child(row)
-	_gfx_options[key] = ob
-
-
-func _slider(parent: Control, text: String, key: String, lo: float, hi: float, step: float, gfx := false) -> HSlider:
-	var row := HBoxContainer.new()
-	row.add_child(_row_label(text))
-	var s := HSlider.new()
-	s.min_value = lo
-	s.max_value = hi
-	s.step = step
-	s.value = settings[key]
-	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var val := _value_label("%.2f" % settings[key])
-	s.value_changed.connect(func(x: float) -> void:
-		var changed := not is_equal_approx(float(settings[key]), x)
-		settings[key] = x
-		val.text = "%.2f" % x
-		if gfx and changed:
-			_gfx_custom()
-		settings_changed.emit())
-	row.add_child(s)
-	row.add_child(val)
-	parent.add_child(row)
-	return s
-
-
-func _row_label(text: String) -> Label:
-	var l := UiStyle.label(text, 15)
-	l.custom_minimum_size = Vector2(140, 0)
-	return l
-
-
-func _value_label(text: String) -> Label:
-	var l := UiStyle.label(text, 14, UiStyle.DIM)
-	l.custom_minimum_size = Vector2(56, 0)
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	return l
-
-
-func _check(parent: Control, text: String, key: String) -> void:
-	var c := CheckBox.new()
-	c.text = text
-	c.button_pressed = settings[key]
-	c.toggled.connect(func(on: bool) -> void:
-		settings[key] = on
-		_apply_visibility()
-		settings_changed.emit())
-	parent.add_child(c)
 
 
 func _apply_visibility() -> void:

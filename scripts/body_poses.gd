@@ -40,6 +40,7 @@ const POSES := [
 	["carve_left", "CARVE LEFT", "Leaning hard into a left turn (blends in with the lean)", "ground", Vector2(0, 0)],
 	["carve_right", "CARVE RIGHT", "Leaning hard into a right turn (blends in with the lean)", "ground", Vector2(0, 0)],
 	["air", "IN THE AIR", "In the air, body stick centred", "air", Vector2(0, 0)],
+	["air_land", "ABOUT TO LAND", "Coming down, the last moment before the wheels touch", "air", Vector2(0, 0)],
 	["air_forward", "NOSE DOWN", "In the air, body stick forward", "air", Vector2(0, 1)],
 	["whip_left", "WHIP: LEAN IN LEFT", "In the air, body stick left", "air", Vector2(-1, 0)],
 	["whip_right", "WHIP: LEAN IN RIGHT", "In the air, body stick right", "air", Vector2(1, 0)],
@@ -53,14 +54,21 @@ const POSES := [
 const DEFAULTS := {
 	"lean_left": {"hang": -0.06, "hip_twist": -6.0},
 	"lean_right": {"hang": 0.06, "hip_twist": 6.0},
-	"forward": {"fwd": -0.10, "chest": -15.0},
-	"back": {"fwd": 0.14, "lower": 0.05, "chest": 10.0},
-	"preload": {"lower": 0.16, "fwd": 0.04},
-	"landing": {"lower": 0.22, "fwd": 0.03},
+	"forward": {"fwd": -0.02, "chest": -40.0},
+	"back": {"fwd": 0.24, "lower": 0.09, "chest": -12.0},
+	"preload": {"lower": 0.18, "fwd": 0.12},
+	"landing": {"lower": 0.24, "fwd": 0.12},
 	# day2video4 0.4-2 s: hips dropped into the turn, inside knee out, outside leg long, chest low
-	"carve_left": {"lower": 0.15, "hang": -0.16, "hip_twist": -12.0, "chest": -14.0, "fwd": 0.03, "knee_out_l": 42.0, "knee_out_r": 0.0, "head_turn": -14.0},
-	"carve_right": {"lower": 0.15, "hang": 0.16, "hip_twist": 12.0, "chest": -14.0, "fwd": 0.03, "knee_out_r": 42.0, "knee_out_l": 0.0, "head_turn": 14.0},
-	"air": {"lower": -0.03},
+	"carve_left": {"lower": 0.14, "hang": -0.16, "hip_twist": -12.0, "chest": -34.0, "fwd": 0.12, "knee_out_l": 42.0, "knee_out_r": 0.0, "head_turn": -14.0},
+	"carve_right": {"lower": 0.14, "hang": 0.16, "hip_twist": 12.0, "chest": -34.0, "fwd": 0.12, "knee_out_r": 42.0, "knee_out_l": 0.0, "head_turn": 14.0},
+	# inspiration clips (downlaod8, day2video3, Download(14)): on the way down the chest is low over
+	# the bars, hips back over the rear wheel, elbows and knees out wide
+	"air": {"chest": -34.0, "fwd": 0.12, "lower": 0.08, "elbow_out_l": 40.0, "elbow_out_r": 40.0,
+		"knee_out_l": 20.0, "knee_out_r": 20.0},
+	# just before touchdown the arms and legs reach out and push the bike down to the ground, the
+	# body staying high and back, ready to soak up the landing
+	"air_land": {"chest": -20.0, "fwd": 0.16, "lower": -0.06, "elbow_out_l": 32.0, "elbow_out_r": 32.0,
+		"knee_out_l": 14.0, "knee_out_r": 14.0},
 	"air_forward": {"fwd": -0.08, "chest": -12.0},
 	"whip_left": {"lay_over": 39.0, "hip_twist": 32.0, "chest": -29.0, "hang": 0.20, "lower": 0.29, "fwd": -0.12, "knee_out_l": 32.0},
 	"whip_right": {"lay_over": 39.0, "hip_twist": -32.0, "chest": -29.0, "hang": -0.20, "lower": 0.29, "fwd": -0.12, "knee_out_r": 32.0},
@@ -69,6 +77,13 @@ const DEFAULTS := {
 	"table_right": {"lay_over": 70.0, "hip_twist": -20.0, "hang": -0.12, "lower": 0.22, "fwd": 0.02},
 	"tuck": {"lower": 0.24},
 }
+
+## The riding stance under every pose that doesn't set its own value (inspiration clips: hinged at
+## the hips - hips high and back, legs long, chest low over the bars; the old stance stood bolt
+## upright).
+## Body params only for the ground poses; the elbow / knee look for every pose.
+const STANCE := {"chest": -22.0, "lower": 0.07, "fwd": 0.12}
+const STANCE_LOOK := {"elbow_out_l": 36.0, "elbow_out_r": 36.0, "knee_out_l": 15.0, "knee_out_r": 15.0}
 
 ## settings toggles ("WHIPS IN THE AIR")
 static var use_whips_in_air := true
@@ -100,7 +115,13 @@ static func is_physics(param: String) -> bool:
 
 static func default_value(id: String, param: String) -> float:
 	var d: Dictionary = DEFAULTS.get(id, {})
-	return float(d.get(param, param_info(param)[2]))
+	if d.has(param):
+		return float(d[param])
+	if STANCE_LOOK.has(param):
+		return float(STANCE_LOOK[param])
+	if STANCE.has(param) and pose_info(id)[3] == "ground":
+		return float(STANCE[param])
+	return float(param_info(param)[2])
 
 
 static func get_value(id: String, param: String) -> float:
@@ -138,13 +159,15 @@ static func pose(id: String) -> Dictionary:
 
 
 ## The pose for a body stick (x right, y forward, each -1..1), blended between the neutral pose
-## and the stick-direction poses. state: "ground", "air", "preload", "landing", "tuck".
+## and the stick-direction poses. state: "ground", "air", "air_land", "preload", "landing", "tuck".
 static func blend(stick: Vector2, state: String) -> Dictionary:
-	var air := state == "air" or state == "tuck"
+	var air := state == "air" or state == "air_land" or state == "tuck"
 	var base_id := "neutral"
 	match state:
 		"air":
 			base_id = "air"
+		"air_land":
+			base_id = "air_land"
 		"tuck":
 			base_id = "tuck"
 		"preload":

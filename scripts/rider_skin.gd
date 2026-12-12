@@ -34,6 +34,9 @@ const HEAD_TILT := 48.0      # deg the head is pitched back from the torso line 
 # rider's neck reaches forward with the chin up, instead of the whole tilt at the shoulders
 # (which stood the neck upright and craned the head back).
 const NECK_LIFT := 16.0
+## Upper back rounded forward from the spine line (rad): the riders in the inspiration clips
+## hunch, shoulders rolled over the bars (was 0.10, a nearly straight back)
+const BACK_ROUND := 0.24
 const NECK_TOP := 0.085
 
 # limb rest bases: arms bend about +X (elbow), legs about -X (knee); see _limb_basis
@@ -308,6 +311,8 @@ func _attach_goggles(head_rest: Transform3D) -> void:
 	var front := Vector3(frame.end.x, frame.get_center().y, 0.0)        # model space
 	var hc := Vector3(0, NECK_Y + 0.185, -0.005)
 	var at := Vector3(0, hc.y + 0.004, hc.z - 0.096 - 0.034)           # rider space
+	var fit_b := GOGGLE_FIT * Basis.from_scale(Vector3(k, k * GOGGLE_SQUASH, k))
+	var model_to_rider := Transform3D(fit_b, at - fit_b * front)
 	if band:
 		# stretch the strap (model x back from the temples, z across) round the helmet
 		var fit: Vector2 = GOGGLE_STRAP.get(int(style.get("helmet", 0)) if has_helmet_model() else 1, GOGGLE_STRAP[1])
@@ -317,15 +322,204 @@ func _attach_goggles(head_rest: Transform3D) -> void:
 		var sx := (want_back - x0) / minf(bb.position.x - x0, -0.001)
 		var sz := fit.x / maxf(bb.size.z * 0.5 * k, 0.001)
 		band.mesh = _bend_strap(band.mesh, _xf_to(band, model), x0, bb.position.x, sx, sz)
+		# then pull it tight onto the helmet (or the head where the helmet doesn't reach)
+		band.mesh = _snap_strap(band.mesh, model_to_rider * _xf_to(band, model), head_rest)
 	var holder := Node3D.new()
-	var fit_b := GOGGLE_FIT * Basis.from_scale(Vector3(k, k * GOGGLE_SQUASH, k))
-	holder.transform = head_rest.affine_inverse() * Transform3D(fit_b, at - fit_b * front)
+	holder.transform = head_rest.affine_inverse() * model_to_rider
 	holder.add_child(model)
 	var att := BoneAttachment3D.new()
 	att.name = "Goggles"
 	att.bone_name = NAMES[B.HEAD]
 	skeleton.add_child(att)
 	att.add_child(holder)
+
+
+## Pulls the goggle strap tight onto whatever it goes round, like the elastic it is: the
+## full-face helmet, the half shell, or the head itself where the helmet doesn't reach.
+## For a few heights across the strap, rays come in from all round the head and find the
+## outside of the helmet / head; a convex hull of those points is where a tight band sits
+## (it bridges vents and dips instead of sinking into them). Each strap vertex then moves in or
+## out onto that hull, keeping the strap's own thickness. The ends stay where they meet the
+## goggle frame. `to_rider` takes the strap mesh into rider space.
+func _snap_strap(src: Mesh, to_rider: Transform3D, head_rest: Transform3D) -> Mesh:
+	var faces := _strap_surfaces(head_rest)
+	if faces.is_empty():
+		return src
+	var surface := TriangleMesh.new()
+	if not surface.create_from_faces(faces):
+		return src
+	const LAYERS := 3            # height slices across the strap
+	const ANGLES := 72           # rays round the head per slice
+	const GAP := 0.0025          # strap sits this far off the surface (m)
+	const CAST_FROM := 0.3       # rays start this far from the head's axis (m)
+	var axis := Vector3(0, NECK_Y + 0.185, -0.005)      # head centre (as in _attach_goggles)
+	# where the strap is, in rider space
+	var lo := INF
+	var hi := -INF
+	var z_front := INF
+	var z_back := -INF
+	var surfaces: Array = []
+	for si in src.get_surface_count():
+		var arr := src.surface_get_arrays(si)
+		var pts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		for i in pts.size():
+			var p := to_rider * pts[i]
+			pts[i] = p
+			lo = minf(lo, p.y)
+			hi = maxf(hi, p.y)
+			z_front = minf(z_front, p.z)
+			z_back = maxf(z_back, p.z)
+		surfaces.append([arr, pts])
+	var height := maxf(hi - lo, 0.001)
+	# the tight outline of the helmet / head at each slice
+	var hulls: Array = []
+	for layer in LAYERS:
+		var y := lo + (layer + 0.5) * height / LAYERS
+		var ring := PackedVector2Array()
+		for a in ANGLES:
+			var ang := TAU * a / ANGLES
+			var d := Vector3(sin(ang), 0.0, cos(ang))
+			var hit := surface.intersect_ray(Vector3(axis.x, y, axis.z) + d * CAST_FROM, -d)
+			if not hit.is_empty():
+				var h: Vector3 = hit["position"]
+				ring.append(Vector2(h.x - axis.x, h.z - axis.z))
+		hulls.append(Geometry2D.convex_hull(ring) if ring.size() >= 3 else PackedVector2Array())
+	# the strap's thickness: how far each vertex is out from the strap's inside face
+	var inner := {}
+	for sv: Array in surfaces:
+		for p: Vector3 in sv[1]:
+			var key := _strap_cell(p, axis, lo, height, LAYERS, ANGLES)
+			var r := Vector2(p.x - axis.x, p.z - axis.z).length()
+			inner[key] = minf(inner.get(key, INF), r)
+	var inv := to_rider.affine_inverse()
+	var out := ArrayMesh.new()
+	for si in surfaces.size():
+		var arr: Array = surfaces[si][0]
+		var pts: PackedVector3Array = surfaces[si][1]
+		var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		for i in pts.size():
+			var p := pts[i]
+			var layer := clampi(int((p.y - lo) / height * LAYERS), 0, LAYERS - 1)
+			var flat := Vector2(p.x - axis.x, p.z - axis.z)
+			var r := flat.length()
+			var tight := _hull_radius(hulls[layer], flat / maxf(r, 0.0001))
+			if tight <= 0.0:
+				continue
+			var thickness := r - float(inner[_strap_cell(p, axis, lo, height, LAYERS, ANGLES)])
+			# full snap from the temples back; the ends blend into the goggle frame
+			var w := smoothstep(0.08, 0.3, (p.z - z_front) / maxf(z_back - z_front, 0.001))
+			var nr := lerpf(r, tight + GAP + thickness, w)
+			var moved := flat / maxf(r, 0.0001) * nr
+			verts[i] = inv * Vector3(axis.x + moved.x, p.y, axis.z + moved.y)
+		arr[Mesh.ARRAY_VERTEX] = verts
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		out.surface_set_material(si, src.surface_get_material(si))
+	return out
+
+
+## What the goggle strap can rest on, as triangles in rider space: the full-face helmet model
+## (if it is on), and from the body mesh the half shell and the head.
+func _strap_surfaces(head_rest: Transform3D) -> PackedVector3Array:
+	var faces := PackedVector3Array()
+	var helmet := skeleton.get_node_or_null("Helmet")
+	if helmet and helmet.get_child_count() > 0:
+		var holder := helmet.get_child(0) as Node3D
+		for mi: MeshInstance3D in holder.find_children("*", "MeshInstance3D", true, false):
+			if mi.mesh == null:
+				continue
+			var xf := head_rest * holder.transform * _xf_to(mi, holder)
+			for f: Vector3 in mi.mesh.get_faces():
+				faces.append(xf * f)
+	var wanted := [mat("helmet"), mat("hstripe"), mat("skin")]
+	var body := mesh_instance.mesh
+	for si in body.get_surface_count():
+		if not wanted.has(body.surface_get_material(si)):
+			continue
+		var arr := body.surface_get_arrays(si)
+		var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+		if idx.is_empty():
+			faces.append_array(v)
+		else:
+			for i in idx:
+				faces.append(v[i])
+	return faces
+
+
+static func _strap_cell(p: Vector3, axis: Vector3, lo: float, height: float, layers: int, angles: int) -> Vector2i:
+	var layer := clampi(int((p.y - lo) / height * layers), 0, layers - 1)
+	var ang := fposmod(atan2(p.x - axis.x, p.z - axis.z), TAU)
+	return Vector2i(layer, int(ang / TAU * angles) % angles)
+
+
+## How far out from the centre a convex outline reaches in direction `dir` (0 if it doesn't).
+static func _hull_radius(hull: PackedVector2Array, dir: Vector2) -> float:
+	var best := 0.0
+	for i in hull.size():
+		var a := hull[i]
+		var e := hull[(i + 1) % hull.size()] - a
+		var den := dir.cross(e)
+		if absf(den) < 1e-9:
+			continue
+		var t := a.cross(e) / den
+		var u := a.cross(dir) / den
+		if t > 0.0 and u >= 0.0 and u <= 1.0:
+			best = maxf(best, t)
+	return best
+
+
+## First person: the camera sits inside the rider's head, so the face (nose, eyes, brows),
+## hair and half shell would show in front of it. set_pov(true) swaps this rider's body for a
+## copy with every head triangle left out (same surfaces and materials, so nothing else
+## notices); set_pov(false) puts the whole body back. Cheap to call every frame.
+func set_pov(on: bool) -> void:
+	var m := mesh_instance.mesh
+	if m == null:
+		return
+	var full: Mesh = m
+	if m.has_meta("full"):
+		full = (m.get_meta("full") as WeakRef).get_ref()
+		if full == null:
+			return
+	var want: Mesh = _headless(full) if on else full
+	if m != want:
+		mesh_instance.mesh = want
+
+
+## The body mesh without the triangles that hang on the head bone (cached on the mesh).
+static func _headless(full: Mesh) -> Mesh:
+	if full.has_meta("headless"):
+		return full.get_meta("headless")
+	var out := ArrayMesh.new()
+	for si in full.get_surface_count():
+		var arr := full.surface_get_arrays(si)
+		var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var bones: PackedInt32Array = arr[Mesh.ARRAY_BONES] if arr[Mesh.ARRAY_BONES] != null else PackedInt32Array()
+		var wts: PackedFloat32Array = arr[Mesh.ARRAY_WEIGHTS] if arr[Mesh.ARRAY_WEIGHTS] != null else PackedFloat32Array()
+		var per := wts.size() / maxi(verts.size(), 1)          # 4 or 8 weights a vertex
+		var on_head := PackedByteArray()
+		on_head.resize(verts.size())
+		for v in verts.size():
+			var w := 0.0
+			for k in per:
+				if bones[v * per + k] == B.HEAD:
+					w += wts[v * per + k]
+			on_head[v] = 1 if w >= 0.5 else 0
+		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(verts.size()))
+		var keep := PackedInt32Array()
+		for t in range(0, idx.size() - 2, 3):
+			if on_head[idx[t]] == 1 and on_head[idx[t + 1]] == 1 and on_head[idx[t + 2]] == 1:
+				continue
+			keep.append_array([idx[t], idx[t + 1], idx[t + 2]])
+		if keep.is_empty():
+			keep = PackedInt32Array([0, 0, 0])        # all head (hair, eyes): keep the surface, draw nothing
+		arr[Mesh.ARRAY_INDEX] = keep
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {},
+			full.surface_get_format(si) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS)
+		out.surface_set_material(si, full.surface_get_material(si))
+	out.set_meta("full", weakref(full))
+	full.set_meta("headless", out)
+	return out
 
 
 ## Hang the helmet model on the head bone, scaled and centred on the head.
@@ -567,10 +761,10 @@ func _pose(ends: Callable, level_feet: bool) -> void:
 	var thigh: Vector3 = ((tl[1] as Vector3) - (tl[0] as Vector3)) + ((tr[1] as Vector3) - (tr[0] as Vector3))
 	var pel_y := y
 	if thigh.length_squared() > 1e-4:
-		pel_y = (y * 0.62 - thigh.normalized() * 0.38).normalized()
+		pel_y = (y * 0.40 - thigh.normalized() * 0.60).normalized()
 	var pel_x := (x - pel_y * x.dot(pel_y)).normalized()
 	var pelvis := Basis(pel_x, pel_y, pel_x.cross(pel_y))
-	var chest := spine * Basis(Vector3.RIGHT, -0.10)     # a little rounding of the upper back
+	var chest := spine * Basis(Vector3.RIGHT, -BACK_ROUND)   # rounding of the upper back (shoulders hunched)
 	_set_bone(B.PELVIS, pelvis, pel)
 	_set_bone(B.SPINE, pelvis.slerp(chest, 0.55), pel)
 	_set_bone(B.CHEST, chest, neck - chest * Vector3(0, NECK_Y - CHEST_Y, 0))

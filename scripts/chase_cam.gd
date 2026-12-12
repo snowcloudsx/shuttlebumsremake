@@ -142,6 +142,8 @@ func _process(delta: float) -> void:
 		if onboard:
 			HeadCam.sync_fisheye(_fisheye)
 	set_cull_mask_value(20, not onboard)
+	if bike.rider and bike.rider.skin:
+		bike.rider.skin.set_pov(onboard)       # leaves the face out: the camera is inside the head
 	if not onboard:
 		_head.reset()
 	if mode == Mode.CLOSE and not bike.is_crashed:
