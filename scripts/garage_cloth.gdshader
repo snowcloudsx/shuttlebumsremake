@@ -121,7 +121,7 @@ vec3 trouser_detail(vec3 c, vec3 p, float part, inout float rough) {
 	float front = smoothstep(0.02, -0.04, p.z);
 	if (fabric == 1) {
 		// denim: diagonal twill, faded thigh fronts and knees, stacked creases at the hem,
-		// gold stitching down the side seams, back pockets
+		// gold stitching down the side seams (no back pockets: on the seat they read as two squares)
 		float tw = st(0.5, fract((p.y + p.x * 0.7 + p.z * 0.7) * 170.0));
 		c *= 0.86 + 0.16 * tw + 0.08 * (fine - 0.5);
 		float fade = front * leg * (smoothstep(KNEE_Y - 0.12, KNEE_Y + 0.06, p.y) * (1.0 - smoothstep(PEL_Y - 0.05, PEL_Y + 0.02, p.y))) * (0.55 + 0.45 * big);
@@ -133,16 +133,9 @@ vec3 trouser_detail(vec3 c, vec3 p, float part, inout float rough) {
 		c = mix(c, c * 1.25, stack * 0.25 * smoothstep(0.0, 0.3, ring) * (1.0 - smoothstep(0.3, 0.6, ring)));
 		vec3 thread = vec3(0.78, 0.58, 0.25);
 		float seam = leg * (stitch(p.z - 0.004, p.y) + stitch(p.z + 0.004, p.y));
-		float back = step(0.0, p.z) * (1.0 - leg);
-		float px = abs(p.x) - 0.075;
-		float pocket = back * step(abs(px), 0.052) * band(PEL_Y - 0.06, PEL_Y + 0.05, p.y);
-		float pocket_edge = back * (stitch(abs(px) - 0.052, p.y) * band(PEL_Y - 0.06, PEL_Y + 0.05, p.y)
-			+ stitch(p.y - (PEL_Y + 0.05), p.x) * step(abs(px), 0.052)
-			+ stitch(p.y - (PEL_Y - 0.06), p.x) * step(abs(px), 0.052));
-		c *= 1.0 - pocket * 0.06;
 		float waist = (1.0 - leg) * st(PEL_Y + 0.045, p.y);
 		c *= 1.0 - waist * 0.1;
-		c = mix(c, thread, clamp(seam + pocket_edge + waist * stitch(p.y - (PEL_Y + 0.05), p.x), 0.0, 1.0) * 0.85);
+		c = mix(c, thread, clamp(seam + waist * stitch(p.y - (PEL_Y + 0.05), p.x), 0.0, 1.0) * 0.85);
 		rough = 0.95;
 	} else if (fabric == 2) {
 		// canvas work pants: duck weave, double-knee panels, side pocket, tonal stitching
