@@ -46,6 +46,10 @@ const V10_SADDLE := Vector3(0, 0.42, 0.26)
 const SUSP_UP := 0.12
 const SUSP_DOWN := 0.10
 const RAY_LEN := SUSP_UP + SUSP_DOWN + R
+## The tyre's leading edge: extra feelers fanned forward from the hub (degrees from straight
+## down, in the wheel plane). A rock face or square step is met where the tyre really touches
+## it, and the wheel rolls up it, instead of the tyre sinking in until the hub is over the edge.
+const EDGE_FEELERS := [30.0, 52.0, 74.0]
 const K_SPRING := 12000.0
 const C_COMP := 750.0
 const C_REB := 950.0
@@ -478,6 +482,29 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		_wheel_ray.from = origin
 		_wheel_ray.to = origin + down_w * RAY_LEN
 		var hit := space.intersect_ray(_wheel_ray)
+		# contact direction (hub -> touch point) and the surface normal for the ground average
+		var cdir := down_w
+		var x_best := RAY_LEN - origin.distance_to(hit.position) if not hit.is_empty() else -1.0
+		var ground_n: Vector3 = hit.normal if not hit.is_empty() else Vector3.ZERO
+		var edge_n := Vector3.ZERO
+		if ctrl:
+			var travel := fwd if lv.dot(fwd) >= -0.3 else -fwd
+			var axis := right if travel == fwd else -right
+			var hub_w := xf * hub
+			for deg: float in EDGE_FEELERS:
+				var dir := down_w.rotated(axis, deg_to_rad(deg)) if axis.length_squared() > 0.5 else down_w
+				_wheel_ray.from = hub_w
+				_wheel_ray.to = hub_w + dir * (R + SUSP_DOWN)
+				var eh := space.intersect_ray(_wheel_ray)
+				if eh.is_empty():
+					continue
+				var xe := R + SUSP_DOWN - hub_w.distance_to(eh.position)
+				if xe > x_best + 0.004:
+					x_best = xe
+					hit = eh
+					cdir = dir
+					edge_n = -dir
+			_wheel_ray.from = origin
 		if hit.is_empty():
 			grounded[wi] = false
 			_wheel_air[wi] += dt
@@ -491,19 +518,19 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		_wheel_air[wi] = 0.0
 		n_ground += 1
 		var p: Vector3 = hit.position
-		var n: Vector3 = hit.normal
+		var n: Vector3 = hit.normal if edge_n == Vector3.ZERO else edge_n
 		if not ctrl and up.dot(n) < 0.45:
 			# riderless and on its side: the wheel feeler grazes the ground and would read a
 			# huge compression. The frame / wheel collision shapes slide and tumble it instead.
 			grounded[wi] = false
 			n_ground -= 1
 			continue
-		nsum += n
-		var d := origin.distance_to(p)
-		var x := RAY_LEN - d
+		nsum += ground_n if ground_n != Vector3.ZERO else n
+		var x := x_best
+		var d := RAY_LEN - x
 		_hub_y[wi] = SUSP_UP + R - d
 		var vc := lv + av.cross(p - com)
-		var x_dot := vc.dot(down_w)
+		var x_dot := vc.dot(cdir)
 		compression_speed = maxf(compression_speed, x_dot)
 		var normal_speed := maxf(-vc.dot(n), 0.0)
 		var matched_landing := 0.0
@@ -553,7 +580,8 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		var r := p - com
 		var stop_cap := absf(v_long) * 0.5 * _eff_mass(inverse_mass, inverse_inertia, r, f) / dt
 		var f_long := 0.0
-		if not front and ctrl and in_throttle > 0.0:
+		# no pedalling through an edge contact: it would drive the wheel straight up the rock face
+		if not front and ctrl and in_throttle > 0.0 and edge_n == Vector3.ZERO:
 			f_long += in_throttle * minf(DRIVE_MAX, POWER / maxf(absf(v_long), 0.8))
 		# in a shlarp the brake is the back one: the rear slides, the front keeps steering
 		# (eased off: a laid-over tyre dragging behind pulls the nose out of the turn; the scrub

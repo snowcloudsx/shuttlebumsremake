@@ -1006,6 +1006,9 @@ func _scenarios() -> Array:
 			return {"steer": (0.35 if fmod(t, 2.4) < 1.2 else -0.35) if t > 2.0 else 0.0}},
 		{"name": "descent_brake", "spawn": "descent", "dur": 12.0, "crash": false, "f": func(t: float) -> Dictionary:
 			return {"brake": 1.0 if t > 5.0 and t < 9.0 else 0.0}},
+		# square ledges 10 / 16 / 22 cm at ~21 km/h: the tyre should climb them, not sink into them
+		{"name": "rock_steps", "spawn": "steps", "dur": 22.0, "crash": false, "f": func(t: float) -> Dictionary:
+			return {"throttle": 1.0 if t > 0.2 and bike.speed < 6.0 else 0.0}},
 		{"name": "rough", "spawn": "rough", "dur": 14.0, "crash": false, "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 14.0)}},
 		{"name": "drop_3_flat", "spawn": "drop_3_flat", "dur": 14.0, "crash": false, "f": func(t: float) -> Dictionary:

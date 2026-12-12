@@ -75,8 +75,6 @@ func _prop(item: Dictionary) -> void:
 	var size: float = item.get("size", 1.0)
 	match int(item.get("type", 0)):
 		0:
-			var shape := SphereShape3D.new()
-			shape.radius = size * 0.7
 			var rock := SphereMesh.new()
 			rock.radius = size * 0.7
 			rock.height = size
@@ -87,7 +85,8 @@ func _prop(item: Dictionary) -> void:
 			mesh.material_override = _stone
 			mesh.position.y = size * 0.28
 			body.add_child(mesh)
-			_collision(body, shape, mesh.position)
+			# the hitbox is the squashed rock you see (a round ball stood ~20 cm proud of its top)
+			_collision(body, rock.create_convex_shape(), mesh.position)
 		1:
 			var trunk := CylinderShape3D.new()
 			trunk.radius = 0.16 * size

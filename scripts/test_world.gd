@@ -6,6 +6,7 @@ extends Node3D
 
 const Y := -400.0
 var spawns := {}          # name -> Transform3D (bike stands at origin, faces -Z)
+var step_boxes: Array[AABB] = []     # the rock-step lane's ledges (tests measure tyre overlap)
 var _mat: StandardMaterial3D
 var _mat2: StandardMaterial3D
 
@@ -72,6 +73,14 @@ func build() -> void:
 		body.transform = Transform3D(Basis(Vector3.BACK, PI * 0.5), Vector3(-30, Y - 0.1, z))
 		add_child(body)
 	spawns["rough"] = _t(Vector3(-30, Y, 140))
+	# rock steps: square-edged ledges 10 / 16 / 22 cm high (tyre meets the face, not the hub)
+	for k in 3:
+		var sh: float = [0.10, 0.16, 0.22][k]
+		var sz := 110.0 - k * 22.0
+		var sxf := Transform3D(Basis(), Vector3(30, Y + sh * 0.5, sz - 4.0))
+		_box(Vector3(6, sh, 8), sxf)
+		step_boxes.append(AABB(sxf.origin - Vector3(3, sh * 0.5, 4), Vector3(6, sh, 8)))
+	spawns["steps"] = _t(Vector3(30, Y, 135))
 	# steep bowl: a ring of 68 deg wall segments (berm-wall carving, video4)
 	var bc := Vector3(-140, Y, 150)
 	var bank := deg_to_rad(68.0)
