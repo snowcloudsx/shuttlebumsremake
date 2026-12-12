@@ -39,10 +39,29 @@ const WALK_EYE := 1.65                     # m, eye height above the ground on f
 ## Camera looks (replay_look.gdshader), in photos and videos too.
 const LOOKS := ["Clean", "Modern digital", "Action cam", "Vintage camcorder", "VHS", "16 mm film", "Super 8", "Black & white"]
 ## Lenses: 0 = each camera's own; a focal length (full-frame equivalent) fixes the view for every
-## camera; the fisheye renders ultra wide and bends it round.
-const LENSES := ["Auto", "Fisheye", "14 mm", "24 mm", "35 mm", "50 mm", "85 mm", "200 mm"]
-const LENS_MM := [0.0, 0.0, 14.0, 24.0, 35.0, 50.0, 85.0, 200.0]
+## camera; the fisheye renders ultra wide and bends it round; Old cam and Phone keep each camera's
+## view and change the picture (curved old lens / a vertical phone video). Each lens is a preset
+## of the lens settings (LENS_FX), which the Lens & look panel can change.
+const LENSES := ["Auto", "Fisheye", "14 mm", "24 mm", "35 mm", "50 mm", "85 mm", "200 mm", "Old cam", "Phone"]
+const LENS_MM := [0.0, 0.0, 14.0, 24.0, 35.0, 50.0, 85.0, 200.0, 0.0, 0.0]
 const LENS_FISHEYE := 1
+const LENS_FOCAL_FIRST := 2
+const LENS_FOCAL_LAST := 7
+const LENS_PHONE := 9
+## Picture shapes (the rest of the screen goes black): Phone is a 9:16 vertical strip.
+const FRAMES := ["Full", "Phone 9:16", "Square", "4:5 portrait"]
+const FRAME_ASPECT := [0.0, 0.5625, 1.0, 0.8]
+const FX_DEFAULT := {"distortion": 0.0, "scale": 1.0, "chroma": 0.0, "pixelate": 0.0, "sharpen": 0.0,
+	"vignette": 0.0, "frame": 0, "dof": 0, "blur": 0.35}
+const LENS_FX := {
+	1: {"distortion": 1.6, "vignette": 1.0, "chroma": 0.2},
+	8: {"distortion": -0.5, "pixelate": 2.4, "chroma": 0.3},
+	9: {"frame": 1, "sharpen": 0.35, "dof": 1},
+}
+## The panel's sliders: key, label, min, max, step.
+const FX_SLIDERS := [["distortion", "Distortion", -1.0, 2.0, 0.05], ["scale", "Distortion zoom", 0.5, 2.0, 0.05],
+	["chroma", "Chromatic aberration", 0.0, 1.0, 0.05], ["pixelate", "Pixelate", 0.0, 12.0, 0.2],
+	["sharpen", "Sharpness", 0.0, 2.0, 0.05], ["vignette", "Vignette", 0.0, 1.0, 0.05]]
 const LOOK_SHADER := preload("res://scripts/replay_look.gdshader")
 const RAMP := 0.3                          # s slow motion takes to ease in and out
 const BARS_ASPECT := 2.39                  # cinematic bars
@@ -270,6 +289,14 @@ var _remove_start := -1.0
 var _undo: Array = []                      # edit snapshots (Ctrl+Z / Undo)
 var _look_i := 0
 var _lens_i := 0
+var _fx := FX_DEFAULT.duplicate()           # the lens settings (LENS_FX preset, then the panel's changes)
+var _dof: CameraAttributesPractical
+var _fx_panel: PanelContainer
+var _fx_controls := {}                      # key -> [control, value label]
+var _fx_lens_label: Label
+var _fx_look_label: Label
+var _fx_frame_label: Label
+var _fx_dof_label: Label
 var _look_layer: CanvasLayer
 var _look_rect: ColorRect
 var _osd: Label                            # camcorder / VHS on-screen text (top left)
@@ -280,8 +307,12 @@ var _free_vel := Vector3.ZERO
 var _walk_vy := 0.0
 var _walk_phase := 0.0
 var _tools: HBoxContainer
-var _tool_look: Button
-var _tool_lens: Button
+var _tool_play: Button
+var _tool_speed: Button
+var _tool_cam: Button
+var _tool_fly: Button
+var _tool_slow: Button
+var _tool_fx: Button
 var _tool_remove: Button
 var _pilot_hint: Label
 var _last_event := Vector2i(-1, -1)        # run, frame of the last audio / dust event played
@@ -489,6 +520,11 @@ func open_saved(path: String, ragdoll: Ragdoll) -> bool:
 	_removed = data.get("removed", [])
 	_look_i = clampi(int(data.get("look", 0)), 0, LOOKS.size() - 1)
 	_lens_i = clampi(int(data.get("lens", 0)), 0, LENSES.size() - 1)
+	_fx = _lens_preset(_lens_i)
+	var saved_fx: Dictionary = data.get("fx", {})
+	for k: String in saved_fx:
+		if _fx.has(k):
+			_fx[k] = saved_fx[k]
 	_viewing_saved = String(data.get("title", path.get_file().get_basename()))
 	_begin(ragdoll, true)
 	_seek(_trim.x if _trim.x >= 0.0 else 0.0)
@@ -903,7 +939,7 @@ func _overhead_shot(t: float, subject: Vector3) -> Dictionary:
 ## The lens: Auto keeps each camera's own field of view; a focal length fixes it (vertical FOV
 ## of a full-frame sensor, 24 mm tall); the fisheye renders ~150° wide for the barrel pass.
 func _lens_fov(own: float) -> float:
-	if _lens_i == 0:
+	if not _lens_is_focal() and _lens_i != LENS_FISHEYE:
 		return own
 	if _lens_i == LENS_FISHEYE:
 		var s := get_viewport().get_visible_rect().size
@@ -912,16 +948,53 @@ func _lens_fov(own: float) -> float:
 	return rad_to_deg(2.0 * atan(12.0 / float(LENS_MM[_lens_i])))
 
 
-## The look pass and the camcorder / VHS on-screen text.
+func _lens_is_focal() -> bool:
+	return _lens_i >= LENS_FOCAL_FIRST and _lens_i <= LENS_FOCAL_LAST
+
+
+static func _lens_preset(i: int) -> Dictionary:
+	var fx := FX_DEFAULT.duplicate()
+	fx.merge(LENS_FX.get(i, {}), true)
+	return fx
+
+
+func _fx_active() -> bool:
+	for k: String in FX_DEFAULT:
+		if k != "blur" and k != "dof" and not is_equal_approx(float(_fx[k]), float(FX_DEFAULT[k])):
+			return true
+	return false
+
+
+## The look pass, depth of field and the camcorder / VHS on-screen text.
 func _update_look() -> void:
-	var on := _look_i != 0 or _lens_i == LENS_FISHEYE
+	var on := _look_i != 0 or _fx_active()
 	_look_rect.visible = on
 	if on:
 		var m := _look_rect.material as ShaderMaterial
 		m.set_shader_parameter("look", _look_i)
-		m.set_shader_parameter("fisheye", 1.25 if _lens_i == LENS_FISHEYE else 0.0)
-		m.set_shader_parameter("circle", 1.0 if _lens_i == LENS_FISHEYE else 0.0)
+		m.set_shader_parameter("distortion", float(_fx.distortion))
+		m.set_shader_parameter("dist_scale", float(_fx.scale))
+		m.set_shader_parameter("chroma", float(_fx.chroma))
+		m.set_shader_parameter("pixelate", float(_fx.pixelate))
+		m.set_shader_parameter("sharpen", float(_fx.sharpen))
+		m.set_shader_parameter("vignette", float(_fx.vignette))
+		m.set_shader_parameter("frame_aspect", float(FRAME_ASPECT[int(_fx.frame)]))
 		m.set_shader_parameter("clock", _playhead)
+	# depth of field: focus on the rider, the rest goes soft (desktop renderer only)
+	if int(_fx.dof) == 1:
+		if _dof == null:
+			_dof = CameraAttributesPractical.new()
+			_dof.dof_blur_far_enabled = true
+			_dof.dof_blur_near_enabled = true
+		var dist := _camera.global_position.distance_to(_subject)
+		_dof.dof_blur_far_distance = dist + 1.5
+		_dof.dof_blur_far_transition = maxf(dist * 1.5, 4.0)
+		_dof.dof_blur_near_distance = maxf(dist - 1.2, 0.1)
+		_dof.dof_blur_near_transition = maxf(minf(dist - 1.2, 2.0), 0.05)
+		_dof.dof_blur_amount = 0.02 + 0.28 * float(_fx.blur)
+		_camera.attributes = _dof
+	elif _camera.attributes != null:
+		_camera.attributes = null
 	_osd.visible = _look_i in [3, 4]
 	_osd_low.visible = _osd.visible
 	if _osd.visible:
@@ -959,6 +1032,13 @@ func _add_key() -> void:
 ## Delete / Backspace: takes away the edit under the playhead: a keyframe or camera cut close
 ## by, else the removed section or slow motion it sits in (a removed section comes back).
 func _delete_here() -> void:
+	if _remove_start >= 0.0 or _slow_start >= 0.0:
+		# a section that was started and not finished: drop it
+		_toast_show("Removal cancelled" if _remove_start >= 0.0 else "Slow motion cancelled")
+		_remove_start = -1.0
+		_slow_start = -1.0
+		_refresh_bar()
+		return
 	var near := func(list: Array) -> int:
 		var best := -1
 		for i in list.size():
@@ -996,7 +1076,7 @@ func _delete_here() -> void:
 func _mark_remove() -> void:
 	if _remove_start < 0.0:
 		_remove_start = _playhead
-		_toast_show("Removing from here · play or scrub to the end, then R again (Delete restores)")
+		_toast_show("Removing from here · play or scrub to the end, then R again (Delete cancels)")
 	else:
 		var r := Vector2(minf(_remove_start, _playhead), maxf(_remove_start, _playhead))
 		_remove_start = -1.0
@@ -1057,8 +1137,10 @@ func _set_look(i: int) -> void:
 	_sync_tools()
 
 
-func _set_lens(i: int) -> void:
+func _set_lens(i: int, keep_fx := false) -> void:
 	_lens_i = i
+	if not keep_fx:
+		_fx = _lens_preset(i)
 	_toast_show("Lens · %s" % ("each camera's own" if i == 0 else LENSES[i]))
 	_sync_tools()
 
@@ -1212,6 +1294,10 @@ func _input(event: InputEvent) -> void:
 			_open_menu()
 			get_viewport().set_input_as_handled()
 		return
+	if _fx_panel.visible and not _pilot and _is(event, KEY_ESCAPE, JOY_BUTTON_B):
+		_toggle_fx_panel()
+		get_viewport().set_input_as_handled()
+		return
 	if _menu.visible:
 		if _is(event, KEY_ESCAPE, JOY_BUTTON_B) or _is(event, KEY_NONE, JOY_BUTTON_START):
 			if _menu_page != "main":
@@ -1249,8 +1335,8 @@ func _input(event: InputEvent) -> void:
 			_turn_free(event.relative * (0.0012 if fine else 0.0035))
 		elif event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 			var up: bool = event.button_index == MOUSE_BUTTON_WHEEL_UP
-			if _lens_i >= 2:
-				_set_lens(clampi(_lens_i + (1 if up else -1), 2, LENSES.size() - 1))
+			if _lens_is_focal():
+				_set_lens(clampi(_lens_i + (1 if up else -1), LENS_FOCAL_FIRST, LENS_FOCAL_LAST), true)
 			else:
 				_free_fov = clampf(_free_fov * (0.92 if up else 1.087), 6.0, 100.0)
 		if event is InputEventKey and event.physical_keycode in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_SHIFT, KEY_CTRL, KEY_ALT]:
@@ -1554,6 +1640,10 @@ func _open_menu(page := "main", focus := "") -> void:
 		add.call(right, "Lens  ·  %s" % LENSES[_lens_i], func() -> void:
 			_set_lens((_lens_i + 1) % LENSES.size())
 			_open_menu("main", "lens"), "lens")
+		add.call(right, "Lens & look settings…", func() -> void:
+			_menu.hide()
+			if not _fx_panel.visible:
+				_toggle_fx_panel(), "fx")
 		right.add_child(_section("VIEW"))
 		toggle.call(right, "Loop", _loop, func() -> void: _loop = not _loop)
 		toggle.call(right, "Cinematic bars", _bars, func() -> void: _bars = not _bars)
@@ -2134,7 +2224,7 @@ func _clip_data() -> Dictionary:
 	var camera := _camera_i if _camera_i not in [CAM_FREE, CAM_WALK] else 0
 	return {"version": FILE_VERSION, "title": title, "map": map_name, "date": stamp,
 		"runs": runs, "cuts": cuts, "slow": slow, "keys": keys, "removed": removed, "look": _look_i, "lens": _lens_i,
-		"camera": camera, "length": offset - STEP}
+		"fx": _fx.duplicate(), "camera": camera, "length": offset - STEP}
 
 
 static func list_saved() -> Array:
@@ -2348,11 +2438,12 @@ func _update_ui() -> void:
 	_bar.remove_start = _remove_start
 	_bar.queue_redraw()
 	_update_hints()
+	_sync_tools()
 	_pilot_hint.visible = cam in [CAM_FREE, CAM_WALK]
 	if _pilot_hint.visible:
 		_pilot_hint.text = ("%s · W A S D %s · Shift fast · Ctrl precise · wheel %s · F keyframe · Tab done" % [
 			"WALKING" if cam == CAM_WALK else "FLYING", "walk" if cam == CAM_WALK else "move, Q E down / up",
-			"lens" if _lens_i >= 2 else "zoom"]) if _pilot else "Tab (or hold right mouse) to %s the camera" % [
+			"lens" if _lens_is_focal() else "zoom"]) if _pilot else "Tab (or hold right mouse) to %s the camera" % [
 			"walk" if cam == CAM_WALK else "fly"]
 
 
@@ -2420,8 +2511,12 @@ func _update_hints() -> void:
 		list = [["A", "Pause" if _playing else "Play"], ["LT RT", "Scrub"], ["LB RB", "Jumps"], ["D-pad", "Camera / speed"],
 			["X", "Cut"], ["Y", "Slow-mo"], ["B", "Keyframe"], ["View", "Hide UI"], ["Start", "Menu"]]
 	else:
-		list = [["Space", "Pause" if _playing else "Play"], ["← →", "Scrub"], ["C", "Camera"], ["Tab", "Free cam"],
-			["X", "Cut"], ["R", "Remove"], ["F", "Keyframe"], ["G N", "Look / lens"], ["Esc", "Menu · all keys"]]
+		list = [["Click / drag", "the timeline to move"], ["← →", "Scrub (Shift faster)"], [", .", "Frame by frame"],
+			["H", "Hide UI"], ["Esc", "Menu · all keys"]]
+	if _remove_start >= 0.0:
+		list = [["R", "Ends the removed section here (it started at %s)" % _clock(_remove_start)], ["Del", "Cancels it"]]
+	elif _slow_start >= 0.0:
+		list = [["S", "Ends the slow motion here (it started at %s)" % _clock(_slow_start)], ["Del", "Cancels it"]]
 	var sig := str(list)
 	if sig == _hint_sig:
 		return
@@ -2585,8 +2680,20 @@ func _build_overlay() -> void:
 	_state_label = _label("", 16, TEXT)
 	state_box.add_child(_state_label)
 	_state_rate = _label("", 15, DIM)
-	_state_rate.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(_state_rate)
+	# what the marks on the timeline mean
+	var legend := HBoxContainer.new()
+	legend.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	legend.alignment = BoxContainer.ALIGNMENT_CENTER
+	legend.add_theme_constant_override("separation", 6)
+	for item: Array in [[Color("#3d8bff"), "camera cut"], [Color("#4fd6c4"), "keyframe"], [Color("#f2c94c"), "slow-mo"],
+			[Color("#ffd166"), "jump"], [Color(0.75, 0.15, 0.1), "removed"], [Color("#f08a3c"), "trim"]]:
+		legend.add_child(_dot(item[0]))
+		legend.add_child(_label(item[1], 12, DIM))
+		var g := Control.new()
+		g.custom_minimum_size.x = 8
+		legend.add_child(g)
+	top.add_child(legend)
 	_time_label = _label("", 16, TEXT)
 	top.add_child(_time_label)
 	col.add_child(top)
@@ -2596,27 +2703,35 @@ func _build_overlay() -> void:
 		_set_playing(false)
 		_seek(t, true))
 	col.add_child(_bar)
-	# edit toolbar: everything the keys do, one click each
+	# the toolbar: three labelled groups, every button shows its key (hover for what it does)
 	_tools = HBoxContainer.new()
 	_tools.add_theme_constant_override("separation", 5)
 	col.add_child(_tools)
-	_tool_button("Play / pause", "Space", _toggle_play)
-	_tool_button("Camera ›", "C · Shift+C back", func() -> void: _set_camera((_camera_i + 1) % CAMERAS.size()))
-	_tool_button("Cut camera here", "X: switch to the next camera from here", func() -> void: _add_cut())
-	_tool_remove = _tool_button("Remove section", "R: start, R again to end · Delete on it restores", _mark_remove)
-	_tool_button("Slow-mo", "S: start, S again to end", _mark_slow)
-	_tool_button("Keyframe", "F: the camera's view now (Shift+F: fixed / track / follow)", _add_key)
-	_tool_button("‹ Key", "previous keyframe", func() -> void: _goto_key(-1))
-	_tool_button("Key ›", "next keyframe", func() -> void: _goto_key(1))
-	_tool_button("Trim in", "[", _set_trim_in)
-	_tool_button("Trim out", "]", _set_trim_out)
-	_tool_button("Delete", "Delete: the keyframe, cut or section at the playhead", _delete_here)
-	_tool_button("Undo", "Ctrl+Z", _undo_edit)
+	_tool_group("PLAY")
+	_tool_play = _tool_button("Play", "Play / pause", _toggle_play, "Space")
+	_tool_button("‹ Jump", "Back to the previous jump", func() -> void: _jump_event(-1), "J")
+	_tool_button("Jump ›", "On to the next jump", func() -> void: _jump_event(1), "L")
+	_tool_speed = _tool_button("", "Playback speed", _speed_popup, "↑ ↓")
+	_tool_group("CAMERA")
+	_tool_cam = _tool_button("", "Pick the camera (C goes through them)", _camera_popup, "C")
+	_tool_fly = _tool_button("Fly cam", "Fly the free camera: mouse to look, W A S D to move, Q E down / up (Tab, Esc or right-click again to stop)", _toggle_fly, "Tab")
+	_tool_button("+ Keyframe", "Keep what the camera shows now as a keyframe: the Keyframes camera flies between them", _add_key, "F")
+	_tool_button("‹ Key", "Previous keyframe", func() -> void: _goto_key(-1))
+	_tool_button("Key ›", "Next keyframe", func() -> void: _goto_key(1))
+	_tool_fx = _tool_button("Lens & look", "Lens (fisheye, old cam, phone…), look and picture settings", _toggle_fx_panel)
+	_tool_group("EDIT")
+	_tool_button("Cut", "From here on, switch to the next camera", func() -> void: _add_cut(), "X")
+	_tool_slow = _tool_button("", "Slow motion: press at the start, then again at the end", _mark_slow, "S")
+	_tool_remove = _tool_button("", "Take a section out: press at the start, then again at the end (Delete on it brings it back)", _mark_remove, "R")
+	_tool_button("Trim in", "The clip starts here", _set_trim_in, "[")
+	_tool_button("Trim out", "The clip ends here", _set_trim_out, "]")
+	_tool_button("Delete", "Delete the keyframe, cut or section at the playhead", _delete_here, "Del")
+	_tool_button("Undo", "Undo the last edit", _undo_edit, "Ctrl Z")
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_tools.add_child(spacer)
-	_tool_look = _tool_button("", "G: camera look (Shift+G back)", func() -> void: _set_look((_look_i + 1) % LOOKS.size()))
-	_tool_lens = _tool_button("", "N: lens (Shift+N back)", func() -> void: _set_lens((_lens_i + 1) % LENSES.size()))
+	_tool_button("Menu", "Save the clip, videos, photos and every option", func() -> void: _open_menu(), "Esc")
+	_build_fx_panel()
 	_sync_tools()
 
 	# free / walk camera help, centre-bottom above the timeline
@@ -2719,26 +2834,244 @@ func _build_overlay() -> void:
 	_overlay.hide()
 
 
-## A small toolbar button (never takes keyboard focus: Space and the arrows stay replay keys).
-func _tool_button(text: String, tip: String, action: Callable) -> Button:
+## A small toolbar button (never takes keyboard focus: Space and the arrows stay replay keys),
+## with its key in small dim letters on the right.
+func _tool_button(text: String, tip: String, action: Callable, key := "") -> Button:
 	var b := Button.new()
 	b.text = text
-	b.tooltip_text = tip
+	b.tooltip_text = tip + ("  (%s)" % key if key != "" else "")
 	b.focus_mode = Control.FOCUS_NONE
 	b.mouse_filter = Control.MOUSE_FILTER_STOP
-	UiStyle.style_button(b, 13)
-	b.custom_minimum_size.y = 26
+	UiStyle.style_button(b, 14)
+	b.custom_minimum_size.y = 28
+	if key != "":
+		var kw := 8.0 + 7.0 * key.length()
+		for st: String in ["normal", "disabled", "hover", "focus", "pressed", "hover_pressed"]:
+			var sb := b.get_theme_stylebox(st).duplicate() as StyleBoxFlat
+			sb.content_margin_right = 10.0 + kw
+			sb.content_margin_left = 10.0
+			b.add_theme_stylebox_override(st, sb)
+		var k := _label(key, 11, Color(UiStyle.INK, 0.5))
+		k.add_theme_font_override("font", UiStyle.bold_font())
+		k.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		k.anchor_left = 1.0
+		k.anchor_right = 1.0
+		k.anchor_bottom = 1.0
+		k.offset_left = -kw - 6.0
+		k.offset_right = -6.0
+		k.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		b.add_child(k)
+	else:
+		for st: String in ["normal", "disabled", "hover", "focus", "pressed", "hover_pressed"]:
+			var sb := b.get_theme_stylebox(st).duplicate() as StyleBoxFlat
+			sb.content_margin_left = 10.0
+			sb.content_margin_right = 10.0
+			b.add_theme_stylebox_override(st, sb)
 	b.pressed.connect(action)
 	_tools.add_child(b)
 	return b
 
 
+func _tool_group(text: String) -> void:
+	if _tools.get_child_count() > 0:
+		var gap := Control.new()
+		gap.custom_minimum_size.x = 12
+		_tools.add_child(gap)
+	var l := _label(text, 11, DIM)
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_tools.add_child(l)
+
+
 func _sync_tools() -> void:
-	if _tool_look == null:
+	if _tool_remove == null:
 		return
-	_tool_look.text = "Look: %s" % LOOKS[_look_i]
-	_tool_lens.text = "Lens: %s" % LENSES[_lens_i]
-	_tool_remove.text = "End removal" if _remove_start >= 0.0 else "Remove section"
+	_set_text(_tool_play, "Pause" if _playing else "Play")
+	_set_text(_tool_speed, "Speed x%s" % _rate_text(RATES[_rate_i]))
+	_set_text(_tool_cam, "Cam: %s" % CAMERAS[_camera_i])
+	_set_text(_tool_fly, "Stop flying" if _pilot else "Fly cam")
+	_set_text(_tool_remove, "End removal" if _remove_start >= 0.0 else "Remove")
+	_set_text(_tool_slow, "End slow-mo" if _slow_start >= 0.0 else "Slow-mo")
+	_set_text(_tool_fx, "Lens & look  ·  %s" % LENSES[_lens_i] if _lens_i != 0 else "Lens & look")
+	_sync_fx_panel()
+
+
+static func _set_text(b: Button, t: String) -> void:
+	if b.text != t:
+		b.text = t
+
+
+## A list to pick from, opened just above the button that asked for it.
+func _popup_list(items: Array, current: int, anchor: Control, picked: Callable) -> void:
+	var pm := PopupMenu.new()
+	pm.add_theme_font_override("font", UiStyle.bold_font())
+	pm.add_theme_font_size_override("font_size", 17)
+	for i in items.size():
+		pm.add_radio_check_item(String(items[i]), i)
+		pm.set_item_checked(i, i == current)
+	pm.id_pressed.connect(picked)
+	pm.popup_hide.connect(pm.queue_free)
+	_overlay.add_child(pm)
+	var r := anchor.get_global_rect()
+	pm.reset_size()
+	pm.popup(Rect2i(Vector2i(int(r.position.x), int(r.position.y - pm.size.y - 4)), Vector2i(int(r.size.x), 0)))
+
+
+func _camera_popup() -> void:
+	_popup_list(CAMERAS, _camera_i, _tool_cam, func(i: int) -> void: _set_camera(i))
+
+
+func _speed_popup() -> void:
+	_popup_list(RATES.map(func(r: float) -> String: return "x" + _rate_text(r)), _rate_i, _tool_speed,
+		func(i: int) -> void: _rate_i = i)
+
+
+func _toggle_fly() -> void:
+	if _pilot:
+		_set_pilot(false)
+		return
+	if _camera_at(_playhead) not in [CAM_FREE, CAM_WALK]:
+		_set_camera(CAM_FREE)
+	_set_pilot(true)
+
+
+# ------------------------------------------------------------------ lens & look panel
+
+func _toggle_fx_panel() -> void:
+	_fx_panel.visible = not _fx_panel.visible
+	_sync_fx_panel()
+
+
+func _build_fx_panel() -> void:
+	_fx_panel = PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = PANEL
+	style.set_corner_radius_all(8)
+	style.set_content_margin_all(14)
+	_fx_panel.add_theme_stylebox_override("panel", style)
+	_fx_panel.anchor_left = 1.0
+	_fx_panel.anchor_right = 1.0
+	_fx_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_fx_panel.offset_right = -24
+	_fx_panel.offset_top = 124
+	_fx_panel.custom_minimum_size.x = 420
+	_fx_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 5)
+	_fx_panel.add_child(col)
+	var head := HBoxContainer.new()
+	var title := _label("LENS & LOOK", 20, TEXT)
+	title.add_theme_font_override("font", UiStyle.heavy_font())
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	var close_b := Button.new()
+	close_b.text = "Done"
+	close_b.focus_mode = Control.FOCUS_NONE
+	UiStyle.style_button(close_b, 13, true)
+	close_b.pressed.connect(_toggle_fx_panel)
+	head.add_child(close_b)
+	col.add_child(head)
+	_fx_lens_label = _fx_stepper(col, "Lens", func(d: int) -> void: _set_lens(wrapi(_lens_i + d, 0, LENSES.size())))
+	_fx_look_label = _fx_stepper(col, "Look", func(d: int) -> void: _set_look(wrapi(_look_i + d, 0, LOOKS.size())))
+	col.add_child(_gap(4))
+	col.add_child(_label("PICTURE", 11, DIM))
+	for sl: Array in FX_SLIDERS:
+		_fx_slider(col, sl[0], sl[1], sl[2], sl[3], sl[4])
+	_fx_frame_label = _fx_stepper(col, "Frame", func(d: int) -> void:
+		_fx.frame = wrapi(int(_fx.frame) + d, 0, FRAMES.size())
+		_sync_fx_panel())
+	if not OS.has_feature("web"):
+		_fx_dof_label = _fx_stepper(col, "Depth of field", func(_d: int) -> void:
+			_fx.dof = 1 - int(_fx.dof)
+			_sync_fx_panel())
+		_fx_slider(col, "blur", "Background blur", 0.0, 1.0, 0.05)
+	col.add_child(_gap(4))
+	var reset := Button.new()
+	reset.text = "Reset to the lens's settings"
+	reset.focus_mode = Control.FOCUS_NONE
+	UiStyle.style_button(reset, 14, true)
+	reset.pressed.connect(func() -> void:
+		_fx = _lens_preset(_lens_i)
+		_sync_fx_panel())
+	col.add_child(reset)
+	var note := _label("Saved with the clip, and in photos and videos.", 12, DIM)
+	col.add_child(note)
+	_fx_panel.hide()
+	_ui_root.add_child(_fx_panel)
+
+
+## A row: name, ‹ value ›.
+func _fx_stepper(parent: Container, text: String, step: Callable) -> Label:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	var name_l := _label(text, 15, TEXT)
+	name_l.custom_minimum_size.x = 150
+	row.add_child(name_l)
+	var value := _label("", 15, TEXT)
+	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	value.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for d: int in [-1, 1]:
+		var b := Button.new()
+		b.text = "‹" if d < 0 else "›"
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(34, 26)
+		UiStyle.style_button(b, 16)
+		b.pressed.connect(func() -> void: step.call(d))
+		if d > 0:
+			row.add_child(value)
+		row.add_child(b)
+	parent.add_child(row)
+	return value
+
+
+func _fx_slider(parent: Container, key: String, text: String, lo: float, hi: float, step: float) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	var name_l := _label(text, 14, TEXT)
+	name_l.custom_minimum_size.x = 150
+	row.add_child(name_l)
+	var sl := HSlider.new()
+	sl.min_value = lo
+	sl.max_value = hi
+	sl.step = step
+	sl.focus_mode = Control.FOCUS_NONE
+	sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var track := StyleBoxFlat.new()
+	track.bg_color = Color(1, 1, 1, 0.18)
+	track.set_corner_radius_all(3)
+	track.content_margin_top = 3
+	track.content_margin_bottom = 3
+	var fill := track.duplicate() as StyleBoxFlat
+	fill.bg_color = ORANGE
+	sl.add_theme_stylebox_override("slider", track)
+	sl.add_theme_stylebox_override("grabber_area", fill)
+	sl.add_theme_stylebox_override("grabber_area_highlight", fill)
+	row.add_child(sl)
+	var v := _label("", 13, DIM)
+	v.custom_minimum_size.x = 40
+	v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	row.add_child(v)
+	sl.value_changed.connect(func(x: float) -> void:
+		_fx[key] = x
+		v.text = str(snappedf(x, 0.01)))
+	parent.add_child(row)
+	_fx_controls[key] = [sl, v, row]
+
+
+func _sync_fx_panel() -> void:
+	if _fx_panel == null or not _fx_panel.visible:
+		return
+	_fx_lens_label.text = "Each camera's own" if _lens_i == 0 else String(LENSES[_lens_i])
+	_fx_look_label.text = LOOKS[_look_i]
+	_fx_frame_label.text = FRAMES[int(_fx.frame)]
+	if _fx_dof_label:
+		_fx_dof_label.text = "Focus on the rider" if int(_fx.dof) == 1 else "Off"
+	for key: String in _fx_controls:
+		var c: Array = _fx_controls[key]
+		(c[0] as HSlider).set_value_no_signal(float(_fx[key]))
+		(c[1] as Label).text = str(snappedf(float(_fx[key]), 0.01))
+	if _fx_controls.has("blur"):
+		(_fx_controls["blur"][2] as Control).visible = int(_fx.dof) == 1
 
 
 func _center_panel(width: float) -> PanelContainer:

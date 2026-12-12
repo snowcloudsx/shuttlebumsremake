@@ -1,13 +1,18 @@
 shader_type canvas_item;
-// Replay camera looks (RideReplay.LOOKS) and the fisheye lens, as one full-screen pass over the
-// rendered frame (so it is in photos and videos too).
+// Replay camera looks (RideReplay.LOOKS) and the lens settings (RideReplay lens panel), as one
+// full-screen pass over the rendered frame (so it is in photos and videos too).
 // look: 0 clean, 1 modern digital, 2 action cam, 3 vintage camcorder, 4 VHS, 5 16 mm film,
 //       6 super 8, 7 black & white
 
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap, repeat_disable;
 uniform int look = 0;
-uniform float fisheye = 0.0;          // barrel strength (0 = rectilinear lens)
-uniform float circle = 0.0;           // 1: full-frame fisheye's dark rounded corners
+uniform float distortion = 0.0;       // > 0 barrel / fisheye (corners go dark), < 0 old-cam curve (top / bottom bow in)
+uniform float dist_scale = 1.0;       // zoom applied with the distortion (> 1 crops the dark edges away)
+uniform float chroma = 0.0;           // chromatic aberration, 0..1
+uniform float pixelate = 0.0;         // pixel size in 1080p pixels (0 = off)
+uniform float sharpen = 0.0;          // unsharp mask, 0..2
+uniform float vignette = 0.0;         // dark, soft edges, 0..1
+uniform float frame_aspect = 0.0;     // 0 full screen, else width / height of the picture (9:16 phone)
 uniform float clock = 0.0;            // replay time (grain, tape noise follow the playhead)
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -20,20 +25,37 @@ float noise(vec2 p) {
 vec3 sat(vec3 c, float s) { return mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, s); }
 vec3 scurve(vec3 c, float k) { return mix(c, c * c * (3.0 - 2.0 * c), k); }
 
-vec2 barrel(vec2 uv, float aspect, float k) {
+// The lens in picture space: the left and right edges stay put, so a barrel (k > 0) pushes the
+// corners off the picture (a dark oval, like a full-frame fisheye) and k < 0 bows the top and
+// bottom edges in (an old camcorder lens).
+vec2 lens(vec2 uv, float aspect, float k) {
 	vec2 d = uv - 0.5;
 	vec2 da = vec2(d.x * aspect, d.y);
 	float r2 = dot(da, da);
-	float rmax2 = 0.25 * aspect * aspect + 0.25;
-	return 0.5 + d * (1.0 + k * r2) / (1.0 + k * rmax2);
+	float edge2 = 0.25 * aspect * aspect;
+	// both stay monotonic (no fold-over) and keep the left / right edges where they are
+	float f = k >= 0.0 ? (1.0 + k * r2) / (1.0 + k * edge2) : (1.0 - k * edge2) / (1.0 - k * r2);
+	return 0.5 + d * f / dist_scale;
 }
 
-vec3 grab(vec2 uv) { return textureLod(screen_tex, clamp(uv, vec2(0.001), vec2(0.999)), 0.0).rgb; }
+vec3 grab1(vec2 uv) { return textureLod(screen_tex, clamp(uv, vec2(0.001), vec2(0.999)), 0.0).rgb; }
+vec3 grab(vec2 uv) {
+	if (chroma <= 0.0) {
+		return grab1(uv);
+	}
+	vec2 d = uv - 0.5;
+	float s = 0.014 * chroma;
+	return vec3(grab1(0.5 + d * (1.0 + s)).r, grab1(uv).g, grab1(0.5 + d * (1.0 - s)).b);
+}
 
 void fragment() {
 	vec2 res = 1.0 / SCREEN_PIXEL_SIZE;
 	float aspect = res.x / res.y;
 	vec2 uv = SCREEN_UV;
+	if (pixelate > 0.0) {
+		vec2 px = vec2(max(pixelate * res.y / 1080.0, 1.0)) / res;
+		uv = (floor(uv / px) + 0.5) * px;
+	}
 	float tf = floor(clock * 24.0);                  // film / tape frames
 	// gate weave (film) and tape wobble move the picture a touch
 	if (look == 5 || look == 6) {
@@ -44,9 +66,15 @@ void fragment() {
 		float band = smoothstep(0.0, 0.04, abs(fract(uv.y * 0.7 - clock * 0.11) - 0.5) - 0.44);
 		uv.x += (noise(vec2(uv.y * 40.0, clock * 9.0)) - 0.5) * 0.0028 + band * 0.008 * sin(uv.y * 300.0 + clock * 50.0);
 	}
-	if (fisheye > 0.0) {
-		uv = barrel(uv, aspect, fisheye);
+	// picture space: the phone frame is a 9:16 strip in the middle, the lens works inside it
+	float pa = frame_aspect > 0.0 ? frame_aspect : aspect;
+	float fx = (uv.x - 0.5) * aspect / pa + 0.5;
+	vec2 fuv = vec2(fx, uv.y);
+	if (distortion != 0.0 || dist_scale != 1.0) {
+		fuv = lens(fuv, pa, distortion);
 	}
+	float inside = min(min(fuv.x, 1.0 - fuv.x), min(fuv.y, 1.0 - fuv.y));
+	uv = vec2((fuv.x - 0.5) * pa / aspect + 0.5, fuv.y);
 	vec3 c;
 	if (look == 3 || look == 4) {
 		// tape: fewer lines, smeared sideways, colour bleeding further than brightness
@@ -64,14 +92,19 @@ void fragment() {
 		}
 		ch /= 7.0;
 		float luma = dot(y, vec3(0.299, 0.587, 0.114));
-		vec3 chroma = ch - vec3(dot(ch, vec3(0.299, 0.587, 0.114)));
-		c = vec3(luma) + chroma * (look == 4 ? 0.8 : 0.95);
+		vec3 chr = ch - vec3(dot(ch, vec3(0.299, 0.587, 0.114)));
+		c = vec3(luma) + chr * (look == 4 ? 0.8 : 0.95);
 	} else if (look == 1 || look == 2) {
 		// clean glass and a touch of sharpening
 		vec2 px = 1.0 / res;
 		vec3 m = grab(uv);
 		vec3 blur = (grab(uv + vec2(px.x, 0)) + grab(uv - vec2(px.x, 0)) + grab(uv + vec2(0, px.y)) + grab(uv - vec2(0, px.y))) * 0.25;
-		c = m + (m - blur) * (look == 2 ? 0.7 : 0.35);
+		c = m + (m - blur) * ((look == 2 ? 0.7 : 0.35) + sharpen);
+	} else if (sharpen > 0.0) {
+		vec2 px = 1.0 / res;
+		vec3 m = grab(uv);
+		vec3 blur = (grab(uv + vec2(px.x, 0)) + grab(uv - vec2(px.x, 0)) + grab(uv + vec2(0, px.y)) + grab(uv - vec2(0, px.y))) * 0.25;
+		c = m + (m - blur) * sharpen;
 	} else {
 		c = grab(uv);
 	}
@@ -129,9 +162,14 @@ void fragment() {
 		c = vec3(l) + g * 0.06;
 		c *= 1.0 - vig * 0.35;
 	}
-	if (circle > 0.0) {
-		float r = length(d * vec2(aspect, 1.0));
-		c *= 1.0 - smoothstep(0.62, 0.78, r) * circle;
+	if (vignette > 0.0) {
+		// darkens towards the picture's edge (with a fisheye: towards its dark oval)
+		vec2 q = (fuv - 0.5) * vec2(pa, 1.0);
+		float rr = dot(q, q) / (0.25 * pa * pa + 0.25);
+		c *= 1.0 - vignette * smoothstep(0.25, 1.0, rr) * 0.75;
+		c *= mix(1.0, smoothstep(0.0, 0.09, inside), vignette);
 	}
+	// off the lens / outside the phone frame: black, with a soft edge
+	c *= smoothstep(0.0, 0.004, inside);
 	COLOR = vec4(clamp(c, 0.0, 1.0), 1.0);
 }
