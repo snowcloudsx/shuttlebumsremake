@@ -109,7 +109,7 @@ func rest_pelvis() -> Vector3:
 	# hips back and torso fairly upright: the head sits ~0.3 m behind the grips (day2video1, the
 	# bars sit across the bottom of the helmet-cam frame)
 	var pel := Vector3(0, 0.70, 0.40)
-	pel += Vector3(0, -0.16 * crouch, 0.05 * crouch)
+	pel += Vector3(0, -0.08 * crouch, 0.07 * crouch)        # a squat (knees and hips), not a fold over the bars
 	pel += Vector3(hip_shift, 0.035 * air_extension, -0.045 * air_extension)
 	pel.z += 0.17 * lean_fb if lean_fb > 0.0 else 0.12 * lean_fb
 	pel.y -= 0.05 * absf(lean_fb)
@@ -124,7 +124,7 @@ func upper_basis() -> Basis:
 
 
 func _torso_dir(cb: Basis) -> Vector3:
-	var alpha := deg_to_rad(38.0 + 18.0 * crouch - 12.0 * lean_fb - 8.0 * air_extension)
+	var alpha := deg_to_rad(38.0 + 5.0 * crouch - 12.0 * lean_fb - 8.0 * air_extension)
 	return cb * Vector3(0, cos(alpha), -sin(alpha))
 
 
