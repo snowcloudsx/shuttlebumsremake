@@ -1,0 +1,482 @@
+@tool
+class_name MapScenery
+extends Node3D
+## Scenery for the generated maps beyond the trail-side dressing:
+##  - Forest: pines and spruce over the whole map (clearings from noise, kept off trails and the
+##    lake), low shrubs and ferns between them, a lake surface, islands out on the water.
+##  - Badlands: the odd dark juniper on the gentler clay.
+##  - Both: a vista ring of the same ground running on from the map edge to the horizon.
+## Trees are merged per 48 m chunk: a detailed mesh near, a simple cone mesh far, trunk
+## collision on layer 1. Like Undergrowth, anything whose ground the Workshop edits is hidden
+## (and comes back on undo).
+##
+## Hook-up (main.gd, after the terrain is generated):  add_child(MapScenery.create(terrain))
+
+const SEED := 7717
+const CHUNK := 48.0
+const TREE_STEP := 6.5
+const SHRUB_STEP := 3.2
+const NEAR := 150.0          # detailed trees out to here, cones beyond
+const FAR := 620.0
+const SHRUB_RANGE := 75.0
+const WEB_SCALE := 0.65
+const POLL := 0.5
+const TOL := 0.03
+const RING_R := 1500.0       # vista ring reaches this far from the centre
+const RING_STEP := 16.0
+
+const JUNIPER := Color(0.16, 0.23, 0.12)
+const JUNIPER_DRY := Color(0.30, 0.32, 0.18)
+const CANOPY := Color(0.11, 0.19, 0.10)
+const CANOPY_LIGHT := Color(0.18, 0.27, 0.12)
+
+var terrain: Terrain
+var _web := OS.has_feature("web")
+var _chunks := {}            # Vector2i -> {items, valid, near, far, shrubs, shape}
+var _keys: Array = []
+var _tree_mat: Material
+var _shrub_mat: StandardMaterial3D
+var _poll_i := 0
+var _poll_t := 0.0
+var _seen_serial := -1
+var _pass_left := 0
+
+
+static func create(t: Terrain) -> MapScenery:
+	var m := MapScenery.new()
+	m.name = "MapScenery"
+	m.terrain = t
+	m.build()
+	return m
+
+
+func build() -> void:
+	if terrain.style != Terrain.Style.BADLANDS and terrain.style != Terrain.Style.FOREST:
+		return
+	var t0 := Time.get_ticks_msec()
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_tree_mat = Trees.material()
+	_shrub_mat = StandardMaterial3D.new()
+	_shrub_mat.vertex_color_use_as_albedo = true
+	_shrub_mat.vertex_color_is_srgb = true
+	_shrub_mat.roughness = 0.95
+	_shrub_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_build_ring()
+	if terrain.style == Terrain.Style.FOREST:
+		_build_water()
+		_scatter_forest()
+	else:
+		_scatter_junipers()
+	_keys = _chunks.keys()
+	var n := 0
+	for key: Vector2i in _keys:
+		_build_chunk(key)
+		n += (_chunks[key]["items"] as Array).size()
+	print("map scenery: %d items in %d chunks, %d ms" % [n, _keys.size(), Time.get_ticks_msec() - t0])
+
+
+## Tree spots for CanopyLight's dappled shade: Vector3(x, z, crown radius).
+func tree_points() -> Array:
+	var out: Array = []
+	for key: Vector2i in _keys:
+		for it: Dictionary in _chunks[key]["items"]:
+			if it["kind"] == "pine" or it["kind"] == "spruce":
+				var p: Vector2 = it["p"]
+				out.append(Vector3(p.x, p.y, float(it["h"]) * 0.22))
+	return out
+
+
+# ---------------------------------------------------------------- placement
+
+func _orig() -> Array:
+	var dirt: PackedFloat32Array = terrain._original_dirt if terrain._original_dirt.size() == terrain.dirt.size() \
+			else terrain.dirt
+	var hs: PackedFloat32Array = terrain._original_heights if terrain._original_heights.size() == \
+			terrain.heights.size() else terrain.heights
+	return [dirt, hs]
+
+
+## Index of the cell at p, or -1 if it is on / near a trail, in the water or off the map.
+func _spot(p: Vector2, clear: float, dirt: PackedFloat32Array, hs: PackedFloat32Array) -> int:
+	var i := roundi(p.x + Terrain.HALF)
+	var j := roundi(p.y + Terrain.HALF)
+	var r := ceili(clear)
+	if i < r + 1 or j < r + 1 or i > Terrain.N - r - 2 or j > Terrain.N - r - 2:
+		return -1
+	var idx := j * Terrain.N + i
+	if hs[idx] < terrain.water_level + 0.7:
+		return -1
+	for o: Vector2i in [Vector2i(0, 0), Vector2i(r, 0), Vector2i(-r, 0), Vector2i(0, r), Vector2i(0, -r)]:
+		if dirt[idx + o.y * Terrain.N + o.x] > 0.05:
+			return -1
+	return idx
+
+
+func _add(p: Vector2, idx: int, hs: PackedFloat32Array, data: Dictionary) -> void:
+	data["p"] = p
+	data["idx"] = idx
+	data["h0"] = hs[idx]
+	var key := Vector2i(floori(p.x / CHUNK), floori(p.y / CHUNK))
+	if not _chunks.has(key):
+		_chunks[key] = {"items": [], "valid": PackedByteArray()}
+	(_chunks[key]["items"] as Array).append(data)
+
+
+func _slope(idx: int, hs: PackedFloat32Array) -> float:
+	var gx := hs[idx + 1] - hs[idx - 1]
+	var gz := hs[idx + Terrain.N] - hs[idx - Terrain.N]
+	return sqrt(gx * gx + gz * gz) * 0.5
+
+
+func _scatter_forest() -> void:
+	var o := _orig()
+	var dirt: PackedFloat32Array = o[0]
+	var hs: PackedFloat32Array = o[1]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = SEED
+	var clearing := FastNoiseLite.new()
+	clearing.seed = SEED + 1
+	clearing.frequency = 0.012
+	clearing.fractal_octaves = 2
+	var step := TREE_STEP * (1.25 if _web else 1.0)
+	var y := -Terrain.HALF + 4.0
+	while y < Terrain.HALF - 4.0:
+		var x := -Terrain.HALF + 4.0
+		while x < Terrain.HALF - 4.0:
+			var p := Vector2(x, y) + Vector2(rng.randf_range(-0.45, 0.45), rng.randf_range(-0.45, 0.45)) * step
+			var dense := smoothstep(-0.4, 0.2, clearing.get_noise_2d(p.x, p.y))
+			var roll := rng.randf()
+			var seed := rng.randi()
+			var tall := rng.randf()
+			x += step
+			if roll > dense * 0.9:
+				continue
+			var idx := _spot(p, 2.5, dirt, hs)
+			if idx < 0 or _slope(idx, hs) > 1.1:
+				continue
+			# near the shore and on open knobs they thin out and stay shorter
+			var shore := smoothstep(terrain.water_level + 0.7, terrain.water_level + 5.0, hs[idx])
+			var kind := "spruce" if tall < 0.35 else "pine"
+			_add(p, idx, hs, {"kind": kind, "h": lerpf(9.0, 19.0, tall * tall) * lerpf(0.6, 1.0, shore), "seed": seed})
+		y += step
+	# ground cover between the trees: shrubs, ferns, heather
+	var sstep := SHRUB_STEP * (1.6 if _web else 1.0)
+	y = -Terrain.HALF + 3.0
+	while y < Terrain.HALF - 3.0:
+		var x := -Terrain.HALF + 3.0
+		while x < Terrain.HALF - 3.0:
+			var p := Vector2(x, y) + Vector2(rng.randf_range(-0.5, 0.5), rng.randf_range(-0.5, 0.5)) * sstep
+			var roll := rng.randf()
+			var pick := rng.randf()
+			var size := rng.randf_range(0.5, 1.15)
+			var seed := rng.randi()
+			x += sstep
+			if roll > 0.42:
+				continue
+			var idx := _spot(p, 1.5, dirt, hs)
+			if idx < 0:
+				continue
+			var kind := "fern" if pick < 0.45 else ("heather" if pick < 0.75 else "bush")
+			_add(p, idx, hs, {"kind": kind, "size": size, "seed": seed})
+		y += sstep
+
+
+func _scatter_junipers() -> void:
+	var o := _orig()
+	var dirt: PackedFloat32Array = o[0]
+	var hs: PackedFloat32Array = o[1]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = SEED + 5
+	var patch := FastNoiseLite.new()
+	patch.seed = SEED + 6
+	patch.frequency = 0.02
+	var step := 9.0
+	var y := -Terrain.HALF + 4.0
+	while y < Terrain.HALF - 4.0:
+		var x := -Terrain.HALF + 4.0
+		while x < Terrain.HALF - 4.0:
+			var p := Vector2(x, y) + Vector2(rng.randf_range(-0.45, 0.45), rng.randf_range(-0.45, 0.45)) * step
+			var roll := rng.randf()
+			var size := rng.randf_range(1.1, 2.4)
+			var seed := rng.randi()
+			x += step
+			if roll > smoothstep(-0.2, 0.4, patch.get_noise_2d(p.x, p.y)) * 0.6:
+				continue
+			var idx := _spot(p, 1.5, dirt, hs)
+			if idx < 0 or _slope(idx, hs) > 0.8:
+				continue
+			_add(p, idx, hs, {"kind": "juniper", "size": size, "seed": seed})
+		y += step
+
+
+# ---------------------------------------------------------------- meshes
+
+func _build_chunk(key: Vector2i) -> void:
+	var c: Dictionary = _chunks[key]
+	var items: Array = c["items"]
+	var valid := PackedByteArray()
+	valid.resize(items.size())
+	var trunks := TrailRocks.Geo.new()
+	var foliage := TrailRocks.Geo.new()
+	foliage.collide = false
+	var cones := TrailRocks.Geo.new()
+	cones.collide = false
+	var shrubs := TrailRocks.Geo.new()
+	shrubs.collide = false
+	for n in items.size():
+		var it: Dictionary = items[n]
+		var ok := absf(terrain.heights[int(it["idx"])] - float(it["h0"])) <= TOL
+		valid[n] = 1 if ok else 0
+		if not ok:
+			continue
+		var rng := RandomNumberGenerator.new()
+		rng.seed = it["seed"]
+		var p: Vector2 = it["p"]
+		var base := Vector3(p.x, terrain.get_height(p.x, p.y), p.y)
+		match it["kind"]:
+			"pine", "spruce":
+				var h: float = it["h"]
+				Trees.pine(trunks, foliage, rng, base, h, Trees.Kind.SPRUCE if it["kind"] == "spruce" else Trees.Kind.PINE)
+				_far_tree(cones, base, h, it["kind"] == "spruce", int(it["seed"]))
+			"fern":
+				Undergrowth.fern(shrubs, rng, base, it["size"])
+			"heather":
+				_heather(shrubs, rng, base, it["size"])
+			"bush":
+				TrailGround.bush(shrubs, rng, base, float(it["size"]) * 0.8)
+			"juniper":
+				_juniper(trunks, foliage, rng, base, it["size"])
+	c["valid"] = valid
+	var scale := WEB_SCALE if _web else 1.0
+	if not c.has("near"):
+		c["near"] = _node(NEAR * scale, 0.0, true)
+		c["far"] = _node(FAR * scale, NEAR * scale - 10.0, true)
+		c["trunk"] = _node(NEAR * scale, 0.0, true)
+		c["shrubs"] = _node(SHRUB_RANGE * scale, 0.0, false)
+		var body := StaticBody3D.new()
+		body.collision_layer = 1
+		body.collision_mask = 0
+		body.set_meta("surface", "wood")
+		var cs := CollisionShape3D.new()
+		body.add_child(cs)
+		add_child(body)
+		c["shape"] = cs
+	(c["near"] as MeshInstance3D).mesh = foliage.mesh(_tree_mat)
+	(c["trunk"] as MeshInstance3D).mesh = trunks.mesh(_tree_mat)
+	(c["far"] as MeshInstance3D).mesh = cones.mesh(_tree_mat)
+	(c["shrubs"] as MeshInstance3D).mesh = shrubs.mesh(_shrub_mat)
+	var cs: CollisionShape3D = c["shape"]
+	if trunks.faces.is_empty():
+		cs.shape = null
+		cs.disabled = true
+	else:
+		var shape := ConcavePolygonShape3D.new()
+		shape.set_faces(trunks.faces)
+		cs.shape = shape
+		cs.disabled = false
+
+
+func _node(end: float, begin: float, shadows: bool) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.visibility_range_begin = begin
+	mi.visibility_range_end = end
+	mi.visibility_range_end_margin = 12.0
+	if begin > 0.0:
+		mi.visibility_range_begin_margin = 12.0
+	if not shadows:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	return mi
+
+
+## Distant stand-in for a conifer: one tall cone of foliage on a stub of trunk (~14 triangles).
+func _far_tree(g: TrailRocks.Geo, base: Vector3, h: float, spruce: bool, seed: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed
+	var green := Trees.PINE_BLUE.lerp(Trees.PINE_YELLOW, rng.randf()) * rng.randf_range(0.92, 1.1)
+	var y0 := h * (0.15 if spruce else 0.35)
+	var r := h * (0.2 if spruce else 0.27)
+	var low := green.darkened(0.25)
+	low.a = 0.0
+	var high := green.lightened(0.05)
+	high.a = 0.0
+	TrailGround._cone(g, rng, base + Vector3.UP * y0, base + Vector3.UP * h, r, 6, low, high)
+	var bark := Trees.BARK
+	bark.a = 0.0
+	TrailGround._prism(g, base, base + Vector3.UP * (y0 + 0.5), h * 0.025, h * 0.02, 4, bark, bark)
+
+
+## Heather / low ground cover: a flat, dense mound of purple-pink and green.
+func _heather(g: TrailRocks.Geo, rng: RandomNumberGenerator, base: Vector3, size: float) -> void:
+	var col := Color(0.42, 0.27, 0.36).lerp(Color(0.34, 0.38, 0.18), rng.randf() * 0.6)
+	for n in rng.randi_range(2, 4):
+		var off := Vector3(rng.randf_range(-1.0, 1.0), 0.0, rng.randf_range(-1.0, 1.0)) * size * 0.5
+		TrailGround._blob(g, rng, base + off + Vector3.DOWN * 0.08, size * rng.randf_range(0.4, 0.65),
+			size * rng.randf_range(0.25, 0.4), col * rng.randf_range(0.88, 1.1))
+
+
+## A desert juniper: a short twisted trunk under a few dense, dark clumps.
+func _juniper(trunks: TrailRocks.Geo, foliage: TrailRocks.Geo, rng: RandomNumberGenerator, base: Vector3,
+		size: float) -> void:
+	var col := JUNIPER.lerp(JUNIPER_DRY, rng.randf() * 0.5)
+	var top := base + Vector3(rng.randf_range(-0.3, 0.3), size * 0.9, rng.randf_range(-0.3, 0.3))
+	var bark := Color(0.34, 0.29, 0.24)
+	TrailGround._prism(trunks, base - Vector3.UP * 0.2, top, 0.1 * size, 0.05 * size, 5, bark, bark)
+	for n in rng.randi_range(3, 6):
+		var off := Vector3(rng.randf_range(-1.0, 1.0), rng.randf_range(0.0, 1.0), rng.randf_range(-1.0, 1.0)) * size * 0.6
+		TrailGround._blob(foliage, rng, top + off - Vector3.UP * size * 0.4, size * rng.randf_range(0.45, 0.75),
+			size * rng.randf_range(0.6, 1.0), col * rng.randf_range(0.85, 1.12))
+
+
+# ---------------------------------------------------------------- lake and horizon
+
+func _build_water() -> void:
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(RING_R * 2.2, RING_R * 2.2)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.10, 0.21, 0.25)
+	mat.roughness = 0.08
+	mat.metallic_specular = 0.8
+	var nt := NoiseTexture2D.new()
+	nt.seamless = true
+	nt.as_normal_map = true
+	nt.bump_strength = 2.0
+	nt.width = 256
+	nt.height = 256
+	var fn := FastNoiseLite.new()
+	fn.frequency = 0.03
+	nt.noise = fn
+	mat.normal_enabled = true
+	mat.normal_texture = nt
+	mat.normal_scale = 0.35
+	mat.uv1_scale = Vector3(320.0, 320.0, 1.0)
+	plane.material = mat
+	var mi := MeshInstance3D.new()
+	mi.name = "Lake"
+	mi.mesh = plane
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.position = Vector3(0.0, terrain.water_level, 0.0)
+	add_child(mi)
+
+
+## Height of the distant ground: the map's own generator, plus islands on the lake (Forest) or
+## flat-topped mesas on the horizon (Badlands). Nothing extra inside the map.
+func _ring_height(x: float, z: float) -> float:
+	var h := terrain.far_height(x, z)
+	if terrain.style == Terrain.Style.FOREST:
+		for isl: Vector4 in [Vector4(720, -320, 130, 34), Vector4(940, 260, 190, 52), Vector4(1300, -60, 260, 70),
+				Vector4(560, 520, 110, 26)]:
+			var d := Vector2(x - isl.x, z - isl.y).length() / isl.z
+			h = maxf(h, terrain.water_level - 4.0 + isl.w * exp(-d * d * 2.2))
+	else:
+		for mesa: Vector4 in [Vector4(-1050, -700, 260, 115), Vector4(1150, 500, 320, 95), Vector4(-300, 1250, 300, 125),
+				Vector4(900, -1150, 240, 100)]:
+			var d := Vector2(x - mesa.x, z - mesa.y).length()
+			h = maxf(h, mesa.w * (1.0 - smoothstep(mesa.z * 0.75, mesa.z, d)))
+	return h
+
+
+func _ring_color(x: float, z: float, h: float, nrm: Vector3) -> Color:
+	var slope := clampf((1.0 - nrm.y) * 4.0, 0.0, 1.0)
+	var v := terrain._n_col.get_noise_2d(x * 0.25, z * 0.25)
+	if terrain.style == Terrain.Style.BADLANDS:
+		return Terrain.badlands_color(h, v, slope)
+	# forest: tree canopy everywhere above the shore, darker on the shaded slopes
+	var c := CANOPY.lerp(CANOPY_LIGHT, clampf(0.5 + v, 0.0, 1.0) * 0.7)
+	c = c.lerp(Terrain.F_ROCK.darkened(0.2), smoothstep(0.7, 1.0, slope) * 0.5)
+	if h < terrain.water_level + 2.0:
+		c = c.lerp(Terrain.F_SHORE, smoothstep(terrain.water_level + 2.0, terrain.water_level + 0.5, h))
+	return c
+
+
+func _build_ring() -> void:
+	var t0 := Time.get_ticks_msec()
+	var n := int(RING_R * 2.0 / RING_STEP) + 1
+	var inner := Terrain.HALF - 6.0
+	var hs := PackedFloat32Array()
+	hs.resize(n * n)
+	for j in n:
+		for i in n:
+			var x := -RING_R + i * RING_STEP
+			var z := -RING_R + j * RING_STEP
+			hs[j * n + i] = _ring_height(x, z) - (0.8 if maxf(absf(x), absf(z)) < Terrain.HALF + RING_STEP else 0.0)
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var cols := PackedColorArray()
+	var idx := PackedInt32Array()
+	var vid := PackedInt32Array()
+	vid.resize(n * n)
+	vid.fill(-1)
+	for j in range(0, n - 1):
+		for i in range(0, n - 1):
+			var x0 := -RING_R + i * RING_STEP
+			var z0 := -RING_R + j * RING_STEP
+			var x1 := x0 + RING_STEP
+			var z1 := z0 + RING_STEP
+			# skip quads wholly under the map (the ring tucks under its edge by one step)
+			if x0 >= -inner and x1 <= inner and z0 >= -inner and z1 <= inner:
+				continue
+			var q := [j * n + i, j * n + i + 1, (j + 1) * n + i + 1, (j + 1) * n + i]
+			for k: int in q:
+				if vid[k] < 0:
+					var ci := k % n
+					var cj := k / n
+					var x := -RING_R + ci * RING_STEP
+					var z := -RING_R + cj * RING_STEP
+					var hx := hs[cj * n + mini(ci + 1, n - 1)] - hs[cj * n + maxi(ci - 1, 0)]
+					var hz := hs[mini(cj + 1, n - 1) * n + ci] - hs[maxi(cj - 1, 0) * n + ci]
+					var nrm := Vector3(-hx, 2.0 * RING_STEP, -hz).normalized()
+					vid[k] = verts.size()
+					verts.append(Vector3(x, hs[k], z))
+					norms.append(nrm)
+					cols.append(_ring_color(x, z, hs[k], nrm))
+			idx.append_array([vid[q[0]], vid[q[1]], vid[q[2]], vid[q[0]], vid[q[2]], vid[q[3]]])
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = norms
+	arr[Mesh.ARRAY_COLOR] = cols
+	arr[Mesh.ARRAY_INDEX] = idx
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = true
+	mat.roughness = 1.0
+	am.surface_set_material(0, mat)
+	var mi := MeshInstance3D.new()
+	mi.name = "VistaRing"
+	mi.mesh = am
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	print("map scenery: vista ring %d verts, %d ms" % [verts.size(), Time.get_ticks_msec() - t0])
+
+
+# ---------------------------------------------------------------- edits
+
+func _process(delta: float) -> void:
+	if _keys.is_empty():
+		return
+	# riding never moves the ground: only re-check (one full pass) after an edit / load
+	if terrain.edit_serial != _seen_serial:
+		_seen_serial = terrain.edit_serial
+		_pass_left = _keys.size()
+	if _pass_left <= 0:
+		_poll_t = 0.0
+		return
+	var interval := POLL / _keys.size()
+	_poll_t = minf(_poll_t + delta, POLL)
+	while _poll_t >= interval and _pass_left > 0:
+		_poll_t -= interval
+		_pass_left -= 1
+		var key: Vector2i = _keys[_poll_i % _keys.size()]
+		_poll_i += 1
+		var c: Dictionary = _chunks[key]
+		var items: Array = c["items"]
+		var valid: PackedByteArray = c["valid"]
+		for n in items.size():
+			var it: Dictionary = items[n]
+			var ok := 1 if absf(terrain.heights[int(it["idx"])] - float(it["h0"])) <= TOL else 0
+			if ok != valid[n]:
+				_build_chunk(key)
+				break

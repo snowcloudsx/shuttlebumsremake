@@ -17,4 +17,4 @@ __pycache__/
 
 # local build archives and test-run screenshots
 build.zip
-core/
+/core/

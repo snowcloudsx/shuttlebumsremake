@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bbgcyggtv5bm5"
-path="res://.godot/imported/v10_brake_caliper_M_BrakeCaliper_2_BaseColor.jpg-41e559e480802a3825578fc7a2741236.ctex"
+path.s3tc="res://.godot/imported/v10_brake_caliper_M_BrakeCaliper_2_BaseColor.jpg-41e559e480802a3825578fc7a2741236.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "235d1b0a3ff5b1757560a30ed3edef30"
@@ -14,11 +15,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/v10/v10_brake_caliper_M_BrakeCaliper_2_BaseColor.jpg"
-dest_files=["res://.godot/imported/v10_brake_caliper_M_BrakeCaliper_2_BaseColor.jpg-41e559e480802a3825578fc7a2741236.ctex"]
+dest_files=["res://.godot/imported/v10_brake_caliper_M_BrakeCaliper_2_BaseColor.jpg-41e559e480802a3825578fc7a2741236.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

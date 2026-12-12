@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://chhgdcrbhy3i"
-path="res://.godot/imported/v10_rearspring_M_FoxDHX2_BaseColor.jpg-3897f7d9b4554e2843f1e972b0be78de.ctex"
+path.s3tc="res://.godot/imported/v10_rearspring_M_FoxDHX2_BaseColor.jpg-3897f7d9b4554e2843f1e972b0be78de.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "83e91b24d0fb81e1c117d48a3a94b52a"
@@ -14,11 +15,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/v10/v10_rearspring_M_FoxDHX2_BaseColor.jpg"
-dest_files=["res://.godot/imported/v10_rearspring_M_FoxDHX2_BaseColor.jpg-3897f7d9b4554e2843f1e972b0be78de.ctex"]
+dest_files=["res://.godot/imported/v10_rearspring_M_FoxDHX2_BaseColor.jpg-3897f7d9b4554e2843f1e972b0be78de.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

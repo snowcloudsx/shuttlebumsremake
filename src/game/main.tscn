@@ -1,0 +1,121 @@
+[gd_scene format=3 uid="uid://l58xirjhdefn"]
+
+[ext_resource type="Script" uid="uid://dbjp8we5s5dhe" path="res://src/game/main.gd" id="1_5rc6s"]
+[ext_resource type="Script" uid="uid://dwg4pdcnsedww" path="res://src/world/weather/weather.gd" id="2_d1krm"]
+[ext_resource type="Script" uid="uid://d03n7g2yb7cv4" path="res://src/audio/ambience.gd" id="3_sr6s1"]
+[ext_resource type="Script" uid="uid://bulwio200pyet" path="res://src/world/terrain/terrain.gd" id="4_2ph17"]
+[ext_resource type="Script" uid="uid://ctti62d67hhel" path="res://src/workshop/editor_features.gd" id="5_7d86t"]
+[ext_resource type="Script" uid="uid://b3do2k35yqcab" path="res://src/world/scenery/scenery.gd" id="6_d8b1c"]
+[ext_resource type="PackedScene" path="res://src/bike/bike.tscn" id="7_80r6x"]
+[ext_resource type="Script" uid="uid://cwlew6gtmruld" path="res://src/camera/chase_cam.gd" id="9_iuh6p"]
+[ext_resource type="Script" uid="uid://b1hy0c58ahkur" path="res://src/audio/ride_audio.gd" id="10_k7gj5"]
+[ext_resource type="Script" uid="uid://bg4cvcu63y81v" path="res://src/ui/hud.gd" id="11_lfd3m"]
+[ext_resource type="Script" uid="uid://my3oqajmx5c1" path="res://src/online/community.gd" id="12_0ht01"]
+[ext_resource type="Script" uid="uid://ckpkf36j2su73" path="res://src/replay/ride_replay.gd" id="13_nak1x"]
+[ext_resource type="Script" uid="uid://opt6e1gdkm8s" path="res://src/ui/touch_controls.gd" id="14_xl885"]
+[ext_resource type="Script" uid="uid://b7j217y5exhn0" path="res://src/workshop/build_mode.gd" id="15_h4h3f"]
+[ext_resource type="Script" uid="uid://5cs7toy64jl7" path="res://src/game/race.gd" id="16_tel02"]
+[ext_resource type="Script" uid="uid://dvfkroupia5n7" path="res://src/online/net.gd" id="17_gx3ex"]
+[ext_resource type="Script" uid="uid://dg1is06u6r2k7" path="res://src/online/net_hud.gd" id="18_s5lpn"]
+
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_q106h"]
+resource_local_to_scene = true
+sky_top_color = Color(0.3, 0.48, 0.76, 1)
+sky_horizon_color = Color(0.86, 0.98, 0.99, 1)
+sky_curve = 0.06
+ground_bottom_color = Color(0.44, 0.41, 0.4, 1)
+ground_horizon_color = Color(0.47, 0.44, 0.43, 1)
+ground_curve = 0.015
+sun_angle_max = 20.0
+
+[sub_resource type="Sky" id="Sky_by31k"]
+resource_local_to_scene = true
+sky_material = SubResource("ProceduralSkyMaterial_q106h")
+
+[sub_resource type="Environment" id="Environment_bovgp"]
+resource_local_to_scene = true
+background_mode = 2
+sky = SubResource("Sky_by31k")
+ambient_light_source = 3
+ambient_light_energy = 0.3
+
+[sub_resource type="PhysicsMaterial" id="PhysicsMaterial_ukl4l"]
+friction = 0.9
+
+[node name="Main" type="Node3D" unique_id=471474155]
+script = ExtResource("1_5rc6s")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=869003616]
+environment = SubResource("Environment_bovgp")
+
+[node name="Sun" type="DirectionalLight3D" parent="." unique_id=2062095792]
+transform = Transform3D(0.81915206, -0.45198438, 0.35312894, 0, 0.6156615, 0.7880107, -0.57357645, -0.6455006, 0.5043204, 0, 0, 0)
+light_energy = 0.85
+directional_shadow_mode = 0
+directional_shadow_max_distance = 70.0
+
+[node name="Weather" type="Node3D" parent="." unique_id=989754720]
+process_mode = 4
+script = ExtResource("2_d1krm")
+
+[node name="Ambience" type="Node3D" parent="." unique_id=1476789962]
+process_mode = 4
+script = ExtResource("3_sr6s1")
+
+[node name="Terrain" type="StaticBody3D" parent="." unique_id=844915987]
+process_mode = 4
+collision_mask = 0
+physics_material_override = SubResource("PhysicsMaterial_ukl4l")
+script = ExtResource("4_2ph17")
+
+[node name="Features" type="Node3D" parent="." unique_id=772789647]
+process_mode = 4
+script = ExtResource("5_7d86t")
+
+[node name="Scenery" type="Node3D" parent="." unique_id=1253782047]
+script = ExtResource("6_d8b1c")
+
+[node name="Bike" parent="." unique_id=1023328993 instance=ExtResource("7_80r6x")]
+process_mode = 4
+
+[node name="Trails" type="Node3D" parent="." unique_id=1316674867]
+
+[node name="ChaseCam" type="Camera3D" parent="." unique_id=1330264549]
+process_mode = 4
+script = ExtResource("9_iuh6p")
+
+[node name="RideAudio" type="Node3D" parent="." unique_id=1830316118]
+process_mode = 4
+script = ExtResource("10_k7gj5")
+
+[node name="Hud" type="CanvasLayer" parent="." unique_id=989897219]
+process_mode = 4
+script = ExtResource("11_lfd3m")
+
+[node name="Community" type="CanvasLayer" parent="." unique_id=339522121]
+process_mode = 4
+script = ExtResource("12_0ht01")
+
+[node name="Replay" type="Node3D" parent="." unique_id=1102900878]
+process_mode = 4
+script = ExtResource("13_nak1x")
+
+[node name="TouchControls" type="CanvasLayer" parent="." unique_id=172613698]
+process_mode = 4
+script = ExtResource("14_xl885")
+
+[node name="Workshop" type="Node3D" parent="." unique_id=925032524]
+process_mode = 4
+script = ExtResource("15_h4h3f")
+
+[node name="Race" type="Node3D" parent="." unique_id=147593893]
+process_mode = 4
+script = ExtResource("16_tel02")
+
+[node name="Net" type="Node" parent="." unique_id=362429117]
+process_mode = 4
+script = ExtResource("17_gx3ex")
+
+[node name="NetHud" type="CanvasLayer" parent="." unique_id=665876805]
+process_mode = 4
+script = ExtResource("18_s5lpn")

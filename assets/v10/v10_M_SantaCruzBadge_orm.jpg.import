@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://dm5vuclhtja2s"
-path="res://.godot/imported/v10_M_SantaCruzBadge_orm.jpg-6acb0b65189c39a24253c51e1ecc227b.ctex"
+path.s3tc="res://.godot/imported/v10_M_SantaCruzBadge_orm.jpg-6acb0b65189c39a24253c51e1ecc227b.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "cb6c3924a4bf6de158ad043a6715701f"
@@ -14,11 +15,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/v10/v10_M_SantaCruzBadge_orm.jpg"
-dest_files=["res://.godot/imported/v10_M_SantaCruzBadge_orm.jpg-6acb0b65189c39a24253c51e1ecc227b.ctex"]
+dest_files=["res://.godot/imported/v10_M_SantaCruzBadge_orm.jpg-6acb0b65189c39a24253c51e1ecc227b.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

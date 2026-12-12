@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://d0mirugkcjn68"
-path="res://.godot/imported/v10_M_HandleBars_orm.jpg-c06a5e18765e7eef6cc1936527885cdd.ctex"
+path.s3tc="res://.godot/imported/v10_M_HandleBars_orm.jpg-c06a5e18765e7eef6cc1936527885cdd.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "6fd55ff4fd4b78da3333ebe1dac7d638"
@@ -14,11 +15,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/v10/v10_M_HandleBars_orm.jpg"
-dest_files=["res://.godot/imported/v10_M_HandleBars_orm.jpg-c06a5e18765e7eef6cc1936527885cdd.ctex"]
+dest_files=["res://.godot/imported/v10_M_HandleBars_orm.jpg-c06a5e18765e7eef6cc1936527885cdd.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

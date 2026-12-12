@@ -3,9 +3,10 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://ctopjc8nhmv0l"
-path="res://.godot/imported/v10_handlebars_M_Stem_BaseColor.jpg-28c346a2030760cbc73e3bbd18866a42.ctex"
+path.s3tc="res://.godot/imported/v10_handlebars_M_Stem_BaseColor.jpg-28c346a2030760cbc73e3bbd18866a42.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "d43e2715e9c28a30f4f3d0a48c61b1cb"
@@ -14,11 +15,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/v10/v10_handlebars_M_Stem_BaseColor.jpg"
-dest_files=["res://.godot/imported/v10_handlebars_M_Stem_BaseColor.jpg-28c346a2030760cbc73e3bbd18866a42.ctex"]
+dest_files=["res://.godot/imported/v10_handlebars_M_Stem_BaseColor.jpg-28c346a2030760cbc73e3bbd18866a42.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

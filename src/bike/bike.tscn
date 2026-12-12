@@ -1,0 +1,48 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://src/bike/bike.gd" id="1_nh8fd"]
+[ext_resource type="PackedScene" path="res://assets/v10/v10.glb" id="2_4hdg2"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_3mydd"]
+size = Vector3(0.1, 0.4, 0.85)
+
+[sub_resource type="CylinderShape3D" id="CylinderShape3D_87dyo"]
+height = 0.07
+radius = 0.21
+
+[sub_resource type="CylinderShape3D" id="CylinderShape3D_3lnet"]
+height = 0.07
+radius = 0.21
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_0ofsi"]
+radius = 0.15
+height = 0.75
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_v4lib"]
+radius = 0.13
+
+[node name="Bike" type="RigidBody3D" unique_id=1023328993]
+script = ExtResource("1_nh8fd")
+
+[node name="FrameShape" type="CollisionShape3D" parent="." unique_id=1822095592]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.28, -0.05)
+shape = SubResource("BoxShape3D_3mydd")
+
+[node name="RearWheelShape" type="CollisionShape3D" parent="." unique_id=641651132]
+transform = Transform3D(-4.371139e-08, -1, 0, 1, -4.371139e-08, 0, 0, 0, 1, 0, 0, 0.58)
+shape = SubResource("CylinderShape3D_87dyo")
+
+[node name="FrontWheelShape" type="CollisionShape3D" parent="." unique_id=191604363]
+transform = Transform3D(-4.371139e-08, -1, 0, 1, -4.371139e-08, 0, 0, 0, 1, 0, 0, -0.62)
+shape = SubResource("CylinderShape3D_3lnet")
+
+[node name="TorsoShape" type="CollisionShape3D" parent="." unique_id=268966689]
+transform = Transform3D(1, 0, 0, 0, 0.66746294, 0.7446431, 0, -0.7446431, 0.66746294, 0, 0.86686575, 0.11383924)
+shape = SubResource("CapsuleShape3D_0ofsi")
+
+[node name="HeadShape" type="CollisionShape3D" parent="." unique_id=1022586294]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.1605494, -0.21380372)
+shape = SubResource("SphereShape3D_v4lib")
+
+[node name="V10" type="Node3D" parent="." unique_id=3879498 instance=ExtResource("2_4hdg2")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.1, 0)

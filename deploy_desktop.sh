@@ -1,12 +1,12 @@
 #!/bin/sh
-# Builds the Windows desktop game and publishes its pack as an auto-update (scripts/updater.gd):
+# Builds the Windows desktop game and publishes its pack as an auto-update (src/core/updater.gd):
 # desktop players whose game talks to that site get it in the background and install it on
 # their next start (or "Restart now").
 #
 #   ./deploy_desktop.sh [beta|prod]        default beta
 #
 # Uploads to root@$VPS (set VPS to the server address) with scp/ssh: you'll be asked for the password
-# unless an SSH key is set up. VERSION in scripts/build_info.gd is set only for the export.
+# unless an SSH key is set up. VERSION in src/core/build_info.gd is set only for the export.
 set -e
 CH="${1:-beta}"
 VPS="${VPS:?set VPS to the server address, e.g. VPS=1.2.3.4 ./deploy_desktop.sh beta}"
@@ -19,7 +19,7 @@ G="${GODOT:-/c/Users/dev/Downloads/Godot_v4.7.2-stable_win64.exe/Godot_v4.7.2-st
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 OUT="$ROOT/build/desktop"
 V=$(date -u +%Y%m%d%H%M)
-INFO="$ROOT/scripts/build_info.gd"
+INFO="$ROOT/src/core/build_info.gd"
 
 restore() { sed -i "s/^const VERSION := .*/const VERSION := 0/" "$INFO"; }
 trap restore EXIT
