@@ -32,7 +32,10 @@ func rebuild() -> void:
 		for child in group.get_children():
 			group.remove_child(child)
 			child.queue_free()
-	for item: Dictionary in terrain.editor_data.get("objects", []):
+	var objects: Array = terrain.editor_data.get("objects", [])
+	for i in objects.size():
+		var item: Dictionary = objects[i]
+		var before := _objects.get_child_count()
 		match item.get("kind", ""):
 			"prop":
 				_prop(item)
@@ -42,16 +45,52 @@ func rebuild() -> void:
 				_objects.add_child(DirtShapes.from_item(terrain, item))
 			"bankfence":
 				_objects.add_child(BankWall.fence_node(item["points"]))
+		_tag(_objects, before, "objects:%d" % i)
 	var spawns: Array = terrain.editor_data.get("spawns", [])
 	for i in spawns.size():
+		var before := _markers.get_child_count()
 		_start_flag(spawns, i)
+		_tag(_markers, before, "spawns:%d" % i)
 	var race: Dictionary = terrain.editor_data.get("race", {})
 	if race.has("start"):
+		var before := _markers.get_child_count()
 		_gate_marker(race.start, Color("#f08a3c"))
-	for c: Dictionary in race.get("checkpoints", []):
-		_gate_marker(c, Color(1, 1, 1))
+		_tag(_markers, before, "start:0")
+	var cps: Array = race.get("checkpoints", [])
+	for i in cps.size():
+		var before := _markers.get_child_count()
+		_gate_marker(cps[i], Color(1, 1, 1))
+		_tag(_markers, before, "checkpoint:%d" % i)
 	if race.has("finish"):
+		var before := _markers.get_child_count()
 		_gate_marker(race.finish, Color(0.1, 0.1, 0.12))
+		_tag(_markers, before, "finish:0")
+
+
+## Marks the nodes added to `group` since `from` as one Workshop item ("<key>:<index>", the
+## Delete tool's names), so nodes_for() can find them for the outline.
+func _tag(group: Node3D, from: int, tag: String) -> void:
+	for k in range(from, group.get_child_count()):
+		group.get_child(k).set_meta("item", tag)
+
+
+## The drawn parts (GeometryInstance3D) of one Workshop item: key is "objects", "spawns",
+## "start", "finish" or "checkpoint".
+func nodes_for(key: String, index: int) -> Array:
+	var tag := "%s:%d" % [key, index]
+	var out: Array = []
+	for group: Node3D in [_objects, _markers]:
+		for child in group.get_children():
+			if child.get_meta("item", "") == tag:
+				_geometry(child, out)
+	return out
+
+
+static func _geometry(n: Node, out: Array) -> void:
+	if n is GeometryInstance3D and not (n is Label3D):
+		out.append(n)
+	for c in n.get_children():
+		_geometry(c, out)
 
 
 func get_nearest_spawn(point: Vector3) -> Dictionary:

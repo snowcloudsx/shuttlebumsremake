@@ -61,6 +61,7 @@ var _poll_i := 0
 var _poll_t := 0.0
 var _seen_serial := -1
 var _pass_left := 0
+var _watch := SceneryPick.Watch.new()         # plants deleted in the Workshop
 
 
 static func create(t: Terrain) -> TrailGround:
@@ -74,6 +75,8 @@ static func create(t: Terrain) -> TrailGround:
 func build() -> void:
 	var t0 := Time.get_ticks_msec()
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	add_to_group(SceneryPick.GROUP)
+	_watch.changed(terrain)
 	var sh := Shader.new()
 	sh.code = OVERLAY_SHADER
 	_sand_mat = ShaderMaterial.new()
@@ -216,7 +219,7 @@ func tree_points() -> Array:
 	var out: Array = []
 	for sec: Dictionary in _sections:
 		for it: Dictionary in sec["plants"]:
-			if it["kind"] != "bush":
+			if it["kind"] != "bush" and not _watch.ids.has(it["id"]):
 				var p: Vector2 = it["p"]
 				out.append(Vector3(p.x, p.y, float(it["h"]) * 0.55))
 	return out
@@ -263,6 +266,7 @@ func _add_plant(plants: Array, pts: PackedVector2Array, tang: PackedVector2Array
 		return
 	data["p"] = p
 	data["idx"] = idx
+	data["id"] = SceneryPick.item_id("tg-" + str(data["kind"]), p)
 	var orig: PackedFloat32Array = terrain._original_heights
 	data["h0"] = orig[idx] if orig.size() == terrain.heights.size() else terrain.heights[idx]
 	plants.append(data)
@@ -277,20 +281,10 @@ func _build_plants(sec: Dictionary) -> void:
 	var trunks := TrailRocks.Geo.new()
 	for n in plants.size():
 		var it: Dictionary = plants[n]
-		var ok := absf(terrain.heights[int(it["idx"])] - float(it["h0"])) <= TOL
+		var ok := _ok(it)
 		valid[n] = 1 if ok else 0
-		if not ok:
-			continue
-		var rng := RandomNumberGenerator.new()
-		rng.seed = it["seed"]
-		var p: Vector2 = it["p"]
-		var base := Vector3(p.x, terrain.get_height(p.x, p.y), p.y)
-		if it["kind"] == "pine" or it["kind"] == "spruce":
-			Trees.pine(trunks, foliage, rng, base, it["h"], Trees.Kind.SPRUCE if it["kind"] == "spruce" else Trees.Kind.PINE)
-		elif it["kind"] == "leaf":
-			Trees.broadleaf(trunks, foliage, rng, base, it["h"])
-		else:
-			bush(foliage, rng, base, it["size"])
+		if ok:
+			_emit(trunks, foliage, it)
 	sec["valid"] = valid
 	var node: MeshInstance3D = sec.get("plant_node")
 	if node == null:
@@ -323,6 +317,48 @@ func _build_plants(sec: Dictionary) -> void:
 		shape.set_faces(trunks.faces)
 		cs.shape = shape
 		cs.disabled = false
+
+
+## Shown: not deleted, and its ground not edited.
+func _ok(it: Dictionary) -> bool:
+	return absf(terrain.heights[int(it["idx"])] - float(it["h0"])) <= TOL and not _watch.ids.has(it["id"])
+
+
+func _emit(trunks: TrailRocks.Geo, foliage: TrailRocks.Geo, it: Dictionary) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = it["seed"]
+	var p: Vector2 = it["p"]
+	var base := Vector3(p.x, terrain.get_height(p.x, p.y), p.y)
+	if it["kind"] == "pine" or it["kind"] == "spruce":
+		Trees.pine(trunks, foliage, rng, base, it["h"], Trees.Kind.SPRUCE if it["kind"] == "spruce" else Trees.Kind.PINE)
+	elif it["kind"] == "leaf":
+		Trees.broadleaf(trunks, foliage, rng, base, it["h"])
+	else:
+		bush(foliage, rng, base, it["size"])
+
+
+# ---------------------------------------------------------------- Workshop Delete (SceneryPick)
+
+func pick(from: Vector3, dir: Vector3, reach: float, out: Array) -> void:
+	for sec: Dictionary in _sections:
+		SceneryPick.collect(sec["plants"], sec["valid"], from, dir, reach, terrain, _shape, self, out)
+
+
+func item_geo(it: Dictionary) -> TrailRocks.Geo:
+	var g := TrailRocks.Geo.new()
+	g.collide = false
+	_emit(g, g, it)
+	return g
+
+
+func _shape(it: Dictionary) -> Array:
+	match it["kind"]:
+		"pine", "spruce":
+			return SceneryPick.tree_shape(it, float(it["h"]), it["kind"] == "spruce", it["kind"])
+		"leaf":
+			var h: float = it["h"]
+			return [h, h * 0.3, "tree", it["p"], Vector2(h * 0.35, 0.1 + h * 0.025)]
+	return [float(it["size"]) * 0.8, float(it["size"]) * 0.55, "bush"]
 
 
 ## A pine (Trees.pine; kept for the physics park and other callers).
@@ -406,6 +442,10 @@ static func _blob(g: TrailRocks.Geo, rng: RandomNumberGenerator, o: Vector3, r: 
 func _process(delta: float) -> void:
 	if _sections.is_empty():
 		return
+	if _watch.changed(terrain):          # a plant deleted or brought back: show it at once
+		for sec: Dictionary in _sections:
+			if _stale(sec):
+				_build_plants(sec)
 	# riding never moves the ground: only re-check (one full pass) after an edit / load
 	if terrain.edit_serial != _seen_serial:
 		_seen_serial = terrain.edit_serial
@@ -428,11 +468,14 @@ func _process(delta: float) -> void:
 				_build_sand(sec)
 				break
 		# plants: rebuild when one's ground changed state
-		var plants: Array = sec["plants"]
-		var valid: PackedByteArray = sec["valid"]
-		for n in plants.size():
-			var it: Dictionary = plants[n]
-			var ok := 1 if absf(terrain.heights[int(it["idx"])] - float(it["h0"])) <= TOL else 0
-			if ok != valid[n]:
-				_build_plants(sec)
-				break
+		if _stale(sec):
+			_build_plants(sec)
+
+
+func _stale(sec: Dictionary) -> bool:
+	var plants: Array = sec["plants"]
+	var valid: PackedByteArray = sec["valid"]
+	for n in plants.size():
+		if (1 if _ok(plants[n]) else 0) != valid[n]:
+			return true
+	return false

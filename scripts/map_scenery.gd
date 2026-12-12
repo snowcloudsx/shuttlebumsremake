@@ -39,6 +39,7 @@ var _poll_i := 0
 var _poll_t := 0.0
 var _seen_serial := -1
 var _pass_left := 0
+var _watch := SceneryPick.Watch.new()         # pieces deleted in the Workshop
 
 
 static func create(t: Terrain) -> MapScenery:
@@ -54,6 +55,8 @@ func build() -> void:
 		return
 	var t0 := Time.get_ticks_msec()
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	add_to_group(SceneryPick.GROUP)
+	_watch.changed(terrain)
 	_tree_mat = Trees.material()
 	_shrub_mat = StandardMaterial3D.new()
 	_shrub_mat.vertex_color_use_as_albedo = true
@@ -79,7 +82,7 @@ func tree_points() -> Array:
 	var out: Array = []
 	for key: Vector2i in _keys:
 		for it: Dictionary in _chunks[key]["items"]:
-			if it["kind"] == "pine" or it["kind"] == "spruce":
+			if (it["kind"] == "pine" or it["kind"] == "spruce") and not _watch.ids.has(it["id"]):
 				var p: Vector2 = it["p"]
 				out.append(Vector3(p.x, p.y, float(it["h"]) * 0.22))
 	return out
@@ -115,6 +118,7 @@ func _add(p: Vector2, idx: int, hs: PackedFloat32Array, data: Dictionary) -> voi
 	data["p"] = p
 	data["idx"] = idx
 	data["h0"] = hs[idx]
+	data["id"] = SceneryPick.item_id("ms-" + str(data["kind"]), p)
 	var key := Vector2i(floori(p.x / CHUNK), floori(p.y / CHUNK))
 	if not _chunks.has(key):
 		_chunks[key] = {"items": [], "valid": PackedByteArray()}
@@ -224,27 +228,10 @@ func _build_chunk(key: Vector2i) -> void:
 	shrubs.collide = false
 	for n in items.size():
 		var it: Dictionary = items[n]
-		var ok := absf(terrain.heights[int(it["idx"])] - float(it["h0"])) <= TOL
+		var ok := _ok(it)
 		valid[n] = 1 if ok else 0
-		if not ok:
-			continue
-		var rng := RandomNumberGenerator.new()
-		rng.seed = it["seed"]
-		var p: Vector2 = it["p"]
-		var base := Vector3(p.x, terrain.get_height(p.x, p.y), p.y)
-		match it["kind"]:
-			"pine", "spruce":
-				var h: float = it["h"]
-				Trees.pine(trunks, foliage, rng, base, h, Trees.Kind.SPRUCE if it["kind"] == "spruce" else Trees.Kind.PINE)
-				_far_tree(cones, base, h, it["kind"] == "spruce", int(it["seed"]))
-			"fern":
-				Undergrowth.fern(shrubs, rng, base, it["size"])
-			"heather":
-				_heather(shrubs, rng, base, it["size"])
-			"bush":
-				TrailGround.bush(shrubs, rng, base, float(it["size"]) * 0.8)
-			"juniper":
-				_juniper(trunks, foliage, rng, base, it["size"])
+		if ok:
+			_emit(trunks, foliage, cones, shrubs, it)
 	c["valid"] = valid
 	var scale := WEB_SCALE if _web else 1.0
 	if not c.has("near"):
@@ -273,6 +260,61 @@ func _build_chunk(key: Vector2i) -> void:
 		shape.set_faces(trunks.faces)
 		cs.shape = shape
 		cs.disabled = false
+
+
+## Shown: not deleted, and its ground not edited.
+func _ok(it: Dictionary) -> bool:
+	return absf(terrain.heights[int(it["idx"])] - float(it["h0"])) <= TOL and not _watch.ids.has(it["id"])
+
+
+func _emit(trunks: TrailRocks.Geo, foliage: TrailRocks.Geo, cones: TrailRocks.Geo, shrubs: TrailRocks.Geo,
+		it: Dictionary) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = it["seed"]
+	var p: Vector2 = it["p"]
+	var base := Vector3(p.x, terrain.get_height(p.x, p.y), p.y)
+	match it["kind"]:
+		"pine", "spruce":
+			var h: float = it["h"]
+			Trees.pine(trunks, foliage, rng, base, h, Trees.Kind.SPRUCE if it["kind"] == "spruce" else Trees.Kind.PINE)
+			if cones != null:
+				_far_tree(cones, base, h, it["kind"] == "spruce", int(it["seed"]))
+		"fern":
+			Undergrowth.fern(shrubs, rng, base, it["size"])
+		"heather":
+			_heather(shrubs, rng, base, it["size"])
+		"bush":
+			TrailGround.bush(shrubs, rng, base, float(it["size"]) * 0.8)
+		"juniper":
+			_juniper(trunks, foliage, rng, base, it["size"])
+
+
+# ---------------------------------------------------------------- Workshop Delete (SceneryPick)
+
+func pick(from: Vector3, dir: Vector3, reach: float, out: Array) -> void:
+	var a := Vector2(from.x, from.z)
+	var e := from + dir * reach
+	var b := Vector2(e.x, e.z)
+	for key: Vector2i in _keys:
+		if SceneryPick.near_track((Vector2(key) + Vector2(0.5, 0.5)) * CHUNK, CHUNK * 0.5, a, b, 6.0):
+			var c: Dictionary = _chunks[key]
+			SceneryPick.collect(c["items"], c["valid"], from, dir, reach, terrain, _shape, self, out)
+
+
+func item_geo(it: Dictionary) -> TrailRocks.Geo:
+	var g := TrailRocks.Geo.new()
+	g.collide = false
+	_emit(g, g, null, g, it)
+	return g
+
+
+func _shape(it: Dictionary) -> Array:
+	match it["kind"]:
+		"pine", "spruce":
+			return SceneryPick.tree_shape(it, float(it["h"]), it["kind"] == "spruce", it["kind"])
+		"juniper":
+			return [float(it["size"]) * 1.4, float(it["size"]) * 0.6, "juniper"]
+	return [float(it["size"]) * 0.8, float(it["size"]) * 0.5, it["kind"]]
 
 
 func _node(end: float, begin: float, shadows: bool) -> MeshInstance3D:
@@ -456,6 +498,10 @@ func _build_ring() -> void:
 func _process(delta: float) -> void:
 	if _keys.is_empty():
 		return
+	if _watch.changed(terrain):          # a piece deleted or brought back: show it at once
+		for key: Vector2i in _keys:
+			if _stale(_chunks[key]):
+				_build_chunk(key)
 	# riding never moves the ground: only re-check (one full pass) after an edit / load
 	if terrain.edit_serial != _seen_serial:
 		_seen_serial = terrain.edit_serial
@@ -470,12 +516,14 @@ func _process(delta: float) -> void:
 		_pass_left -= 1
 		var key: Vector2i = _keys[_poll_i % _keys.size()]
 		_poll_i += 1
-		var c: Dictionary = _chunks[key]
-		var items: Array = c["items"]
-		var valid: PackedByteArray = c["valid"]
-		for n in items.size():
-			var it: Dictionary = items[n]
-			var ok := 1 if absf(terrain.heights[int(it["idx"])] - float(it["h0"])) <= TOL else 0
-			if ok != valid[n]:
-				_build_chunk(key)
-				break
+		if _stale(_chunks[key]):
+			_build_chunk(key)
+
+
+func _stale(c: Dictionary) -> bool:
+	var items: Array = c["items"]
+	var valid: PackedByteArray = c["valid"]
+	for n in items.size():
+		if (1 if _ok(items[n]) else 0) != valid[n]:
+			return true
+	return false

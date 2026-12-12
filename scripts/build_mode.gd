@@ -62,6 +62,8 @@ var pitch := deg_to_rad(52.0)
 var dist := 38.0
 
 var _hit: Variant = null
+var _ray_from := Vector3.INF     # the pointer's ray (Delete picks scenery along it)
+var _ray_dir := Vector3.DOWN
 var _flat_h := 0.0
 var _painting := false
 var _was_painting := false
@@ -251,6 +253,8 @@ func enter(at: Vector3, heading: Vector3, guide := PackedVector3Array()) -> void
 		_fly_pos.y = terrain.get_height(_fly_pos.x, _fly_pos.z) + EYE_H
 	_rewind = guide
 	_hit = terrain.raycast(at + Vector3.UP * 4.0, Vector3.DOWN, 150.0)
+	_ray_from = at + Vector3.UP * 4.0
+	_ray_dir = Vector3.DOWN
 	_dirty_preview = true
 	_message = "Edits autosave after each stroke."
 	tracer.show_live(false)
@@ -276,6 +280,7 @@ func exit() -> void:
 
 
 func _close() -> void:
+	_set_highlight({})
 	_finish_edit()
 	_flush_geometry()
 	if _save_t >= 0.0:
@@ -517,7 +522,7 @@ func tool_help() -> String:
 		Terrain.Tool.FREERIDE: return _fr_help()
 		Terrain.Tool.BLOCKS: return "Click to stack blocks (Shift removes, Alt = quarter-height blocks). Build the rough shape of a lip or bump step by step, then press Enter to smooth it into the ground."
 		Terrain.Tool.CLEAR: return "Brush away paint and scenery: trees, bushes, rocks, ferns and placed objects. Restore brings the map's own scenery back."
-		Terrain.Tool.DELETE: return "Point at a placed object (red ring) and click or press RT to delete it: objects, North Shore, kickers, bank fences, start flags and race gates. Ctrl+Z brings it back."
+		Terrain.Tool.DELETE: return "Point at anything (it gets a red outline) and click or press RT to delete it: the map's own rocks, roots, plants and trees, or things you placed (objects, North Shore, kickers, bank fences, start flags and race gates). Ctrl+Z brings it back; the Restore brush brings the map's own pieces back too."
 		Terrain.Tool.RESTORE: return "Restore the original ground shape and surface under the brush."
 		Terrain.Tool.ROUGHEN: return "Add texture to the ground. Shift or LT smooths it."
 	return "Hold LMB or RT to brush. Shift or LT reverses height and paint tools."
@@ -1377,9 +1382,51 @@ var _del_sig := ""
 var _del_said := 0               # msec: when "Deleted the ..." was shown (kept up a moment)
 
 
-## The placed thing nearest `at` (within DELETE_REACH): {key, index, name, points}, or {}.
-## key is "objects", "spawns" or a race gate ("start", "finish", "checkpoint").
+## What a Delete click at `at` would take: the map's own scenery under the pointer (key
+## "scenery": {id, name, src, item}) or the placed thing nearest `at` (within DELETE_REACH):
+## {key, index, name, points}, key "objects", "spawns" or a race gate ("start", "finish",
+## "checkpoint"). {} when there's nothing.
 func _delete_target(at: Vector3) -> Dictionary:
+	var placed := _placed_target(at)
+	var scen := _scenery_target(at)
+	if scen.is_empty() or placed.is_empty():
+		return placed if scen.is_empty() else scen
+	# the pointer right on a rock or a plant beats a placed thing a metre or more away
+	return scen if float(scen.miss) <= 0.0 and float(placed.d) > 1.0 else placed
+
+
+var _scen_key := []
+var _scen_cache := {}
+
+
+## The map's own scenery piece on the pointer's ray (SceneryPick), or {}.
+func _scenery_target(at: Vector3) -> Dictionary:
+	if _ray_from == Vector3.INF:
+		return {}
+	var key := [_ray_from.snapped(Vector3.ONE * 0.005), _ray_dir.snapped(Vector3.ONE * 0.0002),
+			(terrain.editor_data.get(SceneryPick.KEY, []) as Array).hash(), terrain.edit_serial]
+	if key == _scen_key:
+		return _scen_cache
+	_scen_key = key
+	var reach := _ray_from.distance_to(at) + 0.3
+	var cands: Array = []
+	for n in get_tree().get_nodes_in_group(SceneryPick.GROUP):
+		if n.is_inside_tree() and (n as Node3D).is_visible_in_tree():
+			n.pick(_ray_from, _ray_dir, reach, cands)
+	# a piece deleted this frame may not be hidden yet (the scenery catches up in its _process)
+	var removed: Array = terrain.editor_data.get(SceneryPick.KEY, [])
+	if not removed.is_empty():
+		cands = cands.filter(func(c: Dictionary) -> bool: return not removed.has(c.id))
+	var found := SceneryPick.resolve(cands, _ray_from, _ray_dir, reach)
+	if not found.is_empty():
+		var p: Vector2 = found.item["p"]
+		found["key"] = "scenery"
+		found["points"] = PackedVector3Array([Vector3(p.x, terrain.get_height(p.x, p.y), p.y)])
+	_scen_cache = found
+	return found
+
+
+func _placed_target(at: Vector3) -> Dictionary:
 	var found := {"d": DELETE_REACH, "out": {}}      # lambdas copy locals: keep the best in a dictionary
 	var consider := func(key: String, index: int, name: String, pts: PackedVector3Array) -> void:
 		var d := INF
@@ -1389,7 +1436,7 @@ func _delete_target(at: Vector3) -> Dictionary:
 				d = minf(d, _seg_dist(_flat(at), _flat(pts[i - 1]), _flat(pts[i])))
 		if d < float(found.d):
 			found.d = d
-			found.out = {"key": key, "index": index, "name": name, "points": pts}
+			found.out = {"key": key, "index": index, "name": name, "points": pts, "d": d}
 	var objects: Array = terrain.editor_data.get("objects", [])
 	for i in objects.size():
 		var item: Dictionary = objects[i]
@@ -1423,10 +1470,20 @@ func _seg_dist(p: Vector3, a: Vector3, b: Vector3) -> float:
 func _delete_at(hit: Vector3) -> void:
 	var t := _delete_target(hit)
 	if t.is_empty():
-		_message = "Nothing placed here to delete."
+		_message = "Nothing here to delete."
 		_ui.sync()
 		return
 	var key: String = t.key
+	if key == "scenery":
+		var removed: Array = (terrain.editor_data.get(SceneryPick.KEY, []) as Array).duplicate()
+		if not removed.has(t.id):
+			removed.append(t.id)
+		terrain.editor_data[SceneryPick.KEY] = removed
+		_del_said = Time.get_ticks_msec()
+		_message = "Deleted the %s (Ctrl+Z brings it back)." % t.name
+		_set_highlight({})
+		_ui.sync()
+		return
 	if key in ["objects", "spawns"]:
 		var items: Array = (terrain.editor_data.get(key, []) as Array).duplicate()
 		if key == "spawns":
@@ -1450,20 +1507,62 @@ func _delete_at(hit: Vector3) -> void:
 	_ui.sync()
 
 
-## Delete tool cursor: a red ring on what a click would delete.
+static func _item_sig(t: Dictionary) -> String:
+	if t.is_empty():
+		return ""
+	return str(t.id) if t.key == "scenery" else "%s:%s" % [t.key, t.index]
+
+
+var _hl_sig := ""
+var _hl_nodes: Array = []            # placed parts wearing the outline as material_overlay
+var _hl_piece: MeshInstance3D        # a copy of the scenery piece, drawn as the outline
+
+
+## Outlines what Delete points at (t from _delete_target; {} clears it).
+func _set_highlight(t: Dictionary) -> void:
+	var sig := _item_sig(t)
+	if sig == _hl_sig and _hl_nodes.all(func(n: Variant) -> bool: return is_instance_valid(n)):
+		return
+	_hl_sig = sig
+	for n: Variant in _hl_nodes:
+		if is_instance_valid(n):
+			(n as GeometryInstance3D).material_overlay = null
+	_hl_nodes.clear()
+	if _hl_piece != null:
+		_hl_piece.visible = false
+	if t.is_empty():
+		return
+	if t.key == "scenery":
+		if _hl_piece == null:
+			_hl_piece = MeshInstance3D.new()
+			_hl_piece.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_hl_piece.material_override = SceneryPick.highlight_material()
+			add_child(_hl_piece)
+		_hl_piece.mesh = SceneryPick.outline_mesh(t.src.item_geo(t.item))
+		_hl_piece.visible = _hl_piece.mesh != null
+		return
+	for n: Variant in features.nodes_for(t.key, int(t.index)):
+		(n as GeometryInstance3D).material_overlay = SceneryPick.highlight_material()
+		_hl_nodes.append(n)
+
+
+## Delete tool cursor: a red outline (and a ring) on what a click would delete.
 func _draw_delete_cursor() -> void:
 	_brush_im.clear_surfaces()
 	_cursor_point = Vector3.INF
 	var t := _delete_target(_hit) if _hit != null else {}
-	var sig := "%s:%s" % [t.get("key", ""), t.get("index", -1)]
+	_set_highlight(t)
+	var sig := _item_sig(t)
 	if sig != _del_sig and Time.get_ticks_msec() - _del_said > 1800:
 		_del_sig = sig
-		_message = ("Click to delete the %s." % t.name) if not t.is_empty() else "Point at something you placed to delete it."
+		_message = ("Click to delete the %s." % t.name) if not t.is_empty() else "Point at something to delete it."
 		_ui.sync()
 	if t.is_empty():
 		if _hit != null:
 			_ring(_hit, 0.6, Color(1, 1, 1, 0.5))
 		return
+	if t.key == "scenery":
+		return                       # the outline is enough
 	var red := Color("#ff4a3d")
 	var pts: PackedVector3Array = t.points
 	for p: Vector3 in pts:
@@ -1476,6 +1575,22 @@ func _draw_delete_cursor() -> void:
 			if k % 2 == 0:
 				var p := a.lerp(b, (k + 0.5) / steps)
 				_disc(Vector3(p.x, terrain.get_height(p.x, p.z), p.z), 0.18, red)
+
+
+## Restore brush: the map's own pieces deleted under it come back (SceneryPick ids).
+func _restore_scenery(hit: Vector3) -> void:
+	var removed: Array = terrain.editor_data.get(SceneryPick.KEY, [])
+	if removed.is_empty():
+		return
+	var keep := removed.filter(func(id: Variant) -> bool:
+		var p := SceneryPick.id_point(str(id))
+		return p == Vector2.INF or p.distance_to(Vector2(hit.x, hit.z)) > radius)
+	if keep.size() == removed.size():
+		return
+	if keep.is_empty():
+		terrain.editor_data.erase(SceneryPick.KEY)
+	else:
+		terrain.editor_data[SceneryPick.KEY] = keep
 
 
 func _clear_props(hit: Vector3) -> void:
@@ -1809,7 +1924,9 @@ func _process(delta: float) -> void:
 	var pointer := vp.get_visible_rect().size * 0.5 if _use_center else vp.get_mouse_position()
 	var over_panel := not _use_center and _pointer_on_ui(vp.gui_get_hovered_control())
 	if not over_panel:
-		_hit = terrain.raycast(cam.project_ray_origin(pointer), cam.project_ray_normal(pointer))
+		_ray_from = cam.project_ray_origin(pointer)
+		_ray_dir = cam.project_ray_normal(pointer)
+		_hit = terrain.raycast(_ray_from, _ray_dir)
 	if _painting and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		_painting = false
 	if _rotating and not (Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE)):
@@ -1986,6 +2103,8 @@ func _paint(hit: Vector3, reverse: bool, delta: float) -> void:
 			Terrain.Tool.ERASE: paint_tool = Terrain.Tool.PAINT
 	if tool == Terrain.Tool.CLEAR:
 		_clear_props(hit)
+	elif tool == Terrain.Tool.RESTORE:
+		_restore_scenery(hit)
 	if paint_tool == Terrain.Tool.PAINT and _surface() < 0.0:
 		return
 	var steps := clampi(ceili(_flat(hit - _last_brush).length() / (radius * 0.55)), 1, 10)
@@ -2096,6 +2215,7 @@ func _draw_cursor(visible_cursor: bool) -> void:
 	if tool == Terrain.Tool.DELETE and visible_cursor:
 		_draw_delete_cursor()
 		return
+	_set_highlight({})
 	if not visible_cursor or _hit == null:
 		if _brush_im.get_surface_count() > 0:
 			_brush_im.clear_surfaces()

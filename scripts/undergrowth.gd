@@ -31,6 +31,7 @@ var _poll_i := 0
 var _poll_t := 0.0
 var _seen_serial := -1
 var _pass_left := 0
+var _watch := SceneryPick.Watch.new()         # plants deleted in the Workshop
 
 
 static func create(t: Terrain) -> Undergrowth:
@@ -44,6 +45,8 @@ static func create(t: Terrain) -> Undergrowth:
 func build() -> void:
 	var t0 := Time.get_ticks_msec()
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	add_to_group(SceneryPick.GROUP)
+	_watch.changed(terrain)
 	_mat = StandardMaterial3D.new()
 	_mat.vertex_color_use_as_albedo = true
 	_mat.vertex_color_is_srgb = true
@@ -109,6 +112,7 @@ func _scatter(pts: PackedVector2Array, half: float, skip: Array, rng: RandomNumb
 				continue                       # keep off any trail
 			var item := {"p": p, "idx": idx, "h0": orig[idx], "seed": rng.randi(),
 					"fern": rng.randf() < 0.78, "size": rng.randf_range(0.55, 1.15)}
+			item["id"] = SceneryPick.item_id("plant", p)
 			var key := Vector2i(floori(p.x / CHUNK), floori(p.y / CHUNK))
 			if not _chunks.has(key):
 				_chunks[key] = {"items": [], "valid": PackedByteArray()}
@@ -124,20 +128,10 @@ func _build_chunk(key: Vector2i) -> void:
 	g.collide = false
 	for n in items.size():
 		var it: Dictionary = items[n]
-		var ok := absf(terrain.heights[int(it["idx"])] - float(it["h0"])) <= TOL
+		var ok := _ok(it)
 		valid[n] = 1 if ok else 0
-		if not ok:
-			continue
-		var rng := RandomNumberGenerator.new()
-		rng.seed = it["seed"]
-		var p: Vector2 = it["p"]
-		var base := Vector3(p.x, terrain.get_height(p.x, p.y), p.y)
-		if terrain.style == Terrain.Style.RIDGELANDS:
-			tuft(g, rng, base, float(it["size"]) * 0.9)     # open grass ridges: tall grass clumps
-		elif it["fern"]:
-			fern(g, rng, base, it["size"])
-		else:
-			TrailGround.bush(g, rng, base, float(it["size"]) * 0.8)
+		if ok:
+			_emit(g, it)
 	c["valid"] = valid
 	var node: MeshInstance3D = c.get("node")
 	if node == null:
@@ -151,6 +145,50 @@ func _build_chunk(key: Vector2i) -> void:
 
 
 ## A clump of tall grass: 10-16 thin blades leaning out from one spot, dark at the root.
+## Shown: not deleted, and its ground not edited.
+func _ok(it: Dictionary) -> bool:
+	return absf(terrain.heights[int(it["idx"])] - float(it["h0"])) <= TOL and not _watch.ids.has(it["id"])
+
+
+func _emit(g: TrailRocks.Geo, it: Dictionary) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = it["seed"]
+	var p: Vector2 = it["p"]
+	var base := Vector3(p.x, terrain.get_height(p.x, p.y), p.y)
+	if terrain.style == Terrain.Style.RIDGELANDS:
+		tuft(g, rng, base, float(it["size"]) * 0.9)     # open grass ridges: tall grass clumps
+	elif it["fern"]:
+		fern(g, rng, base, it["size"])
+	else:
+		TrailGround.bush(g, rng, base, float(it["size"]) * 0.8)
+
+
+# ---------------------------------------------------------------- Workshop Delete (SceneryPick)
+
+func pick(from: Vector3, dir: Vector3, reach: float, out: Array) -> void:
+	var a := Vector2(from.x, from.z)
+	var e := from + dir * reach
+	var b := Vector2(e.x, e.z)
+	for key: Vector2i in _keys:
+		if SceneryPick.near_track((Vector2(key) + Vector2(0.5, 0.5)) * CHUNK, CHUNK * 0.5, a, b, 4.0):
+			var c: Dictionary = _chunks[key]
+			SceneryPick.collect(c["items"], c["valid"], from, dir, reach, terrain, _shape, self, out)
+
+
+func item_geo(it: Dictionary) -> TrailRocks.Geo:
+	var g := TrailRocks.Geo.new()
+	g.collide = false
+	_emit(g, it)
+	return g
+
+
+func _shape(it: Dictionary) -> Array:
+	var size: float = it["size"]
+	if terrain.style == Terrain.Style.RIDGELANDS:
+		return [size * 0.9, size * 0.4, "grass clump"]
+	return [size * 0.8, size * 0.5, "fern" if it["fern"] else "bush"]
+
+
 static func tuft(g: TrailRocks.Geo, rng: RandomNumberGenerator, base: Vector3, size: float) -> void:
 	var tint := Color(0.47, 0.57, 0.16).lerp(Color(0.70, 0.67, 0.30), rng.randf() * rng.randf())
 	for b in rng.randi_range(18, 28):
@@ -205,6 +243,10 @@ static func fern(g: TrailRocks.Geo, rng: RandomNumberGenerator, base: Vector3, s
 func _process(delta: float) -> void:
 	if _keys.is_empty():
 		return
+	if _watch.changed(terrain):          # a plant deleted or brought back: show it at once
+		for key: Vector2i in _keys:
+			if _stale(_chunks[key]):
+				_build_chunk(key)
 	# riding never moves the ground: only re-check (one full pass) after an edit / load
 	if terrain.edit_serial != _seen_serial:
 		_seen_serial = terrain.edit_serial
@@ -219,12 +261,14 @@ func _process(delta: float) -> void:
 		_pass_left -= 1
 		var key: Vector2i = _keys[_poll_i % _keys.size()]
 		_poll_i += 1
-		var c: Dictionary = _chunks[key]
-		var items: Array = c["items"]
-		var valid: PackedByteArray = c["valid"]
-		for n in items.size():
-			var it: Dictionary = items[n]
-			var ok := 1 if absf(terrain.heights[int(it["idx"])] - float(it["h0"])) <= TOL else 0
-			if ok != valid[n]:
-				_build_chunk(key)
-				break
+		if _stale(_chunks[key]):
+			_build_chunk(key)
+
+
+func _stale(c: Dictionary) -> bool:
+	var items: Array = c["items"]
+	var valid: PackedByteArray = c["valid"]
+	for n in items.size():
+		if (1 if _ok(items[n]) else 0) != valid[n]:
+			return true
+	return false

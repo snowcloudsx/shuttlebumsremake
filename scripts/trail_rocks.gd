@@ -51,6 +51,7 @@ var _pass_left := 0
 var _mat: StandardMaterial3D
 var _rng := RandomNumberGenerator.new()
 var _big_rng := RandomNumberGenerator.new()   # own stream, so the small gardens keep their places
+var _watch := SceneryPick.Watch.new()         # pieces deleted in the Workshop
 ## Loop-trail big gardens: {"start": Vector3 on the line 12 m before, "dir": Vector3, "length": m}
 var big_sites: Array = []
 
@@ -66,6 +67,8 @@ static func create(t: Terrain) -> TrailRocks:
 func build() -> void:
 	var t0 := Time.get_ticks_msec()
 	process_mode = Node.PROCESS_MODE_ALWAYS     # keeps up with Workshop edits made while paused
+	add_to_group(SceneryPick.GROUP)
+	_watch.changed(terrain)
 	_mat = StandardMaterial3D.new()
 	_mat.vertex_color_use_as_albedo = true
 	_mat.vertex_color_is_srgb = true       # same convention as the terrain's colours
@@ -419,6 +422,7 @@ func _add_item(kind: int, p: Vector2, data: Dictionary, cells: Array, layer: int
 	data["p"] = p
 	data["seed"] = _rng.randi()
 	data["layer"] = layer
+	data["id"] = SceneryPick.item_id("rock%d" % kind, p)
 	# the ground each item was made for: if the live heightfield moves away from it, hide the item
 	var idx := PackedInt32Array()
 	var hs := PackedFloat32Array()
@@ -457,10 +461,13 @@ func _validity(items: Array) -> PackedByteArray:
 		var idx: PackedInt32Array = it["cells"]
 		var hs: PackedFloat32Array = it["hs"]
 		var ok := 1
-		for c in idx.size():
-			if absf(live[idx[c]] - hs[c]) > TOL:
-				ok = 0
-				break
+		if _watch.ids.has(it["id"]):         # deleted in the Workshop
+			ok = 0
+		else:
+			for c in idx.size():
+				if absf(live[idx[c]] - hs[c]) > TOL:
+					ok = 0
+					break
 		out[k] = ok
 	return out
 
@@ -468,6 +475,13 @@ func _validity(items: Array) -> PackedByteArray:
 func _process(delta: float) -> void:
 	if _keys.is_empty():
 		return
+	if _watch.changed(terrain):          # a piece deleted or brought back: show it at once
+		for key: Vector2i in _keys:
+			var ch: Dictionary = _chunks[key]
+			var vv := _validity(ch["items"])
+			if vv != ch["valid"]:
+				ch["valid"] = vv
+				_build_chunk(key)
 	# riding never moves the ground: only re-check (one full pass) after an edit / load
 	if terrain.edit_serial != _seen_serial:
 		_seen_serial = terrain.edit_serial
@@ -547,21 +561,7 @@ func _build_chunk(key: Vector2i) -> void:
 			continue
 		var it: Dictionary = items[k]
 		var layer: int = it["layer"]
-		var g := small if layer == Layer.SMALL else (huge if layer == Layer.HUGE else big)
-		var rng := RandomNumberGenerator.new()
-		rng.seed = it["seed"]
-		match int(it["k"]):
-			Kind.ROCK:
-				var p: Vector2 = it["p"]
-				_rock(g, rng, p, it["r"], it["h"], it["yaw"], false, it.get("smooth", false))
-			Kind.GRAVEL:
-				_gravel(g, rng, it)
-			Kind.ROOT:
-				_root(g, rng, it)
-			Kind.STUMP:
-				_stump(g, rng, it)
-			Kind.BOULDER:
-				_boulder(g, rng, it)
+		_emit(small if layer == Layer.SMALL else (huge if layer == Layer.HUGE else big), it)
 	var range_scale := WEB_SCALE if _web else 1.0
 	c["big"] = _swap_mesh(c.get("big"), big.mesh(_mat), BIG_RANGE * range_scale, true)
 	c["small"] = _swap_mesh(c.get("small"), small.mesh(_mat), SMALL_RANGE * range_scale, false)
@@ -591,6 +591,60 @@ func _build_chunk(key: Vector2i) -> void:
 		shape.set_faces(faces)
 		cs.shape = shape
 		cs.disabled = false
+
+
+func _emit(g: Geo, it: Dictionary) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = it["seed"]
+	match int(it["k"]):
+		Kind.ROCK:
+			var p: Vector2 = it["p"]
+			_rock(g, rng, p, it["r"], it["h"], it["yaw"], false, it.get("smooth", false))
+		Kind.GRAVEL:
+			_gravel(g, rng, it)
+		Kind.ROOT:
+			_root(g, rng, it)
+		Kind.STUMP:
+			_stump(g, rng, it)
+		Kind.BOULDER:
+			_boulder(g, rng, it)
+
+
+# ---------------------------------------------------------------- Workshop Delete (SceneryPick)
+
+func pick(from: Vector3, dir: Vector3, reach: float, out: Array) -> void:
+	var a := Vector2(from.x, from.z)
+	var e := from + dir * reach
+	var b := Vector2(e.x, e.z)
+	for key: Vector2i in _keys:
+		if SceneryPick.near_track((Vector2(key) + Vector2(0.5, 0.5)) * CHUNK, CHUNK * 0.5, a, b, 6.0):
+			var c: Dictionary = _chunks[key]
+			SceneryPick.collect(c["items"], c["valid"], from, dir, reach, terrain, _shape, self, out)
+
+
+func item_geo(it: Dictionary) -> Geo:
+	var g := Geo.new()
+	g.collide = false
+	_emit(g, it)
+	return g
+
+
+## [height, radius, name(, centre)] of a piece, for picking.
+func _shape(it: Dictionary) -> Array:
+	match int(it["k"]):
+		Kind.ROCK:
+			return [float(it["h"]), maxf(float(it["r"]), 0.15), "rock slab" if it.get("smooth", false) else "rock"]
+		Kind.BOULDER:
+			return [float(it["h"]), float(it["r"]), "boulder"]
+		Kind.STUMP:
+			return [float(it["h"]), maxf(float(it["r"]), 0.2), "stump"]
+		Kind.GRAVEL:
+			return [0.06, float(it["across"]) * 0.45, "gravel patch"]
+		Kind.ROOT:
+			var a: Vector2 = it["p"]
+			var b: Vector2 = it["b"]
+			return [0.12, maxf(a.distance_to(b) * 0.5, 0.2), "root", (a + b) * 0.5]
+	return [0.2, 0.2, "rock"]
 
 
 func _swap_mesh(mi: Variant, mesh: ArrayMesh, view: float, shadows: bool) -> MeshInstance3D:
