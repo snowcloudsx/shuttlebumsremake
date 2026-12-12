@@ -1,6 +1,6 @@
 # Changelog
 
-## Next build — 2026-12-12 evening (Windows + Linux, then web)
+## Build 202612122133 — deployed to production 2026-12-12 evening (Windows + Linux + web)
 
 - **Suspension presets** (Settings > Riding > Suspension): Original, Firm (the new default: firmer and progressive, so small rocks no longer bottom it out) and Stiff.
 - **Workshop Delete** removes the map's own rocks, roots, plants and trees too, with a red outline on whatever it will delete.

@@ -97,7 +97,7 @@ mp_server.py = multiplayer, prod service `mtbmp` on 8790, beta `mtbmp-beta` stil
 4. ~~mtbmp-beta on the old mp_server.py~~: updated 2026-12-12 to the same file as prod (backup mp_server.py.bak-20261212).
 5. ~~Credit the music~~: done (cobbomusic, CREDITS.md).
 6. `shlarp_flat` test failure (known since before Dec 12).
-7. **Update deployed (2026-12-12): build 202612121812 is on production for Windows and Linux.** Its contents are in CHANGELOG.md. The web client is still not redeployed, because the web export templates are missing.
+7. **Update deployed (2026-12-12 evening): build 202612122133 is on production for Windows, Linux and web.** Its contents are in CHANGELOG.md. The web export templates are now installed on the Linux laptop. **The multiplayer server (`server/mp_server.py`, service `mtbmp`) is NOT redeployed yet, so trains do nothing online until it is.**
    - Done, not deployed: **pop pose fix** (ce67408). Holding pop squats down over the pedals, no longer back
      onto the rear tyre (gap 0 -> 7 cm); TUCK fixed the same way.
    - Done, not deployed: **new loading screens** (`loading_screen.gd`: map picture from `assets/loading/`,
