@@ -50,7 +50,12 @@ APPDATA=$TMP/appdataT sh run_tests.sh $TMP/shots --audio-driver Dummy --headless
 # deploys (need the user's OK): desktop ~35 s, web ~35 s
 python deploy_desktop_fast.py prod      # or beta. Every installed desktop game checks PROD only.
 python deploy_web_fast.py               # live web site; old site kept at /srv/mtb/web.prev
+python deploy_linux.py prod --page      # native Linux download (desktop/loam-linux.tar.gz, same
+                                        # version as the Windows build) + uploads the download page
+# On the Linux laptop: GODOT=~/.local/bin/godot VPS_DETAILS=$PWD/vpsdetails.txt <venv python> ...
+# (export templates for 4.7.2: Windows + Linux release only, in ~/.local/share/godot/export_templates)
 ```
+The Linux build doesn't update itself (Updater is Windows-only: it swaps the pack via cmd.exe).
 Download page with the player changelog: `site/download/index.html`. It gets uploaded to the web root
 (`/srv/mtb/web/download/`). Add a dated entry at the top for each player-facing deploy.
 Domain: dirt.schoolcalender.org (Caddy). Servers: `server/` (share_server.py = maps/accounts,
