@@ -1,11 +1,11 @@
-"""Draws the launch logo (Snow Studios) and the game icon (LOAM) as clean pencil sketches.
+"""Draws the launch logo (Snow Studios) and the game icon (Loam) as clean hand-written sketches.
 
     <python with Pillow> tools/sketch_logo.py <out dir>
 
-Needs potrace and rsvg-convert on the PATH. Letters come from the game's own font
-(assets/fonts/BarlowCondensed-*.ttf): rendered big, traced to outlines with potrace, then
-redrawn as hand-sketched lines - each outline twice with a slight wobble and overlapping ends,
-hatching inside the letters and a few faint construction lines. Fixed random seeds, so the same
+Needs potrace and rsvg-convert on the PATH. Words are written in Caveat, a handwriting font
+(tools/fonts, OFL): rendered big, traced to outlines with potrace, then drawn like soft pencil -
+filled, a faint second pass a little to the side, and a thin wobbly edge with overlapping ends,
+on faint ruled lines with a pen underline. Fixed random seeds, so the same
 input gives the same drawing.
 
 Writes: studiologo.png (1536x1024, the boot splash), icon.png (1024), icon.ico (16-256),
@@ -18,6 +18,8 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FONT_X = os.path.join(ROOT, "assets/fonts/BarlowCondensed-ExtraBold.ttf")
 FONT_M = os.path.join(ROOT, "assets/fonts/BarlowCondensed-Medium.ttf")
+# handwriting: Caveat (OFL, tools/fonts/OFL-Caveat.txt), a variable font (weight 400-700)
+FONT_HAND = os.path.join(ROOT, "tools/fonts/Caveat.ttf")
 
 CREAM = "#efe7da"
 CLAY = "#d4743c"
@@ -26,9 +28,11 @@ SOIL = "#120d0a"
 
 # ------------------------------------------------------------------ outlines from the font
 
-def text_rings(text, font_path, size, tracking=0.0, skew=0.0):
+def text_rings(text, font_path, size, tracking=0.0, skew=0.0, weight=None):
     """Outlines of `text` as closed rings [(x, y), ...] in pixels, top-left origin, plus the box."""
     font = ImageFont.truetype(font_path, size)
+    if weight is not None:
+        font.set_variation_by_axes([weight])
     widths = [font.getlength(ch) for ch in text]
     w = int(sum(widths) + tracking * (len(text) - 1) + size)
     h = int(size * 1.6)
@@ -142,6 +146,17 @@ def outline(rings, rng, color, width, amp, passes=2):
     return "\n".join(parts)
 
 
+def handwritten(rings, rng, color, edge, amp, ghost=(3.0, 2.0)):
+    """Words written with a soft pencil: the letters filled, a faint second pass a little off
+    to the side (gone over twice) and a thin wobbly edge."""
+    d = rings_d(rings)
+    out = ['<path d="%s" fill="%s" fill-opacity="0.22" fill-rule="evenodd" transform="translate(%.1f %.1f)"/>'
+           % (d, color, ghost[0], ghost[1]),
+           '<path d="%s" fill="%s" fill-opacity="0.93" fill-rule="evenodd"/>' % (d, color)]
+    out.append(outline(rings, rng, color, edge, amp))
+    return "\n".join(out)
+
+
 def rings_d(rings):
     return " ".join("M" + " L".join("%.1f,%.1f" % p for p in r) + " Z" for r in rings)
 
@@ -173,6 +188,16 @@ def guide(p0, p1, rng, color, width, opacity):
     d = sketch_path([p0, p1], rng, 0.6, closed=False, overshoot=rng.uniform(4, 12))
     return ('<path d="%s" fill="none" stroke="%s" stroke-width="%.2f" stroke-opacity="%.2f" stroke-linecap="round"/>'
             % (d, color, width, opacity))
+
+
+def bezier(p0, p1, p2, p3, n=80):
+    out = []
+    for i in range(n + 1):
+        t = i / n
+        u = 1 - t
+        out.append((u ** 3 * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t ** 3 * p3[0],
+                    u ** 3 * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t ** 3 * p3[1]))
+    return out
 
 
 def ellipse_pts(cx, cy, rx, ry, rot, a0, a1, n=200):
@@ -220,33 +245,22 @@ def studio_logo(out):
     rng = random.Random(7)
     W, H = 1536, 1024
     parts = []
-    snow, sbox = text_rings("SNOW", FONT_X, 400, tracking=10, skew=14)
-    snow, sbox = place(snow, sbox, W / 2 - 10, 455, 760)
-    studios, tbox = text_rings("STUDIOS", FONT_M, 160, tracking=110)
-    studios, tbox = place(studios, tbox, W / 2, 628, 500)
-    # construction: baseline and cap line of SNOW, faint, running past the word
-    for y in (sbox[1], sbox[3]):
-        parts.append(guide((sbox[0] - 70, y), (sbox[2] + 90, y), rng, CREAM, 1.2, 0.18))
-    parts.append(guide((tbox[0] - 40, tbox[3] + 14), (tbox[2] + 40, tbox[3] + 14), rng, CREAM, 1.0, 0.16))
-    # the orbit swoosh round the word (two arcs, like the old logo), each drawn twice
-    ecx, ecy, erx, ery, erot = W / 2 + 10, 470, 600, 205, -9
-    for a0, a1 in ((112, 205), (262, 338)):
-        arc = ellipse_pts(ecx, ecy, erx, ery, erot, a0, a1)
-        for k in range(2):
-            d = sketch_path(arc, rng, 0.5 if k == 0 else 0.9, closed=False, overshoot=10)
-            parts.append('<path d="%s" fill="none" stroke="%s" stroke-width="%.1f" stroke-opacity="%.2f" '
-                         'stroke-linecap="round"/>' % (d, CREAM, 5.0 if k == 0 else 2.2, 0.95 if k == 0 else 0.5))
-    tip = ellipse_pts(ecx, ecy, erx, ery, erot, 338, 338, 1)[0]
-    star = [star_ring(tip[0] - 6, tip[1] + 4, 95, 68, 0.18)]
-    xs = [p[0] for p in star[0]]
-    ys = [p[1] for p in star[0]]
-    sb = (min(xs), min(ys), max(xs), max(ys))
-    parts.append(hatch(star, sb, rng, CREAM, 7, -50, 1.6, 0.7, "starclip"))
-    parts.append(outline(star, rng, CREAM, 3.2, 0.8))
-    parts.append(hatch(snow, sbox, rng, CREAM, 8, -58, 1.8, 0.7, "snowclip"))
-    parts.append(outline(snow, rng, CREAM, 4.2, 0.7))
-    parts.append('<path d="%s" fill="%s" fill-rule="evenodd"/>' % (rings_d(studios), CREAM))
-    parts.append(outline(studios, rng, CREAM, 1.6, 0.4, passes=1))
+    snow, sbox = text_rings("Snow", FONT_HAND, 420, weight=700)
+    snow, sbox = place(snow, sbox, W / 2 - 20, 430, 600)
+    studios, tbox = text_rings("studios", FONT_HAND, 220, tracking=18, weight=600)
+    studios, tbox = place(studios, tbox, W / 2 + 120, 600, 380)
+    # faint ruled lines, like the page it was written on
+    for y in (sbox[3] - 8,):
+        parts.append(guide((W / 2 - 430, y), (W / 2 + 430, y), rng, CREAM, 1.2, 0.14))
+    # one pen underline flourish, drawn twice
+    y = tbox[3] + 26
+    flourish = bezier((tbox[0] - 40, y + 6), (tbox[0] + 80, y + 20), (tbox[2] - 60, y + 4), (tbox[2] + 50, y - 22))
+    for k in range(2):
+        d = sketch_path(flourish, rng, 0.4 if k == 0 else 0.8, closed=False, overshoot=6)
+        parts.append('<path d="%s" fill="none" stroke="%s" stroke-width="%.1f" stroke-opacity="%.2f" '
+                     'stroke-linecap="round"/>' % (d, CREAM, 5.0 if k == 0 else 2.0, 0.9 if k == 0 else 0.45))
+    parts.append(handwritten(snow, rng, CREAM, 2.2, 0.6))
+    parts.append(handwritten(studios, rng, CREAM, 1.6, 0.4, ghost=(2.0, 1.5)))
     s = svg(W, H, "\n".join(parts), bg="#000000")
     p = os.path.join(out, "studiologo.svg")
     open(p, "w").write(s)
@@ -256,25 +270,25 @@ def studio_logo(out):
 def game_icon(out):
     rng = random.Random(11)
     S = 1024
-    loam, box = text_rings("LOAM", FONT_X, 420, tracking=6)
-    loam, box = place(loam, box, S / 2, S / 2 + 10, 800)
+    loam, box = text_rings("Loam", FONT_HAND, 520, weight=700)
+    loam, box = place(loam, box, S / 2, S / 2 - 10, 780)
     parts = []
     # construction lines: baseline and cap height, past the letters
     for y in (box[1], box[3]):
         parts.append(guide((70, y), (S - 70, y), rng, CREAM, 2.0, 0.22))
-    parts.append(hatch(loam, box, rng, CLAY, 13, -55, 4.0, 0.95, "loamclip"))
-    parts.append(outline(loam, rng, CREAM, 9.0, 0.9))
+    parts.append(handwritten(loam, rng, CLAY, 5.0, 0.8, ghost=(7.0, 5.0)))
+    parts.append(outline(loam, rng, CREAM, 6.0, 0.9, passes=1))
     # a small sketched line under the word, like a trail
-    trail = [(170, box[3] + 70), (420, box[3] + 48), (640, box[3] + 76), (860, box[3] + 56)]
-    parts.append('<path d="%s" fill="none" stroke="%s" stroke-width="7" stroke-opacity="0.9" stroke-linecap="round"/>'
-                 % (sketch_path(resample(trail, 6, False), rng, 0.6, closed=False, overshoot=8), CLAY))
+    trail = bezier((190, box[3] + 62), (380, box[3] + 86), (640, box[3] + 40), (850, box[3] + 58))
+    parts.append('<path d="%s" fill="none" stroke="%s" stroke-width="8" stroke-opacity="0.9" stroke-linecap="round"/>'
+                 % (sketch_path(trail, rng, 0.4, closed=False, overshoot=8), CREAM))
     s = svg(S, S, "\n".join(parts), bg=SOIL, radius=180)
     p = os.path.join(out, "icon.svg")
     open(p, "w").write(s)
     render(p, os.path.join(out, "icon.png"), S, S)
 
     # small sizes: no hatching (it turns to mush), solid clay letters with a cream edge
-    loam_s, box_s = place(*text_rings("LOAM", FONT_X, 420, tracking=6), S / 2, S / 2, 860)
+    loam_s, box_s = place(*text_rings("Loam", FONT_HAND, 520, weight=700), S / 2, S / 2, 880)
     small = svg(S, S, '<path d="%s" fill="%s" fill-rule="evenodd" stroke="%s" stroke-width="22" '
                 'stroke-linejoin="round" paint-order="stroke"/>' % (rings_d(loam_s), CLAY, CREAM), bg=SOIL, radius=180)
     ps = os.path.join(out, "icon_small.svg")
