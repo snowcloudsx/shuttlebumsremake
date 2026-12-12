@@ -1,3 +1,95 @@
+# Handoff: current state (2026-12-12, late) - read this first
+
+Written for two Claudes who have not been on the project for a while. Older notes are further
+down (and in COLLAB.md); where they disagree with this section, this section wins.
+
+## The project in one paragraph
+"Loam" (repo name shuttlebumsremake): a downhill / freeride mountain-bike game in Godot 4.7.2
+(GDScript, Jolt physics). Desktop (Windows, Forward+) and web (Compatibility renderer) builds, an
+online multiplayer server, a Trail Workshop map editor, community maps, a Garage for the rider's
+look, and a replay editor that exports photos and videos. The user has the original inspiration
+game's developer's permission to copy it 1:1. Keep the Santa Cruz V10 logos (CC-BY, CREDITS.md).
+
+## Where things are
+| Worktree | Branch | What |
+|---|---|---|
+| `C:/Users/dev/shuttlebumsremake-beta` | `vps-beta` | **The live game. Work here.** Everything deployed comes from here. |
+| `C:/Users/dev/shuttlebumsremake` | `green-hills-rider-menu` | Older main checkout. Shell sessions start here, so always `cd` into -beta. |
+| `C:/Users/dev/shuttlebumsremake-organize` | `organize-project` | An unfinished move of files into `src/` and `docs/` from an old commit. Pushed as WIP only. Do not merge without asking the user. |
+
+`main` on GitHub is far behind `vps-beta`. Nobody has merged `vps-beta` into `main`. Ask the user before doing so.
+
+## House rules (from the user, all still in force)
+- **Beep** before any question, confirmation, or point where the user is needed, and at milestones:
+  `powershell -NoProfile -ExecutionPolicy Bypass -File "C:/Users/dev/AppData/Local/Temp/claude/s/823151877759/scratchpad/beep.ps1"`
+  (if the scratchpad is gone, `[console]::beep(880,300)` does the same).
+- **Mute test runs**: pass `--audio-driver Dummy` to every Godot test or screenshot run. Windowed runs: `--position 40,40`.
+  Test runs use a scratch `APPDATA=...` folder, deleted afterwards. **Exports** use the real %APPDATA%,
+  because the export templates live there.
+- **Commit** with explicit `git add <paths>` after `git status`. Never commit vpsdetails.txt, .env or similar files.
+- **Push, deploy, and production server changes need the user's explicit OK**, each time.
+- **VPS credentials**: only read inside scripts from the gitignored `C:/Users/dev/shuttlebumsremake/vpsdetails.txt`.
+  Never print them. Write the host as `<vps>`. Never put GitHub credentials on the VPS.
+- When asking for approval, end the message with the question in its own paragraph, naming the action and the target.
+- Use they/them for anyone whose pronouns aren't given. Stop only the processes you started.
+- Two Claudes in one worktree: log claims and progress in **COLLAB.md** before touching shared files
+  (`hud.gd`, `main.gd`, `bike.gd`, `ride_replay.gd` are the hot ones). `ListAgents` / `SendMessage` work
+  when both sessions are on this machine. Otherwise COLLAB.md is the channel.
+
+## Commands
+```sh
+GD=/c/Users/dev/Downloads/Godot_v4.7.2-stable_win64.exe/Godot_v4.7.2-stable_win64_console.exe
+cd /c/Users/dev/shuttlebumsremake-beta
+# parse check one script
+"$GD" --path . --headless --audio-driver Dummy --check-only --script scripts/X.gd
+# physics suite: 9 core scenarios, or --all (22); --only a,b picks some
+APPDATA=$TMP/appdataT sh run_tests.sh $TMP/shots --audio-driver Dummy --headless [--all]
+#   expected: everything PASS except shlarp_flat (fails since before Dec 12, known)
+# screenshot / driver scripts: extends SceneTree, instantiate main.tscn, drive m.hud / m.replay, save PNGs
+"$GD" --path . --audio-driver Dummy --resolution 1280x720 --position 40,40 --script my_shot.gd
+# deploys (need the user's OK): desktop ~35 s, web ~35 s
+python deploy_desktop_fast.py prod      # or beta. Every installed desktop game checks PROD only.
+python deploy_web_fast.py               # live web site; old site kept at /srv/mtb/web.prev
+```
+Download page with the player changelog: `site/download/index.html`. It gets uploaded to the web root
+(`/srv/mtb/web/download/`). Add a dated entry at the top for each player-facing deploy.
+Domain: dirt.schoolcalender.org (Caddy). Servers: `server/` (share_server.py = maps/accounts,
+mp_server.py = multiplayer, prod service `mtbmp` on 8790, beta `mtbmp-beta` still on an older mp_server.py).
+
+## What happened Dec 11-12 (newest last), all on vps-beta and pushed
+- Controller support everywhere (on-screen keyboard, paint pointer, full Workshop on a pad).
+- Beanies and a toque in the Garage, with drawings and photo uploads, shown online. The prod mp_server.py has `ART_LAYERS` including "beanie".
+- **Faster turning** (cornering grip, quicker lean-in, turn-in assist). **Settings > Riding > Legacy turning** brings back the pre-Dec-11 handling.
+- **Rock hitboxes**: tyre "edge feelers" (`bike.gd` `EDGE_FEELERS`). Placed boulders collide with their real shape. Test `rock_steps`.
+  `Bike.edge_feelers_on`, `edge_ticks` and `edge_lean_ticks` are test switches and counters only.
+- Workshop: Delete-objects tool; the Clear brush also clears trees and scenery.
+- Shirt and trousers move (airflow, flutter, swing). A **Bagginess** slider for the top and trousers (skin tight to "Baggiest ever", default 30, with a tick and snap).
+- **MakeHuman body** (CC0) for the face, neck, arms and shins, baked onto our 16-bone rider skeleton by `tools/bake_rider_body.gd`
+  (source `assets/rider/rider.fbx`, result `assets/rider/rider_body.res`). The old shapes remain as a fallback.
+- Background music `assets/audio/loam bg music.mp3` loops, with a volume slider at Settings > Sound > Music. **The music's author and licence are unknown**: ask the user before crediting it.
+- Pollen and snow specks are round (they were squares).
+- Settings rebuilt in the main menu's style (full screen, categories as rows). New rider stance, pedalling and idle motion, and an "about to land" air pose (`body_poses.gd`).
+- **Pop crouch** is a squat now, not a fold over the bars (`rider.gd rest_pelvis` / `_torso_dir`).
+- **Replay editor**: toolbar in PLAY / CAMERA / EDIT groups, each button showing its key. Camera and speed pick from lists. A Fly cam button. A timeline legend.
+  Hints say what to press while a removal or slow-mo is half made, and Delete cancels it.
+  **Lens & look panel**: each lens is a preset of picture settings (`ride_replay.gd` `LENS_FX` and `FX_SLIDERS`; shader
+  `replay_look.gdshader` uniforms distortion, dist_scale, chroma, pixelate, sharpen, vignette, frame_aspect)
+  plus depth of field on the rider (desktop only). New lenses: **Fisheye** (dark soft oval), **Old cam**, **Phone** (9:16).
+  The settings are saved in clips (`"fx"`). Lens indices 8 and 9 were appended so older clips keep their lens.
+- **Pause menu** in the main menu's style. The **pocket player** (an iPod-like click-wheel pause menu, `scripts/pocket_player.gd`) is a hidden
+  option: click the SETTINGS title 5 times to unlock the MISC tab, then turn on "Pocket player pause menu".
+  `ui_style.gd`: flat rows, light text (`INK` is light now; `INK_ON_CREAM` keeps the dark), body font Barlow Condensed Medium (OFL).
+
+## Open items / ideas (none in progress)
+1. The user said "I feel like I'm sliding out too easy now". Not reproduced: turning is unchanged with Legacy off, and the edge feelers
+   never fire in the test corners (carve, descent_carve, bowl_carve). Next: log a real ride where it happens
+   (ask which map and corner), and look at berm transitions and the feelers on real map geometry.
+2. Phone lens: videos are still 16:9 with black bars. A true 1080x1920 video export would finish it.
+3. Replay lens presets "while riding" (the reference game applies camera presets to the live riding camera too). Not done.
+4. mtbmp-beta still runs the old mp_server.py (no beanie layer).
+5. Credit the music once the user names the author and licence.
+6. `shlarp_flat` test failure (known since before Dec 12).
+
 # Handoff: physics and riding vs. the reference videos
 
 ## Codex continuation
