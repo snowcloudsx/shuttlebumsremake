@@ -29,9 +29,21 @@ const FILE_VERSION := 2                   # 2: camera keyframes (1 still loads)
 const RATES := [1.0, 0.5, 0.25]
 const SLOW_RATE := 0.3                     # director-mode slow motion
 const CAMERAS := ["Chase", "Low filmer", "Side track", "Helmet cam", "Chin cam", "Drone", "Tripod",
-	"Pan & follow", "Keyframes", "Free cam"]
+	"Pan & follow", "Keyframes", "Free cam", "Orbit", "Overhead", "Walk"]
 const CAM_KEYS := 8
 const CAM_FREE := 9
+const CAM_ORBIT := 10
+const CAM_OVERHEAD := 11
+const CAM_WALK := 12                       # a filmer on foot: walks the ground, you steer it (Tab)
+const WALK_EYE := 1.65                     # m, eye height above the ground on foot
+## Camera looks (replay_look.gdshader), in photos and videos too.
+const LOOKS := ["Clean", "Modern digital", "Action cam", "Vintage camcorder", "VHS", "16 mm film", "Super 8", "Black & white"]
+## Lenses: 0 = each camera's own; a focal length (full-frame equivalent) fixes the view for every
+## camera; the fisheye renders ultra wide and bends it round.
+const LENSES := ["Auto", "Fisheye", "14 mm", "24 mm", "35 mm", "50 mm", "85 mm", "200 mm"]
+const LENS_MM := [0.0, 0.0, 14.0, 24.0, 35.0, 50.0, 85.0, 200.0]
+const LENS_FISHEYE := 1
+const LOOK_SHADER := preload("res://scripts/replay_look.gdshader")
 const RAMP := 0.3                          # s slow motion takes to ease in and out
 const BARS_ASPECT := 2.39                  # cinematic bars
 const VIDEO_DIR := "Loam"                 # desktop videos: <Videos>/Loam
@@ -150,6 +162,8 @@ class TimelineBar extends Control:
 	var cuts: Array = []
 	var slow: Array = []
 	var trim := Vector2(-1, -1)
+	var removed: Array = []
+	var remove_start := -1.0
 	var events: Array = []
 	var keys: Array = []
 	var graph := PackedVector2Array()       # (t, 0..1 speed) samples
@@ -200,6 +214,17 @@ class TimelineBar extends Control:
 				Vector2(x - 5, mid - 14)]), Color("#4fd6c4"))
 		if keys.size() > 1:
 			draw_line(Vector2(_x(keys[0].t), mid - 14), Vector2(_x(keys[-1].t), mid - 14), Color("#4fd6c4", 0.45), 2.0)
+		# removed sections: dark red, struck through
+		for r: Vector2 in removed:
+			var x0 := _x(r.x)
+			var w := maxf(_x(r.y) - x0, 2.0)
+			draw_rect(Rect2(x0, mid - 12, w, 24), Color(0.55, 0.08, 0.06, 0.75))
+			draw_line(Vector2(x0, mid - 12), Vector2(x0 + w, mid + 12), Color(1, 0.4, 0.35, 0.9), 2.0)
+			draw_line(Vector2(x0, mid + 12), Vector2(x0 + w, mid - 12), Color(1, 0.4, 0.35, 0.9), 2.0)
+		if remove_start >= 0.0:
+			var a := minf(remove_start, playhead)
+			draw_rect(Rect2(_x(a), mid - 12, maxf(absf(_x(playhead) - _x(remove_start)), 2.0), 24), Color(0.9, 0.2, 0.15, 0.4))
+			draw_line(Vector2(_x(remove_start), mid - 14), Vector2(_x(remove_start), mid + 14), Color("#ff5a5a"), 3.0)
 		if trim.x >= 0.0:
 			for t: float in [trim.x, trim.y]:
 				var x := _x(t)
@@ -240,6 +265,25 @@ var _cuts: Array = []                      # [{t, cam}] sorted by t
 var _slow: Array = []                      # [Vector2(t0, t1)]
 var _slow_start := -1.0
 var _trim := Vector2(-1, -1)
+var _removed: Array = []                   # [Vector2(t0, t1)] taken out of the clip: playback and videos skip them
+var _remove_start := -1.0
+var _undo: Array = []                      # edit snapshots (Ctrl+Z / Undo)
+var _look_i := 0
+var _lens_i := 0
+var _look_layer: CanvasLayer
+var _look_rect: ColorRect
+var _osd: Label                            # camcorder / VHS on-screen text (top left)
+var _osd_low: Label                        # (bottom left: tape counter / date)
+var _pilot := false                        # Tab: flying / walking the free or walk camera (mouse look)
+var _pilot_hold := false                   # (right mouse held: the same, until released)
+var _free_vel := Vector3.ZERO
+var _walk_vy := 0.0
+var _walk_phase := 0.0
+var _tools: HBoxContainer
+var _tool_look: Button
+var _tool_lens: Button
+var _tool_remove: Button
+var _pilot_hint: Label
 var _last_event := Vector2i(-1, -1)        # run, frame of the last audio / dust event played
 var _scrub := 0.0
 var _hide_ui := false
@@ -253,7 +297,6 @@ var _key_mode := ReplayShots.Key.TRACK
 var _subject := Vector3.ZERO
 var _free_xf := Transform3D()
 var _free_fov := 60.0
-var _free_look := false                    # right mouse held: mouse looks, WASD QE fly
 var _loop := false
 var _bars := false
 var _handheld := true
@@ -443,6 +486,9 @@ func open_saved(path: String, ragdoll: Ragdoll) -> bool:
 	_trim = data.get("trim", Vector2(-1, -1))
 	_camera_i = int(data.get("camera", 0))
 	_keys = data.get("keys", [])
+	_removed = data.get("removed", [])
+	_look_i = clampi(int(data.get("look", 0)), 0, LOOKS.size() - 1)
+	_lens_i = clampi(int(data.get("lens", 0)), 0, LENSES.size() - 1)
 	_viewing_saved = String(data.get("title", path.get_file().get_basename()))
 	_begin(ragdoll, true)
 	_seek(_trim.x if _trim.x >= 0.0 else 0.0)
@@ -476,8 +522,11 @@ func _begin(ragdoll: Ragdoll, keep_edits := false) -> void:
 		_cuts = []
 		_slow = []
 		_keys = []
+		_removed = []
 		_trim = Vector2(-1, -1)
-	if _camera_i == CAM_FREE:
+	_undo.clear()
+	_remove_start = -1.0
+	if _camera_i in [CAM_FREE, CAM_WALK]:
 		_camera_i = 0
 	_shots.setup(_view_runs, _starts, terrain)
 	_line_run = -1
@@ -487,6 +536,8 @@ func _begin(ragdoll: Ragdoll, keep_edits := false) -> void:
 	_hide_ui = false
 	audio.set_replaying(true)
 	_overlay.show()
+	_look_layer.show()
+	_sync_tools()
 	_menu.hide()
 	_saved.hide()
 	_refresh_bar()
@@ -501,9 +552,8 @@ func close() -> void:
 	if _render_pid >= 0:
 		_cancel_render()
 	_render_box.hide()
-	if _free_look:
-		_free_look = false
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_set_pilot(false)
+	_look_layer.hide()
 	active = false
 	_end_visuals()
 	if is_instance_valid(_live_ragdoll):
@@ -588,9 +638,8 @@ func _camera_at(t: float) -> int:
 func _process(delta: float) -> void:
 	# free look ends when the right button is up, even if its release never reached us
 	# (alt-tab, a menu took the event): otherwise the pointer stayed hidden
-	if _free_look and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
-		_free_look = false
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if _pilot_hold and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+		_set_pilot(false)
 	# release old runs a little at a time so restarting never hitches
 	if not _retired.is_empty():
 		var clip: Array = _retired[0]
@@ -613,8 +662,10 @@ func _process(delta: float) -> void:
 		_rec_tail -= delta
 		if _rec_tail <= 0.0:
 			_stop_video(false)
-	if _camera_at(_playhead) == CAM_FREE and not _menu.visible and not _saved.visible:
+	if _camera_at(_playhead) in [CAM_FREE, CAM_WALK] and not _menu.visible and not _saved.visible:
 		_fly_free(delta)
+	elif _pilot:
+		_set_pilot(false)
 	if absf(_scrub) > 0.01:
 		_playing = false
 		_seek(clampf(_playhead + _scrub * delta * 3.0, span.x, span.y), true)
@@ -622,6 +673,14 @@ func _process(delta: float) -> void:
 		var rate := _effective_rate()
 		var before := _playhead
 		_playhead = minf(_playhead + delta * rate, span.y)
+		var skip := _removed_end(_playhead)
+		if skip >= 0.0:
+			# a removed section: jump straight past it (a cut in the video)
+			_playhead = minf(skip, span.y)
+			_last_event = _locate(_playhead)
+			_cam_continuous = false
+			_visual_dust.clear()
+			before = _playhead
 		_play_events(before, _playhead, rate, delta)
 		if _playhead >= span.y:
 			if _loop and not _recording:
@@ -629,6 +688,7 @@ func _process(delta: float) -> void:
 			else:
 				_set_playing(false)
 	_apply_frame(delta)
+	_update_look()
 	_update_ui()
 
 
@@ -690,7 +750,7 @@ func _place_camera(mode: int, crashed: bool, delta: float) -> void:
 	_subject = subject
 	var onboard := mode in [3, 4]
 	_camera.set_meta("onboard", 1.0 if onboard else 0.0)
-	_fisheye.visible = onboard and HeadCam.fisheye > 0.001
+	_fisheye.visible = onboard and HeadCam.fisheye > 0.001 and _lens_i == 0
 	if onboard:
 		HeadCam.sync_fisheye(_fisheye)
 	_camera.set_cull_mask_value(20, not onboard)
@@ -708,7 +768,7 @@ func _place_camera(mode: int, crashed: bool, delta: float) -> void:
 		else:
 			pos += look * Vector3(0, -0.09, -0.16)
 			look = look * Basis(Vector3.RIGHT, deg_to_rad(-14.0))
-		_camera.fov = HeadCam.vfov(_camera)
+		_camera.fov = _lens_fov(HeadCam.vfov(_camera))
 		_camera.global_transform = Transform3D(look, pos)
 		_camera.near = 0.05 if mode == 3 else 0.12
 		return
@@ -729,14 +789,21 @@ func _place_camera(mode: int, crashed: bool, delta: float) -> void:
 			shot = _shots.keyframed(_keys, t, subject)
 		CAM_FREE:
 			shot = {"xf": _free_xf, "fov": _free_fov}
+		CAM_WALK:
+			var bob := Vector3(0, sin(_walk_phase * 2.0) * 0.025, 0) + _free_xf.basis.x * sin(_walk_phase) * 0.015
+			shot = {"xf": Transform3D(_free_xf.basis, _free_xf.origin + bob), "fov": _free_fov}
+		CAM_ORBIT:
+			shot = _orbit_shot(t, subject)
+		CAM_OVERHEAD:
+			shot = _overhead_shot(t, subject)
 	if shot.is_empty():
 		shot = _shots.chase(t, subject)
 	var xf: Transform3D = shot.xf
-	if _handheld and mode in [1, 2, 5, 6, 7, CAM_KEYS]:
-		xf.basis = xf.basis * _shake(t, 0.5 if mode == 5 else 1.0)
+	if _handheld and mode in [1, 2, 5, 6, 7, CAM_KEYS, CAM_ORBIT, CAM_WALK]:
+		xf.basis = xf.basis * _shake(t, 0.5 if mode == 5 else (1.6 if mode == CAM_WALK else 1.0))
 	_camera.near = 0.05
 	_camera.global_transform = xf
-	_camera.fov = shot.fov
+	_camera.fov = _lens_fov(shot.fov)
 
 
 ## A filmer's hands: a slow, small wander in pitch, yaw and roll, the same every time t plays.
@@ -748,12 +815,15 @@ func _shake(t: float, amount: float) -> Basis:
 	return Basis.from_euler(Vector3(pitch, yaw, roll))
 
 
-## Free camera: right mouse looks, W A S D fly, Q E down / up, Shift faster, wheel zooms;
-## on a pad the left stick flies and the right stick looks.
+## Free / walk camera. Tab (or holding the right mouse button) takes control: the mouse looks,
+## W A S D move, Q E down / up (free cam), Shift fast, Ctrl or Alt slow and precise, the wheel
+## zooms. Moves ease in and out, so keyframed shots come out smooth. On a pad the left stick
+## moves and the right stick looks. Walk keeps you on your feet at eye height.
 func _fly_free(delta: float) -> void:
+	var walk := _camera_at(_playhead) == CAM_WALK
 	var move := Vector3.ZERO
 	var look := Vector2.ZERO
-	if _free_look:
+	if _pilot:
 		move.x = float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A))
 		move.z = float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))
 		move.y = float(Input.is_physical_key_pressed(KEY_E)) - float(Input.is_physical_key_pressed(KEY_Q))
@@ -764,10 +834,31 @@ func _fly_free(delta: float) -> void:
 			move += Vector3(l.x, 0.0, l.y)
 		if r.length() > 0.15:
 			look += r * 2.2 * delta
-	var speed := 9.0 * (3.0 if Input.is_physical_key_pressed(KEY_SHIFT) else 1.0)
-	_free_xf.origin += _free_xf.basis * move * speed * delta
+	var fine := Input.is_physical_key_pressed(KEY_CTRL) or Input.is_physical_key_pressed(KEY_ALT)
+	var fast := Input.is_physical_key_pressed(KEY_SHIFT)
+	var speed := (4.0 if walk else 9.0) * (2.5 if fast else 1.0) * (0.2 if fine else 1.0)
+	var want: Vector3
+	if walk:
+		var yaw := Basis(Vector3.UP, _free_xf.basis.get_euler().y)
+		want = yaw * Vector3(move.x, 0.0, move.z).limit_length(1.0) * speed
+	else:
+		want = _free_xf.basis * move.limit_length(1.0) * speed
+	# ease: quick to start, a soft stop (a camera operator's dolly, not a teleport)
+	_free_vel = _free_vel.lerp(want, 1.0 - exp(-delta * (10.0 if want.length() > _free_vel.length() else 6.0)))
+	_free_xf.origin += _free_vel * delta
+	if walk:
+		var ground := terrain.get_height(_free_xf.origin.x, _free_xf.origin.z) if terrain else 0.0
+		var eye := ground + WALK_EYE
+		if _free_xf.origin.y > eye + 0.05:
+			_walk_vy -= 9.81 * delta
+			_free_xf.origin.y = maxf(_free_xf.origin.y + _walk_vy * delta, eye)
+		else:
+			_walk_vy = 0.0
+			_free_xf.origin.y = lerpf(_free_xf.origin.y, eye, 1.0 - exp(-delta * 14.0))
+		var stride := Vector2(_free_vel.x, _free_vel.z).length()
+		_walk_phase += delta * stride * 2.2
 	if look != Vector2.ZERO:
-		_turn_free(look)
+		_turn_free(look * (0.35 if fine else 1.0))
 
 
 func _turn_free(look: Vector2) -> void:
@@ -778,31 +869,212 @@ func _turn_free(look: Vector2) -> void:
 	_free_xf.basis = Basis.from_euler(e)
 
 
+## Take / give back control of the free or walk camera (mouse captured while flying).
+func _set_pilot(on: bool, hold := false) -> void:
+	_pilot = on
+	_pilot_hold = on and hold
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if on else Input.MOUSE_MODE_VISIBLE
+	if not on:
+		_free_vel = Vector3.ZERO
+
+
+## Orbit: circles the rider at a steady pace, a little above (the same every time t plays).
+func _orbit_shot(t: float, subject: Vector3) -> Dictionary:
+	var a := t * 0.32
+	var eye := subject + Vector3(sin(a) * 4.6, 1.1, cos(a) * 4.6)
+	if terrain:
+		eye.y = maxf(eye.y, terrain.get_height(eye.x, eye.z) + 0.6)
+	return {"xf": Transform3D(Basis.looking_at(subject - eye, Vector3.UP), eye), "fov": 52.0}
+
+
+## Overhead: high above, looking down on the line, the travel direction at the top of frame.
+func _overhead_shot(t: float, subject: Vector3) -> Dictionary:
+	var c := _shots.smooth_position(t, 0.8) + Vector3.UP * 0.65
+	var h := _shots.heading(t)
+	h.y = 0.0
+	h = h.normalized() if h.length_squared() > 0.01 else Vector3.FORWARD
+	var eye := c - h * 3.0 + Vector3.UP * 16.0
+	var at := subject.lerp(c, 0.5) + h * 1.5
+	return {"xf": Transform3D(Basis.looking_at(at - eye, h), eye), "fov": 46.0}
+
+
+## The lens: Auto keeps each camera's own field of view; a focal length fixes it (vertical FOV
+## of a full-frame sensor, 24 mm tall); the fisheye renders ~150° wide for the barrel pass.
+func _lens_fov(own: float) -> float:
+	if _lens_i == 0:
+		return own
+	if _lens_i == LENS_FISHEYE:
+		var s := get_viewport().get_visible_rect().size
+		var aspect := s.x / maxf(s.y, 1.0)
+		return rad_to_deg(2.0 * atan(tan(deg_to_rad(75.0)) / maxf(aspect, 0.3)))
+	return rad_to_deg(2.0 * atan(12.0 / float(LENS_MM[_lens_i])))
+
+
+## The look pass and the camcorder / VHS on-screen text.
+func _update_look() -> void:
+	var on := _look_i != 0 or _lens_i == LENS_FISHEYE
+	_look_rect.visible = on
+	if on:
+		var m := _look_rect.material as ShaderMaterial
+		m.set_shader_parameter("look", _look_i)
+		m.set_shader_parameter("fisheye", 1.25 if _lens_i == LENS_FISHEYE else 0.0)
+		m.set_shader_parameter("circle", 1.0 if _lens_i == LENS_FISHEYE else 0.0)
+		m.set_shader_parameter("clock", _playhead)
+	_osd.visible = _look_i in [3, 4]
+	_osd_low.visible = _osd.visible
+	if _osd.visible:
+		# the classic corners in videos and with the UI hidden; clear of the editor's panels otherwise
+		var clean := _hide_ui or _recording
+		_osd.position = Vector2(60, 44 if clean else 104)
+		_osd_low.offset_bottom = -54 if clean else -272
+		var secs := int(_playhead)
+		var d := Time.get_date_dict_from_system()
+		var months := ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
+		if _look_i == 4:
+			_osd.text = "PLAY ▶"
+			_osd_low.text = "SP   0:%02d:%02d" % [secs / 60, secs % 60]
+		else:
+			_osd.text = "● REC"
+			_osd_low.text = "%s %d %d\n4:%02d:%02d PM" % [months[d.month - 1], d.day, d.year, (12 + secs / 60) % 60, secs % 60]
+
+
 # ================================================================== keyframes, jumps, auto edit
 
 ## A keyframe from what the camera shows now. Track keys stay where they are and turn to follow
 ## the rider; follow keys ride along with them; fixed keys don't move at all.
 func _add_key() -> void:
 	var key := _shots.make_key(_playhead, _key_mode, _camera.global_transform, _camera.fov, _subject)
+	_push_undo()
+	var replaced := _keys.any(func(k: Dictionary) -> bool: return absf(k.t - _playhead) <= 0.05)
 	_keys = _keys.filter(func(k: Dictionary) -> bool: return absf(k.t - _playhead) > 0.05)
 	_keys.append(key)
 	_keys.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.t < b.t)
 	var hint := "" if _camera_i == CAM_KEYS else " · camera “Keyframes” plays the move"
-	_toast_show("Keyframe %d · %s%s" % [_keys.find(key) + 1, ReplayShots.KEY_NAMES[_key_mode], hint])
+	_toast_show("Keyframe %d %s· %s%s" % [_keys.find(key) + 1, "updated " if replaced else "", ReplayShots.KEY_NAMES[_key_mode], hint])
 	_refresh_bar()
 
 
-func _delete_key() -> void:
-	var best := -1
-	for i in _keys.size():
-		if absf(_keys[i].t - _playhead) < 0.35 and (best < 0 or absf(_keys[i].t - _playhead) < absf(_keys[best].t - _playhead)):
-			best = i
-	if best < 0:
-		_toast_show("No keyframe here · move the playhead onto one (teal diamond)")
+## Delete / Backspace: takes away the edit under the playhead: a keyframe or camera cut close
+## by, else the removed section or slow motion it sits in (a removed section comes back).
+func _delete_here() -> void:
+	var near := func(list: Array) -> int:
+		var best := -1
+		for i in list.size():
+			var d := absf(float(list[i].t) - _playhead)
+			if d < 0.35 and (best < 0 or d < absf(float(list[best].t) - _playhead)):
+				best = i
+		return best
+	var k: int = near.call(_keys)
+	if k >= 0:
+		_push_undo()
+		_keys.remove_at(k)
+		_toast_show("Keyframe removed")
+		_refresh_bar()
 		return
-	_keys.remove_at(best)
-	_toast_show("Keyframe removed")
+	var cut: int = near.call(_cuts)
+	if cut >= 0:
+		_push_undo()
+		_cuts.remove_at(cut)
+		_toast_show("Camera cut removed")
+		_refresh_bar()
+		return
+	for list: Array in [_removed, _slow]:
+		for i in list.size():
+			var r: Vector2 = list[i]
+			if _playhead >= r.x - 0.05 and _playhead <= r.y + 0.05:
+				_push_undo()
+				list.remove_at(i)
+				_toast_show("Section restored" if list == _removed else "Slow motion removed")
+				_refresh_bar()
+				return
+	_toast_show("Nothing to delete here · park the playhead on a keyframe, cut or section")
+
+
+## R: start a section to take out, R again ends it. Playback and videos skip removed sections.
+func _mark_remove() -> void:
+	if _remove_start < 0.0:
+		_remove_start = _playhead
+		_toast_show("Removing from here · play or scrub to the end, then R again (Delete restores)")
+	else:
+		var r := Vector2(minf(_remove_start, _playhead), maxf(_remove_start, _playhead))
+		_remove_start = -1.0
+		if r.y - r.x < 0.05:
+			_toast_show("Section too short")
+		else:
+			_push_undo()
+			_removed.append(r)
+			_merge_removed()
+			_toast_show("Removed %.1f s · Delete on it brings it back" % (r.y - r.x))
 	_refresh_bar()
+	_sync_tools()
+
+
+func _merge_removed() -> void:
+	_removed.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
+	var out: Array = []
+	for r: Vector2 in _removed:
+		if not out.is_empty() and r.x <= (out[-1] as Vector2).y + 0.01:
+			out[-1] = Vector2((out[-1] as Vector2).x, maxf((out[-1] as Vector2).y, r.y))
+		else:
+			out.append(r)
+	_removed = out
+
+
+## If t is inside a removed section: where it ends; else -1.
+func _removed_end(t: float) -> float:
+	for r: Vector2 in _removed:
+		if t >= r.x and t < r.y:
+			return r.y
+	return -1.0
+
+
+func _push_undo() -> void:
+	_undo.append({"cuts": _cuts.duplicate(true), "slow": _slow.duplicate(), "keys": _keys.duplicate(true),
+		"trim": _trim, "removed": _removed.duplicate()})
+	if _undo.size() > 60:
+		_undo.pop_front()
+
+
+func _undo_edit() -> void:
+	if _undo.is_empty():
+		_toast_show("Nothing to undo")
+		return
+	var u: Dictionary = _undo.pop_back()
+	_cuts = u.cuts
+	_slow = u.slow
+	_keys = u.keys
+	_trim = u.trim
+	_removed = u.removed
+	_toast_show("Undone")
+	_refresh_bar()
+
+
+func _set_look(i: int) -> void:
+	_look_i = i
+	_toast_show("Look · %s" % LOOKS[i])
+	_sync_tools()
+
+
+func _set_lens(i: int) -> void:
+	_lens_i = i
+	_toast_show("Lens · %s" % ("each camera's own" if i == 0 else LENSES[i]))
+	_sync_tools()
+
+
+## Playhead to the next / previous keyframe (to check or re-shoot it).
+func _goto_key(d: int) -> void:
+	var pick := -1
+	for i in _keys.size():
+		var kt: float = _keys[i].t
+		if (d > 0 and kt > _playhead + 0.02) or (d < 0 and kt < _playhead - 0.02):
+			if pick < 0 or (d > 0 and kt < float(_keys[pick].t)) or (d < 0 and kt > float(_keys[pick].t)):
+				pick = i
+	if pick < 0:
+		_toast_show("No more keyframes that way")
+		return
+	_set_playing(false)
+	_seek(float(_keys[pick].t), true)
+	_toast_show("Keyframe %d of %d · line it up and F to update it" % [pick + 1, _keys.size()])
 
 
 func _cycle_key_mode() -> void:
@@ -846,6 +1118,7 @@ func _event_title(e: Dictionary) -> String:
 func _auto_edit() -> void:
 	var span := _range()
 	var edit := _shots.auto_edit(span)
+	_push_undo()
 	_cuts = edit.cuts
 	_slow = edit.slow
 	_slow_start = -1.0
@@ -945,21 +1218,46 @@ func _input(event: InputEvent) -> void:
 				_menu.hide()
 			get_viewport().set_input_as_handled()
 		return
-	# free camera: hold the right mouse button to look; W A S D Q E fly while it's held
-	var free := _camera_at(_playhead) == CAM_FREE
-	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
-		_free_look = event.pressed and free
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if _free_look else Input.MOUSE_MODE_VISIBLE
+	# free / walk camera: Tab flies it (Tab or Esc gives the mouse back); holding the right mouse
+	# button does the same until it's let go. Tab on another camera starts a free cam from it.
+	var steerable := _camera_at(_playhead) in [CAM_FREE, CAM_WALK]
+	if _is(event, KEY_TAB, JOY_BUTTON_INVALID):
+		if _pilot:
+			_set_pilot(false)
+		else:
+			if not steerable:
+				_set_camera(CAM_FREE)
+			_set_pilot(true)
 		get_viewport().set_input_as_handled()
 		return
-	if _free_look:
+	if _pilot and _is(event, KEY_ESCAPE, JOY_BUTTON_INVALID):
+		_set_pilot(false)
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
+		if event.pressed and steerable and not _pilot:
+			_set_pilot(true, true)
+		elif not event.pressed and _pilot_hold:
+			_set_pilot(false)
+		get_viewport().set_input_as_handled()
+		return
+	if _pilot:
 		if event is InputEventMouseMotion:
-			_turn_free(event.relative * 0.0035)
+			var fine := Input.is_physical_key_pressed(KEY_CTRL) or Input.is_physical_key_pressed(KEY_ALT)
+			_turn_free(event.relative * (0.0012 if fine else 0.0035))
 		elif event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-			_free_fov = clampf(_free_fov + (-4.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 4.0), 12.0, 100.0)
-		if event is InputEventKey and event.physical_keycode in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_SHIFT]:
+			var up: bool = event.button_index == MOUSE_BUTTON_WHEEL_UP
+			if _lens_i >= 2:
+				_set_lens(clampi(_lens_i + (1 if up else -1), 2, LENSES.size() - 1))
+			else:
+				_free_fov = clampf(_free_fov * (0.92 if up else 1.087), 6.0, 100.0)
+		if event is InputEventKey and event.physical_keycode in [KEY_W, KEY_A, KEY_S, KEY_D, KEY_Q, KEY_E, KEY_SHIFT, KEY_CTRL, KEY_ALT]:
 			get_viewport().set_input_as_handled()
 			return
+	if event is InputEventKey and event.pressed and not event.echo and event.ctrl_pressed and event.physical_keycode == KEY_Z:
+		_undo_edit()
+		get_viewport().set_input_as_handled()
+		return
 	var handled := true
 	if _is(event, KEY_ESCAPE, JOY_BUTTON_START):
 		_open_menu()
@@ -983,7 +1281,13 @@ func _input(event: InputEvent) -> void:
 		else:
 			_add_key()
 	elif _is(event, KEY_DELETE, JOY_BUTTON_INVALID) or _is(event, KEY_BACKSPACE, JOY_BUTTON_INVALID):
-		_delete_key()
+		_delete_here()
+	elif _is(event, KEY_R, JOY_BUTTON_INVALID):
+		_mark_remove()
+	elif _is(event, KEY_G, JOY_BUTTON_INVALID):
+		_set_look((_look_i + (LOOKS.size() - 1 if event.shift_pressed else 1)) % LOOKS.size())
+	elif _is(event, KEY_N, JOY_BUTTON_INVALID):
+		_set_lens((_lens_i + (LENSES.size() - 1 if event.shift_pressed else 1)) % LENSES.size())
 	elif _is(event, KEY_J, JOY_BUTTON_LEFT_SHOULDER):
 		_jump_event(-1)
 	elif _is(event, KEY_L, JOY_BUTTON_RIGHT_SHOULDER):
@@ -1034,6 +1338,8 @@ func _toggle_play() -> void:
 	var span := _range()
 	if not _playing and _playhead >= span.y - 0.001:
 		_seek(span.x)
+	if not _playing and _removed_end(_playhead) >= 0.0:
+		_seek(minf(_removed_end(_playhead), span.y))
 	_set_playing(not _playing)
 
 
@@ -1045,12 +1351,19 @@ func _set_playing(on: bool) -> void:
 
 
 func _set_camera(i: int) -> void:
-	if i == CAM_FREE and _camera_at(_playhead) != CAM_FREE:
-		# the free camera starts from whatever was on screen
+	if i in [CAM_FREE, CAM_WALK] and _camera_at(_playhead) not in [CAM_FREE, CAM_WALK]:
+		# the free / walk camera starts from whatever was on screen
 		_free_xf = _camera.global_transform
 		_free_xf.basis = Basis.from_euler(Vector3(_free_xf.basis.get_euler().x, _free_xf.basis.get_euler().y, 0.0))
-		_free_fov = _camera.fov
-		_toast_show("Free cam · hold right mouse: look, W A S D Q E fly, wheel zoom · F sets a keyframe")
+		_free_fov = clampf(_camera.fov, 20.0, 80.0)
+	if i == CAM_WALK and terrain:
+		# put the filmer on their feet where the camera was
+		_free_xf.origin.y = terrain.get_height(_free_xf.origin.x, _free_xf.origin.z) + WALK_EYE
+		_walk_vy = 0.0
+	if i == CAM_FREE:
+		_toast_show("Free cam · Tab to fly it (W A S D, Q E, Shift fast, Ctrl precise, wheel zoom) · F keyframe")
+	elif i == CAM_WALK:
+		_toast_show("Walk · Tab to walk (W A S D, Shift run, Ctrl slow, wheel zoom) · F keyframe")
 	elif i == CAM_KEYS and _keys.is_empty():
 		_toast_show("No keyframes yet · line up a shot (Free cam or any camera) and press F")
 	_camera_i = i
@@ -1061,6 +1374,7 @@ func _set_camera(i: int) -> void:
 
 
 func _add_cut(cycle := true) -> void:
+	_push_undo()
 	if cycle:
 		_camera_i = (_camera_i + 1) % CAMERAS.size()
 	_cuts = _cuts.filter(func(c: Dictionary) -> bool: return absf(c.t - _playhead) > 0.05)
@@ -1079,6 +1393,7 @@ func _mark_slow() -> void:
 	else:
 		var r := Vector2(minf(_slow_start, _playhead), maxf(_slow_start, _playhead))
 		if r.y - r.x > 0.05:
+			_push_undo()
 			_slow.append(r)
 		_slow_start = -1.0
 		_director = true
@@ -1087,12 +1402,14 @@ func _mark_slow() -> void:
 
 
 func _set_trim_in() -> void:
+	_push_undo()
 	_trim = Vector2(_playhead, _trim.y if _trim.y > _playhead else _total)
 	_toast_show("Trim in")
 	_refresh_bar()
 
 
 func _set_trim_out() -> void:
+	_push_undo()
 	_trim = Vector2(_trim.x if _trim.x >= 0.0 and _trim.x < _playhead else 0.0, _playhead)
 	_toast_show("Trim out")
 	_refresh_bar()
@@ -1110,8 +1427,7 @@ func _step_frame(d: int) -> void:
 func _open_menu(page := "main", focus := "") -> void:
 	_set_playing(false)
 	_scrub = 0.0
-	_free_look = false
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_set_pilot(false)
 	_menu_page = page
 	for c in _menu_box.get_children():
 		_menu_box.remove_child(c)
@@ -1147,7 +1463,10 @@ func _open_menu(page := "main", focus := "") -> void:
 		var col := VBoxContainer.new()
 		col.add_theme_constant_override("separation", 4)
 		_menu_box.add_child(col)
+		_push_undo()                 # what the edits were when this page opened (dropped if nothing is cleared)
+		var snap: Dictionary = _undo.pop_back()
 		var cleared := func(what: String) -> void:
+			_undo.append(snap)
 			_refresh_bar()
 			_toast_show("%s cleared" % what)
 			_open_menu("main", "Clear edits…")
@@ -1164,7 +1483,13 @@ func _open_menu(page := "main", focus := "") -> void:
 		add.call(col, "Clear keyframes (%d)" % _keys.size(), func() -> void:
 			_keys.clear()
 			cleared.call("Keyframes"), "keys")
+		add.call(col, "Bring back removed sections (%d)" % _removed.size(), func() -> void:
+			_removed.clear()
+			_remove_start = -1.0
+			cleared.call("Removed sections"), "removed")
 		add.call(col, "Clear everything", func() -> void:
+			_removed.clear()
+			_remove_start = -1.0
 			_trim = Vector2(-1, -1)
 			_cuts.clear()
 			_slow.clear()
@@ -1207,10 +1532,26 @@ func _open_menu(page := "main", focus := "") -> void:
 			_menu.hide()
 			_seek(_trim.x)
 			_set_playing(true), "trim")
+		add.call(left, ("End the removed section here" if _remove_start >= 0.0 else "Remove a section  ·  start here"), func() -> void:
+			_mark_remove()
+			_open_menu("main", "remove"), "remove")
+		(add.call(left, "Undo last edit", func() -> void:
+			_undo_edit()
+			_open_menu("main", "undo"), "undo") as Button).disabled = _undo.is_empty()
 		add.call(left, "New keyframes  ·  %s" % ReplayShots.KEY_NAMES[_key_mode], func() -> void:
 			_key_mode = (_key_mode + 1) % ReplayShots.KEY_NAMES.size()
 			_open_menu("main", "keymode"), "keymode")
 		add.call(left, "Clear edits…", func() -> void: _open_menu("clear"), "Clear edits…")
+		right.add_child(_section("CAMERA"))
+		add.call(right, "Camera  ·  %s" % CAMERAS[_camera_i], func() -> void:
+			_set_camera((_camera_i + 1) % CAMERAS.size())
+			_open_menu("main", "cam"), "cam")
+		add.call(right, "Look  ·  %s" % LOOKS[_look_i], func() -> void:
+			_set_look((_look_i + 1) % LOOKS.size())
+			_open_menu("main", "look"), "look")
+		add.call(right, "Lens  ·  %s" % LENSES[_lens_i], func() -> void:
+			_set_lens((_lens_i + 1) % LENSES.size())
+			_open_menu("main", "lens"), "lens")
 		right.add_child(_section("VIEW"))
 		toggle.call(right, "Loop", _loop, func() -> void: _loop = not _loop)
 		toggle.call(right, "Cinematic bars", _bars, func() -> void: _bars = not _bars)
@@ -1234,9 +1575,9 @@ func _open_menu(page := "main", focus := "") -> void:
 		_menu_box.add_child(foot)
 		add.call(foot, "Edit the map from here", _edit_here, "edit")
 		add.call(foot, "Exit replay", close, "exit")
-		var keys := _label("Space play  ·  ← → scrub  ·  J L jumps  ·  C camera  ·  X cut  ·  S slow-mo  ·  F keyframe "
-			+ "(Shift+F type, Del remove)  ·  [ ] trim  ·  , . frame  ·  ↑ ↓ speed  ·  O loop  ·  B bars  ·  P photo  ·  "
-			+ "V video  ·  H hide UI", 12, DIM)
+		var keys := _label("Space play  ·  ← → scrub  ·  J L jumps  ·  C camera  ·  Tab fly / walk the free cam  ·  X cut  ·  "
+			+ "R remove section  ·  S slow-mo  ·  F keyframe (Shift+F type)  ·  Delete the edit at the playhead  ·  Ctrl+Z undo  ·  "
+			+ "[ ] trim  ·  G look  ·  N lens  ·  , . frame  ·  ↑ ↓ speed  ·  O loop  ·  B bars  ·  P photo  ·  V video  ·  H hide UI", 12, DIM)
 		keys.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		keys.custom_minimum_size.x = 780
 		_menu_box.add_child(keys)
@@ -1392,6 +1733,9 @@ func _count_render_frames(fps: int) -> int:
 	var n := 0
 	while t < span.y and n < 2_000_000:
 		t += _rate_at(t) / fps
+		var skip := _removed_end(t)
+		if skip >= 0.0:
+			t = skip
 		n += 1
 	return n + ceili(VIDEO_TAIL * fps) + 1
 
@@ -1776,6 +2120,8 @@ func _clip_data() -> Dictionary:
 		.map(func(c: Dictionary) -> Dictionary: return {"t": c.t + shift, "cam": c.cam})
 	var slow := _slow.filter(func(s: Vector2) -> bool: return s.y >= span.x and s.x <= span.y) \
 		.map(func(s: Vector2) -> Vector2: return Vector2(maxf(s.x, span.x), minf(s.y, span.y)) + Vector2.ONE * shift)
+	var removed := _removed.filter(func(s: Vector2) -> bool: return s.y >= span.x and s.x <= span.y) \
+		.map(func(s: Vector2) -> Vector2: return Vector2(maxf(s.x, span.x), minf(s.y, span.y)) + Vector2.ONE * shift)
 	var keys := _keys.filter(func(k: Dictionary) -> bool: return k.t >= span.x and k.t <= span.y) \
 		.map(func(k: Dictionary) -> Dictionary:
 			var c := k.duplicate()
@@ -1783,9 +2129,10 @@ func _clip_data() -> Dictionary:
 			return c)
 	var stamp := Time.get_datetime_string_from_system()
 	var title := "%s · %s" % [map_name if map_name != "" else "Ride", stamp.replace("T", " ").substr(0, 16)]
-	var camera := _camera_i if _camera_i != CAM_FREE else 0
+	var camera := _camera_i if _camera_i not in [CAM_FREE, CAM_WALK] else 0
 	return {"version": FILE_VERSION, "title": title, "map": map_name, "date": stamp,
-		"runs": runs, "cuts": cuts, "slow": slow, "keys": keys, "camera": camera, "length": offset - STEP}
+		"runs": runs, "cuts": cuts, "slow": slow, "keys": keys, "removed": removed, "look": _look_i, "lens": _lens_i,
+		"camera": camera, "length": offset - STEP}
 
 
 static func list_saved() -> Array:
@@ -1984,8 +2331,10 @@ func _update_ui() -> void:
 	var cam_text := String(CAMERAS[cam]).to_upper()
 	if cam == CAM_KEYS:
 		cam_text += "  ·  %d KEY%s" % [_keys.size(), "" if _keys.size() == 1 else "S"]
-	elif cam == CAM_FREE:
-		cam_text += "  ·  HOLD RIGHT MOUSE"
+	if _lens_i != 0:
+		cam_text += "  ·  " + String(LENSES[_lens_i]).to_upper()
+	if _look_i != 0:
+		cam_text += "  ·  " + String(LOOKS[_look_i]).to_upper()
 	_cam_label.text = "CAMERA  ·  %s" % cam_text
 	var state := "PLAYING" if _playing else ("SCRUBBING" if absf(_scrub) > 0.01 else "PAUSED")
 	_state_label.text = state
@@ -1994,8 +2343,15 @@ func _update_ui() -> void:
 	_state_rate.text = "x" + _rate_text(RATES[_rate_i])
 	_time_label.text = "%s%s  /  %s" % ["LOOP   " if _loop else "", _clock(_playhead), _clock(_total)]
 	_bar.playhead = _playhead
+	_bar.remove_start = _remove_start
 	_bar.queue_redraw()
 	_update_hints()
+	_pilot_hint.visible = cam in [CAM_FREE, CAM_WALK]
+	if _pilot_hint.visible:
+		_pilot_hint.text = ("%s · W A S D %s · Shift fast · Ctrl precise · wheel %s · F keyframe · Tab done" % [
+			"WALKING" if cam == CAM_WALK else "FLYING", "walk" if cam == CAM_WALK else "move, Q E down / up",
+			"lens" if _lens_i >= 2 else "zoom"]) if _pilot else "Tab (or hold right mouse) to %s the camera" % [
+			"walk" if cam == CAM_WALK else "fly"]
 
 
 func _refresh_bar() -> void:
@@ -2007,6 +2363,8 @@ func _refresh_bar() -> void:
 		slow.append(Vector2(_slow_start, maxf(_slow_start, _playhead)))
 	_bar.slow = slow
 	_bar.trim = _trim
+	_bar.removed = _removed
+	_bar.remove_start = _remove_start
 	_bar.events = _shots.events
 	_bar.keys = _keys
 	_bar.queue_redraw()
@@ -2060,8 +2418,8 @@ func _update_hints() -> void:
 		list = [["A", "Pause" if _playing else "Play"], ["LT RT", "Scrub"], ["LB RB", "Jumps"], ["D-pad", "Camera / speed"],
 			["X", "Cut"], ["Y", "Slow-mo"], ["B", "Keyframe"], ["View", "Hide UI"], ["Start", "Menu"]]
 	else:
-		list = [["Space", "Pause" if _playing else "Play"], ["← →", "Scrub"], ["J L", "Jumps"], ["C", "Camera"],
-			["X", "Cut"], ["S", "Slow-mo"], ["F", "Keyframe"], ["H", "Hide UI"], ["Esc", "Menu · all keys"]]
+		list = [["Space", "Pause" if _playing else "Play"], ["← →", "Scrub"], ["C", "Camera"], ["Tab", "Free cam"],
+			["X", "Cut"], ["R", "Remove"], ["F", "Keyframe"], ["G N", "Look / lens"], ["Esc", "Menu · all keys"]]
 	var sig := str(list)
 	if sig == _hint_sig:
 		return
@@ -2082,6 +2440,36 @@ func _toast_show(text: String) -> void:
 
 
 func _build_overlay() -> void:
+	# camera look + fisheye pass (under the UI, over the 3D view: in photos and videos)
+	_look_layer = CanvasLayer.new()
+	_look_layer.layer = 9
+	add_child(_look_layer)
+	_look_rect = ColorRect.new()
+	_look_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_look_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var lm := ShaderMaterial.new()
+	lm.shader = LOOK_SHADER
+	_look_rect.material = lm
+	_look_rect.hide()
+	_look_layer.add_child(_look_rect)
+	_osd = Label.new()
+	_osd_low = Label.new()
+	for l: Label in [_osd, _osd_low]:
+		l.add_theme_font_size_override("font_size", 30)
+		l.add_theme_color_override("font_color", Color(1, 1, 1, 0.92))
+		l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.6))
+		l.add_theme_constant_override("shadow_offset_x", 2)
+		l.add_theme_constant_override("shadow_offset_y", 2)
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		l.hide()
+		_look_layer.add_child(l)
+	_osd.position = Vector2(60, 44)
+	_osd_low.anchor_top = 1.0
+	_osd_low.anchor_bottom = 1.0
+	_osd_low.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_osd_low.offset_left = 60
+	_osd_low.offset_bottom = -54
+	_look_layer.hide()
 	_overlay = CanvasLayer.new()
 	_overlay.layer = 10
 	add_child(_overlay)
@@ -2148,8 +2536,8 @@ func _build_overlay() -> void:
 	_gauges.anchor_top = 1.0
 	_gauges.anchor_bottom = 1.0
 	_gauges.offset_left = 26
-	_gauges.offset_top = -217
-	_gauges.offset_bottom = -122
+	_gauges.offset_top = -257
+	_gauges.offset_bottom = -162
 
 	# button hints, bottom-right above the timeline
 	_hints = HBoxContainer.new()
@@ -2161,7 +2549,7 @@ func _build_overlay() -> void:
 	_hints.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_hints.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_hints.offset_right = -28
-	_hints.offset_bottom = -140
+	_hints.offset_bottom = -180
 	_ui_root.add_child(_hints)
 
 	# timeline panel, bottom
@@ -2179,7 +2567,7 @@ func _build_overlay() -> void:
 	panel.anchor_right = 1.0
 	panel.offset_left = 20
 	panel.offset_right = -20
-	panel.offset_top = -124
+	panel.offset_top = -164
 	panel.offset_bottom = -16
 	_ui_root.add_child(panel)
 	var col := VBoxContainer.new()
@@ -2206,6 +2594,41 @@ func _build_overlay() -> void:
 		_set_playing(false)
 		_seek(t, true))
 	col.add_child(_bar)
+	# edit toolbar: everything the keys do, one click each
+	_tools = HBoxContainer.new()
+	_tools.add_theme_constant_override("separation", 5)
+	col.add_child(_tools)
+	_tool_button("Play / pause", "Space", _toggle_play)
+	_tool_button("Camera ›", "C · Shift+C back", func() -> void: _set_camera((_camera_i + 1) % CAMERAS.size()))
+	_tool_button("Cut camera here", "X: switch to the next camera from here", func() -> void: _add_cut())
+	_tool_remove = _tool_button("Remove section", "R: start, R again to end · Delete on it restores", _mark_remove)
+	_tool_button("Slow-mo", "S: start, S again to end", _mark_slow)
+	_tool_button("Keyframe", "F: the camera's view now (Shift+F: fixed / track / follow)", _add_key)
+	_tool_button("‹ Key", "previous keyframe", func() -> void: _goto_key(-1))
+	_tool_button("Key ›", "next keyframe", func() -> void: _goto_key(1))
+	_tool_button("Trim in", "[", _set_trim_in)
+	_tool_button("Trim out", "]", _set_trim_out)
+	_tool_button("Delete", "Delete: the keyframe, cut or section at the playhead", _delete_here)
+	_tool_button("Undo", "Ctrl+Z", _undo_edit)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tools.add_child(spacer)
+	_tool_look = _tool_button("", "G: camera look (Shift+G back)", func() -> void: _set_look((_look_i + 1) % LOOKS.size()))
+	_tool_lens = _tool_button("", "N: lens (Shift+N back)", func() -> void: _set_lens((_lens_i + 1) % LENSES.size()))
+	_sync_tools()
+
+	# free / walk camera help, centre-bottom above the timeline
+	_pilot_hint = _shadow(_label("", 15, TEXT))
+	_pilot_hint.anchor_left = 0.5
+	_pilot_hint.anchor_right = 0.5
+	_pilot_hint.anchor_top = 1.0
+	_pilot_hint.anchor_bottom = 1.0
+	_pilot_hint.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_pilot_hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_pilot_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pilot_hint.offset_bottom = -222
+	_pilot_hint.hide()
+	_ui_root.add_child(_pilot_hint)
 
 	# toast, centre
 	_toast = _shadow(_label("", 18, TEXT))
@@ -2292,6 +2715,28 @@ func _build_overlay() -> void:
 	_overlay.add_child(_render_box)
 	_render_box.hide()
 	_overlay.hide()
+
+
+## A small toolbar button (never takes keyboard focus: Space and the arrows stay replay keys).
+func _tool_button(text: String, tip: String, action: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.tooltip_text = tip
+	b.focus_mode = Control.FOCUS_NONE
+	b.mouse_filter = Control.MOUSE_FILTER_STOP
+	UiStyle.style_button(b, 13)
+	b.custom_minimum_size.y = 26
+	b.pressed.connect(action)
+	_tools.add_child(b)
+	return b
+
+
+func _sync_tools() -> void:
+	if _tool_look == null:
+		return
+	_tool_look.text = "Look: %s" % LOOKS[_look_i]
+	_tool_lens.text = "Lens: %s" % LENSES[_lens_i]
+	_tool_remove.text = "End removal" if _remove_start >= 0.0 else "Remove section"
 
 
 func _center_panel(width: float) -> PanelContainer:
