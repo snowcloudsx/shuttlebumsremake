@@ -1,6 +1,6 @@
 # Changelog
 
-## Beta — next update (not deployed yet)
+## Build 202612121812 — deployed to production 2026-12-12 (Windows + Linux)
 
 - **Pop pose:** holding pop squats down over the pedals, no longer back onto the rear tyre. The seat had been resting on the tyre; it now clears it by 7 cm. The tuck pose (holding pop in the air) is fixed the same way. Changed: `body_poses.gd` preload / tuck, and the crouch's backward shift in `rider.gd` (0.07 -> 0.02).
 - **New loading screens:**
