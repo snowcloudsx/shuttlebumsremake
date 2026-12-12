@@ -73,7 +73,7 @@ func apply_suspension(look: Dictionary) -> void:
 		susp_capacity[wi] = pow(0.4 * susp_spring[wi] + 0.6 * susp_bottom[wi], 0.35)
 const K_LAT := 3200.0
 const MU := 1.05
-const LEAN_FLAT := 36.0         # deg, ground lean cap on flat ground (grip limit with margin)
+const LEAN_FLAT := 44.0         # deg, ground lean cap on flat ground (grip limit with margin; was 36 before CORNER_GRIP)
 const LEAN_MAX := 85.0          # deg, ground lean cap on the steepest berm walls (bank adds to LEAN_FLAT;
                                 # video4 wall: bike laid ~80 deg, flush with the wall)
 const SLIDE_EXTRA := 28.0       # deg past the grip cap a shlarp lays the bike (flat: 64, steep berm: 85;
@@ -82,7 +82,17 @@ const SLIDE_LEAN := 85.0        # deg, most a shlarp lays it over (world)
 const SLIDE_MIN_SPEED := 6.0    # m/s
 const SLIDE_RETURN := 1.1       # /s: how fast the slide fades once you let go (~0.9 s)
 const SLIDE_LIFT_RATE := 0.8    # rad/s the bike is lifted back up out of a shlarp (normal lean: LEAN_IN_RATE)
-const LEAN_IN_RATE := 3.4       # rad/s the asked-for lean moves (user: faster, more nimble turn-in; was 2.0)
+const LEAN_IN_RATE := 5.0       # rad/s the asked-for lean moves (user: faster turning; was 3.4, 2.0)
+## Turn-in assist (user: "make the turning faster"): a yaw torque about the ground normal that
+## brings the turn rate up to what the asked-for lean will hold (g tan(lean) / v), while the
+## bike is still rolling in, so it starts turning straight away instead of after the lean.
+const TURN_ASSIST := 1.0
+## Cornering grip: the tyres hold this much more sideways than along (an elliptic friction
+## circle), so a carve can lean further and turn tighter without washing out. A shlarp keeps
+## the plain grip (the slide still breaks loose).
+const CORNER_GRIP := 1.28
+const TURN_ASSIST_GAIN := 110.0  # N m per rad/s short of the wanted turn rate
+const TURN_ASSIST_MAX := 140.0   # N m
 const TURN_MATCH := 0.35        # extra steer per rad of (asked lean - lean the real turn needs)
 const CS_GAIN := 0.8           # countersteer per rad of rear step-out
 const CRR := 0.015
@@ -407,7 +417,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 	# (a banked berm holds far more turn than flat ground: count the bank's support too, or at
 	# speed the fork is clamped to ~4 deg and the bike can neither bite into the berm nor flick
 	# from one lean to the other)
-	var grip_acc := 9.81 * (MU * 0.95 + tan(clampf(absf(bank), 0.0, deg_to_rad(LEAN_MAX))))
+	var grip_acc := 9.81 * (MU * lerpf(CORNER_GRIP, 1.0, slide) * 0.95 + tan(clampf(absf(bank), 0.0, deg_to_rad(LEAN_MAX))))
 	max_st = minf(max_st, atan(WHEELBASE * grip_acc / (maxf(spd * spd, 0.01) * rel_cos)))
 	if not ctrl:
 		st_cmd = 0.0
@@ -561,8 +571,11 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		var assist := _land_k * (1.0 - smoothstep(deg_to_rad(40.0), deg_to_rad(60.0), crossed))
 		var fv := Vector2(f_lat * lerpf(1.0, LAND_SCRUB, assist), f_long)
 		var fmax := MU * fs
-		if fv.length() > fmax:
-			fv = fv.normalized() * fmax
+		var cg := lerpf(CORNER_GRIP, 1.0, sl)
+		var fe := Vector2(fv.x / cg, fv.y)
+		if fe.length() > fmax:
+			fe = fe.normalized() * fmax
+		fv = Vector2(fe.x * cg, fe.y)
 		var force := n * fs + s * fv.x + f * fv.y
 		st.apply_force(force, p - xf.origin)
 		if assist > 0.0:
@@ -673,6 +686,12 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 					absf(rel_lean)) * riding
 			tq -= signf(rel_lean) * guard * (2600.0 + 500.0 * maxf(lean_rate * signf(lean), 0.0))
 			st.apply_torque(fwd * tq)
+			# turn-in assist: on both wheels, steering, not sliding
+			if TURN_ASSIST > 0.0 and riding > 0.0 and slide < 0.05 and spd > 2.0:
+				var want_yaw := -9.81 * tan(lean_target) / maxf(spd, 3.0)
+				var have_yaw := av.dot(avg_normal)
+				var t_turn := clampf((want_yaw - have_yaw) * TURN_ASSIST_GAIN, -TURN_ASSIST_MAX, TURN_ASSIST_MAX)
+				st.apply_torque(avg_normal * t_turn * TURN_ASSIST * absf(steer_cmd) * f_spd)
 			# weight shift fore/aft (wheelies / manuals). No angle limit: leaning back drives the
 			# nose up at a rate, quick off the ground and slow near the balance point (combined
 			# mass over the rear axle, ~40°), so tapping / feathering can hold it there. Keep
