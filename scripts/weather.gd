@@ -350,6 +350,7 @@ func _make_particles(rain: bool) -> GPUParticles3D:
 		q.size = Vector2(0.09, 0.09)
 		mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 		mat.albedo_color = Color(1, 1, 1, 0.92)
+		mat.albedo_texture = Ambience.soft_dot()      # round flakes, not white squares
 		pm.scale_min = 0.6
 		pm.scale_max = 1.4
 		pm.angular_velocity_min = -90.0

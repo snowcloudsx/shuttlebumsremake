@@ -140,13 +140,14 @@ func _build_motes() -> void:
 	_motes.scale_amount_max = 1.0
 	_motes.local_coords = false
 	var q := QuadMesh.new()
-	q.size = Vector2(0.025, 0.025)
+	q.size = Vector2(0.035, 0.035)
 	_mote_mat = StandardMaterial3D.new()
 	_mote_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_mote_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_mote_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	_mote_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	_mote_mat.albedo_color = Color(1.0, 0.95, 0.78, 0.55)
+	_mote_mat.albedo_texture = soft_dot()          # round specks (a bare quad read as little squares)
 	_mote_mat.disable_receive_shadows = true
 	q.material = _mote_mat
 	_motes.mesh = q
@@ -158,6 +159,22 @@ func _build_motes() -> void:
 	_motes.color_ramp = fade
 	_motes.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_motes)
+
+
+## A small round dot that fades out to its edge, for particles that should read as specks.
+static func soft_dot() -> GradientTexture2D:
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 1))
+	g.set_color(1, Color(1, 1, 1, 0))
+	g.add_point(0.45, Color(1, 1, 1, 0.85))
+	var t := GradientTexture2D.new()
+	t.gradient = g
+	t.fill = GradientTexture2D.FILL_RADIAL
+	t.fill_from = Vector2(0.5, 0.5)
+	t.fill_to = Vector2(1.0, 0.5)
+	t.width = 32
+	t.height = 32
+	return t
 
 
 # ------------------------------------------------------------------ synthesis
