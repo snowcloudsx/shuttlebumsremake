@@ -376,7 +376,7 @@ static func apply_rider_to(look: Dictionary, mat: Callable, with_art: bool, othe
 	pants.set_shader_parameter("color_c", col(look, "bottom_c"))
 	pants.set_shader_parameter("fabric", int(look["bottom_style"]))
 	for pair: Array in [["armor", "armor_a"], ["armor_b", "armor_b"], ["glove", "gloves"], ["shoe", "shoes"], ["sole", "soles"], ["skin", "skin"],
-			["hair", "hair"], ["helmet", "helmet_a"], ["hstripe", "helmet_b"], ["stripe", "goggle"], ["lens", "lens"]]:
+			["hair", "hair"], ["brow", "hair"], ["helmet", "helmet_a"], ["hstripe", "helmet_b"], ["stripe", "goggle"], ["lens", "lens"]]:
 		var sm := mat.call(pair[0]) as StandardMaterial3D
 		if sm:
 			sm.albedo_color = col(look, pair[1])

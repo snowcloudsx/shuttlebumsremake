@@ -51,6 +51,11 @@ const LENS := Color(0.03, 0.03, 0.04)
 const SOLE := Color(0.25, 0.25, 0.26)
 const HAIR := Color(0.16, 0.11, 0.08)
 
+## Rider body from MakeHuman (CC0), baked into this rest pose by tools/bake_rider_body.gd:
+## surfaces skin (head, neck, arms), shin, eye, brow. COLOR.r picks the weight function.
+const BODY_PATH := "res://assets/rider/rider_body.res"
+static var _body_cache := {}
+
 ## Full-face helmet model (CC-BY, see CREDITS.md). When present it replaces the built
 ## half-shell; HELMET_FIT orients the imported model (glTF +Z forward -> rider -Z forward).
 const HELMET_PATH := "res://assets/helmet/helmet.glb"
@@ -120,6 +125,43 @@ func _init() -> void:
 ## Helmet choice 2 / 3: a knit beanie (no helmet, no goggles), 3 with a pom-pom.
 static func wears_beanie() -> bool:
 	return int(style.get("helmet", 0)) >= 2
+
+
+static func has_body_model() -> bool:
+	return ResourceLoader.exists(BODY_PATH)
+
+
+## One surface of the baked body, skinned with the same weight functions as the built shapes
+## (computed once, cached: they don't depend on the Garage look).
+static func _add_body(am: ArrayMesh, surf: int, key: String) -> void:
+	var arr: Array = _body_cache.get(surf, [])
+	if arr.is_empty():
+		var src := load(BODY_PATH) as ArrayMesh
+		arr = src.surface_get_arrays(surf)
+		var pos: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var col: PackedColorArray = arr[Mesh.ARRAY_COLOR]
+		var bones := PackedInt32Array()
+		var ws := PackedFloat32Array()
+		for i in pos.size():
+			var p := pos[i]
+			var r := col[i].r
+			var w: Array
+			if r < 0.12:
+				w = _w_torso(p)
+			elif r < 0.37:
+				w = _w_head(p)
+			elif r < 0.62:
+				w = _w_arm(p, signf(p.x))
+			else:
+				w = _w_leg(p, signf(p.x))
+			bones.append_array(w[0])
+			ws.append_array(w[1])
+		arr[Mesh.ARRAY_BONES] = bones
+		arr[Mesh.ARRAY_WEIGHTS] = ws
+		arr[Mesh.ARRAY_COLOR] = null
+		_body_cache[surf] = arr
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	am.surface_set_material(am.get_surface_count() - 1, mat(key))
 
 
 static func has_helmet_model() -> bool:
@@ -644,6 +686,17 @@ static func mat(key: String) -> Material:
 		"armor": m.albedo_color = Color("#151618"); m.roughness = 0.32; m.metallic_specular = 0.6
 		"armor_b": m.albedo_color = Color("#f2f2ef"); m.roughness = 0.75
 		"sock": m.albedo_color = Color(0.93, 0.93, 0.91); m.roughness = 0.95
+		"eye":
+			m.albedo_texture = load("res://assets/rider/textures/brown_eye.png"); m.roughness = 0.15
+			m.cull_mode = BaseMaterial3D.CULL_BACK
+			_mats[key] = m
+			return m
+		"brow":
+			m.albedo_texture = load("res://assets/rider/textures/eyebrow001.png")
+			m.albedo_color = HAIR.lightened(0.5)
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+			m.alpha_scissor_threshold = 0.35
+			m.roughness = 0.8
 		"hair":
 			m.albedo_color = HAIR; m.roughness = 0.5; m.metallic_specular = 0.35
 			m.vertex_color_use_as_albedo = true      # darker roots, lighter ends
@@ -1483,38 +1536,46 @@ static func build_mesh() -> ArrayMesh:
 	_commit(am, st, "shirt")
 	_part = 4.0
 
-	# ---------------- skin: neck, arms, face
-	st = _begin()
-	_loft(st, [[SH_Y - 0.02, 0.064, 0.058, 0.0, 0.006], [NECK_Y, 0.057, 0.054, 0.0, 0.006],
-		[NECK_Y + 0.10, 0.052, 0.050, 0.0, 0.012]], 16, w_torso)
-	for s: float in [-1.0, 1.0]:
-		var wa := func(p: Vector3) -> Array: return _w_arm(p, s)
-		var cx := SH_X * s
-		_loft(st, [
-			[SH_Y - 0.005, 0.046, 0.046, cx * 0.92], [SH_Y - 0.04, 0.057, 0.054, cx],
-			[SH_Y - 0.10, 0.055, 0.052, cx], [SH_Y - 0.19, 0.048, 0.046, cx],
-			[ELB_Y + 0.03, 0.042, 0.041, cx], [ELB_Y - 0.03, 0.043, 0.040, cx],
-			[ELB_Y - 0.09, 0.047, 0.041, cx], [WR_Y + 0.08, 0.036, 0.030, cx],
-			[WR_Y + 0.03, 0.031, 0.026, cx],
-		], 18, wa)
-	if bottom == 3:
-		# baggy shorts: bare shins (knee to the sock)
-		for s: float in [-1.0, 1.0]:
-			var wl := func(p: Vector3) -> Array: return _w_leg(p, s)
-			var lx := HIP_X * s * 0.95
-			_loft(st, [
-				[KNEE_Y + 0.06, 0.050, 0.052, lx], [KNEE_Y - 0.04, 0.049, 0.050, lx],
-				[KNEE_Y - 0.16, 0.050, 0.050, lx, 0.006], [ANK_Y + 0.16, 0.040, 0.040, lx],
-				[ANK_Y + 0.09, 0.036, 0.036, lx],
-			], 16, wl)
-	# face (head bone): skull, jaw/chin, nose, ears
+	# ---------------- skin: neck, arms, face (the MakeHuman body when it is baked, see
+	# tools/bake_rider_body.gd; the built-in shapes otherwise)
 	var hc := Vector3(0, NECK_Y + 0.185, -0.005)
-	_ellipsoid(st, hc, Vector3(0.082, 0.102, 0.094), w_head, 20, 12)
-	_ellipsoid(st, hc + Vector3(0, -0.055, -0.035), Vector3(0.062, 0.05, 0.06), w_head, 16, 8)
-	_ellipsoid(st, hc + Vector3(0, -0.015, -0.093), Vector3(0.014, 0.024, 0.018), w_head, 10, 6)
-	for s: float in [-1.0, 1.0]:
-		_ellipsoid(st, hc + Vector3(0.081 * s, -0.01, 0.008), Vector3(0.012, 0.026, 0.018), w_head, 10, 6)
-	_commit(am, st, "skin")
+	if has_body_model():
+		_add_body(am, 0, "skin")
+		if bottom == 3:
+			_add_body(am, 1, "skin")      # bare shins with shorts
+		_add_body(am, 2, "eye")
+		_add_body(am, 3, "brow")
+	else:
+		st = _begin()
+		_loft(st, [[SH_Y - 0.02, 0.064, 0.058, 0.0, 0.006], [NECK_Y, 0.057, 0.054, 0.0, 0.006],
+			[NECK_Y + 0.10, 0.052, 0.050, 0.0, 0.012]], 16, w_torso)
+		for s: float in [-1.0, 1.0]:
+			var wa := func(p: Vector3) -> Array: return _w_arm(p, s)
+			var cx := SH_X * s
+			_loft(st, [
+				[SH_Y - 0.005, 0.046, 0.046, cx * 0.92], [SH_Y - 0.04, 0.057, 0.054, cx],
+				[SH_Y - 0.10, 0.055, 0.052, cx], [SH_Y - 0.19, 0.048, 0.046, cx],
+				[ELB_Y + 0.03, 0.042, 0.041, cx], [ELB_Y - 0.03, 0.043, 0.040, cx],
+				[ELB_Y - 0.09, 0.047, 0.041, cx], [WR_Y + 0.08, 0.036, 0.030, cx],
+				[WR_Y + 0.03, 0.031, 0.026, cx],
+			], 18, wa)
+		if bottom == 3:
+			# baggy shorts: bare shins (knee to the sock)
+			for s: float in [-1.0, 1.0]:
+				var wl := func(p: Vector3) -> Array: return _w_leg(p, s)
+				var lx := HIP_X * s * 0.95
+				_loft(st, [
+					[KNEE_Y + 0.06, 0.050, 0.052, lx], [KNEE_Y - 0.04, 0.049, 0.050, lx],
+					[KNEE_Y - 0.16, 0.050, 0.050, lx, 0.006], [ANK_Y + 0.16, 0.040, 0.040, lx],
+					[ANK_Y + 0.09, 0.036, 0.036, lx],
+				], 16, wl)
+		# face (head bone): skull, jaw/chin, nose, ears
+		_ellipsoid(st, hc, Vector3(0.082, 0.102, 0.094), w_head, 20, 12)
+		_ellipsoid(st, hc + Vector3(0, -0.055, -0.035), Vector3(0.062, 0.05, 0.06), w_head, 16, 8)
+		_ellipsoid(st, hc + Vector3(0, -0.015, -0.093), Vector3(0.014, 0.024, 0.018), w_head, 10, 6)
+		for s: float in [-1.0, 1.0]:
+			_ellipsoid(st, hc + Vector3(0.081 * s, -0.01, 0.008), Vector3(0.012, 0.026, 0.018), w_head, 10, 6)
+		_commit(am, st, "skin")
 
 	# ---------------- hair (style from the Garage): under the helmet, out at the back and sides
 	st = _begin()

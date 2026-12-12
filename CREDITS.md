@@ -46,3 +46,9 @@
   [Freesound](https://freesound.org/people/jodybruchon/sounds/433861/), [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
   (public domain). 32 single pawl clicks cut from the spin-down, high-passed and level-matched
   (`assets/audio/hub_real_clicks.wav`); the stock hub fires them at the wheel's click rate.
+
+- **Rider body** (head, face, neck, arms, shins, eyes, eyebrows) made with
+  [MakeHuman](http://www.makehumancommunity.org/) 1.3; exported models are
+  [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain). Source in
+  `assets/rider/` (`rider.mhm`, `rider.fbx`, eye and eyebrow textures), baked into the rider's
+  rest pose and proportions by `tools/bake_rider_body.gd` (`assets/rider/rider_body.res`).
