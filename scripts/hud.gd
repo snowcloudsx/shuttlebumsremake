@@ -1324,7 +1324,7 @@ func _build_settings() -> void:
 	_slider(p, "Music", "music_volume", 0.0, 1.0, 0.05, false, _percent, "Plays in the menus.")
 	if MediaControl.supported():
 		_toggle(p, "Use my music app", "music_app",
-			"Control Spotify (or any music app on this computer): {key:music_prev|F7} / {key:music_play_pause|F8} / {key:music_next|F9} for previous, play / pause and next, and the pause menu's player. The game's own music stays off.")
+			("Control Spotify or Apple Music" if OS.get_name() == "macOS" else "Control Spotify (or any music app on this computer)") + ": {key:music_prev|F7} / {key:music_play_pause|F8} / {key:music_next|F9} for previous, play / pause and next, and the pause menu's player. The game's own music stays off.")
 
 	gi = _group(list, "ONLINE")
 	p = _tab(pages, gi, "Multiplayer", "Riding with others and updates")

@@ -5,6 +5,8 @@ extends Node
 ## playing for the pause menu's Now playing. No accounts or API keys: it goes through the
 ## system's own media controls.
 ##  - Linux: MPRIS over the session D-Bus (gdbus, part of GLib).
+##  - macOS: Spotify and Apple Music through AppleScript (osascript). macOS asks once whether
+##    Loam may control them (the export's privacy/apple_events_usage_description).
 ##  - Windows: the system media transport controls (Windows 10+), through a small PowerShell
 ##    helper kept running with a pipe (Windows PowerShell 5.1 can reach WinRT; pwsh 7 can't).
 ## All the talking happens on a worker thread (a call can take tens of ms, or hang if a player
@@ -34,7 +36,7 @@ var _toast_tween: Tween
 
 ## Whether this build can reach the system's media controls at all.
 static func supported() -> bool:
-	return OS.get_name() in ["Linux", "FreeBSD", "Windows"] and not OS.has_feature("web")
+	return OS.get_name() in ["Linux", "FreeBSD", "Windows", "macOS"] and not OS.has_feature("web")
 
 
 func _exit_tree() -> void:
@@ -160,6 +162,7 @@ func _refresh_toast() -> void:
 
 func _work() -> void:
 	var windows := OS.get_name() == "Windows"
+	var mac := OS.get_name() == "macOS"
 	if windows and not _start_helper():
 		_publish({"title": "", "error": "Couldn't start the media helper"})
 		return
@@ -176,13 +179,15 @@ func _work() -> void:
 		for c: String in cmds:
 			if windows:
 				_publish(_helper_call(c))
+			elif mac:
+				_publish(_mac_call(c))
 			else:
 				_mpris_command(c)
 			acted = true
 		if acted:
 			next_poll = Time.get_ticks_msec() + 250        # read the new song soon after
 		if Time.get_ticks_msec() >= next_poll:
-			_publish(_helper_call("info") if windows else _mpris_info())
+			_publish(_helper_call("info") if windows else (_mac_call("info") if mac else _mpris_info()))
 			next_poll = Time.get_ticks_msec() + int(POLL * 1000.0)
 		OS.delay_msec(50)
 	if windows:
@@ -199,6 +204,68 @@ func _publish(d: Dictionary) -> void:
 		if old.get(k) != d.get(k):
 			call_deferred("emit_signal", "changed")
 			return
+
+
+# ---------------------------------------------------------------- macOS: AppleScript
+
+const MAC_APPS := ["Spotify", "Music"]
+var _mac_app := ""                # the app being followed
+
+
+func _osascript(script: String) -> String:
+	var out := []
+	var code := OS.execute("osascript", ["-e", script], out, true)
+	return str(out[0]).strip_edges() if code == 0 and not out.is_empty() else ""
+
+
+## One call: optionally a command, then the state of the app to follow. Only apps that are
+## already running are named in a script (naming one that isn't installed makes macOS ask
+## "Where is Spotify?"), and asking whether an app is running never starts it.
+func _mac_call(cmd: String) -> Dictionary:
+	var running := _osascript('set r to ""\n' +
+		'if application "Spotify" is running then set r to r & "Spotify,"\n' +
+		'if application "Music" is running then set r to r & "Music,"\n' +
+		'return r').split(",", false)
+	if running.is_empty():
+		_mac_app = ""
+		return {"title": ""}
+	# follow one that's playing (Spotify first), else the one followed before, else the first
+	var states := {}
+	for a in running:
+		states[a] = _osascript('tell application "%s" to return (player state as text)' % a)
+	var pick := ""
+	for a in MAC_APPS:
+		if running.has(a) and states.get(a) == "playing":
+			pick = a
+			break
+	if pick == "":
+		pick = _mac_app if running.has(_mac_app) else running[0]
+	_mac_app = pick
+	var verb: String = {"playpause": "playpause", "next": "next track", "prev": "previous track"}.get(cmd, "")
+	var raw := _osascript('tell application "%s"\n' % pick +
+		(verb + "\n" if verb != "" else "") +
+		'set s to (player state as text)\n' +
+		'try\n' +
+		'return s & tab & (name of current track) & tab & (artist of current track) & tab & ' +
+		'(player position as text) & tab & (duration of current track as text)\n' +
+		'on error\n' +
+		'return s\n' +
+		'end try\n' +
+		'end tell')
+	var f := raw.split("\t")
+	if f.size() < 5:
+		return {"app": pick, "title": "", "playing": f[0] == "playing" if f.size() > 0 else false}
+	var length := float(f[4].replace(",", "."))
+	if pick == "Spotify":
+		length /= 1000.0              # Spotify gives the duration in ms, Music in seconds
+	return {
+		"app": pick,
+		"title": f[1],
+		"artist": f[2],
+		"playing": f[0] == "playing",
+		"position": float(f[3].replace(",", ".")),
+		"length": length,
+	}
 
 
 # ---------------------------------------------------------------- Linux: MPRIS

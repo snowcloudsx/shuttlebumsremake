@@ -4,15 +4,16 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://dpp2f45xbgrhl"
 path.s3tc="res://.godot/imported/eyebrow001.png-5b82f5e228a5a95ffa446b101f2cfce0.s3tc.ctex"
+path.etc2="res://.godot/imported/eyebrow001.png-5b82f5e228a5a95ffa446b101f2cfce0.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 
 [deps]
 
 source_file="res://assets/rider/textures/eyebrow001.png"
-dest_files=["res://.godot/imported/eyebrow001.png-5b82f5e228a5a95ffa446b101f2cfce0.s3tc.ctex"]
+dest_files=["res://.godot/imported/eyebrow001.png-5b82f5e228a5a95ffa446b101f2cfce0.s3tc.ctex", "res://.godot/imported/eyebrow001.png-5b82f5e228a5a95ffa446b101f2cfce0.etc2.ctex"]
 
 [params]
 

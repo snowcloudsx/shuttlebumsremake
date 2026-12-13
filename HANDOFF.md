@@ -52,6 +52,9 @@ python deploy_desktop_fast.py prod      # or beta. Every installed desktop game 
 python deploy_web_fast.py               # live web site; old site kept at /srv/mtb/web.prev
 python deploy_linux.py prod --page      # native Linux download (desktop/loam-linux.tar.gz, same
                                         # version as the Windows build) + uploads the download page
+python deploy_mac.py prod --page        # macOS download (desktop/loam-mac.zip): universal Loam.app,
+                                        # ad-hoc signed from Linux, not notarized (players right-click > Open
+                                        # the first time); same version as Windows; no self-update
 # On the Linux laptop: GODOT=~/.local/bin/godot VPS_DETAILS=$PWD/vpsdetails.txt <venv python> ...
 # (export templates for 4.7.2: Windows + Linux release only, in ~/.local/share/godot/export_templates)
 ```

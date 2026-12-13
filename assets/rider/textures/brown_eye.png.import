@@ -4,15 +4,16 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://dy61fvwnlriy1"
 path.s3tc="res://.godot/imported/brown_eye.png-7aa78f05236dea376d26d2e87a85eb58.s3tc.ctex"
+path.etc2="res://.godot/imported/brown_eye.png-7aa78f05236dea376d26d2e87a85eb58.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 
 [deps]
 
 source_file="res://assets/rider/textures/brown_eye.png"
-dest_files=["res://.godot/imported/brown_eye.png-7aa78f05236dea376d26d2e87a85eb58.s3tc.ctex"]
+dest_files=["res://.godot/imported/brown_eye.png-7aa78f05236dea376d26d2e87a85eb58.s3tc.ctex", "res://.godot/imported/brown_eye.png-7aa78f05236dea376d26d2e87a85eb58.etc2.ctex"]
 
 [params]
 
