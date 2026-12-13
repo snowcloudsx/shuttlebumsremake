@@ -376,7 +376,19 @@ func pan_follow(t: float, subject: Vector3) -> Dictionary:
 
 ## The rider's frame at t (origin at the subject, facing the travel direction).
 func rider_frame(t: float, subject: Vector3) -> Transform3D:
-	return Transform3D(Basis.looking_at(heading(t), Vector3.UP), subject)
+	return Transform3D(Basis.looking_at(steady_heading(t), Vector3.UP), subject)
+
+
+## Which way the rider is going, level and smoothed (from the steady path over ±0.4 s, not the
+## bike's nose): follow keys ride along with this, so whips, landings and wobbles don't swing them.
+func steady_heading(t: float) -> Vector3:
+	var d := steady_subject(t + 0.4) - steady_subject(t - 0.4)
+	d.y = 0.0
+	if d.length() > 0.4:
+		return d.normalized()
+	var h := heading(t)
+	h.y = 0.0
+	return h.normalized() if h.length_squared() > 0.01 else Vector3.FORWARD
 
 
 ## A keyframe from the camera now: {t, mode, pos, rot, fov}. Follow keys are stored relative
@@ -399,12 +411,19 @@ func _key_xf(k: Dictionary, t: float, subject: Vector3) -> Transform3D:
 	return Transform3D(Basis(rot), pos)
 
 
-## The keyframed camera at t (keys sorted by t). Positions, turns and lens run along smooth
-## curves through the keys that take the time between them into account, so the camera
-## doesn't rush through short gaps or overshoot, and it doesn't stop at each key: only at the
-## first (it eases out of it) and the last (it eases into it). Before the first / after the last
-## key it holds that key. subject: steady_subject(t), so rider-relative keys don't shake.
-func keyframed(keys: Array, t: float, subject: Vector3) -> Dictionary:
+## The keyframed camera at t (keys sorted by t). The camera's position runs along a smooth curve
+## through the keys that takes the time between them into account (no rushing through short gaps,
+## no stopping at each key: it eases out of the first and into the last).
+##
+## Where it points is never blended between whole key rotations: keys on different sides of the
+## rider point in very different directions, and blending those swung the camera off the rider
+## (user video). Instead each key's framing is kept as a small turn away from "aimed at the
+## rider" (none for track keys); those turns are blended and put back on top of aiming at the
+## rider from wherever the camera is. At each key it is exactly as set; in between, the rider
+## stays where the keys framed them. subject: steady_subject(t).
+func keyframed(keys: Array, t: float, subject: Vector3, subject_at: Callable = Callable()) -> Dictionary:
+	if not subject_at.is_valid():
+		subject_at = steady_subject
 	var n := keys.size()
 	if n == 0:
 		return {}
@@ -419,25 +438,107 @@ func keyframed(keys: Array, t: float, subject: Vector3) -> Dictionary:
 	var b: Dictionary = keys[i + 1]
 	var dt := maxf(float(b.t) - float(a.t), 0.001)
 	var u := clampf((t - float(a.t)) / dt, 0.0, 1.0)
-	var xa := _key_xf(a, t, subject)
-	var xb := _key_xf(b, t, subject)
 	# the keys either side; at the ends the far key mirrored, so the move starts / ends at rest
 	var pre: Dictionary = keys[i - 1] if i > 0 else b
 	var post: Dictionary = keys[i + 2] if i + 2 < n else a
-	var xp := _key_xf(pre, t, subject)
-	var xn := _key_xf(post, t, subject)
 	var pre_t := float(pre.t) - float(a.t) if i > 0 else -dt
 	var post_t := float(post.t) - float(a.t) if i + 2 < n else 2.0 * dt
 	pre_t = minf(pre_t, -0.001)
 	post_t = maxf(post_t, dt + 0.001)
+	var xa := _key_xf(a, t, subject)
+	var xb := _key_xf(b, t, subject)
+	var xp := _key_xf(pre, t, subject)
+	var xn := _key_xf(post, t, subject)
 	var pos := xa.origin.cubic_interpolate_in_time(xb.origin, xp.origin, xn.origin, u, dt, pre_t, post_t)
-	var qa := xa.basis.orthonormalized().get_rotation_quaternion()
-	var qb := xb.basis.orthonormalized().get_rotation_quaternion()
-	var qp := xp.basis.orthonormalized().get_rotation_quaternion()
-	var qn := xn.basis.orthonormalized().get_rotation_quaternion()
-	var q := qa.spherical_cubic_interpolate_in_time(qb, qp, qn, u, dt, pre_t, post_t).normalized()
+	# framing: each key's turn away from aiming at the rider, blended, then aimed from `pos`
+	# looking (nearly) straight down has no "up": this stretch's own level direction stands in
+	var h := xb.origin - xa.origin
+	h.y = 0.0
+	h = h.normalized() if h.length_squared() > 1e-6 else Vector3.FORWARD
+	var oa := _key_framing(a, xa, subject, subject_at, h)
+	var ob := _key_framing(b, xb, subject, subject_at, h)
+	var op := _key_framing(pre, xp, subject, subject_at, h)
+	var on := _key_framing(post, xn, subject, subject_at, h)
+	# keep neighbours on the same side of the quaternion sphere (else the blend takes the long way)
+	if oa.dot(ob) < 0.0:
+		ob = -ob
+	if oa.dot(op) < 0.0:
+		op = -op
+	if ob.dot(on) < 0.0:
+		on = -on
+	var off := oa.spherical_cubic_interpolate_in_time(ob, op, on, u, dt, pre_t, post_t).normalized()
+	pos += _swerve(xa.origin, xb.origin, xp.origin, xn.origin, float(a.t), u, dt, pre_t, post_t, subject_at)
+	var aim := _aim(pos, subject, h)
+	var q := (aim * off).normalized()
 	var fov := cubic_interpolate_in_time(float(a.fov), float(b.fov), float(pre.fov), float(post.fov), u, dt, pre_t, post_t)
 	return {"xf": Transform3D(Basis(q), pos), "fov": clampf(fov, minf(a.fov, b.fov) - 5.0, maxf(a.fov, b.fov) + 5.0)}
+
+
+const KEY_NEAR := 3.0      # m: closer than this a keyframed camera stops staring at the rider
+
+
+## Keys either side of the trail can put the camera's path straight through the rider, and a
+## camera aimed at someone it flies through spins round in a frame. So: find where this stretch of
+## path comes closest to the rider; if that's under KEY_NEAR, bend the path sideways round them
+## (on the side it was passing anyway) in a smooth bump that's zero at both keys.
+func _swerve(a: Vector3, b: Vector3, p: Vector3, n: Vector3, t0: float, u: float, dt: float,
+		pre_t: float, post_t: float, subject_at: Callable) -> Vector3:
+	var best := INF
+	var best_u := 0.0
+	var best_d := Vector3.ZERO
+	var ends := INF
+	for j in 17:
+		var uj := j / 16.0
+		var d: Vector3 = a.cubic_interpolate_in_time(b, p, n, uj, dt, pre_t, post_t) - subject_at.call(t0 + uj * dt)
+		if j == 0 or j == 16:
+			ends = minf(ends, d.length())       # a key set close to the rider stays close: their choice
+		if d.length() < best:
+			best = d.length()
+			best_u = uj
+			best_d = d
+	var want := minf(KEY_NEAR * 1.25, ends)
+	if best >= minf(KEY_NEAR, want - 0.05):
+		return Vector3.ZERO
+	# how the camera moves past the rider there, and the level direction across that
+	var e := 0.02
+	var u1 := minf(best_u + e, 1.0)
+	var u0 := maxf(best_u - e, 0.0)
+	var rel: Vector3 = (a.cubic_interpolate_in_time(b, p, n, u1, dt, pre_t, post_t) - subject_at.call(t0 + u1 * dt)) \
+			- (a.cubic_interpolate_in_time(b, p, n, u0, dt, pre_t, post_t) - subject_at.call(t0 + u0 * dt))
+	var side := rel.cross(Vector3.UP)
+	side.y = 0.0
+	if side.length_squared() < 1e-8:
+		side = Vector3.RIGHT
+	side = side.normalized()
+	if best_d.dot(side) < 0.0:
+		side = -side
+	var rel_speed := maxf(rel.length() / maxf((u1 - u0) * dt, 1e-4), 0.5)
+	var width := clampf(KEY_NEAR * 1.5 / rel_speed / dt, 0.06, 0.5)       # in u
+	var x := (u - best_u) / width
+	# zero (and still) at both keys, full at the closest point
+	var edge := smoothstep(0.0, 0.5, u) * smoothstep(1.0, 0.5, u)
+	var edge_best := smoothstep(0.0, 0.5, best_u) * smoothstep(1.0, 0.5, best_u)
+	var bump := exp(-2.0 * x * x) * minf(1.0, edge / maxf(edge_best, 0.05))
+	return side * (want - best) * bump
+
+
+## A key's framing: fixed keys keep how the rider sat in the frame when the key was set (measured
+## against the rider then); follow and track keys against the rider now.
+func _key_framing(k: Dictionary, xf: Transform3D, subject: Vector3, subject_at: Callable, h: Vector3) -> Quaternion:
+	var at: Vector3 = subject_at.call(float(k.t)) if int(k.mode) == Key.FIXED else subject
+	var aim := _aim(xf.origin, at, h)
+	return (aim.inverse() * xf.basis.orthonormalized().get_rotation_quaternion()).normalized()
+
+
+## Looking from eye at `at`, level (no roll); within ~6° of straight up / down (no "up" to keep
+## level with) h, a level direction, stands in.
+func _aim(eye: Vector3, at: Vector3, h: Vector3) -> Quaternion:
+	var d := at - eye
+	if d.length_squared() < 1e-6:
+		return Quaternion()
+	d = d.normalized()
+	var up := Vector3.UP if absf(d.y) < 0.995 else h
+	return Basis.looking_at(d, up).get_rotation_quaternion()
 
 
 ## The rider's position at t with the bumps taken out (a weighted average over about ±0.25 s

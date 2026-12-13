@@ -39,6 +39,10 @@ API (JSON; CORS is open so the web build can call it):
     GET  /api/times?track=<id>&limit=20      {times: [{id, rank, name, ms, splits, created}], total, version}
     GET  /api/times/<id>/ghost               the run's ghost (binary, see GHOST_MAGIC)
     POST /api/times  (auth) {track, version, ms, splits, ghost}  -> {id, rank, total, best, improved}
+  anonymous play stats (the game's Settings > Online > Share anonymous stats; no accounts, no IPs kept):
+    POST /api/stats  {install, session, v, os, secs, t: {activity: s}, maps: {name: s}, n: {count},
+                      flags: {name: bool|number}}   one row per session, updated in place each minute.
+                      tools/stats_report.py summarises them (over SSH, read-only).
   admin (header X-Admin-Token, or signed in as an account with users.admin = 1, set on the server:
          sqlite3 share.db "UPDATE users SET admin = 1 WHERE id = <id>"; GET /api/me says admin: true):
     GET  /api/admin/reported
@@ -79,6 +83,8 @@ MIN_PASSWORD = 8
 SESSION_DAYS = 90
 ONLINE_SECS = 150                  # seen this recently = online
 MAX_FRIENDS = 500
+STATS_MAX = 8 * 1024               # one stats report
+STATS_ID = re.compile(r"[0-9a-f]{16,40}")
 
 ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
 _db_lock = threading.Lock()
@@ -149,6 +155,19 @@ def init_db(path: str) -> None:
             PRIMARY KEY (a, b)
         );
         CREATE INDEX IF NOT EXISTS friends_b ON friends(b);
+        CREATE TABLE IF NOT EXISTS stats (
+            session TEXT PRIMARY KEY,      -- random per game launch
+            install TEXT NOT NULL,         -- random per install (user://stats.cfg); not tied to an account
+            day TEXT NOT NULL,             -- UTC date the session started
+            started REAL NOT NULL,
+            updated REAL NOT NULL,
+            version TEXT NOT NULL,
+            os TEXT NOT NULL,
+            secs REAL NOT NULL,
+            data TEXT NOT NULL             -- the rest of the report, JSON
+        );
+        CREATE INDEX IF NOT EXISTS stats_install ON stats(install);
+        CREATE INDEX IF NOT EXISTS stats_day ON stats(day);
     """)
     # columns added after the first release
     for table, col, decl in (("items", "owner", "INTEGER"), ("items", "version", "INTEGER NOT NULL DEFAULT 1"),
@@ -478,6 +497,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.admin(int(parts[3]), parts[4])
         if parts == ["api", "times"]:
             return self.post_time(ip)
+        if parts == ["api", "stats"]:
+            return self.post_stats(ip)
         if parts[:3] == ["api", "admin", "times"] and len(parts) == 5 and parts[3].isdigit() and parts[4] == "delete":
             if not self.is_admin():
                 return self.error(403, "admin only")
@@ -486,6 +507,47 @@ class Handler(BaseHTTPRequestHandler):
                 _db.commit()
             return self.reply(200, {"ok": True})
         self.error(404, "not found")
+
+    def post_stats(self, ip: str):
+        """One session's anonymous play stats (see the API notes). The IP is only used for the
+        in-memory rate limit, never stored."""
+        if not allow(ip, "stats", 20, 60.0):
+            return self.error(429, "slow down")
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > STATS_MAX:
+            return self.error(413, "too large")
+        body, err = self.body_json()
+        if err or not isinstance(body, dict):
+            return self.error(400, err or "bad json")
+        install, session = str(body.get("install", "")), str(body.get("session", ""))
+        if not (STATS_ID.fullmatch(install) and STATS_ID.fullmatch(session)):
+            return self.error(400, "bad id")
+        try:
+            secs = max(0.0, min(float(body.get("secs", 0)), 86400.0))
+        except (TypeError, ValueError):
+            return self.error(400, "bad secs")
+        rest = {}
+        for key in ("t", "maps", "n", "flags"):
+            part = body.get(key, {})
+            if not isinstance(part, dict) or len(part) > 40:
+                continue
+            clean = {}
+            for k, v in part.items():
+                if isinstance(v, bool) or (isinstance(v, (int, float)) and abs(v) < 1e7):
+                    clean[clean_text(k, 32, "?")] = v
+            rest[key] = clean
+        now = time.time()
+        day = time.strftime("%Y-%m-%d", time.gmtime(now))
+        version = clean_text(body.get("v", ""), 24, "?")
+        os_name = clean_text(body.get("os", ""), 16, "?")
+        with _db_lock:
+            _db.execute("INSERT INTO stats (session, install, day, started, updated, version, os, secs, data) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(session) DO UPDATE SET "
+                        "updated = excluded.updated, secs = excluded.secs, data = excluded.data "
+                        "WHERE stats.install = excluded.install",
+                        (session, install, day, now, now, version, os_name, secs, json.dumps(rest)))
+            _db.commit()
+        return self.reply(200, {"ok": True})
 
     def upload(self, ip: str):
         u = self.user()

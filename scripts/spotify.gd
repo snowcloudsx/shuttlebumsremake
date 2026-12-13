@@ -186,6 +186,7 @@ func _poll_server() -> void:
 		var msg := "Something went wrong. Go back to Loam and try again."
 		if path.begins_with("/callback"):
 			var q := _parse_query(path.get_slice("?", 1))
+			print("Spotify: browser came back (%s)" % ("code" if q.has("code") else "error=" + str(q.get("error", "?"))))
 			if str(q.get("state", "")) == _state_key and q.has("code"):
 				ok = true
 				msg = "Spotify is connected to Loam. You can close this tab and go back to the game."
@@ -249,6 +250,7 @@ func _on_token(result: int, code: int, _h: PackedStringArray, body: PackedByteAr
 		return
 	if code != 200 or not d is Dictionary or not d.has("access_token"):
 		var why := str(d.get("error", "")) if d is Dictionary else ""
+		print("Spotify: token request failed: HTTP %d %s" % [code, body.get_string_from_utf8().left(400)])
 		if why == "invalid_grant":
 			disconnect_account(false)
 			error = "Spotify sign-in ran out: connect again"
@@ -279,6 +281,10 @@ func _on_token(result: int, code: int, _h: PackedStringArray, body: PackedByteAr
 
 func _on_me(_r: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
 	if code != 200:
+		print("Spotify: /me HTTP %d %s" % [code, body.get_string_from_utf8().left(400)])
+		if code == 403:
+			error = _api_error(code, body)
+			changed.emit()
 		return
 	var d = JSON.parse_string(body.get_string_from_utf8())
 	if d is Dictionary:
@@ -341,7 +347,8 @@ func _on_poll(result: int, code: int, headers: PackedStringArray, body: PackedBy
 		429:
 			_backoff = clampf(float(_header(headers, "retry-after")), 5.0, 120.0)
 		_:
-			error = "Spotify error %d" % code
+			error = _api_error(code, body)
+			print("Spotify: /me/player HTTP %d %s" % [code, body.get_string_from_utf8().left(400)])
 			changed.emit()
 
 
@@ -440,7 +447,9 @@ func _on_cmd(_r: int, code: int, _h: PackedStringArray, body: PackedByteArray) -
 	if code == 401:
 		_access = ""
 	elif code == 403:
-		error = "Play / pause and skip need Spotify Premium"
+		print("Spotify: command HTTP 403 %s" % body.get_string_from_utf8().left(400))
+		var why := _api_error(code, body)
+		error = why if why.contains("dashboard") else "Play / pause and skip need Spotify Premium"
 	elif code == 404:
 		error = "Start Spotify on a device first"
 	elif code >= 400:
@@ -460,6 +469,17 @@ func position_now() -> float:
 
 
 # ---------------------------------------------------------------- bits
+
+## Spotify's reason in words. A 403 on reading usually means the account isn't on the app's
+## User Management list (the app is in development mode).
+static func _api_error(code: int, body: PackedByteArray) -> String:
+	var d = JSON.parse_string(body.get_string_from_utf8()) if body.size() > 0 else null
+	var msg := ""
+	if d is Dictionary and d.get("error") is Dictionary:
+		msg = str(d["error"].get("message", ""))
+	if code == 403 and (msg.to_lower().contains("registered") or msg.to_lower().contains("dashboard") or msg == ""):
+		return "This Spotify account isn't on the app's list yet (developer dashboard › User Management)"
+	return "Spotify %d: %s" % [code, msg] if msg != "" else "Spotify error %d" % code
 
 static func _header(headers: PackedStringArray, name: String) -> String:
 	for h in headers:

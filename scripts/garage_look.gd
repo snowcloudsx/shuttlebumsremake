@@ -112,6 +112,27 @@ const KITS := [
 	["Ice", {"top_style": 1, "top_pattern": 2, "top_a": "#f2f2ef", "top_b": "#a9d8ea",
 		"bottom_pattern": 1, "bottom_a": "#f2f2ef", "bottom_c": "#2a7de1", "gloves": "#f2f2ef",
 		"shoes": "#f2f2ef", "soles": "#2a7de1", "helmet": 1, "helmet_a": "#f2f2ef", "helmet_b": "#2a7de1"}],
+	# earned (Progress.UNLOCKS): rider level or a gold medal. Kept at the end so saved kit numbers stay put.
+	["Mud Season", {"top_style": 1, "top_pattern": 3, "top_a": "#6b4a2b", "top_b": "#c9a26b", "top_c": "#2a1c14",
+		"bottom_pattern": 3, "bottom_a": "#3a2a1c", "bottom_b": "#6b4a2b", "gloves": "#c9a26b",
+		"shoes": "#3a2a1c", "soles": "#c9a26b", "helmet": 0, "fh_shell_on": true, "fh_shell": "#6b4a2b",
+		"fh_accent_on": true, "fh_accent": "#c9a26b", "fh_finish": 3}],
+	["Night Shift", {"top_style": 1, "top_pattern": 1, "top_a": "#0e0f11", "top_b": "#39ff6a", "top_c": "#0e0f11",
+		"bottom_pattern": 1, "bottom_a": "#0e0f11", "bottom_c": "#39ff6a", "gloves": "#39ff6a",
+		"shoes": "#0e0f11", "soles": "#39ff6a", "helmet": 0, "fh_shell_on": true, "fh_shell": "#0e0f11",
+		"fh_accent_on": true, "fh_accent": "#39ff6a", "fh_clean": true, "fh_finish": 3}],
+	["Aurora", {"top_style": 1, "top_pattern": 10, "top_a": "#1fb5a5", "top_b": "#6a35b8",
+		"bottom_pattern": 2, "bottom_a": "#141a2e", "bottom_b": "#1fb5a5", "gloves": "#1fb5a5",
+		"shoes": "#141a2e", "soles": "#6a35b8", "helmet": 0, "fh_shell_on": true, "fh_shell": "#141a2e",
+		"fh_accent_on": true, "fh_accent": "#1fb5a5", "fh_finish": 1}],
+	["Loam Legend", {"top_style": 1, "top_pattern": 5, "top_a": "#151618", "top_b": "#d4743c", "top_c": "#e6b84a",
+		"bottom_pattern": 1, "bottom_a": "#151618", "bottom_c": "#e6b84a", "gloves": "#e6b84a",
+		"shoes": "#151618", "soles": "#d4743c", "helmet": 0, "fh_shell_on": true, "fh_shell": "#151618",
+		"fh_accent_on": true, "fh_accent": "#e6b84a", "fh_clean": true, "fh_finish": 1}],
+	["Podium", {"top_style": 1, "top_pattern": 4, "top_a": "#f2f2ef", "top_b": "#e6b84a", "top_c": "#151618",
+		"bottom_pattern": 1, "bottom_a": "#f2f2ef", "bottom_c": "#e6b84a", "gloves": "#e6b84a",
+		"shoes": "#f2f2ef", "soles": "#e6b84a", "helmet": 0, "fh_shell_on": true, "fh_shell": "#e6b84a",
+		"fh_accent_on": true, "fh_accent": "#f2f2ef", "fh_clean": true, "fh_finish": 1}],
 ]
 
 ## Stock bike paints.
@@ -131,6 +152,17 @@ const BIKE_KITS := [
 		"decal_on": true, "decal": "#e0559b", "fork_on": true, "fork": "#f2f2ef", "finish": 2}],
 	["Orange Crush", {"frame_on": true, "frame": "#f06a1d", "accent_on": false,
 		"decal_on": true, "decal": "#f2f2ef", "fork_on": true, "fork": "#151618", "finish": 1}],
+	# earned (Progress.UNLOCKS); kept at the end so saved paint numbers stay put
+	["Night Shift", {"frame_on": true, "frame": "#0e0f11", "accent_on": true, "accent": "#0e0f11",
+		"decal_on": true, "decal": "#39ff6a", "fork_on": true, "fork": "#0e0f11", "finish": 3}],
+	["Copper", {"frame_on": true, "frame": "#b06a3b", "accent_on": true, "accent": "#3a2a1c",
+		"decal_on": true, "decal": "#f2f2ef", "fork_on": true, "fork": "#151618", "finish": 1}],
+	["Aurora", {"frame_on": true, "frame": "#1fb5a5", "accent_on": true, "accent": "#6a35b8",
+		"decal_on": true, "decal": "#f2f2ef", "fork_on": true, "fork": "#141a2e", "finish": 1}],
+	["Legend", {"frame_on": true, "frame": "#151618", "accent_on": true, "accent": "#d4743c",
+		"decal_on": true, "decal": "#e6b84a", "fork_on": true, "fork": "#e6b84a", "finish": 1}],
+	["Podium Gold", {"frame_on": true, "frame": "#e6b84a", "accent_on": true, "accent": "#f2f2ef",
+		"decal_on": true, "decal": "#151618", "fork_on": true, "fork": "#f2f2ef", "finish": 1}],
 ]
 
 const RIDER_KEYS := ["name", "top_style", "top_pattern", "top_a", "top_b", "top_c", "bottom_pattern", "bottom_a",

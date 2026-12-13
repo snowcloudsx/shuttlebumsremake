@@ -25,7 +25,7 @@ var settings := {
 	"ride_motion": 0.8, "ride_volume": 0.8, "amb_volume": 0.7, "music_volume": 0.5,
 	"steer_sens": 1.0, "whip_strength": 1.0, "pop_strength": 1.0,
 	"invert_lean": false, "show_controls": true, "show_telemetry": false, "show_inputs": true,
-	"qe_whips": true, "air_controls": true, "legacy_turning": false, "susp_preset": 1, "left_stick_lean": false, "analog_whips": false, "invert_rear_stick": true, "music_app": false, "np_card": true, "ghost": true, "online": true, "show_riders": true,
+	"qe_whips": true, "air_controls": true, "legacy_turning": false, "susp_preset": 1, "left_stick_lean": false, "analog_whips": false, "build_whips": false, "invert_rear_stick": true, "music_app": false, "np_card": true, "xp_popups": true, "share_stats": true, "ghost": true, "online": true, "show_riders": true,
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true,
 	"pocket_pause": false, "misc_unlocked": false,
 }
@@ -276,6 +276,12 @@ func show_crash(msg: String) -> void:
 
 
 ## True while the pause menu, its settings page or the main menu is up.
+## Under PAUSED: the map, and your rider level (Progress).
+func _pause_line() -> String:
+	var lp := Progress.level_progress()
+	return "%s  ·  Rider level %d  ·  %d / %d XP" % [map_name, Progress.level(), lp.x, lp.y]
+
+
 func is_menu_open() -> bool:
 	return _menu.visible or _settings_page.visible or is_main_menu_open()
 
@@ -432,7 +438,7 @@ func _open_pause_page(page: String) -> void:
 	_pause_page_name = page
 	_refresh_pause_rows()
 	if _pause_sub:
-		_pause_sub.text = {"race": "Race", "online": "Online"}.get(page, map_name)
+		_pause_sub.text = {"race": "Race", "online": "Online"}.get(page, _pause_line())
 	if page != "":
 		for c in _pause_rows.get_children():
 			if c is Button and c.visible:
@@ -521,7 +527,7 @@ func toggle_menu() -> void:
 			st[3].text = "%.1f s" % _longest_air
 		_pause_map.text = map_name.to_upper()
 		_pause_page_name = ""
-		_pause_sub.text = map_name
+		_pause_sub.text = _pause_line()
 		_apply_pause_style()
 		_show_settings(false)
 		_now_page.hide()
@@ -1400,6 +1406,8 @@ func _build_settings() -> void:
 	_toggle(p, "Q / E whips", "qe_whips", "Whip with {key:whip_q|Q} and {key:whip_e|E} ({pad:whip_q|R stick} left / right on a controller).")
 	_toggle(p, "Analog whips", "analog_whips",
 		"In the air, how far you push the right stick sets how far the bike lays over. Off: any push lays it all the way.")
+	_toggle(p, "Hold-to-build whips", "build_whips",
+		"Keyboard: the longer you hold a whip key, the further the bike lays over. A tap is a small flick, a hold is a full whip, and it eases back when you let go. Controllers aren't affected.")
 	_toggle(p, "Lean on left stick", "left_stick_lean",
 		"Controller: lean forward / back with the left stick's up / down instead of the right stick's. How far you push sets how far you lean.")
 	var inv := _toggle(p, "Invert stick rear whip", "invert_rear_stick",
@@ -1422,6 +1430,7 @@ func _build_settings() -> void:
 	_slider(p, "Ambience", "amb_volume", 0.0, 1.0, 0.05, false, _percent, "Birds, trees and weather.")
 	_slider(p, "Music", "music_volume", 0.0, 1.0, 0.05, false, _percent, "Plays in the menus.")
 	_spotify_row(p)
+	_toggle(p, "Trick & XP popups", "xp_popups", "The trick card at the right edge: the trick you're doing, then CLEAN or BAILED, metres and XP. Off: only the level-up sticker, silent.")
 	_toggle(p, "Now playing on screen", "np_card", "What's playing on Spotify or your music app, small in the top-left corner while you ride.")
 	if MediaControl.supported():
 		_toggle(p, "Use my music app", "music_app",
@@ -1431,6 +1440,9 @@ func _build_settings() -> void:
 	p = _tab(pages, gi, "Multiplayer", "Riding with others and updates")
 	_toggle(p, "Ride online", "online", "Ride with others while signed in.")
 	_toggle(p, "Show other riders", "show_riders")
+	_toggle(p, "Share anonymous stats", "share_stats",
+		"Helps make Loam better: how long you play, what you spend the time on (riding, the Workshop, replays, the Garage), "
+		+ "which maps, keyboard or controller, and which options you use. No name, account, chat or IP address, just a random number for this install.")
 	if OS.has_feature("pc") and not OS.has_feature("web"):
 		_toggle(p, "Auto-update", "auto_update", "New versions download in the background.")
 

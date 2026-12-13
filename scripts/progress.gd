@@ -1,0 +1,805 @@
+class_name Progress
+extends CanvasLayer
+## Rider level and medals: something to work toward.
+##
+## XP comes from riding: distance (DIST_XP every DIST_STEP metres), tricks you land (whips scored
+## by how far the bike is laid over, 360s, flips; several in one air multiply), airtime, finishing a
+## race (FINISH_XP) and medals (the first time you reach each one on a track). A trick only pays once
+## the landing is ridden away (LAND_CHECK s without a crash); crash it and it shows BAILED. Levels need a little more XP each time (xp_for_level). New
+## levels and medals unlock stock kits in the Garage (UNLOCKS); nothing you had is ever taken away.
+##
+## Medals are per race track, measured against its record (the fastest time by someone other than
+## you): gold within 10%, silver 25%, bronze 50% (MEDAL_STEPS); with no one else's time yet,
+## finishing is bronze. The best medal you've earned on a track is kept
+## even if the record gets faster later. Only shared (ranked) tracks give medals.
+##
+## On screen (setting "Trick & XP popups"): a small tilted trick card at the right edge that builds the
+## trick's name as you do it ("RIGHT 360 LATE FLAT WHIP HIGH"), then gets a tag on landing (CLEAN /
+## BAILED, metres, XP counting up) and a
+## LEVEL UP sticker above it with a fanfare (the only sound). Both hug the right edge, kept small. Everything is kept in user://progress.cfg. One instance (main.gd); the Garage, race and pause
+## menu read it through the static functions.
+
+signal changed                    # XP, level or medals changed
+
+const SAVE := "user://progress.cfg"
+const DIST_STEP := 200.0
+const DIST_XP := 5
+const MIN_AIR := 0.6                         # seconds of air before airtime pays
+const AIR_XP := 10.0                         # per second of air
+const LAND_CHECK := 0.6                      # ride away this long without crashing for it to count
+## Whips: degrees the bike is laid over (peak), and the name for each step up.
+const WHIP_TIERS := [[25.0, "WHIP"], [45.0, "TWEAKED WHIP"], [65.0, "FLAT WHIP"], [80.0, "PANCAKE WHIP"]]
+const WHIP_XP := 0.004                       # × degrees²: 30° 4, 50° 10, 70° 20, 85° 29
+const SPIN_XP := 150                         # per 360
+const FLIP_XP := 250                         # per flip
+const COMBO_STEP := 0.5                      # each extra trick in one air adds ×0.5
+const CARD := Color("#d4743c")               # the trick card's stripe (Loam clay)
+const CARD_GOLD := Color("#e6b84a")          # PANCAKE whips, flips, 720s
+const CARD_BAIL := Color("#77706a")
+const CARD_PAPER := Color("#f1e7d3")         # the card itself: bone / trail-map paper
+const CARD_PAPER_BAIL := Color("#bdb6ac")
+const CARD_INK := Color("#1d1510")
+const TAG_BG := Color("#1e3328")             # the tag: forest green
+const GREEN := Color("#b5e35a")              # CLEAN (lime)
+const FINISH_XP := 30
+const MEDAL_XP := [0, 50, 100, 200]          # none, bronze, silver, gold (the first time)
+const MEDAL_NAMES := ["", "Bronze", "Silver", "Gold"]
+const MEDAL_COLORS := [Color.WHITE, Color("#cd8a52"), Color("#c9ced6"), Color("#f2c94c")]
+const MEDAL_STEPS := [0.0, 1.5, 1.25, 1.10]  # × the record: at or under this for bronze / silver / gold
+
+## What unlocks: [kind ("kit" rider, "bike" paint), index in GarageLook.KITS / BIKE_KITS, needs].
+## needs: a level (int), or "gold" (a gold medal on any track). Kits not listed are always open.
+const UNLOCKS := [
+	["kit", 13, 2], ["bike", 8, 3], ["kit", 14, 4], ["bike", 9, 5], ["kit", 15, 7],
+	["bike", 10, 8], ["kit", 16, 10], ["bike", 11, 10], ["kit", 17, "gold"], ["bike", 12, "gold"],
+]
+
+static var xp := 0
+static var medals := {}           # track id -> 1 bronze, 2 silver, 3 gold
+static var _loaded := false
+
+
+
+static func ensure_loaded() -> void:
+	if _loaded:
+		return
+	_loaded = true
+	var cf := ConfigFile.new()
+	if cf.load(SAVE) == OK:
+		xp = int(cf.get_value("rider", "xp", 0))
+		medals = cf.get_value("rider", "medals", {})
+
+
+static func _write() -> void:
+	var cf := ConfigFile.new()
+	cf.set_value("rider", "xp", xp)
+	cf.set_value("rider", "medals", medals)
+	cf.save(SAVE)
+
+
+## XP needed to go from level n to n + 1 (200, 300, 400, …).
+static func xp_for_level(n: int) -> int:
+	return 200 + 100 * (n - 1)
+
+
+static func level() -> int:
+	ensure_loaded()
+	return level_of(xp).x
+
+
+## XP into the current level, and the XP that level needs.
+static func level_progress() -> Vector2i:
+	ensure_loaded()
+	var l := level_of(xp)
+	return Vector2i(l.y, l.z)
+
+
+## For a total XP: (level, XP into it, XP it needs).
+static func level_of(total: int) -> Vector3i:
+	var n := 1
+	var left := total
+	while left >= xp_for_level(n):
+		left -= xp_for_level(n)
+		n += 1
+	return Vector3i(n, left, xp_for_level(n))
+
+
+static func has_gold() -> bool:
+	ensure_loaded()
+	return medals.values().has(3)
+
+
+## What a stock kit needs: "" when it's open, else e.g. "Level 4" or "A gold medal".
+static func lock_reason(kind: String, index: int) -> String:
+	for u: Array in UNLOCKS:
+		if u[0] == kind and int(u[1]) == index:
+			if str(u[2]) == "gold":
+				return "" if has_gold() else "Win a gold medal on any race track"
+			return "" if level() >= int(u[2]) else "Reach rider level %d" % int(u[2])
+	return ""
+
+
+static func medal_for(ms: int, record_ms: int) -> int:
+	if record_ms <= 0:
+		return 1                  # nobody else's time to beat yet: bronze for finishing
+	var m := 0
+	for i in range(1, 4):
+		if ms <= roundi(record_ms * MEDAL_STEPS[i]):
+			m = i
+	return m
+
+
+## The time each medal needs on a track whose record is record_ms: [bronze, silver, gold].
+static func medal_times(record_ms: int) -> Array[int]:
+	var out: Array[int] = []
+	for i in range(1, 4):
+		out.append(roundi(record_ms * MEDAL_STEPS[i]))
+	return out
+
+
+# ---------------------------------------------------------------- earning
+
+var main: Node
+var _dist := 0.0
+var _save_in := 0.0
+var _dirty := false
+# the jump in progress
+var _air := false
+var _air_t := 0.0
+var _takeoff_roll := 0.0
+var _roll_peak := 0.0                        # degrees, signed by side
+var _spin := 0.0                             # radians turned about the vertical
+var _flip := 0.0                             # radians turned nose over tail
+var _land_t := 0.0                           # > 0: checking the landing
+var _landed: Dictionary = {}                 # the jump waiting on a clean landing (_air_score + dist)
+var _takeoff_pos := Vector3.ZERO
+var _last_pos := Vector3.INF
+var _peak_t := 0.0                           # air time when the whip was deepest
+# on screen
+var _root: Control
+# the trick card: a tilted sticker right of the rider, with a tag hanging off its corner
+var _card_box: Control
+var _card_move: Control
+var _card: PanelContainer
+var _card_style: StyleBoxFlat
+var _card_text: Label
+var _tag: PanelContainer
+var _tag_status: Label
+var _tag_dist: Label
+var _tag_xp: Label
+var _card_tween: Tween
+var _card_name := ""
+var _banner: Control
+var _banner_card: PanelContainer
+var _banner_tag: PanelContainer
+var _banner_num: Label
+var _banner_sub: Label
+var _flash: ColorRect
+var _queue: Array = []                       # level-ups waiting: [level, unlocked text]
+var _banner_t := 0.0
+# sound
+var _players: Array[AudioStreamPlayer] = []
+var _next_player := 0
+var _notes := {}
+
+
+func _ready() -> void:
+	layer = 6
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	ensure_loaded()
+	_build_ui()
+	for i in 8:
+		var p := AudioStreamPlayer.new()
+		p.process_mode = Node.PROCESS_MODE_ALWAYS
+		add_child(p)
+		_players.append(p)
+
+
+func _popups_on() -> bool:
+	var hud = main.get("hud") if main else null
+	return hud == null or bool(hud.settings.get("xp_popups", true))
+
+
+## Called by Race at a ranked finish. Returns the medal earned on this run (0 none).
+func race_finished(track_id: String, ms: int, record_ms: int) -> int:
+	var m := medal_for(ms, record_ms)
+	var had := int(medals.get(track_id, 0))
+	var gold_before := has_gold()
+	if m > had:
+		medals[track_id] = m
+		var gain: int = MEDAL_XP[m] - MEDAL_XP[had] + FINISH_XP
+		_card_land("%s MEDAL" % MEDAL_NAMES[m].to_upper(), "PODIUM SET UNLOCKED" if m == 3 and not gold_before else "FINISH",
+			GREEN if m == 3 and not gold_before else Color.WHITE, "", gain, 2 + m, MEDAL_COLORS[m])
+		add_xp(gain, "medal")
+	else:
+		_card_land("FINISHED", "RACE", Color.WHITE, "", FINISH_XP, 1)
+		add_xp(FINISH_XP, "finish")
+	_dirty = true
+	_save_in = 0.0
+	changed.emit()
+	return m
+
+
+func add_xp(amount: int, _why: String) -> void:
+	if amount <= 0:
+		return
+	var before := level()
+	xp += amount
+	_dirty = true
+	var after := level()
+	for n in range(before + 1, after + 1):
+		var got := []
+		for u: Array in UNLOCKS:
+			if typeof(u[2]) == TYPE_INT and int(u[2]) == n:
+				var kits: Array = GarageLook.KITS if u[0] == "kit" else GarageLook.BIKE_KITS
+				got.append("%s %s" % [kits[int(u[1])][0], "kit" if u[0] == "kit" else "paint"])
+		_queue.append([n, ("Unlocked: " + ", ".join(got) + " in the Garage") if not got.is_empty() else "Keep riding for the next unlock"])
+	if after > before and main and main.get("net"):
+		main.net.look_changed()              # your level rides along with your outfit
+	changed.emit()
+
+
+func _riding() -> bool:
+	if main == null or bool(main.get("_auto")):
+		return false
+	var hud = main.get("hud")
+	if hud == null or hud.is_menu_open():
+		return false
+	for k in ["replay", "build"]:
+		var n = main.get(k)
+		if n and bool(n.get("active")):
+			return false
+	return true
+
+
+func _process(delta: float) -> void:
+	_animate(delta)
+	if main == null or not is_instance_valid(main):
+		return
+	var bike = main.get("bike")
+	if bike == null or not is_instance_valid(bike):
+		return
+	var ok: bool = _riding() and not bool(bike.get("is_crashed")) and not bool(bike.get("freeze"))
+	if _land_t > 0.0 and not _air:
+		_land_t -= delta
+		if bool(bike.get("is_crashed")):
+			_land_t = 0.0
+			if not _landed.is_empty():
+				_bail()
+			_landed = {}
+		elif _land_t <= 0.0:
+			_pay_landing()
+	if not ok:
+		if _air and _land_t <= 0.0:
+			_card_out()
+		_air = false
+		return
+	var v: Vector3 = bike.linear_velocity
+	if v.length() > 2.0:
+		_dist += v.length() * minf(delta, 0.1)
+		if _dist >= DIST_STEP:
+			_dist -= DIST_STEP
+			add_xp(DIST_XP, "distance")
+	_track_air(bike, delta)
+
+
+# ---------------------------------------------------------------- tricks
+
+static func _roll_of(b: Basis) -> float:
+	var fwd := -b.z
+	var lvl := Vector3.UP - fwd * fwd.y
+	if lvl.length_squared() < 0.04:
+		return 0.0
+	return rad_to_deg(lvl.normalized().signed_angle_to(b.y, fwd))
+
+
+func _track_air(bike: Node3D, delta: float) -> void:
+	var since := float(bike.get("since_ground"))
+	var b := bike.global_transform.basis
+	# a reset (R) or any teleport mid-air or mid-landing is not a landing: drop the trick
+	var jumped := _last_pos.distance_to(bike.global_position) > maxf(6.0, bike.linear_velocity.length() * delta * 4.0)
+	_last_pos = bike.global_position
+	if jumped:
+		_air = false
+		_landed = {}
+		_land_t = 0.0
+		_card_out()
+		return
+	if not _air:
+		if since > 0.15:
+			_air = true
+			_air_t = since
+			_takeoff_roll = _roll_of(b)
+			_takeoff_pos = bike.global_position
+			_roll_peak = 0.0
+			_peak_t = 0.0
+			_spin = 0.0
+			_flip = 0.0
+		return
+	if since < 0.05:
+		_air = false
+		_on_land(bike.global_position)
+		return
+	_air_t = since
+	var w: Vector3 = bike.angular_velocity
+	_spin += w.dot(Vector3.UP) * delta
+	_flip += w.dot(b.x) * delta
+	if absf(-b.z.y) < 0.8 and absf(_flip) < deg_to_rad(60.0):
+		var r := _roll_of(b)
+		# off a leaned take-off (a berm) only what you add counts
+		var added := r - _takeoff_roll * 0.7 if signf(r) == signf(_takeoff_roll) else r
+		if absf(added) > absf(_roll_peak):
+			if absf(added) > absf(_roll_peak) + 4.0:
+				_peak_t = _air_t                 # when the whip got (nearly) its deepest
+			_roll_peak = added
+	var sc := _air_score(false)
+	if sc.name != "" and _popups_on():
+		_card_live(sc)
+
+
+## This air so far as one trick: {name, xp, tier 0..4, tricks}. The name is built the way riders
+## say it: side, flip, spin, LATE, whip, HIGH ("RIGHT 360 LATE FLAT WHIP HIGH"); name "" when
+## nothing counts yet. `landed` adds what's only known at the end (LATE, airtime).
+func _air_score(landed: bool) -> Dictionary:
+	var words: Array[String] = []
+	var gain := 0.0
+	var tricks := 0
+	var tier := 0
+	var deg := absf(_roll_peak)
+	var wt := -1
+	for i in WHIP_TIERS.size():
+		if deg >= WHIP_TIERS[i][0]:
+			wt = i
+	var whip := wt >= 0 and _air_t >= 0.3
+	var spins := floori((absf(_spin) + deg_to_rad(50.0)) / TAU)
+	var flips := floori((absf(_flip) + deg_to_rad(60.0)) / TAU)
+	if whip:
+		words.append("RIGHT" if _roll_peak > 0.0 else "LEFT")
+	elif spins > 0:
+		words.append("LEFT" if _spin > 0.0 else "RIGHT")
+	if flips > 0:
+		words.append(["", "", "DOUBLE ", "TRIPLE "][mini(flips, 3)] + ("BACKFLIP" if _flip > 0.0 else "FRONTFLIP"))
+		gain += FLIP_XP * flips * flips
+		tricks += 1
+		tier = 4
+	if spins > 0:
+		words.append(str(spins * 360))
+		gain += SPIN_XP * spins * spins
+		tricks += 1
+		tier = maxi(tier, mini(2 + spins, 4))
+	if whip:
+		if landed and _air_t > 0.7 and _peak_t > 0.6 * _air_t:
+			words.append("LATE")
+			gain += 3
+		words.append(WHIP_TIERS[wt][1])
+		gain += WHIP_XP * deg * deg
+		tricks += 1
+		tier = maxi(tier, wt + 1)
+	if landed and _air_t >= MIN_AIR:
+		gain += _air_t * AIR_XP
+	if tricks > 0:
+		if _air_t >= 1.6:
+			words.append("SKY HIGH" if _air_t >= 2.6 else "HIGH")
+	elif landed and _air_t >= 1.2:
+		words.append("HUGE AIR" if _air_t >= 2.2 else "BIG AIR")
+	return {"name": " ".join(words), "xp": roundi(gain), "tier": tier, "tricks": tricks}
+
+
+func _on_land(at: Vector3) -> void:
+	var sc := _air_score(true)
+	sc["dist"] = Vector2(at.x - _takeoff_pos.x, at.z - _takeoff_pos.z).length()
+	if sc.xp <= 0:
+		if _land_t <= 0.0:
+			_card_out()
+		return
+	# a bounce while the last landing is still being checked adds to it rather than replacing it
+	if _land_t > 0.0 and not _landed.is_empty():
+		var was: Dictionary = _landed
+		if sc.name != "" and was.name != "":
+			sc.name = was.name + " TO " + sc.name
+		elif sc.name == "":
+			sc.name = was.name
+		sc.xp += was.xp
+		sc.tricks += was.tricks
+		sc.tier = maxi(sc.tier, was.tier)
+		sc.dist += was.dist
+	_landed = sc
+	_land_t = LAND_CHECK
+	if sc.name != "" and _popups_on():
+		_card_live(sc)
+
+
+func _pay_landing() -> void:
+	_land_t = 0.0
+	if _landed.is_empty():
+		return
+	var sc: Dictionary = _landed
+	_landed = {}
+	var mult := 1.0 + COMBO_STEP * maxi(int(sc.tricks) - 1, 0)
+	var gain := roundi(sc.xp * mult)
+	if sc.name != "":                          # a small hop just fills the bar
+		var status := "CLEAN" if mult <= 1.0 else "CLEAN ×%s" % str(snappedf(mult, 0.5)).trim_suffix(".0")
+		_card_land(sc.name, status, GREEN, "%d M" % roundi(sc.dist), gain, int(sc.tier))
+	add_xp(gain, "tricks")
+
+
+func _bail() -> void:
+	if not _popups_on() or _landed.get("name", "") == "":
+		_card_out()
+		return
+	_card_land(_landed.name, "BAILED", Color("#ff6b5a"), "", 0, -1)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_PREDELETE:
+		if _dirty:
+			_write()
+
+
+# ---------------------------------------------------------------- sound
+
+## A bell-ish note (sine with a little 2nd and 3rd harmonic, quick attack, ringing decay).
+func _note(freq: float, dur: float, gain := 0.6) -> void:
+	if not _popups_on():
+		return
+	var key := "%d:%d" % [roundi(freq), roundi(dur * 100)]
+	if not _notes.has(key):
+		var rate := 44100
+		var n := int(rate * dur)
+		var data := PackedByteArray()
+		data.resize(n * 2)
+		for k in n:
+			var t := float(k) / rate
+			var env := minf(1.0, t / 0.004) * exp(-t * 7.0 / dur) * minf(1.0, (n - k) / 300.0)
+			var s := sin(TAU * freq * t) + 0.35 * sin(TAU * freq * 2.0 * t) * exp(-t * 18.0) + 0.12 * sin(TAU * freq * 3.0 * t)
+			data.encode_s16(k * 2, int(clampf(9000.0 * env * s, -32000.0, 32000.0)))
+		var w := AudioStreamWAV.new()
+		w.format = AudioStreamWAV.FORMAT_16_BITS
+		w.mix_rate = rate
+		w.data = data
+		_notes[key] = w
+	var p := _players[_next_player]
+	_next_player = (_next_player + 1) % _players.size()
+	p.stream = _notes[key]
+	var hud = main.get("hud") if main else null
+	var vol := float(hud.settings.get("ride_volume", 0.8)) if hud else 0.8
+	p.volume_db = linear_to_db(maxf(gain * vol, 0.001))
+	p.play()
+
+
+## Notes one after another (step s apart), the last one ringing.
+func _chord(freqs: Array, step: float, gain: float) -> void:
+	for i in freqs.size():
+		var last := i == freqs.size() - 1
+		if i == 0:
+			_note(freqs[i], 0.5 if last else 0.22, gain)
+		else:
+			get_tree().create_timer(step * i, true).timeout.connect(_note.bind(freqs[i], 0.7 if last else 0.22, gain))
+
+
+# ---------------------------------------------------------------- on screen
+
+func _build_ui() -> void:
+	_root = Control.new()
+	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_root)
+
+	_flash = ColorRect.new()
+	_flash.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_flash.color = Color(1.0, 0.85, 0.55, 0.0)
+	_root.add_child(_flash)
+
+	_build_card()
+
+	# LEVEL UP: a dark sticker left of the rider (the trick card is on the right), tag underneath
+	_banner = Control.new()
+	_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_banner.anchor_left = 0.975
+	_banner.anchor_right = 0.975
+	_banner.anchor_top = 0.24
+	_banner.anchor_bottom = 0.24
+	_banner.rotation = deg_to_rad(2.0)
+	_banner.modulate.a = 0.0
+	_root.add_child(_banner)
+	_banner_card = PanelContainer.new()
+	var bs := StyleBoxFlat.new()
+	bs.bg_color = Color("#15110e")
+	bs.set_corner_radius_all(3)
+	bs.content_margin_left = 9
+	bs.content_margin_right = 9
+	bs.content_margin_top = 2
+	bs.content_margin_bottom = 4
+	bs.shadow_color = Color(0, 0, 0, 0.45)
+	bs.shadow_size = 1
+	bs.shadow_offset = Vector2(2, 3)
+	bs.border_width_bottom = 4
+	bs.border_color = CARD
+	_banner_card.add_theme_stylebox_override("panel", bs)
+	_banner_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_banner.add_child(_banner_card)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
+	_banner_card.add_child(row)
+	var words := Label.new()
+	words.text = "LEVEL\nUP"
+	words.add_theme_font_override("font", _slant_font())
+	words.add_theme_font_size_override("font_size", 14)
+	words.add_theme_constant_override("line_spacing", -7)
+	words.add_theme_color_override("font_color", Color("#f3ead8"))
+	words.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(words)
+	_banner_num = Label.new()
+	_banner_num.add_theme_font_override("font", _slant_font())
+	_banner_num.add_theme_font_size_override("font_size", 38)
+	_banner_num.add_theme_color_override("font_color", CARD)
+	row.add_child(_banner_num)
+	_banner_tag = PanelContainer.new()
+	var bt := StyleBoxFlat.new()
+	bt.bg_color = TAG_BG
+	bt.set_corner_radius_all(2)
+	bt.content_margin_left = 7
+	bt.content_margin_right = 7
+	bt.content_margin_top = 1
+	bt.content_margin_bottom = 2
+	_banner_tag.add_theme_stylebox_override("panel", bt)
+	_banner_tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_banner.add_child(_banner_tag)
+	_banner_sub = Label.new()
+	_banner_sub.add_theme_font_override("font", _slant_font())
+	_banner_sub.add_theme_font_size_override("font_size", 10)
+	_banner_sub.add_theme_color_override("font_color", GREEN)
+	_banner_tag.add_child(_banner_sub)
+
+
+var _slant: FontVariation
+
+
+## Barlow Condensed ExtraBold, slanted: the trick card and level sticker lettering.
+func _slant_font() -> FontVariation:
+	if _slant == null:
+		_slant = FontVariation.new()
+		_slant.base_font = load("res://assets/fonts/BarlowCondensed-ExtraBold.ttf")
+		_slant.variation_transform = Transform2D(Vector2(1, 0), Vector2(-0.2, 1), Vector2.ZERO)
+		_slant.spacing_glyph = 2
+	return _slant
+
+
+func _label(text: String, size: int, colour: Color, bold: bool) -> Label:
+	var l := UiStyle.shadow(UiStyle.label(text, size, colour))
+	if bold:
+		l.add_theme_font_override("font", UiStyle.bold_font())
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_constant_override("outline_size", 8 if size > 20 else 5)
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.55))
+	return l
+
+
+## Centred across the screen at `y` (0 top, 1 bottom), scaling about its own middle.
+func _centre(c: Control, y: float) -> void:
+	c.anchor_left = 0.5
+	c.anchor_right = 0.5
+	c.anchor_top = y
+	c.anchor_bottom = y
+	c.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	c.grow_vertical = Control.GROW_DIRECTION_BOTH
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	c.resized.connect(func() -> void: c.pivot_offset = c.size / 2.0)
+	_root.add_child(c)
+
+
+func _build_card() -> void:
+	var font := _slant_font()
+	_card_box = Control.new()
+	_card_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_card_box.anchor_left = 0.975
+	_card_box.anchor_right = 0.975
+	_card_box.anchor_top = 0.4
+	_card_box.anchor_bottom = 0.36
+	_card_box.rotation = deg_to_rad(2.0)
+	_card_box.modulate.a = 0.0
+	_root.add_child(_card_box)
+	_card_move = Control.new()             # slides the card off (the box keeps its anchors)
+	_card_move.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_card_box.add_child(_card_move)
+
+	_card = PanelContainer.new()
+	_card_style = StyleBoxFlat.new()
+	_card_style.bg_color = CARD_PAPER
+	_card_style.border_color = CARD
+	_card_style.border_width_left = 6
+	_card_style.set_corner_radius_all(2)
+	_card_style.content_margin_left = 9
+	_card_style.content_margin_right = 9
+	_card_style.content_margin_top = 2
+	_card_style.content_margin_bottom = 4
+	_card_style.shadow_color = Color(0, 0, 0, 0.45)
+	_card_style.shadow_size = 1
+	_card_style.shadow_offset = Vector2(2, 3)
+	_card.add_theme_stylebox_override("panel", _card_style)
+	_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_card_move.add_child(_card)
+	_card_text = Label.new()
+	_card_text.add_theme_font_override("font", font)
+	_card_text.add_theme_font_size_override("font_size", 17)
+	_card_text.add_theme_color_override("font_color", CARD_INK)
+	_card_text.add_theme_constant_override("line_spacing", -5)
+	_card_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_card.add_child(_card_text)
+
+	_tag = PanelContainer.new()
+	var ts := StyleBoxFlat.new()
+	ts.bg_color = TAG_BG
+	ts.set_corner_radius_all(2)
+	ts.content_margin_left = 6
+	ts.content_margin_right = 6
+	ts.content_margin_top = 1
+	ts.content_margin_bottom = 2
+	_tag.add_theme_stylebox_override("panel", ts)
+	_tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_card_move.add_child(_tag)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 6)
+	_tag.add_child(h)
+	_tag_status = Label.new()
+	_tag_dist = Label.new()
+	_tag_xp = Label.new()
+	for l: Label in [_tag_status, _tag_dist, _tag_xp]:
+		l.add_theme_font_override("font", font)
+		l.add_theme_font_size_override("font_size", 11)
+		h.add_child(l)
+	_tag_dist.add_theme_color_override("font_color", CARD_PAPER)
+	_tag_xp.add_theme_color_override("font_color", CARD_GOLD)
+	_tag.hide()
+
+
+## The name in one or two lines (split near the middle once it gets long).
+static func _card_lines(name: String) -> String:
+	if name.length() <= 20:
+		return name
+	var words := name.split(" ")
+	var best := ""
+	var best_d := 999
+	for i in range(1, words.size()):
+		var a := " ".join(words.slice(0, i))
+		var d := absi(a.length() - (name.length() - a.length() - 1))
+		if d < best_d:
+			best_d = d
+			best = a + "\n" + " ".join(words.slice(i))
+	return best
+
+
+## Lay the card out round its anchor, and hang the tag off its bottom right corner.
+func _card_layout() -> void:
+	_card.reset_size()
+	_card.position = Vector2(-_card.size.x, -_card.size.y / 2.0)
+	_tag.reset_size()
+	_tag.position = Vector2(_card.position.x + 12.0, _card.position.y + _card.size.y - 4.0)
+	_tag.pivot_offset = _tag.size / 2.0
+
+
+func _set_card(name: String, colour: Color) -> bool:
+	var lines := _card_lines(name)
+	var changed := lines != _card_text.text
+	_card_text.text = lines
+	_card_name = name
+	_card_style.border_color = colour
+	_card_style.bg_color = CARD_PAPER_BAIL if colour == CARD_BAIL else CARD_PAPER
+	_card_layout()
+	return changed
+
+
+## In the air: the card builds up as the trick does (no tag until it lands).
+func _card_live(sc: Dictionary) -> void:
+	var colour := CARD_GOLD if int(sc.tier) >= 4 else CARD
+	var showing := _card_box.modulate.a > 0.5 and not _tag.visible
+	if not showing:
+		if _card_tween:
+			_card_tween.kill()
+		_tag.hide()
+		_set_card(sc.name, colour)
+		_card_box.modulate.a = 1.0
+		_card_move.position = Vector2.ZERO
+		_card_box.scale = Vector2.ONE * 0.7
+		_card_box.rotation = deg_to_rad(5.0)
+		_card_tween = create_tween().set_parallel()
+		_card_tween.tween_property(_card_box, "scale", Vector2.ONE, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		_card_tween.tween_property(_card_box, "rotation", deg_to_rad(2.0), 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	elif sc.name != _card_name:
+		# a new word: a little punch and a tick
+		_set_card(sc.name, colour)
+		if _card_tween:
+			_card_tween.kill()
+		_card_box.scale = Vector2.ONE * 1.04
+		_card_tween = create_tween()
+		_card_tween.tween_property(_card_box, "scale", Vector2.ONE, 0.16).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+## Landed (or bailed / a race result): the tag drops in with the status, distance and XP counting
+## up, the card holds a moment and slides off. tier -1 greys the card out (bailed).
+func _card_land(name: String, status: String, status_colour: Color, dist: String, gain: int, tier: int,
+		colour: Color = Color(0, 0, 0, 0)) -> void:
+	if not _popups_on():
+		return
+	if _card_tween:
+		_card_tween.kill()
+	if colour.a == 0.0:
+		colour = CARD_BAIL if tier < 0 else (CARD_GOLD if tier >= 4 else CARD)
+	_tag_status.text = status
+	_tag_status.add_theme_color_override("font_color", status_colour)
+	_tag_dist.text = dist
+	_tag_dist.visible = dist != ""
+	_tag_xp.text = "+0 XP"
+	_tag_xp.visible = gain > 0
+	_tag.show()
+	_set_card(name, colour)
+	_card_box.modulate.a = 1.0
+	_card_move.position = Vector2.ZERO
+	_card_box.rotation = deg_to_rad(2.0)
+	var tw := create_tween()
+	_card_tween = tw
+	if tier < 0:
+		tw.tween_property(_card_box, "rotation", deg_to_rad(4.0), 0.18).set_trans(Tween.TRANS_QUAD)
+	else:
+		_card_box.scale = Vector2.ONE * (1.06 + 0.02 * tier)
+		tw.tween_property(_card_box, "scale", Vector2.ONE, 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_tag.scale = Vector2(1.3, 1.3)
+	tw.parallel().tween_property(_tag, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT).set_delay(0.06)
+	if gain > 0:
+		tw.parallel().tween_method(func(v: float) -> void:
+			_tag_xp.text = "+%d XP" % roundi(v)
+			_card_layout(), 0.0, float(gain), 0.45 + 0.08 * maxi(tier, 0)).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(1.3 + 0.15 * maxi(tier, 0))
+	tw.tween_property(_card_move, "position:x", 70.0, 0.35).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.parallel().tween_property(_card_box, "modulate:a", 0.0, 0.35)
+
+
+## Nothing landed worth showing (or riding stopped): the card just fades.
+func _card_out() -> void:
+	if _card_box.modulate.a <= 0.0 or _tag.visible:
+		return
+	if _card_tween:
+		_card_tween.kill()
+	_card_tween = create_tween()
+	_card_tween.tween_property(_card_box, "modulate:a", 0.0, 0.2)
+
+
+func _flash_screen(a: float) -> void:
+	var tw := create_tween()
+	_flash.color.a = a
+	tw.tween_property(_flash, "color:a", 0.0, 0.35)
+
+
+func _animate(delta: float) -> void:
+	# LEVEL UP banners, one at a time
+	if _banner_t > 0.0:
+		_banner_t -= delta
+		if _banner_t <= 0.4:
+			_banner.modulate.a = maxf(0.0, _banner_t / 0.4)
+		return
+	if _queue.is_empty():
+		return
+	# several levels at once: one banner for the highest, with everything they unlocked
+	var top_level := 0
+	var unlocked := []
+	for q: Array in _queue:
+		top_level = maxi(top_level, int(q[0]))
+		if str(q[1]).begins_with("Unlocked: "):
+			unlocked.append(str(q[1]).trim_prefix("Unlocked: ").trim_suffix(" in the Garage"))
+	_queue.clear()
+	_banner_num.text = str(top_level)
+	_banner_sub.text = ("UNLOCKED  " + ", ".join(unlocked)).to_upper() if not unlocked.is_empty() else "KEEP RIDING"
+	_banner_card.reset_size()
+	_banner_card.position = Vector2(-_banner_card.size.x, -_banner_card.size.y / 2.0)
+	_banner_tag.reset_size()
+	_banner_tag.position = Vector2(_banner_card.position.x + _banner_card.size.x - _banner_tag.size.x, _banner_card.position.y + _banner_card.size.y - 4.0)
+	_banner.modulate.a = 1.0
+	_banner.scale = Vector2.ONE * 0.4
+	var tw := create_tween()
+	tw.tween_property(_banner, "scale", Vector2.ONE, 0.45).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
+	_banner_t = 3.2
+	# fanfare: a run up the major chord, then the chord rings
+	_chord([392.0, 523.25, 659.25, 783.99, 1046.5], 0.075, 0.7)
+	for f: float in [1046.5, 1318.5, 1567.98]:
+		get_tree().create_timer(0.42, true).timeout.connect(_note.bind(f, 1.3, 0.35))

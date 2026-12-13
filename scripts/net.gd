@@ -82,10 +82,12 @@ func rider_count() -> int:
 	return players.size() + (1 if state == State.ONLINE else 0)
 
 
+## Names for the Tab list, each with their rider level when they send one ("lvl" in the look).
 func rider_names() -> Array[String]:
 	var out: Array[String] = []
 	for p: Dictionary in players.values():
-		out.append(str(p.name))
+		var lv := int((p.look as Dictionary).get("lvl", 0))
+		out.append(str(p.name) + ("   LV %d" % lv if lv > 0 else ""))
 	out.sort()
 	return out
 
@@ -216,6 +218,7 @@ func _my_look() -> Dictionary:
 	for k: String in GarageLook.RIDER_KEYS + GarageLook.BIKE_KEYS:
 		if k != "name" and look.has(k):
 			out[k] = look[k]
+	out["lvl"] = Progress.level()        # shown on your name tag and in the Tab list
 	# painted / uploaded artwork: the look names it by hash, the pictures follow as "art"
 	_art_out = {}
 	for layer: String in GarageLook.ART:

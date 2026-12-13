@@ -7,7 +7,7 @@
 - files whose sha256 matches the live copy are hard-linked into the new site instead of uploaded
   (the 39 MB engine .wasm only changes with the Godot version); changed ones go up gzip-compressed
 - staged in /srv/mtb/web.new, checked, then swapped in; the old site is kept as /srv/mtb/web.prev
-  (the desktop downloads and download page inside the web root carry over)
+  (the desktop downloads, the download page and the Spotify callback page inside the web root carry over)
 """
 import gzip, hashlib, io, os, re, shutil, subprocess, sys, time
 
@@ -92,7 +92,7 @@ def main():
     bad = [f for f in files if check.get(f) != files[f]]
     if bad:
         sys.exit(f"CHECKSUM MISMATCH, not swapping: {bad}")
-    run(f"for d in desktop download; do [ -d {SITE}/$d ] && cp -al {SITE}/$d {SITE}.new/; done; true")
+    run(f"for d in desktop download spotify-connect; do [ -d {SITE}/$d ] && cp -al {SITE}/$d {SITE}.new/; done; true")
     run(f"cd /srv/mtb && rm -rf web.prev && (test -d web && mv web web.prev || true) && mv web.new web && chmod -R a+rX web")
     code = run(f"curl -s -o /dev/null -w '%{{http_code}}' --resolve {DOMAIN}:443:127.0.0.1 https://{DOMAIN}/")
     c.close()

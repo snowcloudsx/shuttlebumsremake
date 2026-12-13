@@ -19,6 +19,7 @@ var _rider: RiderSkin
 var _parts: Array[Node3D] = []
 var _paint := {}
 var _tag: Label3D
+var _lvl_tag: Label3D
 var _style := {}
 var _look := {}
 var _art := {}                    # layer -> ImageTexture: their painted / uploaded artwork
@@ -51,6 +52,20 @@ func build(src: Bike, look: Dictionary, who: String) -> void:
 	_tag.visibility_range_end = TAG_FAR
 	_tag.text = who
 	add_child(_tag)
+	# their rider level (Progress), small above the name
+	_lvl_tag = Label3D.new()
+	_lvl_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_lvl_tag.fixed_size = true
+	_lvl_tag.pixel_size = 0.0011
+	_lvl_tag.font_size = 19
+	_lvl_tag.outline_size = 8
+	_lvl_tag.outline_modulate = Color(0, 0, 0, 0.7)
+	_lvl_tag.modulate = UiStyle.ORANGE
+	_lvl_tag.no_depth_test = true
+	_lvl_tag.render_priority = 10
+	_lvl_tag.visibility_range_end = TAG_FAR
+	_lvl_tag.offset = Vector2(0, 30)
+	_tag.add_child(_lvl_tag)
 	set_look(look)
 
 
@@ -69,6 +84,9 @@ func set_look(look: Dictionary) -> void:
 		_finish(_rider)
 		_shadows = true           # new meshes cast shadows; pose() turns them off again if far
 	_look = look
+	if _lvl_tag:
+		var lv := int(look.get("lvl", 0))
+		_lvl_tag.text = ("LV %d" % lv) if lv > 0 else ""
 	var mats := _rider.own_mats
 	GarageLook.apply_rider_to(look, func(key: String) -> Material: return mats.get(key), false, _art)
 	Bike.paint_tree(_bike, look, _paint)

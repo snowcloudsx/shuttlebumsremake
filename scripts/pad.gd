@@ -388,3 +388,31 @@ func _make_cursor() -> Control:
 		c.draw_arc(Vector2(11, 11), 9.0, 0.0, TAU, 24, Color.WHITE, 2.0)
 		c.draw_circle(Vector2(11, 11), 2.0, Color.WHITE))
 	return c
+
+
+# ---------------------------------------------------------------- steady stick reading
+
+const STICK_DEAD := 0.24          # past this a stick counts (worn sticks drift to ~0.2 at rest)
+static var _stick_live := {}      # "<device>:<axis x>" -> true once seen resting near the middle
+
+
+## One stick of one controller, -1..1 each way, with drift and stuck devices left out: a stick only
+## counts after it's been seen resting near the middle (a device that reports an axis stuck at
+## an end, like some wheels, pedals, flight sticks and RGB / tablet drivers, never does), and the
+## dead zone is rescaled so a gentle push still starts gently. which: JOY_AXIS_LEFT_X or RIGHT_X.
+static func stick(device: int, which: JoyAxis) -> Vector2:
+	var v := Vector2(Input.get_joy_axis(device, which), Input.get_joy_axis(device, which + 1))
+	return steady("%d:%d" % [device, which], v)
+
+
+## Pad.stick's filter on a raw value (key: which stick of which device).
+static func steady(key: String, v: Vector2) -> Vector2:
+	if not _stick_live.has(key):
+		if v.length() < STICK_DEAD * 0.75:
+			_stick_live[key] = true
+		return Vector2.ZERO
+	var l := v.length()
+	if l <= STICK_DEAD:
+		return Vector2.ZERO
+	return v * (minf((l - STICK_DEAD) / (1.0 - STICK_DEAD), 1.0) / l)
+

@@ -940,6 +940,24 @@ func _section(t: String) -> void:
 
 ## The stock kits as one dropdown ("Custom" shows when you've changed anything).
 func _kits(label: String, kits: Array, key: String, use: Callable) -> void:
+	# rider level, and what the next level unlocks (Progress)
+	var lp := Progress.level_progress()
+	var lv := _text("RIDER LEVEL %d  ·  %d / %d XP" % [Progress.level(), lp.x, lp.y], 14, ORANGE)
+	lv.add_theme_font_override("font", UiStyle.bold_font())
+	_list.add_child(lv)
+	var bar := ProgressBar.new()
+	bar.show_percentage = false
+	bar.custom_minimum_size = Vector2(0, 4)
+	bar.max_value = lp.y
+	bar.value = lp.x
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(1, 1, 1, 0.12)
+	var fg := StyleBoxFlat.new()
+	fg.bg_color = ORANGE
+	bar.add_theme_stylebox_override("background", bg)
+	bar.add_theme_stylebox_override("fill", fg)
+	_list.add_child(bar)
+	var kind := "kit" if key == "kit" else "bike"
 	var row := HBoxContainer.new()
 	var l := _text(label, 16, Color.WHITE)
 	l.custom_minimum_size = Vector2(150, 0)
@@ -948,8 +966,11 @@ func _kits(label: String, kits: Array, key: String, use: Callable) -> void:
 	ob.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ob.custom_minimum_size.y = 40
 	ob.add_theme_font_size_override("font_size", 16)
-	for k: Array in kits:
-		ob.add_item(k[0])
+	for i in kits.size():
+		var why := Progress.lock_reason(kind, i)
+		ob.add_item(kits[i][0] if why == "" else "%s  ·  %s" % [kits[i][0], why])
+		if why != "":
+			ob.set_item_disabled(i, true)        # earned by riding: Progress.UNLOCKS
 	var current := int(_look[key])
 	if current < 0:
 		ob.add_item("Custom")
@@ -957,7 +978,7 @@ func _kits(label: String, kits: Array, key: String, use: Callable) -> void:
 	else:
 		ob.select(clampi(current, 0, kits.size() - 1))
 	ob.item_selected.connect(func(i: int) -> void:
-		if i >= kits.size():
+		if i >= kits.size() or Progress.lock_reason(kind, i) != "":
 			return
 		use.call(i)
 		_changed()

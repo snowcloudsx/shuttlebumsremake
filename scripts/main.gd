@@ -24,6 +24,7 @@ const MUSIC_FADE_OUT := 1.0
 var _music_volume := 0.5     # the Music slider (Settings > Sound)
 var _music_fade := 0.0       # 0 = silent .. 1 = full volume
 var music_hold := false      # paused with the pause menu player's play / pause
+var progress: Progress          # rider XP, levels and race medals (unlock Garage kits)
 var media: MediaControl      # Settings > Sound > Use my music app (Spotify etc. on this computer)
 var build: BuildMode
 var ride_audio: RideAudio
@@ -547,6 +548,14 @@ func _setup_env() -> void:
 		add_child(music)
 		music.play()
 		music.stream_paused = true     # _update_music fades it in when a menu opens
+	progress = Progress.new()
+	progress.name = "Progress"
+	progress.main = self
+	add_child(progress)
+	var stats := PlayStats.new()            # Settings > Online > Share anonymous stats
+	stats.name = "PlayStats"
+	stats.main = self
+	add_child(stats)
 	media = MediaControl.new()
 	media.name = "MediaControl"
 	media.process_mode = Node.PROCESS_MODE_ALWAYS    # the pause menu's player works it while paused
@@ -654,6 +663,39 @@ func _setup_input() -> void:
 	_add_action("music_prev", [_key(KEY_F7)])
 	_add_action("music_play_pause", [_key(KEY_F8)])
 	_add_action("music_next", [_key(KEY_F9)])
+
+
+# ------------------------------------------------------------------ keyboard hold-to-build whips
+
+## Settings > Controls > Options > Hold-to-build whips: on a keyboard a whip key builds up the
+## longer it's held (a tap is a small flick, about WHIP_BUILD s is all the way over) and eases
+## back when let go, so keys get the in-between whips a stick has. Only for whips coming from the
+## keyboard: a controller's stick and bumpers stay as they are.
+const WHIP_BUILD := 0.3           # s from nothing to a full whip while held
+const WHIP_EASE := 0.12           # s back to nothing after letting go (or on the way to the other side)
+const WHIP_ACTIONS := ["whip_q", "whip_e", "whip_left", "whip_right", "whip_stick_left", "whip_stick_right"]
+var _kb_whip := false             # the last whip input came from the keyboard
+var _analog_whips_set := false    # Settings: Analog whips
+var _built_qe := 0.0
+var _built_side := 0.0
+
+
+## Notes which device the whips come from (never takes the event).
+func _input(event: InputEvent) -> void:
+	if not (event is InputEventKey or event is InputEventJoypadButton or event is InputEventJoypadMotion):
+		return
+	if event is InputEventJoypadMotion and absf(event.axis_value) < 0.3:
+		return
+	for a: String in WHIP_ACTIONS:
+		if event.is_action(a):
+			_kb_whip = event is InputEventKey
+			return
+
+
+static func _build_whip(cur: float, target: float, delta: float) -> float:
+	if target == 0.0 or (cur != 0.0 and signf(target) != signf(cur)):
+		return move_toward(cur, 0.0, delta / WHIP_EASE)
+	return move_toward(cur, target, delta / WHIP_BUILD)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -832,7 +874,8 @@ func _apply_settings() -> void:
 	# front / rear air controls: out of beta, on by default (new key, so old "off" saves switch on too)
 	bike.beta_whip = bool(s.get("air_controls", true)) and not _auto
 	bike.legacy_turning = bool(s.get("legacy_turning", false)) and not _auto
-	bike.analog_whips = bool(s.get("analog_whips", false)) and not _auto
+	_analog_whips_set = bool(s.get("analog_whips", false)) and not _auto
+	bike.analog_whips = _analog_whips_set
 	if media:
 		media.set_enabled(bool(s.get("music_app", false)) and not _auto)
 	if not _auto:
@@ -893,10 +936,22 @@ func _physics_process(delta: float) -> void:
 		var stick_whip := Input.get_axis("whip_stick_left", "whip_stick_right")
 		if bike.beta_whip and bool(hud.settings.get("invert_rear_stick", true)):
 			stick_whip = -stick_whip     # the rear whip swings the tail: LB turns the bike left like the stick
-		var side_whip := clampf(Input.get_axis("whip_left", "whip_right") + stick_whip, -1.0, 1.0)
+		var key_side := Input.get_axis("whip_left", "whip_right")
+		var qe := Input.get_axis("whip_q", "whip_e") if hud.settings["qe_whips"] else 0.0
+		var building := _kb_whip and bool(hud.settings.get("build_whips", false))
+		if building:
+			_built_side = _build_whip(_built_side, key_side, delta)
+			_built_qe = _build_whip(_built_qe, qe, delta)
+			key_side = _built_side
+			qe = _built_qe
+		else:
+			_built_side = key_side
+			_built_qe = qe
+		bike.analog_whips = _analog_whips_set or building    # how far it's built is how far it lays over
+		var side_whip := clampf(key_side + stick_whip, -1.0, 1.0)
 		bike.in_rear_whip = side_whip if bike.beta_whip else 0.0
 		var standard_whip := 0.0 if bike.beta_whip else side_whip
-		var extra_whip := Input.get_axis("whip_q", "whip_e") if hud.settings["qe_whips"] else 0.0
+		var extra_whip := qe
 		bike.in_whip = clampf(standard_whip + extra_whip, -1.0, 1.0)
 		bike.in_pop = Input.is_action_pressed("pop")
 		_rumble_ride(delta)

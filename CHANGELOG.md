@@ -1,5 +1,27 @@
 # Changelog
 
+
+
+## Build 202612131536 — deployed to production 2026-12-13 (Windows + Linux + Mac + web)
+
+- **Fix: keyframed replay cameras swung off the rider.** With keys on different sides of the rider, the camera blended between keys that pointed in very different directions, so it swung away. The rider ended up at the frame edge or behind trees, and sometimes the camera flipped round in a single frame. Now the camera always aims at the rider from its path, and only each key's framing is blended (exact at every key). Where the path between two keys would fly straight through the rider, it bends round them. Follow keys ride along with the rider's smoothed direction of travel instead of the bike's nose, so whips and landings don't swing them. Tested on a real ride with keys either side of the trail: the rider stayed within 7° of centre (it went 102° off before), with no flips.
+
+## Build 202612131505 — deployed to production 2026-12-13 (Windows + Linux + Mac + web)
+
+- **Rider level and XP.** Riding earns XP: distance, airtime on landed jumps, race finishes and medals. Your level and XP show in the Garage and under PAUSED. In multiplayer, your level shows small above your name tag and in the Tab rider list.
+- **Tricks pay XP.** Whips are scored by how far you lay the bike over: WHIP 25°, TWEAKED 45°, FLAT 65°, PANCAKE 80° (about 4 / 10 / 20 / 29 XP). 360s and flips pay more, and several tricks in one air multiply (×1.5, ×2…). A trick pays out once you ride the landing away; crash it and it's BAILED. Resetting (R) mid-air cancels the trick.
+- **Trick callouts.** A small tilted bone-coloured card with a clay stripe (gold for big tricks) at the right edge builds the trick's name as you do it, the way riders say it: side, flip, spin, LATE, whip, HIGH (e.g. "LEFT 360 LATE PANCAKE WHIP HIGH"). On landing a forest-green tag shows CLEAN (×combo), the distance in metres and the XP. LEVEL UP is a dark sticker just above it, and it's the only thing that plays a sound (a fanfare). Settings > "Trick & XP popups" turns it all off.
+- **Race medals.** Every shared race track has bronze, silver and gold times, set from the fastest time by someone other than you (within 50% / 25% / 10%). With no one else's time yet, finishing earns bronze, so you can't share a map and race it alone for gold. The targets show under the race clock and your medal shows at the finish. You keep the best medal you've earned.
+- **Unlockable kits.** Five new rider kits and five new bike paints unlock at rider levels 2 to 10, plus a gold-medal set (Podium kit and Podium Gold paint). Every existing kit stays open.
+- **Fix:** the replay free cam drifted on its own when a controller's sticks drifted, or when a device showed up as a controller. Sticks now count only after they've been seen resting in the middle, with a bigger deadzone.
+
+## Build 202612131404 — deployed to production 2026-12-13 (Windows + Linux + Mac + web)
+
+- **Anonymous play stats** (`stats.gd`, `PlayStats`; Settings > Online > Share anonymous stats, on by default): random install ID (`user://stats.cfg`) and session ID, no names / accounts / IPs. Per session: seconds per activity (ride, workshop, replay, garage, community, menu; online and train on top; riding by keyboard / controller), riding time per built-in map ("Other" for the rest), crashes, big airs (1 s+), option flags. Sent 20 s after launch, then every 60 s and on close, to `POST /api/stats` (`share_server.py`, table `stats`, one row per session updated in place; the IP is only used for the in-memory rate limit). Release exports only (`--stats` to test a debug run). `tools/stats_report.py [days]` prints the summary over SSH (read-only). Server live on `mtbshare` (prod) since this deploy; backup `share_server.py.bak-202612131404`. The beta share server wasn't changed.
+- **Hold-to-build whips** (keyboard; Settings > Controls > Options, off by default; `main.gd` `_build_whip`): whip keys build to full over 0.3 s and ease back over 0.12 s; turns analog whips on for keyboard whips only (`_kb_whip` tracks the device).
+- **Spotify:** Spotify's error replies are logged and shown in words (a 403 is explained as the account missing from the app's User Management list).
+- **Web deploy keeps the Spotify callback page** (`deploy_web_fast.py` carries `spotify-connect/` over).
+
 ## Build 202612130627 — deployed to production 2026-12-13 (Windows + Linux + Mac + web)
 
 - **Spotify** (`spotify.gd`, `SpotifyLink`; Settings > Sound > Spotify): Authorization Code with PKCE, client ID in project setting `loam/spotify_client_id` (no secret in the game). The redirect URI https://dirt.schoolcalender.org/spotify-connect (`site/spotify-connect/index.html`) forwards the code to the game's listener on 127.0.0.1:43821-43825 (state `loam-d<port>-...`), or for the web build leaves it in localStorage (`loam-w-...`). Refresh token in `user://spotify.cfg`. Polls /me/player every 2 s; play / pause / skip need Premium (403 is shown as such). `MediaControl` hands over to it while connected (`live()`), so the pocket player, music keys and toast use it. The Spotify app is in development mode: only accounts added under User Management can sign in.

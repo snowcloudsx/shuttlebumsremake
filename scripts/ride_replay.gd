@@ -1120,13 +1120,13 @@ func _fly_free(delta: float) -> void:
 		move.x = float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A))
 		move.z = float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))
 		move.y = float(Input.is_physical_key_pressed(KEY_E)) - float(Input.is_physical_key_pressed(KEY_Q))
+	# controllers: drifting sticks and devices stuck at one end (wheels, pedals, tablets that
+	# show up as controllers) are left out by Pad.stick, so the camera only moves when you move it
 	for pad in Input.get_connected_joypads():
-		var l := Vector2(Input.get_joy_axis(pad, JOY_AXIS_LEFT_X), Input.get_joy_axis(pad, JOY_AXIS_LEFT_Y))
-		var r := Vector2(Input.get_joy_axis(pad, JOY_AXIS_RIGHT_X), Input.get_joy_axis(pad, JOY_AXIS_RIGHT_Y))
-		if l.length() > 0.15:
-			move += Vector3(l.x, 0.0, l.y)
-		if r.length() > 0.15:
-			look += r * 2.2 * delta
+		var l := Pad.stick(pad, JOY_AXIS_LEFT_X)
+		var r := Pad.stick(pad, JOY_AXIS_RIGHT_X)
+		move += Vector3(l.x, 0.0, l.y)
+		look += r * 2.2 * delta
 	var fine := Input.is_physical_key_pressed(KEY_CTRL) or Input.is_physical_key_pressed(KEY_ALT)
 	var fast := Input.is_physical_key_pressed(KEY_SHIFT)
 	var speed := (4.0 if walk else 9.0) * (2.5 if fast else 1.0) * (0.2 if fine else 1.0)

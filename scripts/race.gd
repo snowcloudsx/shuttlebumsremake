@@ -65,6 +65,11 @@ var _who: Label
 var _post_button: Button
 var _board_paused_game := false
 var _delta_t := 0.0
+# medals (Progress): measured against the track's record, fetched when you enter race mode
+var _record_ms := -1                     # -1 not known (offline / loading), 0 no times yet
+var _record_for := ""
+var _medal_line: Label
+var _finish_medal: Label
 
 
 func setup(p_terrain: Terrain, p_bike: Bike, p_hud: Hud) -> void:
@@ -105,6 +110,49 @@ func enter() -> void:
 	_clock_delta.text = "Ride through the start gate"
 	_clock_delta.add_theme_color_override("font_color", UiStyle.DIM)
 	_clock_box.show()
+	_show_medal_line()
+	if track.ranked and _record_for != track.id:
+		_fetch_record()
+
+
+## The track's record (#1 on the board), for the medal times.
+func _fetch_record() -> void:
+	var id: String = track.id
+	_record_for = id
+	_record_ms = -1
+	_show_medal_line()
+	var r := await _request(HTTPClient.METHOD_GET, "/api/times?track=%s&limit=2" % id.uri_encode())
+	if track.is_empty() or track.id != id:
+		return
+	if r[0]:
+		# the fastest time by someone else: your own record can't set your medals (or you could
+		# share a map, race it alone and take gold)
+		_record_ms = 0
+		for e: Dictionary in r[2].get("times", []):
+			if str(e.get("name", "")) != Account.user_name:
+				_record_ms = int(e.ms)
+				break
+	else:
+		_record_for = ""                     # try again next time
+	_show_medal_line()
+
+
+## Under the clock: the medal times, and the best medal you have here.
+func _show_medal_line() -> void:
+	if _medal_line == null:
+		return
+	_medal_line.visible = active and track.get("ranked", false)
+	if not _medal_line.visible:
+		return
+	var have := int(Progress.medals.get(track.id, 0))
+	var mine := ("  ·  YOURS: %s" % Progress.MEDAL_NAMES[have].to_upper()) if have > 0 else ""
+	if _record_ms < 0:
+		_medal_line.text = "MEDALS: loading the record…" + mine
+	elif _record_ms == 0:
+		_medal_line.text = "No other riders' times yet: finishing earns bronze" + mine
+	else:
+		var t := Progress.medal_times(_record_ms)
+		_medal_line.text = "GOLD %s  ·  SILVER %s  ·  BRONZE %s%s" % [fmt(t[2]), fmt(t[1]), fmt(t[0]), mine]
 
 
 func leave() -> void:
@@ -445,6 +493,7 @@ func _finish_run() -> void:
 		_finish_vs.add_theme_color_override("font_color", UiStyle.DIM)
 	if not _chosen.is_empty():
 		_show_delta(ms - int(_chosen.ghost.ms))
+	_award_medal(ms)
 	_finish_keys.get_child(3).visible = track.ranked      # the L / Leaderboard pair
 	_finish_keys.get_child(4).visible = track.ranked
 	_finish.show()
@@ -456,6 +505,29 @@ func _finish_run() -> void:
 		_finish_post.text = "Sign in (profile button on the home screen) to post your times"
 	else:
 		_post_pending()
+
+
+## Medal and XP for a finish on a shared track (Progress); test runs give none.
+func _award_medal(ms: int) -> void:
+	_finish_medal.visible = track.ranked
+	if not track.ranked:
+		return
+	var prog: Progress = get_tree().current_scene.get("progress") as Progress if get_tree().current_scene else null
+	if _record_ms < 0 or prog == null:
+		_finish_medal.text = "Medals need the leaderboard: are you online?"
+		_finish_medal.add_theme_color_override("font_color", UiStyle.DIM)
+		return
+	var m := prog.race_finished(track.id, ms, _record_ms)
+	if m > 0:
+		_finish_medal.text = "%s MEDAL" % Progress.MEDAL_NAMES[m].to_upper()
+		_finish_medal.add_theme_color_override("font_color", Progress.MEDAL_COLORS[m])
+	else:
+		_finish_medal.text = "Bronze needs %s" % fmt(Progress.medal_times(_record_ms)[0])
+		_finish_medal.add_theme_color_override("font_color", UiStyle.DIM)
+	if m < 3 and m > 0:
+		var next := Progress.medal_times(_record_ms)[m]
+		_finish_medal.text += "  ·  %s s to %s" % [_secs(ms - next), Progress.MEDAL_NAMES[m + 1].to_lower()]
+	_show_medal_line()
 
 
 static func _secs(ms: int) -> String:
@@ -863,6 +935,9 @@ func _build_ui() -> void:
 	_clock_box.add_child(_clock)
 	_clock_delta = _centered(UiStyle.shadow(UiStyle.label("", 22, GREEN)))
 	_clock_box.add_child(_clock_delta)
+	_medal_line = _centered(UiStyle.shadow(UiStyle.label("", 13, Color(1, 1, 1, 0.75))))
+	_medal_line.visible = false
+	_clock_box.add_child(_medal_line)
 	_clock_box.hide()
 
 	_finish = PanelContainer.new()
@@ -880,6 +955,9 @@ func _build_ui() -> void:
 	fv.add_child(_finish_time)
 	_finish_vs = _centered(UiStyle.label("", 15, UiStyle.DIM))
 	fv.add_child(_finish_vs)
+	_finish_medal = _centered(UiStyle.label("", 18, Color.WHITE))
+	_finish_medal.add_theme_font_override("font", UiStyle.bold_font())
+	fv.add_child(_finish_medal)
 	_finish_post = _centered(UiStyle.label("", 14, UiStyle.TEXT))
 	fv.add_child(_finish_post)
 	var keys := HBoxContainer.new()

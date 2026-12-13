@@ -282,7 +282,7 @@ func _refresh() -> void:
 		_chip_text.text = net.status if net.status != "" else "Offline"
 		_chip_dot.modulate = Color("#e0b23a") if net.state == Net.State.CONNECTING else Color("#8a8f96")
 	var names := net.rider_names()
-	_list_text.text = "RIDING HERE\n\n" + "\n".join(PackedStringArray([Account.user_name + "  (you)"] + names)) \
+	_list_text.text = "RIDING HERE\n\n" + "\n".join(PackedStringArray([Account.user_name + "   LV %d  (you)" % Progress.level()] + names)) \
 		+ "\n\n" + ("%s to chat" % Pad.glyphs("D-pad right") if Pad.using_pad else "Enter to chat")
 
 
