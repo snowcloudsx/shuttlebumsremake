@@ -1,5 +1,10 @@
 # Changelog
 
+## macOS download — published 2026-12-13 (build 202612130429)
+
+- **Mac download** (`deploy_mac.py`, `desktop/loam-mac.zip`): universal Loam.app (Intel + Apple Silicon), ad-hoc signed by Godot's built-in signer on Linux, not notarized (first launch: right-click > Open, or Privacy & Security > Open Anyway). No self-update. The project now also imports ETC2/ASTC textures (required for arm64 exports). Untested on a real Mac.
+- **Use my music app on Mac:** Spotify and Apple Music through osascript (`MediaControl._mac_call`).
+
 ## Build 202612130429 — deployed to production 2026-12-13 (Windows + Linux + web)
 
 - **Weather on the ground accumulates** (`weather.gd`, `weather_ground.gd`, `weather_field.gd`): maps start dry and bare. Rain wets the dirt, then fills puddles; snow covers, then deepens; the 0.7 rain / 0.8 snow presets reach full coverage at 30 min. Puddles carry a 64x64 wave grid (tyre wakes, raindrops); snow keeps a 128x128 packed grid that tyres rut into. Both are global shader textures read by `terrain_ground.gdshader`.
