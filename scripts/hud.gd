@@ -27,7 +27,7 @@ var settings := {
 	"invert_lean": false, "show_controls": true, "show_telemetry": false, "show_inputs": true,
 	"qe_whips": true, "air_controls": true, "legacy_turning": false, "susp_preset": 1, "left_stick_lean": false, "steer_turndowns": false, "analog_whips": false, "build_whips": false, "invert_rear_stick": true, "music_app": false, "np_card": true, "xp_popups": true, "share_stats": true, "ghost": true, "online": true, "show_riders": true,
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true,
-	"pocket_pause": false, "misc_unlocked": false,
+	"pocket_pause": false, "misc_unlocked": false, "school_menu": false, "school_offered": false,
 }
 
 ## True while the player is using a controller (last input came from a pad): the key hints
@@ -347,6 +347,19 @@ func _build_main_menu() -> void:
 		WeatherFx.wash()                   # the menu's background ride doesn't leave you muddy
 		_leave_main_menu()
 		ride_requested.emit(false))
+	_main.school_pressed.connect(func() -> void:
+		WeatherFx.wash()
+		_main.show_school(false)
+		_leave_main_menu()
+		ride_requested.emit(false)
+		if school:
+			school.start.call_deferred(-1))
+	# Trick school is offered on the main menu once: the first launch (or the first since it
+	# existed); after that it lives in Settings > Misc
+	if not bool(settings.get("school_offered", false)):
+		settings["school_offered"] = true
+		_main.show_school(true)
+		_save()
 	_main.race_pressed.connect(func() -> void:
 		WeatherFx.wash()
 		_leave_main_menu()
@@ -424,6 +437,11 @@ func refocus_train() -> void:
 var _pause_page_name := ""         # "" the main rows, "race" / "online" a group's rows
 var _race_group: Button
 var _online_group: Button
+var school: TrickSchool             # main sets it
+var _school_group: Button
+var _school_go: Button
+var _school_stop: Button
+var _school_rows: Array[Button] = []
 
 
 ## Whether a pause row can show at all (the map has a track, you're online ...).
@@ -439,13 +457,27 @@ func _open_pause_page(page: String) -> void:
 	_refresh_pause_rows()
 	if _pause_sub:
 		_pause_sub.text = {"race": "Race", "online": "Online"}.get(page, _pause_line())
+		if page == "school":
+			_pause_sub.text = "Trick school  ·  %d / %d done" % [TrickSchool.done_count(), TrickSchool.lessons().size()]
+	if page == "school":
+		_refresh_school_rows()
 	if page != "":
 		for c in _pause_rows.get_children():
 			if c is Button and c.visible:
 				(c as Button).grab_focus()
 				break
 	elif from != "":
-		(_race_group if from == "race" else _online_group).grab_focus()
+		({"race": _race_group, "school": _school_group}.get(from, _online_group) as Button).grab_focus()
+
+
+func _refresh_school_rows() -> void:
+	var ls := TrickSchool.lessons()
+	for i in _school_rows.size():
+		var done := TrickSchool.is_done(ls[i][0])
+		_set_row_text(_school_rows[i], String(ls[i][1]) + ("  ✓" if done else ""))
+	var on := school != null and school.active()
+	_set_row_text(_school_go, "Carry on" if TrickSchool.done_count() > 0 else "Start from the first lesson")
+	_set_avail(_school_stop, on)
 
 
 func _refresh_pause_rows() -> void:
@@ -460,6 +492,8 @@ func _refresh_pause_rows() -> void:
 		var avail := bool(b.get_meta("avail", true))
 		if b == _now_button:
 			avail = avail and bool(settings["pocket_pause"])
+		if b == _school_group:
+			avail = avail and (bool(settings["school_menu"]) or (school != null and school.active()))
 		b.visible = avail and String(b.get_meta("page", "")) == _pause_page_name
 
 
@@ -520,6 +554,7 @@ func toggle_menu() -> void:
 	_menu.visible = not _menu.visible
 	get_tree().paused = _menu.visible
 	if _menu.visible:
+		_refresh_pause_rows()                  # Trick school shows while a lesson is on
 		for st: Array[Label] in [_stats, _stats_full]:
 			st[0].text = "%d:%02d" % [floori(_run_time / 60.0), int(_run_time) % 60]
 			st[1].text = "%.0f" % _top_speed
@@ -669,6 +704,7 @@ func _build_menu() -> void:
 	_race_group = _menu_button(list, "Race", _open_pause_page.bind("race"))
 	_set_avail(_race_group, false)
 	_online_group = _menu_button(list, "Online", _open_pause_page.bind("online"))
+	_school_group = _menu_button(list, "Trick school", _open_pause_page.bind("school"))
 	_now_button = _menu_button(list, "Now playing", _show_now.bind(true))
 	_menu_button(list, "Trail Workshop", func() -> void: editor_requested.emit())
 	_settings_button = _menu_button(list, "Settings", _show_settings.bind(true))
@@ -687,6 +723,22 @@ func _build_menu() -> void:
 	_set_avail(_train_button, false)
 	_menu_button(list, "Community maps", func() -> void: community_requested.emit("maps"), "online")
 	_menu_button(list, "Back", _open_pause_page.bind(""), "online")
+	# TRICK SCHOOL's rows: carry on, each lesson (✓ when done), stop
+	_school_go = _menu_button(list, "Start", func() -> void:
+		if school:
+			school.start(-1)
+		toggle_menu(), "school")
+	for i in TrickSchool.lessons().size():
+		var row := _menu_button(list, TrickSchool.lessons()[i][1], func() -> void:
+			if school:
+				school.start(i)
+			toggle_menu(), "school")
+		_school_rows.append(row)
+	_school_stop = _menu_button(list, "Stop trick school", func() -> void:
+		if school:
+			school.stop()
+		_open_pause_page(""), "school")
+	_menu_button(list, "Back", _open_pause_page.bind(""), "school")
 	_refresh_pause_rows()
 	_build_now_page(scr)
 	UiStyle.add_pointer(_menu)
@@ -1462,6 +1514,9 @@ func _build_settings() -> void:
 	_misc_row.visible = bool(settings["misc_unlocked"])
 	_toggle(p, "Pocket player pause menu", "pocket_pause",
 		"The pause menu as a click-wheel music player, with Now playing.", _apply_pause_style)
+	_toggle(p, "Trick school in the pause menu", "school_menu",
+		"Pause > Trick school: lessons for every trick, with your own controls, ticked off as you land them.",
+		func(_on: bool = false) -> void: _refresh_pause_rows())
 
 	_settings_back = _cat_button("BACK", 0.42)
 	_settings_back.pressed.connect(_show_settings.bind(false))

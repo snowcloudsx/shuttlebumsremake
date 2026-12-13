@@ -120,6 +120,12 @@ func pose(fr: Array, eye: Vector3) -> void:
 		sk.set_bone_pose(k, fr[3][k])
 
 
+## Replays: no floating name in the shot.
+func set_tag_visible(on: bool) -> void:
+	if _tag:
+		_tag.visible = on
+
+
 ## Where their bike is (trains: the spectator camera follows it).
 func bike_xf() -> Transform3D:
 	return _bike.global_transform if _bike else global_transform

@@ -73,6 +73,11 @@ var c_comp := 1000.0
 var bottom_x0 := 0.20
 const C_REB := 950.0
 const K_BOTTOM := 120000.0         # bottom-out bumper past bottom_x0 of travel
+## After a landing from real air the rider's legs soak up the rebound: for LAND_SOAK_TIME the
+## rebound damping is up to LAND_SOAK_REB × stronger (the light trail rebound sprang the bike back
+## off the landing: 5.5 m/s in, 1.8 m/s out, airborne again for 0.15 s; user video Dec 13).
+const LAND_SOAK_TIME := 0.5
+const LAND_SOAK_REB := 2.5
 
 
 func set_suspension_preset(i: int) -> void:
@@ -225,6 +230,7 @@ const LAND_YAW_DAMP := 40.0
 const LAND_YAW_MAX := 520.0
 var _land_assist := 0.0
 var _land_k := 0.0
+var _land_soak := 0.0
 var _landing_load := 0.0
 var _landing_normal_speed := 0.0
 var _landing_crouch := 0.0
@@ -501,6 +507,8 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		_land_k = clampf(_land_assist / LAND_ASSIST_TIME, 0.0, 1.0)
 		_land_k = _land_k * _land_k * (3.0 - 2.0 * _land_k)
 	var landing_contact := landing_start or _landing_window > 0.0
+	_land_soak = maxf(_land_soak - dt, 0.0)
+	var soak := 1.0 + (LAND_SOAK_REB - 1.0) * smoothstep(0.0, LAND_SOAK_TIME * 0.5, _land_soak) if ctrl else 1.0
 	var landing_load := 0.0
 	var landing_normal_speed := 0.0
 	var bottomed_on_landing := false
@@ -590,7 +598,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		# progression stops climbing at full travel: laid over, the feeler can read past it, and
 		# an ever-rising rate there catapults the bike (past full travel the bumper takes over)
 		var prog := 1.0 + k_prog * 0.5 * minf(x, SUSP_UP + SUSP_DOWN) / (SUSP_UP + SUSP_DOWN)
-		var fs := k_spring * susp_spring[wi] * x * prog + (compression_damping if x_dot > 0.0 else C_REB * susp_reb[wi]) * x_dot
+		var fs := k_spring * susp_spring[wi] * x * prog + (compression_damping if x_dot > 0.0 else C_REB * susp_reb[wi] * soak) * x_dot
 		# bottom-out resistance: a firmer bumper that also starts a little earlier in the travel
 		var bottom_x := bottom_x0 - 0.03 * clampf(susp_bottom[wi] - 1.0, 0.0, 1.0)
 		if ctrl and x > bottom_x:
@@ -708,6 +716,8 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 				var rate := av.dot(avg_normal)
 				st.apply_torque(avg_normal * clampf(ang * LAND_YAW_GAIN - rate * LAND_YAW_DAMP,
 					-LAND_YAW_MAX, LAND_YAW_MAX) * _land_k)
+	if ctrl and n_ground > 0 and since_ground > 0.25:
+		_land_soak = LAND_SOAK_TIME             # down from real air: the legs soak up the rebound
 	if landing_start and n_ground > 0 and _landing_window <= 0.0 and landing_load > 0.8:
 		_landing_window = 0.065
 		_landing_load = 0.0

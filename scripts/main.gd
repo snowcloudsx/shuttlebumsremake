@@ -25,6 +25,7 @@ var _music_volume := 0.5     # the Music slider (Settings > Sound)
 var _music_fade := 0.0       # 0 = silent .. 1 = full volume
 var music_hold := false      # paused with the pause menu player's play / pause
 var progress: Progress          # rider XP, levels and race medals (unlock Garage kits)
+var school: TrickSchool         # Pause > Trick school
 var media: MediaControl      # Settings > Sound > Use my music app (Spotify etc. on this computer)
 var build: BuildMode
 var ride_audio: RideAudio
@@ -167,6 +168,7 @@ func _ready() -> void:
 	hud = Hud.new()
 	hud.map_name = map_name
 	add_child(hud)
+	hud.school = school
 	_mark("hud")
 	hud.bike = bike
 	hud.reset_requested.connect(reset_bike)
@@ -227,6 +229,7 @@ func _ready() -> void:
 	hud.race_requested.connect(_set_race_mode)
 	await _load_step("Connecting", 0.95)
 	net = Net.new()
+	replay.net = net
 	net.bike = bike
 	net.terrain = terrain
 	add_child(net)
@@ -569,6 +572,10 @@ func _setup_env() -> void:
 	progress.name = "Progress"
 	progress.main = self
 	add_child(progress)
+	school = TrickSchool.new()
+	school.main = self
+	add_child(school)
+	progress.trick_landed.connect(school.on_trick)
 	var stats := PlayStats.new()            # Settings > Online > Share anonymous stats
 	stats.name = "PlayStats"
 	stats.main = self

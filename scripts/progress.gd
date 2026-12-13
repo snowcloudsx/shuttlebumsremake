@@ -14,12 +14,14 @@ extends CanvasLayer
 ## even if the record gets faster later. Only shared (ranked) tracks give medals.
 ##
 ## On screen (setting "Trick & XP popups"): a small tilted trick card at the right edge that builds the
-## trick's name as you do it ("RIGHT 360 LATE FLAT WHIP HIGH"), then gets a tag on landing (CLEAN /
+## trick's name as you do it ("RIGHT 360 FLAT WHIP HIGH"), then gets a tag on landing (CLEAN /
 ## BAILED, metres, XP counting up) and a
 ## LEVEL UP sticker above it with a fanfare (the only sound). Both hug the right edge, kept small. Everything is kept in user://progress.cfg. One instance (main.gd); the Garage, race and pause
 ## menu read it through the static functions.
 
 signal changed                    # XP, level or medals changed
+## A trick (or plain air, or a manual) ridden away clean: {name, tricks, air (s)} (TrickSchool).
+signal trick_landed(info: Dictionary)
 
 const SAVE := "user://progress.cfg"
 const DIST_STEP := 200.0
@@ -74,6 +76,7 @@ const UNLOCKS := [
 
 static var xp := 0
 static var medals := {}           # track id -> 1 bronze, 2 silver, 3 gold
+static var school_done := {}      # TrickSchool lesson id -> true
 static var _loaded := false
 
 
@@ -86,12 +89,14 @@ static func ensure_loaded() -> void:
 	if cf.load(SAVE) == OK:
 		xp = int(cf.get_value("rider", "xp", 0))
 		medals = cf.get_value("rider", "medals", {})
+		school_done = cf.get_value("rider", "school", {})
 
 
 static func _write() -> void:
 	var cf := ConfigFile.new()
 	cf.set_value("rider", "xp", xp)
 	cf.set_value("rider", "medals", medals)
+	cf.set_value("rider", "school", school_done)
 	cf.save(SAVE)
 
 
@@ -427,6 +432,7 @@ func _track_manual(bike: Node3D, delta: float) -> void:
 	var gain := roundi(dist * float(MANUAL_XP.get(word, 2.0)))
 	_card_land("%s %d M" % [word, roundi(dist)], "CLEAN", GREEN, "%.1f S" % t, gain, 2 if word == "NOSE MANUAL" else 1)
 	add_xp(gain, "manual")
+	trick_landed.emit({"name": "%s %d M" % [word, roundi(dist)], "tricks": 1, "air": 0.0})
 
 
 func _man_word() -> String:
@@ -440,8 +446,8 @@ func _man_name() -> String:
 
 
 ## This air so far as one trick: {name, xp, tier 0..4, tricks}. The name is built the way riders
-## say it: side, flip, spin, LATE, whip, HIGH ("RIGHT 360 LATE FLAT WHIP HIGH"); name "" when
-## nothing counts yet. `landed` adds what's only known at the end (LATE, airtime).
+## say it: side, scrub, flip, spin, whip, HIGH ("RIGHT 360 FLAT WHIP HIGH"); name "" when
+## nothing counts yet. `landed` adds what's only known at the end (airtime).
 func _air_score(landed: bool) -> Dictionary:
 	var words: Array[String] = []
 	var gain := 0.0
@@ -485,9 +491,6 @@ func _air_score(landed: bool) -> Dictionary:
 		tricks += 1
 		tier = maxi(tier, mini(2 + spins, 4))
 	if whip:
-		if landed and _air_t > 0.7 and _peak_t > 0.6 * _air_t:
-			words.append("LATE")
-			gain += 3
 		words.append(tiers[wt][1])
 		gain += WHIP_XP * deg * deg * style_xp
 		tricks += 1
@@ -505,6 +508,7 @@ func _air_score(landed: bool) -> Dictionary:
 func _on_land(at: Vector3) -> void:
 	var sc := _air_score(true)
 	sc["dist"] = Vector2(at.x - _takeoff_pos.x, at.z - _takeoff_pos.z).length()
+	sc["air"] = _air_t
 	if sc.xp <= 0:
 		if _land_t <= 0.0:
 			_card_out()
@@ -520,6 +524,7 @@ func _on_land(at: Vector3) -> void:
 		sc.tricks += was.tricks
 		sc.tier = maxi(sc.tier, was.tier)
 		sc.dist += was.dist
+		sc.air = maxf(float(sc.air), float(was.get("air", 0.0)))
 	_landed = sc
 	_land_t = LAND_CHECK
 	if sc.name != "" and _popups_on():
@@ -538,6 +543,7 @@ func _pay_landing() -> void:
 		var status := "CLEAN" if mult <= 1.0 else "CLEAN ×%s" % str(snappedf(mult, 0.5)).trim_suffix(".0")
 		_card_land(sc.name, status, GREEN, "%d M" % roundi(sc.dist), gain, int(sc.tier))
 	add_xp(gain, "tricks")
+	trick_landed.emit({"name": sc.name, "tricks": int(sc.tricks), "air": float(sc.get("air", 0.0))})
 
 
 func _bail() -> void:

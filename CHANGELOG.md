@@ -3,6 +3,19 @@
 
 
 
+
+
+## Build 202612131826
+
+- **Other riders in replays:** riders near you (within 150 m, up to 4) are recorded with you, so the replay editor, saved clips and rendered videos show them too: film duo clips. No name tags in the shot. (Their painted / uploaded kit artwork isn't saved with a clip; outfit and paint are.)
+- **Late whips removed** (no more LATE on the trick card).
+- **Trick school** is offered on the main menu once (the first launch, or the first since this update); after that it's in Settings > Misc > "Trick school in the pause menu" (Misc: click the SETTINGS title five times). The pause row also shows while a lesson is on.
+- **Trick school** (Pause > Trick school): 14 lessons, from riding and your first air through whips, flat whips, tabletops, turndowns, scrubs, 360s, flips, manuals, wheelies and nose manuals to combos. A panel at the left edge says what to do and which of *your* controls do it (keyboard or controller, whichever you used last, with your own bindings and settings such as invert rear whip and steer turndowns). It ticks off when the trick is ridden away clean, using the same detection as the trick card, then moves to the next one. Each lesson pays 25 XP the first time. Done lessons are saved and marked ✓ in the list.
+
+## Build 202612131716
+
+- **Landings no longer bounce the bike back into the air.** The suspension's rebound was so light that the springs threw the bike off the landing (5.5 m/s in, about 1.8 m/s back out, airborne again for about 0.15 s), worst when you land a little off. For half a second after a landing from real air, the rebound damping is now up to 2.5× stronger, like the rider's legs soaking it up. Riding over rocks and pumping are unchanged.
+
 ## Build 202612131652
 
 - **More tricks, all detected from what the bike does (no trick buttons):**

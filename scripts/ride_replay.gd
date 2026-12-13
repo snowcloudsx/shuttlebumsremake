@@ -181,10 +181,13 @@ class Frame:
 	var head_basis := Basis()               # head orientation in bike-frame space
 	var audio: RideAudio.Frame
 	var dust: TireDust.Frame
+	## other riders (multiplayer) near you: [name, bike pose, rider pose, parts, bones] each
+	var others: Array = []
 
 class Run:
 	var frames: Array[Frame] = []
 	var number := 1
+	var looks := {}                          # other rider's name -> their look (outfit, paint)
 
 	func length() -> float:
 		return maxf(0.0, (frames.size() - 1) * STEP)
@@ -276,6 +279,11 @@ signal closed
 signal edit_requested(point: Vector3, heading: Vector3, guide: PackedVector3Array)
 
 var bike: Bike
+## Multiplayer (main sets it): the other riders near you are recorded too, for duo clips.
+var net: Net
+const OTHERS_NEAR := 150.0                 # record riders this close (m)
+const OTHERS_MAX := 4
+var _ghosts := {}                          # name -> RemoteRider posed from the frames
 var terrain: Terrain
 var audio: RideAudio
 var map_name := ""
@@ -535,9 +543,71 @@ func record(delta: float, ragdoll: Ragdoll) -> void:
 	frame.audio = audio.capture_frame()
 	frame.dust = bike.capture_dust()
 	var run := _runs[-1]
+	_record_others(frame, run)
 	run.frames.append(frame)
 	if run.frames.size() > RUN_FRAMES:
 		run.frames.pop_front()
+
+
+## The other riders you can see, as they're drawn right now (Net's buffered poses).
+func _record_others(frame: Frame, run: Run) -> void:
+	if net == null or not net.show_riders or net.players.is_empty():
+		return
+	var now := float(Time.get_ticks_msec())
+	var here := bike.global_position
+	var near: Array = []
+	for slot: int in net.players:
+		var p: Dictionary = net.players[slot]
+		if now - float(p.get("heard", 0.0)) > Net.STALE_MS or p.get("buf") == null:
+			continue
+		var fr: Array = (p.buf as NetBuffer).sample(now)
+		if fr.size() < 4:
+			continue
+		var d := (fr[0] as Transform3D).origin.distance_to(here)
+		if d > OTHERS_NEAR:
+			continue
+		near.append([d, str(p.name), fr, p.get("look", {})])
+	near.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	for k in mini(near.size(), OTHERS_MAX):
+		var e: Array = near[k]
+		var fr: Array = e[2]
+		frame.others.append([e[1], fr[0], fr[1], (fr[2] as Array).duplicate(), (fr[3] as Array).duplicate()])
+		run.looks[e[1]] = e[3]
+
+
+## Plays the other riders from frames a and b (weight between them); hides any not in this frame.
+func _apply_others(run: Run, a: Frame, b: Frame, weight: float) -> void:
+	var shown := {}
+	if not a.others.is_empty():
+		var eye := _camera.global_position if _camera else Vector3.INF
+		for o: Array in a.others:
+			var name: String = o[0]
+			var g: RemoteRider = _ghosts.get(name)
+			if g == null:
+				g = RemoteRider.new()
+				add_child(g)
+				g.build(bike, run.looks.get(name, {}), name)
+				g.set_tag_visible(false)            # no name tags in the shot
+				_ghosts[name] = g
+			var fr: Array = o.slice(1)
+			for ob: Array in b.others:
+				if ob[0] == name:
+					fr = [(o[1] as Transform3D).interpolate_with(ob[1], weight),
+						(o[2] as Transform3D).interpolate_with(ob[2], weight), o[3], o[4]]
+					break
+			g.visible = true
+			g.pose(fr, eye)
+			shown[name] = true
+	for name: String in _ghosts:
+		if not shown.has(name):
+			(_ghosts[name] as Node3D).visible = false
+
+
+func _clear_ghosts() -> void:
+	for g: Node in _ghosts.values():
+		if is_instance_valid(g):
+			g.queue_free()
+	_ghosts.clear()
 
 
 func _trim_session() -> void:
@@ -700,6 +770,7 @@ func _end_visuals() -> void:
 	if is_instance_valid(_visual_rider):
 		_visual_rider.queue_free()
 	_visual_parts.clear()
+	_clear_ghosts()
 
 
 # ================================================================== the clip sequence
@@ -1027,6 +1098,7 @@ func _apply_frame(delta: float) -> void:
 	_place_camera(_camera_at(_playhead), a.crashed, delta)
 	_gauges.show_state(lerpf(a.speed, b.speed, weight) * 3.6, a.steer, a.body, a.susp.x, a.susp.y,
 		a.crashed, a.steer_y, a.body_y)
+	_apply_others(_view_runs[at.x], a, b, weight)
 
 
 # ================================================================== cameras
@@ -3202,7 +3274,7 @@ func _clip_data() -> Dictionary:
 		var packed: Array = []
 		for i in range(i0, i1 + 1):
 			packed.append(_pack_frame(run.frames[i]))
-		runs.append({"number": run.number, "frames": packed})
+		runs.append({"number": run.number, "frames": packed, "looks": run.looks.duplicate(true)})
 		shift[ri] = offset - (t0 + i0 * STEP)
 		offset += (i1 - i0) * STEP + STEP
 	if runs.is_empty():
@@ -3281,6 +3353,7 @@ func _read_file(path: String) -> Dictionary:
 	for rd: Dictionary in d["runs"]:
 		var run := Run.new()
 		run.number = rd.get("number", runs.size() + 1)
+		run.looks = rd.get("looks", {})
 		for fd: Array in rd["frames"]:
 			run.frames.append(_unpack_frame(fd))
 		if run.frames.size() > 1:
@@ -3299,7 +3372,8 @@ func _pack_frame(fr: Frame) -> Array:
 			packed.append(null if s == null else [s.point, s.direction, s.strength, s.dirt])
 		dust.append(packed)
 	return [fr.bike_pose, fr.rider_pose, fr.parts, fr.bones, fr.heading, fr.speed, fr.crashed,
-		fr.steer, fr.steer_y, fr.body, fr.body_y, fr.susp, _pack_object(fr.audio), dust, fr.head, fr.chest, fr.head_basis]
+		fr.steer, fr.steer_y, fr.body, fr.body_y, fr.susp, _pack_object(fr.audio), dust, fr.head, fr.chest, fr.head_basis,
+		fr.others]
 
 
 func _unpack_frame(d: Array) -> Frame:
@@ -3321,6 +3395,8 @@ func _unpack_frame(d: Array) -> Frame:
 		fr.chest = d[15]
 	if d.size() > 16:
 		fr.head_basis = d[16]
+	if d.size() > 17:
+		fr.others = d[17]
 	fr.audio = RideAudio.Frame.new()
 	var ad: Dictionary = d[12]
 	for k: String in ad:

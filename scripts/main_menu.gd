@@ -9,6 +9,7 @@ extends Control
 ## The paused world stays visible behind a dark gradient on the left.
 
 signal ride_pressed
+signal school_pressed          # the first launch only: RIDE straight into Trick school
 signal race_pressed
 signal community_pressed
 signal multiplayer_pressed
@@ -37,6 +38,8 @@ var _pfp_online: Label
 var _pfp_dot: TextureRect
 var _online_req := 0
 
+
+var _school_row: Button
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -78,6 +81,9 @@ func _ready() -> void:
 	_online_list.hide()
 	col.add_child(_online_list)
 	_row("RIDE", func() -> void: ride_pressed.emit())
+	_school_row = _row("TRICK SCHOOL", func() -> void: school_pressed.emit())
+	_school_row.tooltip_text = "Learn every trick, one at a time"
+	_school_row.hide()
 	_race = _row("RACE", func() -> void: race_pressed.emit())
 	_race.hide()
 	_online_row = _row("ONLINE", _show_online.bind(true))
@@ -96,6 +102,12 @@ func _ready() -> void:
 	if OS.get_name() != "Web":
 		_row("QUIT", func() -> void: quit_pressed.emit())
 	_build_profile_button()
+
+
+## The first launch offers Trick school here (later it's in Settings > Misc).
+func show_school(on: bool) -> void:
+	if _school_row:
+		_school_row.visible = on
 
 
 ## Select the row last used (or the first) so a controller can carry on.
