@@ -23,14 +23,17 @@ const SHADOW_ATLAS := [1024, 1024, 2048, 4096]
 const FPS := ["Unlimited", "30", "60", "120", "144"]
 const FPS_VAL := [0, 30, 60, 120, 144]
 const STYLES := ["Classic", "Realistic"]
+## Ultra lighting (desktop Forward+ only): global illumination, light shafts and haze in the air,
+## soft contact-hardening sun shadows, stronger ambient occlusion and a soft bloom on the sky.
+const LIGHTING := ["Standard", "Ultra"]
 const HAZE := Color(0.80, 0.91, 0.96)            # fog + below-horizon sky, so far edges fade out
 
 ## preset index -> values; "scale" is desktop render scale (the web build has its own option)
 const PRESET_VALUES := [
-	{"gfx_scale": 0.75, "gfx_aa": 0, "gfx_view": 0, "gfx_lod": 0, "gfx_shadows": 0},
-	{"gfx_scale": 0.9, "gfx_aa": 1, "gfx_view": 1, "gfx_lod": 1, "gfx_shadows": 1},
-	{"gfx_scale": 1.0, "gfx_aa": 4, "gfx_view": 2, "gfx_lod": 2, "gfx_shadows": 2},
-	{"gfx_scale": 1.0, "gfx_aa": 3, "gfx_view": 3, "gfx_lod": 3, "gfx_shadows": 3},
+	{"gfx_scale": 0.75, "gfx_aa": 0, "gfx_view": 0, "gfx_lod": 0, "gfx_shadows": 0, "gfx_light": 0},
+	{"gfx_scale": 0.9, "gfx_aa": 1, "gfx_view": 1, "gfx_lod": 1, "gfx_shadows": 1, "gfx_light": 0},
+	{"gfx_scale": 1.0, "gfx_aa": 4, "gfx_view": 2, "gfx_lod": 2, "gfx_shadows": 2, "gfx_light": 0},
+	{"gfx_scale": 1.0, "gfx_aa": 3, "gfx_view": 3, "gfx_lod": 3, "gfx_shadows": 3, "gfx_light": 1},
 ]
 
 
@@ -74,6 +77,8 @@ static func apply(root: Node, settings: Dictionary, cam: Camera3D, terrain: Node
 	vp.mesh_lod_threshold = LOD_THRESHOLD[clampi(int(settings["gfx_lod"]), 0, 3)]
 	# view distance: far plane, fog to hide the cut-off, and distance culling
 	var view: float = VIEW_M[clampi(int(settings["gfx_view"]), 0, 3)]
+	var fwd := not web and RenderingServer.get_current_rendering_method() == "forward_plus"
+	ultra = fwd and int(settings.get("gfx_light", 0)) == 1
 	if cam:
 		cam.far = view + 60.0
 	for c in root.get_children():
@@ -90,6 +95,7 @@ static func apply(root: Node, settings: Dictionary, cam: Camera3D, terrain: Node
 			env.fog_depth_curve = 1.6
 			env.fog_depth_begin = view * 0.55
 			env.fog_depth_end = view
+			_apply_ultra(env, view)
 			if env.sky and env.sky.sky_material is ProceduralSkyMaterial:
 				# no grey "ground" band under the horizon past the map edge
 				var psm := env.sky.sky_material as ProceduralSkyMaterial
@@ -98,6 +104,7 @@ static func apply(root: Node, settings: Dictionary, cam: Camera3D, terrain: Node
 				psm.ground_curve = 0.2
 		elif c is DirectionalLight3D:
 			_apply_shadows(c as DirectionalLight3D, int(settings["gfx_shadows"]), web)
+			_apply_ultra_sun(c as DirectionalLight3D, int(settings["gfx_shadows"]))
 	if terrain:
 		_cull(terrain, view + 48.0)
 	for n in extra_cull:
@@ -243,6 +250,80 @@ static func _apply_style(env: Environment, web: bool, shadow_level := 3) -> void
 		env.ssao_power = 1.3
 		env.ssao_detail = 0.6
 		env.ssao_light_affect = 0.15      # a touch of contact darkening in sunlight too
+
+
+## Ultra lighting is on (Weather keeps the haze's colour and thickness in step with the sky).
+static var ultra := false
+const ULTRA_HAZE := 0.0022                  # volumetric fog density on a clear day
+const ULTRA_AMBIENT := 0.8                  # the GI adds bounce light in the shade: the flat ambient fill backs off a little
+
+
+static func _apply_ultra(env: Environment, view: float) -> void:
+	# global illumination: sunlight bounces off the dirt and slopes, the sky lights what it can see,
+	# and the forest floor and gullies it can't see go darker (signed distance field GI: follows the
+	# camera in cascades, no baking)
+	env.sdfgi_enabled = ultra
+	if ultra:
+		env.sdfgi_cascades = 4
+		env.sdfgi_min_cell_size = 0.25
+		env.sdfgi_use_occlusion = true
+		env.sdfgi_read_sky_light = false       # the sky light comes from Weather's ambient colour (the sky itself is a grey-violet that tinted everything teal)
+		env.sdfgi_bounce_feedback = 0.45
+		env.sdfgi_energy = 0.9
+		env.sdfgi_normal_bias = 1.1
+		env.sdfgi_probe_bias = 1.1
+		env.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_75_PERCENT
+		RenderingServer.environment_set_sdfgi_ray_count(RenderingServer.ENV_SDFGI_RAY_COUNT_64)
+		RenderingServer.environment_set_sdfgi_frames_to_converge(RenderingServer.ENV_SDFGI_CONVERGE_IN_15_FRAMES)
+	# haze you can see the sun through: shafts of light between the trees, distance that reads as air
+	env.volumetric_fog_enabled = ultra
+	if ultra:
+		env.volumetric_fog_density = ULTRA_HAZE
+		env.volumetric_fog_albedo = HAZE
+		env.volumetric_fog_anisotropy = 0.55        # brighter looking toward the sun
+		env.volumetric_fog_length = minf(view * 0.5, 240.0)
+		env.volumetric_fog_detail_spread = 2.0
+		env.volumetric_fog_gi_inject = 0.25
+		env.volumetric_fog_ambient_inject = 0.1
+		env.volumetric_fog_sky_affect = 0.0
+		env.volumetric_fog_temporal_reprojection_enabled = true
+		RenderingServer.environment_set_volumetric_fog_volume_size(160, 96)
+	# a soft bloom on the bright sky and the sun only (the threshold keeps the sunlit needle tips,
+	# which pulsed as halos with the old glow, out of it)
+	if ultra:
+		env.glow_enabled = true
+		env.glow_normalized = true
+		env.glow_intensity = 0.5
+		env.glow_strength = 1.0
+		env.glow_bloom = 0.0
+		env.glow_hdr_threshold = 1.35
+		env.glow_hdr_scale = 1.5
+		env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+		for i in 7:
+			env.set_glow_level(i, 1.0 if i in [3, 4, 5] else 0.0)
+	# the bounce light and haze soften colour: give a little back
+	if ultra and env.adjustment_enabled:
+		env.adjustment_saturation += 0.1
+		env.adjustment_contrast += 0.03
+	# deeper contact shadow where things meet the ground
+	if ultra and env.ssao_enabled:
+		env.ssao_radius = 2.0
+		env.ssao_intensity = 2.0
+		env.ssao_power = 1.4
+		env.ssao_detail = 0.8
+		env.ssao_light_affect = 0.25
+		RenderingServer.environment_set_ssao_quality(RenderingServer.ENV_SSAO_QUALITY_HIGH, true, 0.5, 2, 50, 300)
+
+
+static func _apply_ultra_sun(sun: DirectionalLight3D, shadow_level: int) -> void:
+	# a sun the size of the real one: shadows sharp at the base of a trunk, soft at the tip
+	sun.light_angular_distance = 0.55 if ultra and shadow_level > 0 else 0.0
+	sun.light_volumetric_fog_energy = 1.4 if ultra else 1.0
+	if ultra and shadow_level >= 3:
+		sun.directional_shadow_max_distance = 180.0
+		sun.directional_shadow_split_1 = 0.04
+		sun.directional_shadow_split_2 = 0.12
+		sun.directional_shadow_split_3 = 0.35
 
 
 static func shadows_on(settings: Dictionary) -> bool:

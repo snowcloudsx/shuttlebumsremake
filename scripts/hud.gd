@@ -1666,6 +1666,9 @@ func _build_graphics(parent: Control) -> void:
 	_option(parent, "View distance", "gfx_view", Graphics.VIEW, _gfx_custom)
 	_option(parent, "Level of detail", "gfx_lod", Graphics.LOD, _gfx_custom)
 	_option(parent, "Shadows", "gfx_shadows", Graphics.SHADOWS, _gfx_custom)
+	if not web:
+		_option(parent, "Lighting", "gfx_light", Graphics.LIGHTING, _gfx_custom,
+			"Ultra: light that bounces off the ground, sun shafts through haze, soft shadows and a gentle bloom. Needs a strong graphics card.")
 	_toggle(parent, "Dust roosts", "dust_roost", "Dirt sprays off the rear tyre in hard turns.")
 	if not web:
 		_toggle(parent, "VSync", "gfx_vsync")
@@ -1812,3 +1815,6 @@ func _load() -> void:
 		return
 	for k: String in settings:
 		settings[k] = cf.get_value("settings", k, settings[k])
+	# saved on Ultra before Lighting existed: Ultra now includes it
+	if int(settings.get("gfx_preset", 0)) == 3 and not cf.has_section_key("settings", "gfx_light"):
+		settings["gfx_light"] = 1

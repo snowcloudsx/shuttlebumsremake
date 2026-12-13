@@ -265,7 +265,13 @@ func _update(delta: float) -> void:
 	# --- ambient and fog
 	env.ambient_light_color = top.lerp(horizon, 0.6)
 	env.ambient_light_energy = lerpf(0.55, 0.24, day) + _flash * 1.5   # day2video3 #23: darker sun shadows on bright dirt
+	if Graphics.ultra:
+		env.ambient_light_energy *= Graphics.ULTRA_AMBIENT
 	env.fog_light_color = fog_col
+	if Graphics.ultra and env.volumetric_fog_enabled:
+		# Ultra's haze takes the sky's colour; thicker in fog and rain, thinner at night (no sun to light it)
+		env.volumetric_fog_albedo = fog_col
+		env.volumetric_fog_density = Graphics.ULTRA_HAZE * (1.0 + fog * 6.0 + rain * 1.5) * lerpf(0.5, 1.0, day)
 	env.fog_depth_begin = lerpf(_fog_begin, 3.0, fog)
 	env.fog_depth_end = lerpf(_fog_end, 70.0, pow(fog, 0.6))
 	env.fog_sky_affect = fog * 0.5
