@@ -61,8 +61,8 @@ const LENS_FOCAL_FIRST := 2
 const LENS_FOCAL_LAST := 7
 const LENS_PHONE := 9
 ## Picture shapes (the rest of the screen goes black): Phone is a 9:16 vertical strip.
-const FRAMES := ["Full", "Phone 9:16", "Square", "4:5 portrait"]
-const FRAME_ASPECT := [0.0, 0.5625, 1.0, 0.8]
+const FRAMES := ["Full", "Phone 9:16", "Square", "4:5 portrait", "4:3"]
+const FRAME_ASPECT := [0.0, 0.5625, 1.0, 0.8, 4.0 / 3.0]
 const FX_DEFAULT := {"distortion": 0.0, "scale": 1.0, "chroma": 0.0, "sharpen": 0.0,
 	"vignette": 0.0, "frame": 0, "dof": 0, "blur": 0.35}
 const LENS_FX := {
@@ -2893,6 +2893,8 @@ func _render_frame_size() -> Vector2i:
 	var fa: float = FRAME_ASPECT[clampi(int(_fx.frame), 0, FRAME_ASPECT.size() - 1)]
 	if fa <= 0.0:
 		return size
+	if fa > 1.0:
+		return Vector2i(roundi(size.y * fa / 2.0) * 2, size.y)   # wide shapes (4:3): keep the height
 	return Vector2i(size.y, roundi(size.y / fa / 2.0) * 2)
 
 

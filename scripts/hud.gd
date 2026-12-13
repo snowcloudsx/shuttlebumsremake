@@ -25,7 +25,7 @@ var settings := {
 	"ride_motion": 0.8, "ride_volume": 0.8, "amb_volume": 0.7, "music_volume": 0.5,
 	"steer_sens": 1.0, "whip_strength": 1.0, "pop_strength": 1.0,
 	"invert_lean": false, "show_controls": true, "show_telemetry": false, "show_inputs": true,
-	"qe_whips": true, "air_controls": true, "legacy_turning": false, "susp_preset": 1, "left_stick_lean": false, "analog_whips": false, "build_whips": false, "invert_rear_stick": true, "music_app": false, "np_card": true, "xp_popups": true, "share_stats": true, "ghost": true, "online": true, "show_riders": true,
+	"qe_whips": true, "air_controls": true, "legacy_turning": false, "susp_preset": 1, "left_stick_lean": false, "steer_turndowns": false, "analog_whips": false, "build_whips": false, "invert_rear_stick": true, "music_app": false, "np_card": true, "xp_popups": true, "share_stats": true, "ghost": true, "online": true, "show_riders": true,
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true,
 	"pocket_pause": false, "misc_unlocked": false,
 }
@@ -1410,6 +1410,8 @@ func _build_settings() -> void:
 		"Keyboard: the longer you hold a whip key, the further the bike lays over. A tap is a small flick, a hold is a full whip, and it eases back when you let go. Controllers aren't affected.")
 	_toggle(p, "Lean on left stick", "left_stick_lean",
 		"Controller: lean forward / back with the left stick's up / down instead of the right stick's. How far you push sets how far you lean.")
+	_toggle(p, "Steer turndowns", "steer_turndowns",
+		"In the air, whip and steer hard the same way to turn the bars down into a TURNDOWN (no bumpers needed). Off: steering the same way makes the whip deeper. Needs Front / rear air controls.")
 	var inv := _toggle(p, "Invert stick rear whip", "invert_rear_stick",
 		"Front / rear air controls: LB swings the bike left, the same way as pushing the right stick left. Off: LB moves the tail that way instead.")
 	_invert_rear_row = inv.get_parent().get_parent() as Control

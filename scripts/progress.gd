@@ -30,6 +30,24 @@ const LAND_CHECK := 0.6                      # ride away this long without crash
 ## Whips: degrees the bike is laid over (peak), and the name for each step up.
 const WHIP_TIERS := [[25.0, "WHIP"], [45.0, "TWEAKED WHIP"], [65.0, "FLAT WHIP"], [80.0, "PANCAKE WHIP"]]
 const WHIP_XP := 0.004                       # × degrees²: 30° 4, 50° 10, 70° 20, 85° 29
+## Laid over, the trick is named by where the nose points against the way you're flying (at the
+## deepest lay-over): nearly straight is a TABLETOP (flat but still pointing where you go: the
+## hardest to hold), turned against the lay-over is a WHIP, turned with it a TURNDOWN.
+const TABLE_STRAIGHT := 22.0                 # degrees of nose off the travel direction
+const TABLE_TIERS := [[40.0, "TABLETOP"], [65.0, "FLAT TABLETOP"], [80.0, "FULL TABLE"]]
+const TURNDOWN_TIERS := [[30.0, "TURNDOWN"], [50.0, "DEEP TURNDOWN"], [70.0, "FULL TURNDOWN"]]
+const TABLE_XP := 1.3                        # × the whip XP for the same lay-over
+const TURNDOWN_XP := 1.2
+## SCRUB: off a lip laid over, flying lower than the lip would throw you.
+const SCRUB_LIP := 10.0                      # degrees: a lip at least this steep
+const SCRUB_LOW := 0.6                       # launched at most this much of the lip's angle
+const SCRUB_LEAN := 25.0                     # laid over at least this much leaving it
+const SCRUB_XP := 25
+## Manuals: riding on one wheel (rear: MANUAL, or WHEELIE when pedalling; front: NOSE MANUAL),
+## scored per metre once they last MANUAL_MIN_T s; a quick tap of the other wheel is forgiven.
+const MANUAL_MIN_T := 0.8
+const MANUAL_GRACE := 0.15
+const MANUAL_XP := {"MANUAL": 2.0, "WHEELIE": 1.0, "NOSE MANUAL": 4.0}
 const SPIN_XP := 150                         # per 360
 const FLIP_XP := 250                         # per flip
 const COMBO_STEP := 0.5                      # each extra trick in one air adds ×0.5
@@ -155,6 +173,17 @@ var _landed: Dictionary = {}                 # the jump waiting on a clean landi
 var _takeoff_pos := Vector3.ZERO
 var _last_pos := Vector3.INF
 var _peak_t := 0.0                           # air time when the whip was deepest
+var _peak_yaw := 0.0                         # nose off the travel direction then (degrees)
+var _lip := 0.0                              # steepest climb just before leaving the ground (deg)
+var _lip_at := 0.0
+var _launch := 0.0                           # the angle you actually left at (deg)
+var _early_roll := 0.0                       # lay-over while leaving the lip
+# a manual in progress
+var _man_kind := ""
+var _man_t := 0.0
+var _man_dist := 0.0
+var _man_gap := 0.0
+var _man_pedal := 0.0
 # on screen
 var _root: Control
 # the trick card: a tilted sticker right of the rider, with a tag hanging off its corner
@@ -273,6 +302,11 @@ func _process(delta: float) -> void:
 		if _air and _land_t <= 0.0:
 			_card_out()
 		_air = false
+		if _man_kind != "":
+			if bool(bike.get("is_crashed")) and _man_t >= MANUAL_MIN_T:
+				_card_land(_man_name(), "BAILED", Color("#ff6b5a"), "", 0, -1)
+			_man_kind = ""
+			_man_t = 0.0
 		return
 	var v: Vector3 = bike.linear_velocity
 	if v.length() > 2.0:
@@ -280,6 +314,10 @@ func _process(delta: float) -> void:
 		if _dist >= DIST_STEP:
 			_dist -= DIST_STEP
 			add_xp(DIST_XP, "distance")
+	if float(bike.get("since_ground")) < 0.05 and v.length() > 4.0:
+		# the lip: the steepest the bike has been climbing over the last moment on the ground
+		_lip = maxf(_lip - delta * 40.0, rad_to_deg(asin(clampf(v.y / v.length(), -1.0, 1.0))))
+	_track_manual(bike, delta)
 	_track_air(bike, delta)
 
 
@@ -313,14 +351,23 @@ func _track_air(bike: Node3D, delta: float) -> void:
 			_takeoff_pos = bike.global_position
 			_roll_peak = 0.0
 			_peak_t = 0.0
+			_peak_yaw = 0.0
 			_spin = 0.0
 			_flip = 0.0
+			_lip_at = _lip
+			_lip = 0.0
+			var v: Vector3 = bike.linear_velocity
+			# the angle it left at: undo the gravity of the time since (the lip was `since` s ago)
+			_launch = rad_to_deg(asin(clampf((v.y + 9.8 * since) / maxf(v.length(), 0.1), -1.0, 1.0)))
+			_early_roll = absf(_takeoff_roll)
 		return
 	if since < 0.05:
 		_air = false
 		_on_land(bike.global_position)
 		return
 	_air_t = since
+	if since < 0.4:
+		_early_roll = maxf(_early_roll, absf(_roll_of(b)))
 	var w: Vector3 = bike.angular_velocity
 	_spin += w.dot(Vector3.UP) * delta
 	_flip += w.dot(b.x) * delta
@@ -332,9 +379,64 @@ func _track_air(bike: Node3D, delta: float) -> void:
 			if absf(added) > absf(_roll_peak) + 4.0:
 				_peak_t = _air_t                 # when the whip got (nearly) its deepest
 			_roll_peak = added
+			_peak_yaw = rad_to_deg(float(bike.get("yaw_off")))
 	var sc := _air_score(false)
 	if sc.name != "" and _popups_on():
 		_card_live(sc)
+
+
+## On one wheel on the ground: the card counts the metres up; it pays when both wheels are back
+## down (or you take off); a crash in it is BAILED.
+func _track_manual(bike: Node3D, delta: float) -> void:
+	var g: Array = bike.get("grounded")
+	var pitch := rad_to_deg(asin(clampf(-bike.global_transform.basis.z.y, -1.0, 1.0)))
+	var v: Vector3 = bike.linear_velocity
+	var kind := ""
+	if v.length() > 3.0 and float(bike.get("since_ground")) < 0.05:
+		if g[0] and not g[1] and pitch > 4.0:
+			kind = "MANUAL"
+		elif g[1] and not g[0] and pitch < -3.0:
+			kind = "NOSE MANUAL"
+	if kind != "" and (_man_kind == "" or kind == _man_kind or _man_kind == "WHEELIE" and kind == "MANUAL"):
+		if _man_kind == "":
+			_man_kind = kind
+			_man_t = 0.0
+			_man_dist = 0.0
+			_man_pedal = 0.0
+		_man_gap = 0.0
+		_man_t += delta
+		_man_dist += v.length() * delta
+		if kind == "MANUAL" and float(bike.get("in_throttle")) > 0.3:
+			_man_pedal += delta
+		var name := _man_name()
+		if _man_t >= MANUAL_MIN_T and _popups_on() and not _air:
+			_card_live({"name": name, "tier": 2 if _man_kind == "NOSE MANUAL" else 1})
+		return
+	if _man_kind == "":
+		return
+	_man_gap += delta
+	if _man_gap < MANUAL_GRACE and float(bike.get("since_ground")) < 0.05:
+		return                                   # a quick tap of the other wheel
+	var word := _man_word()
+	var t := _man_t
+	var dist := _man_dist
+	_man_kind = ""
+	_man_t = 0.0
+	if t < MANUAL_MIN_T:
+		return
+	var gain := roundi(dist * float(MANUAL_XP.get(word, 2.0)))
+	_card_land("%s %d M" % [word, roundi(dist)], "CLEAN", GREEN, "%.1f S" % t, gain, 2 if word == "NOSE MANUAL" else 1)
+	add_xp(gain, "manual")
+
+
+func _man_word() -> String:
+	if _man_kind == "MANUAL" and _man_pedal > _man_t * 0.5:
+		return "WHEELIE"                         # pedalled most of the way: a wheelie, not a manual
+	return _man_kind
+
+
+func _man_name() -> String:
+	return "%s %d M" % [_man_word(), roundi(_man_dist)]
 
 
 ## This air so far as one trick: {name, xp, tier 0..4, tricks}. The name is built the way riders
@@ -346,17 +448,32 @@ func _air_score(landed: bool) -> Dictionary:
 	var tricks := 0
 	var tier := 0
 	var deg := absf(_roll_peak)
+	# which lay-over trick: by where the nose points (see TABLE_STRAIGHT)
+	var tiers: Array = WHIP_TIERS
+	var style_xp := 1.0
+	if deg >= TABLE_TIERS[0][0] and absf(_peak_yaw) < TABLE_STRAIGHT:
+		tiers = TABLE_TIERS
+		style_xp = TABLE_XP
+	elif absf(_peak_yaw) >= TABLE_STRAIGHT and signf(_peak_yaw) == signf(_roll_peak):
+		tiers = TURNDOWN_TIERS
+		style_xp = TURNDOWN_XP
 	var wt := -1
-	for i in WHIP_TIERS.size():
-		if deg >= WHIP_TIERS[i][0]:
+	for i in tiers.size():
+		if deg >= tiers[i][0]:
 			wt = i
 	var whip := wt >= 0 and _air_t >= 0.3
+	var scrub := _lip_at >= SCRUB_LIP and _launch <= _lip_at * SCRUB_LOW and _early_roll >= SCRUB_LEAN and _air_t >= 0.3
 	var spins := floori((absf(_spin) + deg_to_rad(50.0)) / TAU)
 	var flips := floori((absf(_flip) + deg_to_rad(60.0)) / TAU)
 	if whip:
 		words.append("RIGHT" if _roll_peak > 0.0 else "LEFT")
 	elif spins > 0:
 		words.append("LEFT" if _spin > 0.0 else "RIGHT")
+	if scrub:
+		words.append("SCRUB")
+		gain += SCRUB_XP
+		tricks += 1
+		tier = maxi(tier, 2)
 	if flips > 0:
 		words.append(["", "", "DOUBLE ", "TRIPLE "][mini(flips, 3)] + ("BACKFLIP" if _flip > 0.0 else "FRONTFLIP"))
 		gain += FLIP_XP * flips * flips
@@ -371,10 +488,10 @@ func _air_score(landed: bool) -> Dictionary:
 		if landed and _air_t > 0.7 and _peak_t > 0.6 * _air_t:
 			words.append("LATE")
 			gain += 3
-		words.append(WHIP_TIERS[wt][1])
-		gain += WHIP_XP * deg * deg
+		words.append(tiers[wt][1])
+		gain += WHIP_XP * deg * deg * style_xp
 		tricks += 1
-		tier = maxi(tier, wt + 1)
+		tier = maxi(tier, wt + 1 + (1 if tiers == TABLE_TIERS else 0))
 	if landed and _air_t >= MIN_AIR:
 		gain += _air_t * AIR_XP
 	if tricks > 0:

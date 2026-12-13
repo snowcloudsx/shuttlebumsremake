@@ -170,6 +170,10 @@ var legacy_turning := false
 ## Settings > Riding > Analog whips: in the air, how far the whip stick is pushed sets how far
 ## the bike lays over (off: any push past the deadzone lays it the whole way, the pose's lay-over).
 var analog_whips := false
+## Settings: steer turndowns. In the air, steering hard the same way as the front whip turns the
+## nose down with the lay-over (a turndown) instead of making the whip deeper. Needs the
+## front / rear air controls.
+var steer_turndowns := false
 
 # ---- inputs (written by Main every frame)
 var in_throttle := 0.0
@@ -853,6 +857,11 @@ func _air_control(st: PhysicsDirectBodyState3D, fwd: Vector3, right: Vector3, up
 		wanted_roll = clampf(wanted_roll, -deg_to_rad(72.0), deg_to_rad(72.0))
 		wanted_yaw = clampf(wanted_yaw, -deg_to_rad(65.0), deg_to_rad(65.0))
 		spin_mix = smoothstep(0.65, 0.98, -in_steer * in_rear_whip)
+		if steer_turndowns and absf(in_whip) > 0.2 and signf(in_steer) == signf(in_whip):
+			# bars pushed down the way it's laid over: the nose swings round with the lay-over
+			var td := smoothstep(0.35, 0.9, absf(in_steer))
+			wanted_yaw = lerpf(wanted_yaw, signf(in_whip) * deg_to_rad(50.0), td)
+			wanted_roll = lerpf(wanted_roll, signf(in_whip) * deg_to_rad(60.0), td)
 	var pitch := asin(clampf(fwd.y, -1.0, 1.0))
 	var path := asin(clampf(lv.normalized().y, -1.0, 1.0)) if lv.length() > 2.0 else 0.0
 	var upright := smoothstep(-0.05, 0.35, up.y)

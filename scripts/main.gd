@@ -505,6 +505,23 @@ func _render_replay(job: String) -> void:
 		RenderingServer.directional_shadow_atlas_set_size(8192, true)   # crisper sun shadows at 4K
 	get_tree().paused = true                   # like watching a replay from the pause menu
 	replay.render_job(job)
+	# nothing but the replay's own picture overlay belongs in the video: the music card, trick
+	# card, race timer, chat... are hidden every frame (some show themselves later)
+	get_tree().process_frame.connect(_hide_render_ui)
+	_hide_render_ui()
+
+
+func _hide_render_ui() -> void:
+	var stack: Array[Node] = [get_tree().root]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n == replay:
+			continue
+		if n is CanvasLayer and (n as CanvasLayer).visible:
+			(n as CanvasLayer).hide()
+		elif n is Control and n.get_parent() is Window and (n as Control).visible:
+			(n as Control).hide()               # a Control straight on the root
+		stack.append_array(n.get_children())
 
 
 func _setup_env() -> void:
@@ -876,6 +893,7 @@ func _apply_settings() -> void:
 	bike.legacy_turning = bool(s.get("legacy_turning", false)) and not _auto
 	_analog_whips_set = bool(s.get("analog_whips", false)) and not _auto
 	bike.analog_whips = _analog_whips_set
+	bike.steer_turndowns = bool(s.get("steer_turndowns", false)) and not _auto
 	if media:
 		media.set_enabled(bool(s.get("music_app", false)) and not _auto)
 	if not _auto:

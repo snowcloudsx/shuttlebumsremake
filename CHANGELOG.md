@@ -2,6 +2,19 @@
 
 
 
+
+## Build 202612131652
+
+- **More tricks, all detected from what the bike does (no trick buttons):**
+  - **TABLETOP:** laid over 40°+ while still pointing the way you're flying (e.g. E + Right arrow). Worth 1.3× a whip.
+  - **TURNDOWN:** laid over with the nose turned the same way as the lay-over (e.g. Right arrow alone). Worth 1.2× a whip.
+  - **WHIP** is now just the classic shape: nose turned against the lay-over (e.g. E alone).
+  - **SCRUB:** leaving a lip of 10°+ laid over 25°+ and flying at most 60% as steep as the lip would throw you. Combines with the rest ("RIGHT SCRUB TWEAKED WHIP").
+  - **MANUAL / NOSE MANUAL / WHEELIE:** riding on one wheel for 0.8 s+. The card counts the metres up and it pays per metre when both wheels are down (nose manual 2×; pedalled most of the way it's a wheelie, half). A quick tap of the other wheel is forgiven, and a crash in it is BAILED.
+- **Steer turndowns** (Settings → Controls, off by default): in the air, whip and steer hard the same way to turn the bars down into a TURNDOWN using only the sticks. Off: that combo is a deeper whip, as before.
+- **Replay renders no longer show game UI** (music card, trick card, race timer, chat): only the replay's own overlay is drawn.
+- **Replay: 4:3 picture shape** (Full / Phone 9:16 / Square / 4:5 / 4:3). Rendered 4:3 videos keep the chosen height (1080p → 1440×1080).
+
 ## Build 202612131536 — deployed to production 2026-12-13 (Windows + Linux + Mac + web)
 
 - **Fix: keyframed replay cameras swung off the rider.** With keys on different sides of the rider, the camera blended between keys that pointed in very different directions, so it swung away. The rider ended up at the frame edge or behind trees, and sometimes the camera flipped round in a single frame. Now the camera always aims at the rider from its path, and only each key's framing is blended (exact at every key). Where the path between two keys would fly straight through the rider, it bends round them. Follow keys ride along with the rider's smoothed direction of travel instead of the bike's nose, so whips and landings don't swing them. Tested on a real ride with keys either side of the trail: the rider stayed within 7° of centre (it went 102° off before), with no flips.
