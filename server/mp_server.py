@@ -37,10 +37,14 @@ everyone is down and the leader resets.
     go {"xf":[12 numbers],"v":[3 numbers]}      leader only, when no run is going (or all are down)
     down                                        this rider crashed / stopped / finished
     stop                                        leader only: ends the run for everyone
+    weather {"wx":{key: number | bool}}         leader only: the leader's sky and ground, sent
+                                                every few seconds; only TRAIN_WX keys are kept
   server -> client:
     {"t":"train","id","leader","members":[slots],"gap","run","running","down":[slots]}  (id 0: not in one)
     {"t":"train_invite","id","name"}   {"t":"train_go","run","order":[slots],"gap","xf","v"}
     {"t":"train_note","text"}          why something didn't happen / what changed
+    {"t":"train_weather","wx"}         the leader's weather, to the other members (and to a
+                                       rider as they join); trains only, never the whole room
 
 Build sessions (Workshop co-editing): map key "build-<CODE>" (6 letters / digits). "host": true
 opens the session (the code must be free), anyone else needs an open session with that code.
@@ -125,6 +129,7 @@ class Train:
         self.run = 0
         self.running = False
         self.down: set = set()            # slots done with this run
+        self.weather: dict = {}           # the leader's last weather (TRAIN_WX keys)
 
     def state(self) -> dict:
         return {"t": "train", "id": self.id, "leader": self.members[0].slot,
@@ -574,6 +579,8 @@ def on_train(c: Client, msg: dict) -> None:
             inv.down.add(c.slot)          # joins in for the next run; spectates this one
         inv.note("%s joined the train" % c.name)
         inv.tell(inv.state())
+        if inv.weather:
+            c.send_json({"t": "train_weather", "wx": inv.weather})
     elif tr is None:
         return no("You're not in a train")
     elif op == "leave":
@@ -622,6 +629,16 @@ def on_train(c: Client, msg: dict) -> None:
         tr.tell(tr.state())
         tr.tell({"t": "train_go", "run": tr.run, "order": [m.slot for m in tr.members],
                  "gap": tr.gap, "xf": xf, "v": v})
+    elif op == "weather":
+        if not leader:
+            return
+        wx = _clean_weather(msg.get("wx"))
+        if not wx:
+            return
+        tr.weather = wx
+        for m in tr.members:
+            if m is not c:
+                m.send_json({"t": "train_weather", "wx": wx})
     elif op == "down":
         if tr.running and msg.get("run") == tr.run and c.slot not in tr.down:
             tr.down.add(c.slot)
@@ -635,6 +652,24 @@ def on_train(c: Client, msg: dict) -> None:
             tr.down = {m.slot for m in tr.members}
             tr.tell(tr.state())
             tr.note("%s stopped the run" % c.name)
+
+
+# what a leader's weather may carry: sky look, time of day and how far the ground has got
+TRAIN_WX = ("w_time", "w_speed", "w_clouds", "w_rain", "w_snow", "w_fog", "w_wind", "w_sky",
+            "w_sky_amt", "w_lightning", "w_ground", "g_wet", "g_water", "g_snow")
+
+
+def _clean_weather(wx) -> dict:
+    if not isinstance(wx, dict):
+        return {}
+    out = {}
+    for k in TRAIN_WX:
+        v = wx.get(k)
+        if isinstance(v, bool):
+            out[k] = v
+        elif isinstance(v, (int, float)) and abs(v) < 1000:
+            out[k] = round(float(v), 4)
+    return out
 
 
 def on_art(c: Client, msg: dict) -> None:

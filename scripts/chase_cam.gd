@@ -90,6 +90,43 @@ func _spectating() -> bool:
 	return spectate != null and is_instance_valid(spectate) and spectate.visible
 
 
+## The bike the camera is about: the rider being spectated, else our own.
+func _subject_xf() -> Transform3D:
+	return spectate.bike_xf() if _spectating() else bike.get_global_transform_interpolated()
+
+
+## How far the followed bike is laid over (radians, right positive like Bike.lean).
+func _subject_lean() -> float:
+	if not _spectating():
+		return bike.lean
+	var b := spectate.bike_xf().basis
+	return -asin(clampf(b.x.y, -1.0, 1.0))
+
+
+## Spectating from their helmet or chin: their body goes onto the layer our onboard views
+## leave out (layer 20), so the camera doesn't look out through the inside of their helmet.
+var _spec_hidden: RemoteRider
+
+
+func _hide_spectated(r: RemoteRider) -> void:
+	if r == _spec_hidden:
+		return
+	for who: RemoteRider in [_spec_hidden, r]:
+		if who == null or not is_instance_valid(who) or who._rider == null:
+			continue
+		for gi in who._rider.find_children("*", "GeometryInstance3D", true, false):
+			var g := gi as GeometryInstance3D
+			if g.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+				continue
+			if who == r:
+				g.set_meta("spec_layers", g.layers)
+				g.layers = 1 << 19
+			elif g.has_meta("spec_layers"):
+				g.layers = int(g.get_meta("spec_layers"))
+				g.remove_meta("spec_layers")
+	_spec_hidden = r
+
+
 func _crash_focus() -> bool:
 	return bike.is_crashed and crash_focus != null and is_instance_valid(crash_focus) and crash_focus.is_inside_tree()
 
@@ -156,15 +193,17 @@ func _process(delta: float) -> void:
 	else:
 		_spec_pos = Vector3.INF
 		_spec_vel = Vector3.ZERO
-	# riding views need the rider on the bike; after a crash (or spectating) they fall back to the chase cam
-	var follow := bike.is_crashed or spec
-	var onboard := mode in [Mode.HELMET, Mode.CHIN] and not follow
+	# riding views need the rider on the bike: after a crash they fall back to the chase cam.
+	# Spectating keeps your view, on the rider you're watching.
+	var follow := bike.is_crashed and not spec
+	var onboard := mode in [Mode.HELMET, Mode.CHIN] and not follow and not spec
+	_hide_spectated(spectate if spec and mode in [Mode.HELMET, Mode.CHIN] else null)
+	set_cull_mask_value(20, not (onboard or (spec and mode in [Mode.HELMET, Mode.CHIN])))
 	set_meta("onboard", 1.0 if onboard else 0.0)
 	if _fisheye:
 		_fisheye.visible = onboard and HeadCam.fisheye > 0.001
 		if onboard:
 			HeadCam.sync_fisheye(_fisheye)
-	set_cull_mask_value(20, not onboard)
 	if bike.rider and bike.rider.skin:
 		bike.rider.skin.set_pov(onboard)       # leaves the face out: the camera is inside the head
 	if not onboard:
@@ -175,8 +214,11 @@ func _process(delta: float) -> void:
 	if mode == Mode.HIGH and not follow:
 		_high(delta)
 		return
-	if mode == Mode.DRONE and not spec:
+	if mode == Mode.DRONE and not follow:
 		_drone(delta)
+		return
+	if mode != Mode.CHASE and spec:
+		_spectate_pov(delta, mode == Mode.HELMET)
 		return
 	if mode != Mode.CHASE and not follow:
 		_point_of_view(delta, mode == Mode.HELMET)
@@ -258,6 +300,31 @@ func _point_of_view(delta: float, helmet: bool) -> void:
 	v_offset = 0.0
 
 
+var _spec_look := Basis()
+
+
+## Helmet / chin view from the rider being spectated: their head isn't sent, so the eye sits
+## where a rider's head is on the bike, and the view follows their bike's heading, smoothed.
+func _spectate_pov(delta: float, helmet: bool) -> void:
+	var xf := spectate.bike_xf()
+	var eye := xf * (Vector3(0, 1.55, 0.05) if helmet else Vector3(0, 1.38, -0.12))
+	var fwd := -xf.basis.z
+	var flat := Vector3(fwd.x, 0.0, fwd.z)
+	var hv := Vector3(_spec_vel.x, 0.0, _spec_vel.z)
+	if hv.length() > 2.0 and hv.normalized().dot(flat.normalized()) > 0.0:
+		flat = hv
+	if flat.length() < 0.05:
+		flat = _heading
+	var up := Vector3.UP.lerp(xf.basis.y, 0.35).normalized()
+	var want := Basis.looking_at(flat.normalized() + Vector3.DOWN * (0.12 if helmet else 0.3), up)
+	_spec_look = _spec_look.slerp(want, 1.0 - exp(-7.0 * delta)).orthonormalized() if _spec_look != Basis() else want
+	global_transform = Transform3D(_spec_look, eye)
+	near = 0.05
+	fov = base_fov + 6.0
+	h_offset = 0.0
+	v_offset = 0.0
+
+
 # ------------------------------------------------------------------ drone
 
 ## High follow (day2video2 10.0-11.5 s): well above and a little behind, looking steeply down
@@ -268,7 +335,7 @@ var _close_roll := 0.0
 
 
 func _close(delta: float) -> void:
-	var xf := bike.get_global_transform_interpolated()
+	var xf := _subject_xf()
 	var sv := _subject_velocity()
 	var hv := Vector3(sv.x, 0, sv.z)
 	var want_dir := hv.normalized() if hv.length() > 1.5 and hv.normalized().dot(_bike_fwd()) > -0.2 else _bike_fwd()
@@ -276,7 +343,7 @@ func _close(delta: float) -> void:
 	if h.length() > 0.05:
 		_heading = h.normalized()
 	var side := _heading.cross(Vector3.UP).normalized()
-	var lean := clampf(bike.lean, -1.2, 1.2)
+	var lean := clampf(_subject_lean(), -1.2, 1.2)
 	var hip := xf * Vector3(0, 0.95, 0.15)
 	# behind the hip, nudged to the outside of the turn and down as the bike lays over
 	var want := hip - _heading * 1.25 + Vector3.UP * (0.3 - absf(lean) * 0.25) + side * (signf(lean) * 0.35 * smoothstep(0.1, 0.6, absf(lean)))
@@ -316,9 +383,10 @@ func _high(delta: float) -> void:
 
 
 func _drone(delta: float) -> void:
-	var xf := bike.get_global_transform_interpolated()
-	var target := xf.origin + Vector3.UP * (0.9 if not bike.is_crashed else 0.3)
-	if _crash_focus():
+	var xf := _subject_xf()
+	var down := bike.is_crashed and not _spectating()
+	var target := xf.origin + Vector3.UP * (0.9 if not down else 0.3)
+	if down and _crash_focus():
 		target = _target()
 	var vel := _subject_velocity()
 	var hv := Vector3(vel.x, 0, vel.z)

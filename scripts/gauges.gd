@@ -1,15 +1,19 @@
 class_name Gauges
 extends Control
-## Ride gauge cluster (bottom-left): big speed + KM/H, STEER and BODY input dials with an orange
-## dot, thin F / R suspension bars, and a red CRASH tag above the speed.
+## Ride gauges. mode picks what this one draws:
+##   SPEED  - the speed and KM/H on their own, unboxed (the riding HUD's bottom-left)
+##   INPUTS - STEER and BODY input dials with an orange dot and F / R suspension bars, unboxed
+##            (the riding HUD's bottom-middle, Settings > Screen "Input display")
+##   ALL    - everything on one panel (the replay)
+## A crash turns the speed red and reads CRASH.
 ## Reusable: drive it with show_state() from live riding or from replay data.
 
 const ORANGE := Color("#de7a3e")       # clay (Loam palette)
 const DIAL_BG := Color(0.12, 0.12, 0.13, 0.75)
 const DIAL_RIM := Color(1, 1, 1, 0.18)
-const BAR_BG := Color(1, 1, 1, 0.16)
+const BAR_BG := Color(0.1, 0.1, 0.1, 0.35)
 const BAR_FG := Color(1, 1, 1, 0.85)
-const LABEL := Color(1, 1, 1, 0.55)
+const LABEL := Color(1, 1, 1, 0.75)
 
 var _display_speed := -1
 var _steer := Vector2.ZERO
@@ -26,81 +30,115 @@ var rear_label := "BODY":
 			rear_label = value
 			queue_redraw()
 
-var _speed_label: Label
-var _unit_label: Label
-var _crash_label: Label
+enum Mode { ALL, SPEED, INPUTS }
+var mode := Mode.ALL
+var _font: Font
+var _speed_w := 0.0            # the speed's slot: three digits wide, so it doesn't shift as it changes
+var _crashed := false
+
+# layout: one panel; the speed, the two dials and the two bars share a centre line, and every
+# small label shares one baseline
+const PAD := 16.0
+const H := 80.0
+const MID := 33.0              # centre line of the dials and bars
+const LABEL_Y := 66.0          # baseline of KM/H, STEER, BODY, F, R
+const SPEED_PX := 40
+const SMALL_PX := 10
+const R := 16.0                # dial radius
+const BAR_H := 34.0
+const BAR_W := 5.0
+const PANEL := Color(0.07, 0.055, 0.042, 0.62)     # the online chip's colour (net_hud.gd)
 
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	custom_minimum_size = Vector2(300, 96)
+	_font = get_theme_default_font()
+	_speed_w = _font.get_string_size("888", HORIZONTAL_ALIGNMENT_LEFT, -1, SPEED_PX).x
+	match mode:
+		Mode.SPEED:
+			custom_minimum_size = Vector2(_speed_w + 4.0, H - 10.0)
+		_:
+			custom_minimum_size = Vector2(_bars_x() + BAR_W * 2.0 + 8.0 + PAD, H)
 	size = custom_minimum_size
-	_speed_label = _mk_label(52, Color.WHITE)
-	_speed_label.position = Vector2(0, 14)
-	_unit_label = _mk_label(12, Color(1, 1, 1, 0.7))
-	_unit_label.text = "KM/H"
-	_crash_label = _mk_label(16, Color(1.0, 0.25, 0.2))
-	_crash_label.text = "CRASH"
-	_crash_label.position = Vector2(2, -6)
-	_crash_label.visible = false
 
 
-func _mk_label(size_px: int, col: Color) -> Label:
-	var l := Label.new()
-	l.add_theme_font_size_override("font_size", size_px)
-	l.add_theme_color_override("font_color", col)
-	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.45))
-	l.add_theme_constant_override("shadow_offset_x", 1)
-	l.add_theme_constant_override("shadow_offset_y", 1)
-	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(l)
-	return l
+func _dial_x(i: int) -> float:
+	var x0 := PAD if mode == Mode.INPUTS else PAD + _speed_w + 18.0
+	return x0 + R + i * (R * 2.0 + 16.0)
+
+
+func _bars_x() -> float:
+	return _dial_x(1) + R + 18.0
 
 
 ## speed_kmh >= 0; steer, body in -1..1 (x, optional y); susp_f, susp_r in 0..1 (1 = fully compressed).
 func show_state(speed_kmh: float, steer: float, body: float, susp_f: float, susp_r: float, crashed: bool,
 		steer_y := 0.0, body_y := 0.0) -> void:
 	var speed := roundi(speed_kmh)
-	if speed != _display_speed:
-		_display_speed = speed
-		_speed_label.text = str(speed)
-		var w := _speed_label.get_theme_font("font").get_string_size(_speed_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 52).x
-		_unit_label.position.x = w + 6.0
-		_unit_label.position.y = 46.0
-	if _crash_label.visible != crashed:
-		_crash_label.visible = crashed
 	var front := Vector2(clampf(steer, -1, 1), clampf(steer_y, -1, 1)).snapped(Vector2.ONE / 24.0)
 	var rear := Vector2(clampf(body, -1, 1), clampf(body_y, -1, 1)).snapped(Vector2.ONE / 24.0)
 	var travel := Vector2(clampf(susp_f, 0, 1), clampf(susp_r, 0, 1)).snapped(Vector2.ONE / 96.0)
-	if front != _steer or rear != _body or travel != _susp:
+	if speed != _display_speed or crashed != _crashed or front != _steer or rear != _body or travel != _susp:
+		_display_speed = speed
+		_crashed = crashed
 		_steer = front
 		_body = rear
 		_susp = travel
 		queue_redraw()
 
 
+func _small(text: String, centre_x: float, col := LABEL) -> void:
+	var w := _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, SMALL_PX).x
+	_text(Vector2(centre_x - w * 0.5, LABEL_Y), text, SMALL_PX, col)
+
+
+## Text with a soft drop shadow, so it reads over bright ground without a box behind it.
+func _text(pos: Vector2, t: String, px: int, col: Color) -> void:
+	draw_string(_font, pos + Vector2(1.5, 1.5), t, HORIZONTAL_ALIGNMENT_LEFT, -1, px, Color(0, 0, 0, 0.5 * col.a))
+	draw_string(_font, pos, t, HORIZONTAL_ALIGNMENT_LEFT, -1, px, col)
+
+
 func _draw() -> void:
-	var font := get_theme_default_font()
-	var x0 := 140.0
-	var cy := 50.0
-	var r := 19.0
+	if mode == Mode.ALL:
+		var panel := StyleBoxFlat.new()
+		panel.bg_color = PANEL
+		panel.set_corner_radius_all(8)
+		draw_style_box(panel, Rect2(Vector2.ZERO, size))
+	if mode != Mode.INPUTS:
+		# speed: right-aligned in its slot, KM/H under it
+		var px := PAD if mode == Mode.ALL else 0.0
+		var t := str(maxi(_display_speed, 0))
+		var w := _font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, SPEED_PX).x
+		var red := Color(1.0, 0.36, 0.3)
+		var unit := "CRASH" if _crashed else "KM/H"
+		var uw := _font.get_string_size(unit, HORIZONTAL_ALIGNMENT_LEFT, -1, SMALL_PX).x
+		if mode == Mode.SPEED:
+			# on its own: left-aligned to the screen edge, bigger, unit tucked under
+			var big := SPEED_PX + 8
+			_text(Vector2(0, 44), t, big, red if _crashed else Color.WHITE)
+			_text(Vector2(2, 62), unit, SMALL_PX + 1, red if _crashed else Color(1, 1, 1, 0.75))
+			return
+		_text(Vector2(px + _speed_w - w, MID + SPEED_PX * 0.36), t, SPEED_PX, red if _crashed else Color.WHITE)
+		draw_string(_font, Vector2(px + _speed_w - uw, LABEL_Y), unit, HORIZONTAL_ALIGNMENT_LEFT, -1, SMALL_PX,
+			red if _crashed else LABEL)
+		# a hairline between the speed and the inputs
+		var dx := PAD + _speed_w + 9.0
+		draw_line(Vector2(dx, 14.0), Vector2(dx, H - 14.0), Color(1, 1, 1, 0.1), 1.0)
+	# input dials: where the stick / keys are pushing
 	for i in 2:
-		var c := Vector2(x0 + i * 56.0, cy)
-		draw_circle(c, r, DIAL_BG)
-		draw_arc(c, r, 0, TAU, 40, DIAL_RIM, 1.5, true)
+		var c := Vector2(_dial_x(i), MID)
+		draw_circle(c, R, DIAL_BG)
+		draw_arc(c, R, 0, TAU, 40, DIAL_RIM, 1.5, true)
+		draw_circle(c, 1.5, Color(1, 1, 1, 0.25))
 		var v: Vector2 = _steer if i == 0 else _body
-		draw_circle(c + v * (r - 7.0), 5.5, ORANGE)
-		var t := front_label if i == 0 else rear_label
-		var sz := font.get_string_size(t, HORIZONTAL_ALIGNMENT_CENTER, -1, 9)
-		draw_string(font, c + Vector2(-sz.x * 0.5, r + 15), t, HORIZONTAL_ALIGNMENT_CENTER, -1, 9, LABEL)
-	# suspension bars: fill from the bottom with compression
+		draw_circle(c + v * (R - 6.0), 5.0, ORANGE)
+		_small(front_label if i == 0 else rear_label, c.x)
+	# suspension bars: fill from the bottom with compression, red near bottom-out
 	for i in 2:
-		var bx := x0 + 2 * 56.0 - 8.0 + i * 12.0
-		var top := cy - 24.0
-		var h := 48.0
-		draw_rect(Rect2(bx, top, 5, h), BAR_BG)
+		var bx := _bars_x() + i * (BAR_W + 8.0)
+		var top := MID - BAR_H * 0.5
+		draw_rect(Rect2(bx, top, BAR_W, BAR_H), BAR_BG)
 		var f: float = _susp.x if i == 0 else _susp.y
-		var fill := Color(1.0, 0.25, 0.2) if f >= 0.91 else BAR_FG
-		draw_rect(Rect2(bx, top + h * (1.0 - f), 5, h * f), fill)
-		var t := "F" if i == 0 else "R"
-		draw_string(font, Vector2(bx - 1, top + h + 15), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, LABEL)
+		var fill := Color(1.0, 0.36, 0.3) if f >= 0.91 else BAR_FG
+		draw_rect(Rect2(bx, top + BAR_H * (1.0 - f), BAR_W, BAR_H * f), fill)
+		_small("F" if i == 0 else "R", bx + BAR_W * 0.5)

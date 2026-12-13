@@ -26,6 +26,8 @@ render_mode cull_back;
 uniform float wind = 1.0;
 uniform vec2 wind_dir = vec2(0.8, 0.6);
 uniform float realism = 0.0;       // Graphics style: 1 = Realistic
+global uniform float weather_wet;
+global uniform float weather_snow;
 varying vec3 tree_wp;
 
 
@@ -54,8 +56,23 @@ void fragment() {
 		v = mix(vec3(dot(v, vec3(0.3, 0.55, 0.15))), v, 0.85);
 		c = mix(c, v, realism);
 	}
+	float rough = 0.92;
+	if (weather_wet > 0.001) {
+		c *= 1.0 - 0.18 * weather_wet;
+		rough = mix(0.92, 0.55, weather_wet);
+	}
+	if (weather_snow > 0.001) {
+		// snow on the upper side of each bough (and less low down, under the crown)
+		vec3 wn = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz;
+		float jitter = fract(sin(dot(floor(tree_wp * 4.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+		// far trees are plain steep cones (little faces up): dust them evenly instead
+		float far = smoothstep(45.0, 90.0, length(VERTEX));
+		float cover = smoothstep(0.4, 0.85, wn.y + (jitter - 0.5) * 0.3 + far * 0.45 - (1.0 - weather_snow) * 0.8);
+		c = mix(c, vec3(0.88, 0.91, 0.97), cover * (0.45 + 0.35 * COLOR.a) * mix(1.0, 0.75, far));
+		rough = mix(rough, 0.8, cover);
+	}
 	ALBEDO = c;
-	ROUGHNESS = 0.92;
+	ROUGHNESS = rough;
 	SPECULAR = 0.2;
 }
 """

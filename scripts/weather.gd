@@ -28,9 +28,58 @@ const NIGHT_TOP := Color(0.008, 0.012, 0.035)
 const NIGHT_HORIZON := Color(0.035, 0.045, 0.085)
 const STORM_GREY := Color(0.50, 0.53, 0.57)
 
+## The ground: 0 = follows the weather (rain soaks it and it dries after, snow settles and melts),
+## or held: dry, damp, soaked, snowy.
+const GROUND := ["Follows the weather", "Dry", "Damp", "Soaked", "Snowy"]
+const GROUND_HOLD := [Vector2(-1, -1), Vector2(0, 0), Vector2(0.45, 0), Vector2(1, 0), Vector2(0.2, 1)]   # wet, snow
+## Changing weather: which presets each one drifts to (Clear .. Foggy, see PRESETS).
+const NEXT := [[1, 1, 6], [0, 2, 2, 6], [1, 3, 3, 5], [2, 2, 4], [3], [2, 2], [0, 1]]
+
+
 static func defaults() -> Dictionary:
 	return {"w_preset": 0, "w_time": 14.0, "w_speed": 0.0, "w_clouds": 0.08, "w_rain": 0.0,
-		"w_snow": 0.0, "w_fog": 0.0, "w_wind": 0.15, "w_sky": 0, "w_sky_amt": 0.6, "w_lightning": false}
+		"w_snow": 0.0, "w_fog": 0.0, "w_wind": 0.15, "w_sky": 0, "w_sky_amt": 0.6, "w_lightning": false,
+		"w_ground": 0, "w_puddles": true, "w_settle": true, "w_mud": true, "w_grip": true, "w_changing": false}
+
+
+## Trains: the leader's weather (TrainRun), applied over your own settings and never saved.
+## Empty when you're not following anyone.
+var train_wx := {}
+
+
+## What a train leader sends: the sky as it is now (changing weather included), the time of day
+## and how far the ground has got.
+func snapshot() -> Dictionary:
+	var d := {"w_time": snappedf(time, 0.01), "g_wet": snappedf(_wet, 0.001),
+		"g_water": snappedf(_water, 0.001), "g_snow": snappedf(_snow_cover, 0.001)}
+	for k in ["w_speed", "w_clouds", "w_rain", "w_snow", "w_fog", "w_wind", "w_sky", "w_sky_amt",
+			"w_lightning", "w_ground"]:
+		d[k] = _s[k]
+	return d
+
+
+## Follow a train leader's weather (settings: your own, which it goes over), or stop (wx empty).
+## The ground only jumps to the leader's when it's drifted apart; otherwise both build up alike.
+func follow(wx: Dictionary, settings: Dictionary) -> void:
+	var was := train_wx
+	train_wx = wx
+	if wx.is_empty():
+		if not was.is_empty():
+			apply(settings)
+		return
+	var look_changed := was.is_empty()
+	for k: String in wx:
+		if k.begins_with("w_") and k != "w_time" and str(was.get(k)) != str(wx[k]):
+			look_changed = true
+	if look_changed:
+		apply(settings)
+	var t := float(wx.get("w_time", time))
+	if absf(wrapf(t - time, -12.0, 12.0)) > 0.05:
+		time = t
+	for pair in [["g_wet", "_wet"], ["g_water", "_water"], ["g_snow", "_snow_cover"]]:
+		var v := float(wx.get(pair[0], get(pair[1])))
+		if absf(v - float(get(pair[1]))) > 0.03:
+			set(pair[1], v)
 
 
 ## Current weather values (w_* keys), read-only for others (Ambience).
@@ -79,6 +128,17 @@ var _gust := 0.0
 var _flash := 0.0
 var _next_strike := 6.0
 var _strike_step := 0
+# the ground (WeatherGround): built up over time while ground follows the weather
+var _wet := 0.0
+var _snow_cover := 0.0
+var _water := 0.0                 # how far the puddles have filled (0 .. 1)
+# changing weather: a blend from one preset's values to the next
+const DRIFT_KEYS := ["w_clouds", "w_rain", "w_snow", "w_fog", "w_wind"]
+var _drift_t := 240.0
+var _drift_k := 1.0
+var _drift_from := {}
+var _drift_to := {}
+var _drift_lightning := false
 
 
 func setup(environment: Environment, light: DirectionalLight3D) -> void:
@@ -133,9 +193,21 @@ func _unhandled_input(event: InputEvent) -> void:
 
 ## Call after Graphics.apply (it resets the view-distance fog this layers on).
 func apply(settings: Dictionary) -> void:
+	var src := settings
+	if not train_wx.is_empty():
+		# in a train: the leader's sky, time and ground hold over yours (your toggles stay yours)
+		src = settings.duplicate()
+		for k: String in train_wx:
+			if k.begins_with("w_"):
+				src[k] = train_wx[k]
+		src["w_changing"] = false        # the leader's weather does the changing
 	for k: String in _s:
-		_s[k] = settings.get(k, _s[k])
+		_s[k] = src.get(k, _s[k])
 	time = float(_s["w_time"])
+	WeatherGround.affects_riding = bool(_s["w_grip"])
+	WeatherFx.mud_enabled = bool(_s["w_mud"])
+	_drift_k = 1.0
+	_drift_t = randf_range(150.0, 300.0)
 	_fog_begin = env.fog_depth_begin
 	_fog_end = env.fog_depth_end
 	# density changes only scale amount_ratio over a buffer allocated once: no restart or
@@ -168,6 +240,8 @@ func _process(delta: float) -> void:
 	# lightning flash is fading); precipitation follows the camera every frame
 	_sky_t -= delta
 	_sky_acc += delta
+	if bool(_s["w_changing"]):
+		_drift(delta)
 	if _sky_t <= 0.0 or _flash > 0.0:
 		_update(_sky_acc)
 		_sky_acc = 0.0
@@ -283,6 +357,8 @@ func _update(delta: float) -> void:
 		# the vista ring fades into it instead of stopping at a line
 		env.fog_depth_begin = minf(env.fog_depth_begin, _fog_end * 0.4)
 
+	_ground(delta, rain, snow, day)
+
 	# --- precipitation drift with the wind
 	var slant := Vector3(_wind_dir.x, 0.0, _wind_dir.y) * w
 	_rain_pm.direction = (Vector3.DOWN + slant * 0.45).normalized()
@@ -300,6 +376,95 @@ func _update(delta: float) -> void:
 		_flash_level = move_toward(_flash_level, want, maxf(delta, 0.05) * 2.5)
 		_flashlight.light_energy = _flash_level * 5.0
 		_flashlight.visible = _flash_level > 0.01
+
+
+## Rain soaks the ground over a minute or so and it dries over a few after; snow settles over
+## a minute and a half and melts slowly (into wet ground); the Ground setting can hold any state.
+func _ground(delta: float, rain: float, snow: float, day: float) -> void:
+	var hold: Vector2 = GROUND_HOLD[clampi(int(_s["w_ground"]), 0, GROUND_HOLD.size() - 1)]
+	if hold.x >= 0.0:
+		_wet = hold.x
+		_water = smoothstep(0.35, 1.0, hold.x)
+		_snow_cover = hold.y
+	elif delta > 0.0:
+		# Every map starts dry and bare; it all builds up while you ride.
+		# Rain soaks the dirt first (about eight minutes). Only once the
+		# ground can't take more does water stand: the puddles fill from their deepest spots
+		# outward, full after about half an hour of the Rain preset (sooner in a storm), and after the rain they shrink back slower than they came.
+		if rain > 0.05:
+			_wet = minf(_wet + delta * rain / 336.0, 1.0)
+			if _wet > 0.7:
+				_water = minf(_water + delta * rain * smoothstep(0.7, 1.0, _wet) / 900.0, 1.0)
+		else:
+			var sun := lerpf(1.0, 2.5, day)
+			_water = maxf(_water - delta * sun / 480.0, 0.0)
+			if _water <= 0.0:
+				_wet = maxf(_wet - delta * sun / 600.0, 0.0)
+		# Snow: a dusting that whitens the ground over the first minute or so, then a layer that
+		# deepens over a few more (WeatherGround.cover() and depth()). Puddles freeze over and
+		# vanish under it. With no snow falling it melts slowly, faster in rain, into wet ground.
+		if snow > 0.05:
+			_snow_cover = minf(_snow_cover + delta * snow / 1440.0, 1.0)
+			_water = maxf(_water - delta / 120.0, 0.0)
+		elif _snow_cover > 0.0:
+			var melt := delta * (lerpf(1.0, 2.0, day) / 600.0 + rain / 120.0)
+			_wet = minf(_wet + melt * 0.8, 1.0)
+			_snow_cover = maxf(_snow_cover - melt, 0.0)
+	var settle := bool(_s["w_settle"])
+	WeatherGround.wet = _wet
+	WeatherGround.snow = _snow_cover if settle else 0.0
+	WeatherGround.snow_fall = snow if settle else 0.0
+	WeatherGround.puddles = _water * (1.0 - WeatherGround.cover()) if bool(_s["w_puddles"]) else 0.0
+	WeatherGround.rain = rain
+	WeatherGround.push()
+
+
+## Changing weather: every few minutes the sky drifts over a minute and a half to a nearby
+## preset (clear clouds over, rain sets in and eases off, the odd fog or snow). The Weather
+## settings stay as you set them; this moves what you see.
+func _drift(delta: float) -> void:
+	if _drift_k < 1.0:
+		_drift_k = minf(_drift_k + delta / 90.0, 1.0)
+		var k := smoothstep(0.0, 1.0, _drift_k)
+		for key: String in DRIFT_KEYS:
+			_s[key] = lerpf(float(_drift_from[key]), float(_drift_to[key]), k)
+		_s["w_lightning"] = _drift_lightning and _drift_k > 0.5
+		_set_precip(_rain, float(_s["w_rain"]))
+		_set_precip(_snow, float(_s["w_snow"]))
+		return
+	_drift_t -= delta
+	if _drift_t > 0.0:
+		return
+	_drift_t = randf_range(180.0, 420.0)
+	var here := _nearest_preset()
+	var options: Array = NEXT[here]
+	var next: int = options[randi() % options.size()]
+	var v: Array = PRESET_VALUES[next]
+	_drift_from = {}
+	for key: String in DRIFT_KEYS:
+		_drift_from[key] = float(_s[key])
+	_drift_to = {"w_clouds": v[0], "w_rain": v[1], "w_snow": v[2], "w_fog": v[3], "w_wind": v[4]}
+	_drift_lightning = v[5]
+	_drift_k = 0.0
+
+
+func _nearest_preset() -> int:
+	var best := 0
+	var best_d := INF
+	for i in PRESET_VALUES.size():
+		var v: Array = PRESET_VALUES[i]
+		var d := 0.0
+		for j in DRIFT_KEYS.size():
+			d += absf(float(v[j]) - float(_s[DRIFT_KEYS[j]]))
+		if d < best_d:
+			best_d = d
+			best = i
+	return best
+
+
+## What the weather is doing right now (with Changing weather on it moves away from the settings).
+func now_name() -> String:
+	return PRESETS[_nearest_preset()]
 
 
 func _follow_camera() -> void:
@@ -347,6 +512,7 @@ func _make_particles(rain: bool) -> GPUParticles3D:
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.disable_receive_shadows = true
+	mat.render_priority = Material.RENDER_PRIORITY_MAX     # after the helmet cam's fisheye (head_cam.gd)
 	var q := QuadMesh.new()
 	if rain:
 		q.size = Vector2(0.018, 0.5)

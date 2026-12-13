@@ -844,7 +844,7 @@ func _show_live(quiet := false) -> void:
 		me_line = "Sign in to ride online with other riders."
 		can_ride = false
 	elif net and not net.enabled:
-		me_line = "Riding online is off (Settings > Multiplayer)."
+		me_line = "Riding online is off (Settings > Online > Multiplayer)."
 		can_ride = false
 	elif net and net.state == Net.State.ONLINE:
 		me_line = "You're riding online here."

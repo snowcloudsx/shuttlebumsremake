@@ -21,10 +21,10 @@ const LANDING_EDGE := preload("res://scripts/landing_edge.gdshader")
 const HINTS_FOR := 10.0          # seconds the control hints stay up at the start of a run
 
 var settings := {
-	"cam_distance": 4.3, "cam_height": 1.6, "fov": 70.0, "fisheye": 0.3, "head_look": 1,
+	"cam_distance": 4.3, "cam_height": 1.6, "fov": 70.0, "fisheye": 0.3, "gopro_angle": 10.0, "head_look": 1,
 	"ride_motion": 0.8, "ride_volume": 0.8, "amb_volume": 0.7, "music_volume": 0.5,
 	"steer_sens": 1.0, "whip_strength": 1.0, "pop_strength": 1.0,
-	"invert_lean": false, "show_controls": true, "show_telemetry": false,
+	"invert_lean": false, "show_controls": true, "show_telemetry": false, "show_inputs": true,
 	"qe_whips": true, "air_controls": true, "legacy_turning": false, "susp_preset": 1, "left_stick_lean": false, "analog_whips": false, "invert_rear_stick": true, "music_app": false, "ghost": true, "online": true, "show_riders": true,
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true,
 	"pocket_pause": false, "misc_unlocked": false,
@@ -44,7 +44,8 @@ var _controls_t := 0.0
 var _crash: Label
 var _telemetry: Label
 var _telemetry_box: PanelContainer
-var _gauges: Gauges
+var _gauges: Gauges            # input dials + suspension, bottom-middle
+var _speed_gauge: Gauges       # speed, bottom-left
 var _menu: PanelContainer
 var _pause_page: VBoxContainer
 var _settings_page: Control
@@ -120,15 +121,23 @@ func _ready() -> void:
 	_telemetry = _label("", 12)
 	_telemetry.add_theme_color_override("font_color", Color(0.85, 1.0, 0.85))
 	_telemetry_box.add_child(_telemetry)
+	# speed bottom-left on its own; the input dials and suspension bars bottom-middle
+	_speed_gauge = Gauges.new()
+	_speed_gauge.mode = Gauges.Mode.SPEED
+	add_child(_speed_gauge)
+	_speed_gauge.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_speed_gauge.offset_left = 22.0
+	_speed_gauge.offset_right = 22.0 + _speed_gauge.size.x
+	_speed_gauge.offset_top = -_speed_gauge.size.y - 12.0
+	_speed_gauge.offset_bottom = -12.0
 	_gauges = Gauges.new()
+	_gauges.mode = Gauges.Mode.INPUTS
 	add_child(_gauges)
-	var touch := DisplayServer.is_touchscreen_available() or OS.get_cmdline_user_args().has("--touch")
-	_gauges.set_anchors_preset(
-		Control.PRESET_CENTER_BOTTOM if touch else Control.PRESET_BOTTOM_LEFT)
-	_gauges.offset_left = -_gauges.size.x * 0.5 if touch else 16.0
-	_gauges.offset_right = _gauges.offset_left + _gauges.size.x
-	_gauges.offset_top = -_gauges.size.y - 12.0
-	_gauges.offset_bottom = -12.0
+	_gauges.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_gauges.offset_left = -_gauges.size.x * 0.5
+	_gauges.offset_right = _gauges.size.x * 0.5
+	_gauges.offset_top = -_gauges.size.y - 46.0     # clear of the key hints along the bottom
+	_gauges.offset_bottom = -46.0
 	if not InputMap.has_action("telemetry"):
 		InputMap.add_action("telemetry")
 		var k := InputEventKey.new()
@@ -178,12 +187,22 @@ func _input(event: InputEvent) -> void:
 		pad_active = pad
 		if _controls:
 			_build_hints()
+	# Settings: Q / E (LB / RB) step through the open group's tabs
+	if _settings_page and _settings_page.visible and not event.is_echo():
+		if event.is_action_pressed("whip_q"):
+			_cycle_tab(-1)
+			get_viewport().set_input_as_handled()
+		elif event.is_action_pressed("whip_e"):
+			_cycle_tab(1)
+			get_viewport().set_input_as_handled()
 
 
 ## B on the pause menu: settings page -> pause page -> back to riding.
 func menu_back() -> void:
 	if _now_page.visible and _menu.visible:
 		_show_now(false)
+	elif _menu.visible and _pause_page_name != "" and not _settings_page.visible:
+		_open_pause_page("")
 	elif _settings_page.visible:
 		_show_settings(false)
 	elif _menu.visible:
@@ -206,6 +225,8 @@ func _process(delta: float) -> void:
 	if _menu.visible:
 		_update_screen(delta)
 	_gauges.modulate.a = 0.0 if is_menu_open() else 1.0   # menus read clean
+	_speed_gauge.modulate.a = _gauges.modulate.a
+	_gauges.visible = bool(settings["show_inputs"])
 	if _impact_warmup > 0:
 		_impact_warmup -= 1
 	elif _impact_screen.visible:
@@ -220,6 +241,7 @@ func _process(delta: float) -> void:
 		_gauges.rear_label = "REAR" if beta_air else "BODY"
 		_gauges.show_state(bike.speed * 3.6, bike.in_steer, bike.in_rear_whip if beta_air else bike.in_whip,
 			travel.x, travel.y, bike.is_crashed, bike.in_brake - bike.in_throttle, bike.in_pitch)
+		_speed_gauge.show_state(bike.speed * 3.6, 0.0, 0.0, 0.0, 0.0, bike.is_crashed)
 	if _controls.visible:
 		if not get_tree().paused:
 			_controls_t += delta
@@ -272,6 +294,8 @@ func main_menu_back() -> void:
 		_body_editor.back()
 	elif _settings_from_main:
 		_show_settings(false)
+	elif _main and _main.visible:
+		_main.back()
 
 
 ## Main: leave the home screen for a ride started elsewhere (Join from Multiplayer / Friends).
@@ -305,9 +329,11 @@ func _build_main_menu() -> void:
 	add_child(_main)
 	move_child(_main, _menu.get_index())   # under the pause menu and settings
 	_main.ride_pressed.connect(func() -> void:
+		WeatherFx.wash()                   # the menu's background ride doesn't leave you muddy
 		_leave_main_menu()
 		ride_requested.emit(false))
 	_main.race_pressed.connect(func() -> void:
+		WeatherFx.wash()
 		_leave_main_menu()
 		race_requested.emit(true))
 	_main.community_pressed.connect(func() -> void: community_requested.emit("maps"))
@@ -366,15 +392,60 @@ func refresh_profile() -> void:
 		_main.update_profile()
 
 
-## Pause menu > Train shows while you're riding online.
+## Pause menu > Online > Train shows while you're riding online.
 func set_train_available(available: bool) -> void:
-	_train_button.visible = available
+	_set_avail(_train_button, available)
 
 
 ## Back from the Train page: the pause menu again, on its Train row.
 func refocus_train() -> void:
-	if _menu.visible and _train_button.visible:
+	if _menu.visible and bool(_train_button.get_meta("avail", true)):
+		_open_pause_page("online")
 		_train_button.grab_focus()
+
+
+# ------------------------------------------------------------------ pause menu pages
+
+var _pause_page_name := ""         # "" the main rows, "race" / "online" a group's rows
+var _race_group: Button
+var _online_group: Button
+
+
+## Whether a pause row can show at all (the map has a track, you're online ...).
+func _set_avail(b: Button, on: bool) -> void:
+	b.set_meta("avail", on)
+	_refresh_pause_rows()
+
+
+## Show the rows of one page: the main rows, or RACE's / ONLINE's (each ends with Back).
+func _open_pause_page(page: String) -> void:
+	var from := _pause_page_name
+	_pause_page_name = page
+	_refresh_pause_rows()
+	if _pause_sub:
+		_pause_sub.text = {"race": "Race", "online": "Online"}.get(page, map_name)
+	if page != "":
+		for c in _pause_rows.get_children():
+			if c is Button and c.visible:
+				(c as Button).grab_focus()
+				break
+	elif from != "":
+		(_race_group if from == "race" else _online_group).grab_focus()
+
+
+func _refresh_pause_rows() -> void:
+	if _pause_rows == null:
+		return
+	if _race_group:
+		_race_group.set_meta("avail", bool(_race_button.get_meta("avail", true)) if _race_button else false)
+	for c in _pause_rows.get_children():
+		var b := c as Button
+		if b == null:
+			continue
+		var avail := bool(b.get_meta("avail", true))
+		if b == _now_button:
+			avail = avail and bool(settings["pocket_pause"])
+		b.visible = avail and String(b.get_meta("page", "")) == _pause_page_name
 
 
 func set_replay_available(available: bool) -> void:
@@ -383,7 +454,7 @@ func set_replay_available(available: bool) -> void:
 
 func set_roller_route(available: bool, selected: bool) -> void:
 	_rollers_available = available
-	_route_button.visible = available
+	_set_avail(_route_button, available)
 	_set_row_text(_route_button, "Start main line" if selected else "Start roller line")
 
 
@@ -392,9 +463,9 @@ func set_race(available: bool, active: bool, ranked: bool) -> void:
 	_race_available = available
 	_race_active = active
 	_race_ranked = ranked
-	_race_button.visible = available
+	_set_avail(_race_button, available)
 	_set_row_text(_race_button, "Leave race mode" if active else "Race mode")
-	_leaderboard_button.visible = available and ranked
+	_set_avail(_leaderboard_button, available and ranked)
 	_main.set_race(available, ranked)
 
 
@@ -440,6 +511,7 @@ func toggle_menu() -> void:
 			st[2].text = "%.0f m" % _distance if _distance < 1000.0 else "%.1f km" % (_distance / 1000.0)
 			st[3].text = "%.1f s" % _longest_air
 		_pause_map.text = map_name.to_upper()
+		_pause_page_name = ""
 		_pause_sub.text = map_name
 		_apply_pause_style()
 		_show_settings(false)
@@ -577,22 +649,30 @@ func _build_menu() -> void:
 	_watch_replay = _menu_button(list, "Watch replay", func() -> void: replay_requested.emit())
 	_watch_replay.disabled = true
 	_route_button = _menu_button(list, "", func() -> void: route_requested.emit())
-	_route_button.hide()
-	_race_button = _menu_button(list, "Race mode", func() -> void:
-		toggle_menu()
-		race_requested.emit(not _race_active))
-	_race_button.hide()
-	_leaderboard_button = _menu_button(list, "Leaderboard", func() -> void: leaderboard_requested.emit())
-	_leaderboard_button.hide()
-	_train_button = _menu_button(list, "Train", func() -> void: train_menu_requested.emit())
-	_train_button.hide()
+	_set_avail(_route_button, false)
+	# RACE and ONLINE open their own rows in place (like the main menu's ONLINE)
+	_race_group = _menu_button(list, "Race", _open_pause_page.bind("race"))
+	_set_avail(_race_group, false)
+	_online_group = _menu_button(list, "Online", _open_pause_page.bind("online"))
 	_now_button = _menu_button(list, "Now playing", _show_now.bind(true))
 	_menu_button(list, "Trail Workshop", func() -> void: editor_requested.emit())
-	_menu_button(list, "Community maps", func() -> void: community_requested.emit("maps"))
 	_settings_button = _menu_button(list, "Settings", _show_settings.bind(true))
 	_menu_button(list, "Main menu", func() -> void: main_menu_requested.emit())
 	if OS.get_name() != "Web":
 		_menu_button(list, "Quit", func() -> void: get_tree().quit())
+	# RACE's rows
+	_race_button = _menu_button(list, "Race mode", func() -> void:
+		toggle_menu()
+		race_requested.emit(not _race_active), "race")
+	_leaderboard_button = _menu_button(list, "Leaderboard", func() -> void: leaderboard_requested.emit(), "race")
+	_set_avail(_leaderboard_button, false)
+	_menu_button(list, "Back", _open_pause_page.bind(""), "race")
+	# ONLINE's rows
+	_train_button = _menu_button(list, "Train", func() -> void: train_menu_requested.emit(), "online")
+	_set_avail(_train_button, false)
+	_menu_button(list, "Community maps", func() -> void: community_requested.emit("maps"), "online")
+	_menu_button(list, "Back", _open_pause_page.bind(""), "online")
+	_refresh_pause_rows()
 	_build_now_page(scr)
 	UiStyle.add_pointer(_menu)
 	_build_settings()
@@ -601,9 +681,10 @@ func _build_menu() -> void:
 
 
 ## A list row on the player's screen: dark text, a clay bar across when selected, › on the right.
-func _menu_button(parent: Control, text: String, cb: Callable) -> Button:
+func _menu_button(parent: Control, text: String, cb: Callable, page := "") -> Button:
 	var b := Button.new()
 	b.set_meta("label", text)
+	b.set_meta("page", page)
 	b.text = text
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	b.custom_minimum_size.y = 34
@@ -733,7 +814,7 @@ func _apply_pause_style() -> void:
 		var b := c as Button
 		if b:
 			_style_pause_row(b, pocket)
-	_now_button.visible = pocket
+	_refresh_pause_rows()
 	if not pocket and _now_page.visible:
 		_now_page.hide()
 		_pause_page.show()
@@ -764,7 +845,7 @@ func _style_pause_row(b: Button, pocket: bool) -> void:
 			b.add_theme_stylebox_override(st, lit)
 	else:
 		# the main menu's rows: dim capitals, white with a short clay bar when selected
-		var quiet: bool = b.get_meta("label") in ["Main menu", "Quit"]
+		var quiet: bool = b.get_meta("label") in ["Main menu", "Quit", "Back"]
 		b.custom_minimum_size = Vector2(380, 44)
 		b.add_theme_font_size_override("font_size", 28)
 		b.add_theme_color_override("font_color", Color(UiStyle.TEXT, 0.42 if quiet else 0.62))
@@ -1084,9 +1165,15 @@ const SET_ROW_H := 46.0
 const SET_VALUE_W := 300.0
 const SET_LEFT := 500.0
 
-var _cat_rows: Array[Button] = []
-var _cat_pages: Array[VBoxContainer] = []
+var _cat_rows: Array[Button] = []        # the groups down the left
+var _cat_pages: Array[VBoxContainer] = []  # every tab's page, in build order
 var _cat := 0
+## per group: {"pages": [VBoxContainer], "names": [String], "subs": [String], "tab": int}
+var _groups: Array[Dictionary] = []
+var _tab_bar: HBoxContainer          # the open group's tabs, along the top of the settings list
+var _tab_buttons: Array[Button] = []
+var _list_top := 0.0
+const TAB_BAR_H := 52.0
 var _cat_sub: Label
 var _set_scroll: ScrollContainer
 var _set_hint: Label
@@ -1156,8 +1243,17 @@ func _build_settings() -> void:
 	var pages := VBoxContainer.new()
 	pages.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_set_scroll.add_child(pages)
-	# the list starts level with the first category row
-	list.item_rect_changed.connect(func() -> void: _set_scroll.offset_top = list.global_position.y - 2.0)
+	# the tabs start level with the first group row; the list sits under them
+	_tab_bar = HBoxContainer.new()
+	_tab_bar.add_theme_constant_override("separation", 0)
+	_tab_bar.offset_left = SET_LEFT
+	_tab_bar.offset_right = SET_LEFT + 640.0
+	_settings_page.add_child(_tab_bar)
+	list.item_rect_changed.connect(func() -> void:
+		_list_top = list.global_position.y - 2.0
+		_tab_bar.offset_top = _list_top
+		_tab_bar.offset_bottom = _list_top + TAB_BAR_H - 12.0
+		_place_list())
 	_set_hint = UiStyle.shadow(UiStyle.label("", 17, UiStyle.DIM))
 	_set_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_set_hint.anchor_top = 1.0
@@ -1168,7 +1264,8 @@ func _build_settings() -> void:
 	_set_hint.offset_bottom = -48.0
 	_settings_page.add_child(_set_hint)
 
-	var p := _category(list, pages, "RIDING", "How the bike handles")
+	var gi := _group(list, "RIDING")
+	var p := _tab(pages, gi, "Bike", "How the bike handles")
 	_slider(p, "Steering", "steer_sens", 0.4, 1.6, 0.05, false, _times)
 	_slider(p, "Whip strength", "whip_strength", 0.4, 1.6, 0.05, false, _times)
 	_slider(p, "Pop strength", "pop_strength", 0.5, 1.6, 0.05, false, _times)
@@ -1178,7 +1275,28 @@ func _build_settings() -> void:
 		func(_i: int) -> void: pass,
 		"Firm: the default. Original: the softer setup from before December 12. Stiff: the least sag. Garage tuning still adjusts each.")
 
-	p = _category(list, pages, "CONTROLS", "Options, then every key and button (keyboard  ·  controller)")
+	p = _tab(pages, gi, "Camera", "What you see while riding")
+	_view_option = _option(p, "View", "cam_mode", ChaseCam.MODE_NAMES, func(_i: int) -> void: pass,
+		"Switch views while riding with {camera_cycle|V}.")
+	_slider(p, "Distance", "cam_distance", 2.5, 9.0, 0.1, false, func(v: float) -> String: return "%.1f m" % v)
+	_slider(p, "Height", "cam_height", 0.5, 4.0, 0.1, false, func(v: float) -> String: return "%.1f m" % v)
+	_slider(p, "Field of view", "fov", 50.0, 100.0, 1.0, false, _degrees)
+	_slider(p, "Camera motion", "ride_motion", 0.0, 1.0, 0.05, false, _percent,
+		"Shake and sway from bumps and landings.")
+	_slider(p, "Helmet cam fisheye", "fisheye", 0.0, 0.4, 0.05, false, _percent)
+	_slider(p, "Helmet cam angle", "gopro_angle", -15.0, 35.0, 1.0, false, _degrees,
+		"How far up the helmet camera is tilted. Lower shows more bars and trail, higher more of what's ahead.")
+	_option(p, "Head movement", "head_look", HeadCam.LOOK_MODES, func(_i: int) -> void: pass)
+
+	p = _tab(pages, gi, "HUD", "What shows on screen while riding")
+	_toggle(p, "Control hints", "show_controls", "The key hints at the start of a run.")
+	_toggle(p, "Input display", "show_inputs", "The steering and body dials and the F / R suspension bars at the bottom of the screen.")
+	_toggle(p, "Ghost in timed runs", "ghost")
+	_toggle(p, "Telemetry", "show_telemetry", "Speed, lean and steering numbers. {key:telemetry|T} or {pad:telemetry|R3}.")
+
+
+	gi = _group(list, "CONTROLS")
+	p = _tab(pages, gi, "Options", "How the inputs behave")
 	_toggle(p, "Invert lean", "invert_lean", "Push forward to lean back, pull back to lean forward.")
 	_toggle(p, "Q / E whips", "qe_whips", "Whip with {key:whip_q|Q} and {key:whip_e|E} ({pad:whip_q|LB} and {pad:whip_e|RB} on a controller).")
 	_toggle(p, "Analog whips", "analog_whips",
@@ -1189,27 +1307,18 @@ func _build_settings() -> void:
 		"Front / rear air controls: pushing the right stick left swings the bike left, the same way as LB. Off: the stick moves the tail that way instead.")
 	_invert_rear_row = inv.get_parent().get_parent() as Control
 	_toggle(p, "Controller vibration", "vibration")
-	_controls_gap(p, "KEYS AND BUTTONS  ·  pick one, then press the new key or button")
+	p = _tab(pages, gi, "Keys & buttons", "Pick one, then press the new key or button")
 	_build_controls(p)
 
-	p = _category(list, pages, "CAMERA", "What you see while riding")
-	_view_option = _option(p, "View", "cam_mode", ChaseCam.MODE_NAMES, func(_i: int) -> void: pass,
-		"Switch views while riding with {camera_cycle|V}.")
-	_slider(p, "Distance", "cam_distance", 2.5, 9.0, 0.1, false, func(v: float) -> String: return "%.1f m" % v)
-	_slider(p, "Height", "cam_height", 0.5, 4.0, 0.1, false, func(v: float) -> String: return "%.1f m" % v)
-	_slider(p, "Field of view", "fov", 50.0, 100.0, 1.0, false, _degrees)
-	_slider(p, "Camera motion", "ride_motion", 0.0, 1.0, 0.05, false, _percent,
-		"Shake and sway from bumps and landings.")
-	_slider(p, "Helmet cam fisheye", "fisheye", 0.0, 0.4, 0.05, false, _percent)
-	_option(p, "Head movement", "head_look", HeadCam.LOOK_MODES, func(_i: int) -> void: pass)
 
-	p = _category(list, pages, "GRAPHICS", "Looks and frame rate")
+	gi = _group(list, "VISUALS")
+	p = _tab(pages, gi, "Graphics", "Looks and frame rate")
 	_build_graphics(p)
-
-	p = _category(list, pages, "WEATHER", "Sky, light and weather")
+	p = _tab(pages, gi, "Weather", "Sky, light, weather and the ground")
 	_build_weather(p)
 
-	p = _category(list, pages, "SOUND", "Volume")
+	gi = _group(list, "AUDIO")
+	p = _tab(pages, gi, "Sound", "Volume and music")
 	_slider(p, "Ride", "ride_volume", 0.0, 1.0, 0.05, false, _percent, "Tyres, freehub, suspension and wind.")
 	_slider(p, "Ambience", "amb_volume", 0.0, 1.0, 0.05, false, _percent, "Birds, trees and weather.")
 	_slider(p, "Music", "music_volume", 0.0, 1.0, 0.05, false, _percent, "Plays in the menus.")
@@ -1217,18 +1326,14 @@ func _build_settings() -> void:
 		_toggle(p, "Use my music app", "music_app",
 			"Control Spotify (or any music app on this computer): {key:music_prev|F7} / {key:music_play_pause|F8} / {key:music_next|F9} for previous, play / pause and next, and the pause menu's player. The game's own music stays off.")
 
-	p = _category(list, pages, "SCREEN", "What shows while riding")
-	_toggle(p, "Control hints", "show_controls", "The key hints at the start of a run.")
-	_toggle(p, "Ghost in timed runs", "ghost")
-	_toggle(p, "Telemetry", "show_telemetry", "Speed, lean and steering numbers. {key:telemetry|T} or {pad:telemetry|R3}.")
-
-	p = _category(list, pages, "ONLINE", "Multiplayer and updates")
+	gi = _group(list, "ONLINE")
+	p = _tab(pages, gi, "Multiplayer", "Riding with others and updates")
 	_toggle(p, "Ride online", "online", "Ride with others while signed in.")
 	_toggle(p, "Show other riders", "show_riders")
 	if OS.has_feature("pc") and not OS.has_feature("web"):
 		_toggle(p, "Auto-update", "auto_update", "New versions download in the background.")
 
-	p = _category(list, pages, "WORKSHOP", "Trail editor camera and test park")
+	p = _tab(pages, gi, "Workshop", "Trail editor camera and test park")
 	_slider(p, "Fly speed", "ed_fly_speed", 3.0, 60.0, 1.0, false, func(v: float) -> String: return "%d m/s" % roundi(v))
 	_slider(p, "Look sensitivity", "ed_look_sens", 0.3, 2.5, 0.05, false, _times)
 	_slider(p, "Field of view", "ed_fov", 40.0, 100.0, 1.0, false, _degrees)
@@ -1236,7 +1341,8 @@ func _build_settings() -> void:
 	_toggle(p, "Start in fly mode", "ed_start_fly")
 	_build_park(p)
 
-	p = _category(list, pages, "MISC", "Odds and ends")
+	gi = _group(list, "MISC")
+	p = _tab(pages, gi, "Misc", "Odds and ends")
 	_misc_row = _cat_rows[_cat_rows.size() - 1]
 	_misc_row.visible = bool(settings["misc_unlocked"])
 	_toggle(p, "Pocket player pause menu", "pocket_pause",
@@ -1266,6 +1372,7 @@ func _controls_gap(p: VBoxContainer, text: String) -> void:
 
 
 func _build_controls(p: VBoxContainer) -> void:
+	_bind_headings(p)
 	for r: Array in Keybinds.ROWS:
 		var box := HBoxContainer.new()
 		box.add_theme_constant_override("separation", 8)
@@ -1286,6 +1393,30 @@ func _build_controls(p: VBoxContainer) -> void:
 		_set_hint.text = "Every control is back to its default."
 		settings_changed.emit())
 	_setting_row(p, "Default controls", "Put every key and button back the way the game came.", reset, reset)
+
+
+## KEYBOARD and CONTROLLER over the two columns of bind buttons (laid out like a setting row).
+func _bind_headings(p: VBoxContainer) -> void:
+	var row := MarginContainer.new()
+	var box := _bar_box(false)
+	row.add_theme_constant_override("margin_left", int(box.content_margin_left))
+	row.add_theme_constant_override("margin_right", int(box.content_margin_right))
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 16)
+	row.add_child(h)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h.add_child(spacer)
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 8)
+	cols.custom_minimum_size.x = SET_VALUE_W
+	h.add_child(cols)
+	for t in ["KEYBOARD", "CONTROLLER"]:
+		var l := UiStyle.label(t, 13, UiStyle.DIM)
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		cols.add_child(l)
+	p.add_child(row)
 
 
 func _bind_button(id: String, pad: bool) -> Button:
@@ -1383,25 +1514,76 @@ func _capture_input(event: InputEvent) -> void:
 		_build_hints()
 
 
-## A category: its row on the left and its (hidden until picked) list of settings.
-func _category(list: VBoxContainer, pages: VBoxContainer, title: String, sub: String) -> VBoxContainer:
+## A group: its row on the left; its tabs (_tab) fill the settings panel when it's picked.
+func _group(list: VBoxContainer, title: String) -> int:
+	var i := _groups.size()
+	_groups.append({"pages": [], "names": [], "subs": [], "tab": 0})
+	var b := _cat_button(title, 0.62)
+	b.focus_entered.connect(_pick_category.bind(i))
+	b.pressed.connect(func() -> void:
+		var first := _first_focusable(_open_page())
+		if first:
+			first.grab_focus())
+	list.add_child(b)
+	_cat_rows.append(b)
+	return i
+
+
+## A tab in group gi: its own list of settings, shown while that tab is picked.
+func _tab(pages: VBoxContainer, gi: int, name: String, sub: String) -> VBoxContainer:
 	var page := VBoxContainer.new()
 	page.add_theme_constant_override("separation", 2)
 	page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	page.set_meta("sub", sub)
 	page.hide()
 	pages.add_child(page)
-	var i := _cat_pages.size()
-	var b := _cat_button(title, 0.62)
-	b.focus_entered.connect(_pick_category.bind(i))
-	b.pressed.connect(func() -> void:
-		var first := _first_focusable(page)
-		if first:
-			first.grab_focus())
-	list.add_child(b)
-	_cat_rows.append(b)
+	(_groups[gi]["pages"] as Array).append(page)
+	(_groups[gi]["names"] as Array).append(name)
+	(_groups[gi]["subs"] as Array).append(sub)
 	_cat_pages.append(page)
 	return page
+
+
+func _open_page() -> VBoxContainer:
+	var g := _groups[_cat]
+	return (g["pages"] as Array)[int(g["tab"])]
+
+
+## The list sits under the tab bar when the group has tabs, level with the group rows otherwise.
+func _place_list() -> void:
+	var tabs := _groups.size() > _cat and (_groups[_cat]["pages"] as Array).size() > 1
+	_set_scroll.offset_top = _list_top + (TAB_BAR_H if tabs else 0.0)
+
+
+func _tab_button(text: String) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.add_theme_font_override("font", UiStyle.bold_font())
+	b.add_theme_font_size_override("font_size", 20)
+	b.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.45))
+	b.add_theme_constant_override("shadow_offset_y", 1)
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	return b
+
+
+func _style_tab(b: Button, lit: bool) -> void:
+	var s := StyleBoxFlat.new()
+	s.bg_color = Color(1, 1, 1, 0.0)
+	s.content_margin_left = 16
+	s.content_margin_right = 16
+	s.content_margin_bottom = 6
+	s.border_width_bottom = 3
+	s.border_color = UiStyle.ORANGE if lit else Color(1, 1, 1, 0.12)
+	var hover := s.duplicate() as StyleBoxFlat
+	hover.bg_color = Color(1, 1, 1, 0.05)
+	for st in ["normal", "disabled"]:
+		b.add_theme_stylebox_override(st, s)
+	for st in ["hover", "focus", "pressed", "hover_pressed"]:
+		b.add_theme_stylebox_override(st, hover)
+	var c := Color.WHITE if lit else Color(UiStyle.TEXT, 0.55)
+	b.add_theme_color_override("font_color", c)
+	for k in ["font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color"]:
+		b.add_theme_color_override(k, Color.WHITE)
 
 
 ## A main-menu row: dim condensed capitals, white with the clay bar when selected.
@@ -1438,15 +1620,54 @@ func _bar_box(lit: bool, fill := 0.0) -> StyleBox:
 
 func _pick_category(i: int) -> void:
 	_cat = i
-	for j in _cat_pages.size():
-		_cat_pages[j].visible = j == i
+	for j in _cat_rows.size():
 		var b := _cat_rows[j]
-		# the open category stays lit while you're in its list
+		# the open group stays lit while you're in its list
 		b.add_theme_stylebox_override("normal", _bar_box(j == i))
 		b.add_theme_color_override("font_color", Color.WHITE if j == i else Color(UiStyle.TEXT, 0.62))
-	_cat_sub.text = String(_cat_pages[i].get_meta("sub"))
+	# its tabs along the top of the panel (none for a group with a single page)
+	for b in _tab_buttons:
+		b.queue_free()
+	_tab_buttons.clear()
+	var names: Array = _groups[i]["names"]
+	if names.size() > 1:
+		for t in names.size():
+			var b := _tab_button(String(names[t]))
+			b.focus_entered.connect(_pick_tab.bind(t))
+			b.pressed.connect(_pick_tab.bind(t))
+			_tab_bar.add_child(b)
+			_tab_buttons.append(b)
+	_tab_bar.visible = names.size() > 1
+	_place_list()
+	_pick_tab(int(_groups[i]["tab"]))
+
+
+## Show tab t of the open group (remembered for next time the group is opened).
+func _pick_tab(t: int) -> void:
+	var g := _groups[_cat]
+	var pages: Array = g["pages"]
+	t = clampi(t, 0, pages.size() - 1)
+	g["tab"] = t
+	for page in _cat_pages:
+		page.visible = page == pages[t]
+	for k in _tab_buttons.size():
+		_style_tab(_tab_buttons[k], k == t)
+	_cat_sub.text = String((g["subs"] as Array)[t])
 	_set_hint.text = ""
 	_set_scroll.scroll_vertical = 0
+
+
+## Q / E (LB / RB on a controller): the previous / next tab of the open group.
+func _cycle_tab(step: int) -> void:
+	var n := (_groups[_cat]["pages"] as Array).size()
+	if n < 2:
+		return
+	var t := posmod(int(_groups[_cat]["tab"]) + step, n)
+	_pick_tab(t)
+	# keep a controller's focus somewhere visible: the tab itself if it was in the old page
+	var f := get_viewport().gui_get_focus_owner()
+	if f == null or not f.is_visible_in_tree():
+		_tab_buttons[t].grab_focus()
 
 
 ## One setting: its name on the left, `ctrl` on the right; lights up while `focus` has focus
@@ -1720,6 +1941,17 @@ func _build_weather(parent: Control) -> void:
 	_option(parent, "Sky colour", "w_sky", Weather.SKY_COLOURS, func(_i: int) -> void: pass)
 	_gfx_options.erase("w_sky")
 	_slider(parent, "Sky colour strength", "w_sky_amt", 0.0, 1.0, 0.05, false, _percent)
+	_toggle(parent, "Changing weather", "w_changing",
+		"Every few minutes the weather drifts to something nearby: clouds roll in, rain sets in and clears, the odd fog or snow.")
+	_controls_gap(parent, "THE GROUND")
+	_option(parent, "Ground", "w_ground", Weather.GROUND, func(_i: int) -> void: pass,
+		"Follows the weather: rain soaks it over a minute and it dries after, snow settles and melts. Or hold it dry, damp, soaked or snowy.")
+	_gfx_options.erase("w_ground")
+	_toggle(parent, "Puddles", "w_puddles", "Water collects in flat spots on the trail when it's wet. Ride through for a splash.")
+	_toggle(parent, "Snow settles", "w_settle", "Snow builds up on the ground, trees and rocks while it snows, and melts after.")
+	_toggle(parent, "Mud on bike and rider", "w_mud", "Wet dirt and puddles splash the bike and your legs. It dries off slowly.")
+	_toggle(parent, "Weather changes grip", "w_grip",
+		"Wet ground, puddles and snow grip less, and snow slows you down. Off: the bike rides the same in any weather.")
 
 
 func _weather_custom() -> void:

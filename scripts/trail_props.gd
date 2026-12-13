@@ -65,6 +65,7 @@ func build() -> void:
 	mat.vertex_color_use_as_albedo = true
 	mat.roughness = 0.9
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	WeatherGround.register(mat)
 	mi.material_override = mat
 	mi.visibility_range_end = RANGE * (0.65 if OS.has_feature("web") else 1.0)
 	add_child(mi)

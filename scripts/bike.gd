@@ -457,7 +457,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 	# (a banked berm holds far more turn than flat ground: count the bank's support too, or at
 	# speed the fork is clamped to ~4 deg and the bike can neither bite into the berm nor flick
 	# from one lean to the other)
-	var grip_acc := 9.81 * (MU * lerpf(_corner_grip(), 1.0, slide) * 0.95 + tan(clampf(absf(bank), 0.0, deg_to_rad(LEAN_MAX))))
+	var grip_acc := 9.81 * (MU * WeatherGround.grip() * lerpf(_corner_grip(), 1.0, slide) * 0.95 + tan(clampf(absf(bank), 0.0, deg_to_rad(LEAN_MAX))))
 	max_st = minf(max_st, atan(WHEELBASE * grip_acc / (maxf(spd * spd, 0.01) * rel_cos)))
 	if not ctrl:
 		st_cmd = 0.0
@@ -621,6 +621,12 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		# and pitch about its centre of mass, so this is far less than the full mass), shared by
 		# both wheels: never remove more than that much slip velocity in one tick
 		var r := p - com
+		# weather: wet dirt, puddles and snow grip less, snow and puddles drag (1 when dry)
+		var w_grip := 1.0
+		var w_drag := 1.0
+		if WeatherGround.active():
+			w_grip = WeatherGround.grip_at(p)
+			w_drag = WeatherGround.drag_at(p)
 		var stop_cap := absf(v_long) * 0.5 * _eff_mass(inverse_mass, inverse_inertia, r, f) / dt
 		var f_long := 0.0
 		# no pedalling through an edge contact: it would drive the wheel straight up the rock face
@@ -632,7 +638,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		var sl := maxf(slide, 1.0 if want_slide else 0.0)     # rear-only from the first tick (no stoppie)
 		var brake_share := lerpf(0.45, 0.04, sl) if front else lerpf(0.55, 0.3, sl)
 		var brake := (in_brake * BRAKE_F * brake_share) if ctrl else 0.0
-		f_long -= signf(v_long) * minf(brake + CRR * fs, stop_cap)
+		f_long -= signf(v_long) * minf(brake + CRR * fs * w_drag, stop_cap)
 		var lat_cap := absf(v_lat) * 0.5 * _eff_mass(inverse_mass, inverse_inertia, r, s) / dt
 		var f_lat := clampf(-v_lat * K_LAT, -lat_cap, lat_cap)
 		if _land_assist < 0.0:
@@ -641,7 +647,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		var crossed := absf(Vector2(lv.x, lv.z).angle_to(Vector2(fwd.x, fwd.z))) if Vector2(lv.x, lv.z).length() > 2.0 else 0.0
 		var assist := _land_k * (1.0 - smoothstep(deg_to_rad(40.0), deg_to_rad(60.0), crossed))
 		var fv := Vector2(f_lat * lerpf(1.0, LAND_SCRUB, assist), f_long)
-		var fmax := MU * fs
+		var fmax := MU * fs * w_grip
 		var cg := lerpf(_corner_grip(), 1.0, sl)
 		var fe := Vector2(fv.x / cg, fv.y)
 		if fe.length() > fmax:

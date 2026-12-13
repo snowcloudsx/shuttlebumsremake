@@ -23,8 +23,8 @@ const ROWS := [
 	["lean_back", "Lean back", "lean_back", "lean_back", "Body back (pitch back in the air)."],
 	["whip_left", "Whip left", "whip_left", "whip_stick_left", "With front / rear air controls on, this is the rear whip."],
 	["whip_right", "Whip right", "whip_right", "whip_stick_right", "With front / rear air controls on, this is the rear whip."],
-	["whip_q", "Q whip left", "whip_q", "whip_q", "Works with Settings > Riding > Q / E whips on."],
-	["whip_e", "E whip right", "whip_e", "whip_e", "Works with Settings > Riding > Q / E whips on."],
+	["whip_q", "Q whip left", "whip_q", "whip_q", "Works with Settings > Controls > Options > Q / E whips on."],
+	["whip_e", "E whip right", "whip_e", "whip_e", "Works with Settings > Controls > Options > Q / E whips on."],
 	["pop", "Pop / jump", "pop", "pop", ""],
 	["reset", "Reset", "reset", "reset", "Back to the start (or the start flag you picked)."],
 	["camera_cycle", "Camera", "camera_cycle", "camera_cycle", "Next camera view."],
@@ -34,9 +34,9 @@ const ROWS := [
 	["telemetry", "Telemetry", "telemetry", "telemetry", "Speed, lean and steering numbers."],
 	["build_toggle", "Workshop", "build_toggle", "build_toggle", "Open / close the trail editor."],
 	["menu", "Pause menu", "menu", "menu", ""],
-	["music_prev", "Music: previous", "music_prev", "music_prev", "Settings > Sound > Use my music app."],
-	["music_play_pause", "Music: play / pause", "music_play_pause", "music_play_pause", "Settings > Sound > Use my music app."],
-	["music_next", "Music: next", "music_next", "music_next", "Settings > Sound > Use my music app."],
+	["music_prev", "Music: previous", "music_prev", "music_prev", "Settings > Audio > Use my music app."],
+	["music_play_pause", "Music: play / pause", "music_play_pause", "music_play_pause", "Settings > Audio > Use my music app."],
+	["music_next", "Music: next", "music_next", "music_next", "Settings > Audio > Use my music app."],
 ]
 
 static var _defaults := {}        # "key:<action>" / "pad:<action>" -> InputEvent or null

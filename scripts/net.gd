@@ -297,7 +297,7 @@ func _on_json(text: String) -> void:
 			_refresh_art(slot)
 		"chat":
 			chat_received.emit(str(msg.get("name", "")), str(msg.get("text", "")))
-		"train", "train_go", "train_invite", "train_note":
+		"train", "train_go", "train_invite", "train_note", "train_weather":
 			train_msg.emit(msg)
 		"error":
 			status = str(msg.get("error", "Multiplayer error"))

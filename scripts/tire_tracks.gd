@@ -16,14 +16,24 @@ shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled, fog_disabled;
 uniform float now = 0.0;
 uniform float fade_s = 20.0;
+global uniform float weather_wet;
+global uniform float weather_snow;
 varying float v_a;
 void vertex() {
 	float age = now - INSTANCE_CUSTOM.x;
-	v_a = INSTANCE_CUSTOM.y * clamp(1.0 - age / fade_s, 0.0, 1.0);
+	// wet and snowy ground holds a track for minutes, dry dirt for seconds
+	float hold = fade_s * (1.0 + 4.0 * weather_wet + 8.0 * weather_snow);
+	v_a = INSTANCE_CUSTOM.y * clamp(1.0 - age / hold, 0.0, 1.0) * (1.0 + 0.6 * weather_wet + 0.5 * weather_snow);
 }
 void fragment() {
-	ALBEDO = vec3(0.16, 0.12, 0.09);
-	ALPHA = v_a * (1.0 - smoothstep(0.3, 0.5, abs(UV.x - 0.5)));
+	// mud: darker and deeper; snow: a grey-blue packed groove
+	vec3 c = mix(vec3(0.16, 0.12, 0.09), vec3(0.09, 0.07, 0.05), weather_wet);
+	// snow: a shadowed groove, darker than the snow round it (unshaded, so a mid grey read as a
+	// bright white stripe on lit snow); softer, since the ground shader draws the packed rut too
+	float sn = smoothstep(0.2, 0.7, weather_snow);
+	c = mix(c, vec3(0.20, 0.22, 0.27), sn);
+	ALBEDO = c;
+	ALPHA = clamp(v_a, 0.0, 1.0) * (1.0 - smoothstep(0.3, 0.5, abs(UV.x - 0.5))) * mix(1.0, 0.55, sn);
 }
 """
 

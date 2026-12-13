@@ -52,6 +52,7 @@ func build() -> void:
 	_mat.vertex_color_is_srgb = true
 	_mat.roughness = 0.95
 	_mat.cull_mode = BaseMaterial3D.CULL_DISABLED     # thin fronds are seen from both sides
+	WeatherGround.register(_mat)
 	if terrain.style == Terrain.Style.BADLANDS:
 		return                   # bare clay: MapScenery puts the odd juniper out there instead
 	var rng := RandomNumberGenerator.new()

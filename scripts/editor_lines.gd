@@ -29,21 +29,46 @@ static func trail(terrain: Terrain, points: PackedVector3Array, depth: float, sm
 		p.z = clampf(p.z, -Terrain.HALF + 1.0, Terrain.HALF - 1.0)
 		p.y = terrain.get_height(p.x, p.z)
 		line[i] = p
-	var source := line.duplicate()
+	# three box passes (close to a gaussian, so no corners at the window edges); about the same
+	# overall reach as the old single +-smooth_radius box
+	var hs := PackedFloat32Array()
+	hs.resize(line.size())
 	for i in line.size():
-		var h := 0.0
-		var from := maxi(0, i - smooth_radius)
-		var to := mini(line.size() - 1, i + smooth_radius)
-		for j in range(from, to + 1):
-			h += source[j].y
-		var p := line[i]
-		p.y = h / float(to - from + 1) - depth
-		if i > 0 and max_grade > 0.0:
-			var back := line[i - 1]
-			var max_change := Vector2(p.x - back.x, p.z - back.z).length() * max_grade
-			p.y = clampf(p.y, back.y - max_change, back.y + max_change)
-		line[i] = p
+		hs[i] = line[i].y
+	var r := maxi(1, roundi(smooth_radius * 0.75)) if smooth_radius > 0 else 0
+	if r > 0:
+		hs = _box(hs, r, 3)
+	for i in line.size():
+		hs[i] -= depth
+	if max_grade > 0.0:
+		# both ways, so a limit that engages going down meets one coming back up without a kink
+		for _sweep in 2:
+			for i in range(1, line.size()):
+				var run := Vector2(line[i].x - line[i - 1].x, line[i].z - line[i - 1].z).length()
+				hs[i] = clampf(hs[i], hs[i - 1] - run * max_grade, hs[i - 1] + run * max_grade)
+			for i in range(line.size() - 2, -1, -1):
+				var run := Vector2(line[i].x - line[i + 1].x, line[i].z - line[i + 1].z).length()
+				hs[i] = clampf(hs[i], hs[i + 1] - run * max_grade, hs[i + 1] + run * max_grade)
+		hs = _box(hs, 1, 2)          # round the corners where the limit engages
+	for i in line.size():
+		line[i].y = hs[i]
 	return line
+
+
+static func _box(a: PackedFloat32Array, r: int, passes: int) -> PackedFloat32Array:
+	var cur := a
+	for _p in passes:
+		var nxt := PackedFloat32Array()
+		nxt.resize(cur.size())
+		for i in cur.size():
+			var s := 0.0
+			var c := 0
+			for j in range(maxi(0, i - r), mini(cur.size(), i + r + 1)):
+				s += cur[j]
+				c += 1
+			nxt[i] = s / c
+		cur = nxt
+	return cur
 
 
 static func feature(terrain: Terrain, anchors: PackedVector3Array, jump: bool, rise: float,

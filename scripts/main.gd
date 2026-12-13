@@ -137,6 +137,10 @@ func _ready() -> void:
 	add_child(bike)
 	_mark("bike")
 	add_child(TireTracks.new(bike))
+	WeatherGround.terrain = terrain
+	WeatherFx.wash()                          # a new map: a clean bike
+	add_child(WeatherFx.new(bike))
+	add_child(WeatherField.new(bike))
 	ruts = CarveRuts.new(bike, map_name)
 	add_child(ruts)
 	bike.crashed.connect(_on_crash)
@@ -388,16 +392,22 @@ func _rider_shots() -> void:
 			await get_tree().process_frame
 		get_viewport().get_texture().get_image().save_png(_auto_dir.path_join("settings.png"))
 		var cats: Array = hud.get("_cat_rows")
-		for ci in cats.size():      # every category, its second row selected
+		var groups: Array = hud.get("_groups")
+		var shot := 0
+		for ci in cats.size():      # every group and each of its tabs, the second row selected
 			(cats[ci] as Control).grab_focus()
 			await get_tree().process_frame
-			var page: Control = (hud.get("_cat_pages") as Array)[ci]
-			var rows := page.get_children()
-			if rows.size() > 1:
-				(rows[1] as Control).emit_signal("mouse_entered")
-			for i in 6:
+			for t in (groups[ci]["pages"] as Array).size():
+				hud.call("_pick_tab", t)
 				await get_tree().process_frame
-			get_viewport().get_texture().get_image().save_png(_auto_dir.path_join("settings_%d.png" % ci))
+				var page: Control = (groups[ci]["pages"] as Array)[t]
+				var rows := page.get_children()
+				if rows.size() > 1:
+					(rows[1] as Control).emit_signal("mouse_entered")
+				for i in 6:
+					await get_tree().process_frame
+				get_viewport().get_texture().get_image().save_png(_auto_dir.path_join("settings_%d.png" % shot))
+				shot += 1
 		get_tree().quit()
 		return
 	if OS.get_cmdline_user_args().has("--garage-shot"):
@@ -805,6 +815,7 @@ func _apply_settings() -> void:
 	cam.base_fov = s["fov"]
 	cam.ride_motion = s["ride_motion"]
 	HeadCam.fisheye = float(s.get("fisheye", HeadCam.FISHEYE))
+	HeadCam.gopro_up = float(s.get("gopro_angle", HeadCam.GOPRO_UP))
 	HeadCam.look_mode = int(s.get("head_look", 1))
 	Bike.TireDust.roost_enabled = bool(s.get("dust_roost", true))
 	if int(s.get("cam_mode", 0)) != cam.mode:

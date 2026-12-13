@@ -1,9 +1,10 @@
 class_name MainMenu
 extends Control
 ## Title screen shown at launch (and from Pause > Main menu): LOAM and the map name top-left, then
-## plain text rows (RIDE, MULTIPLAYER, COMMUNITY MAPS, GARAGE, SETTINGS; RACE appears under RIDE
-## when the map has a track): the selected one bright with a short clay bar. Top right: your
-## profile (account, friends, your posts).
+## plain text rows (RIDE, ONLINE, CHANGE MAP, GARAGE, SETTINGS, QUIT): the selected one bright with
+## a short clay bar. ONLINE opens its own rows in place (MULTIPLAYER, COMMUNITY MAPS, BACK).
+## RACE is hidden until the race system is redone. Top right: your profile (account, friends,
+## your posts).
 ## Roller line and Trail Workshop are in the pause menu; Body position is in the Garage.
 ## The paused world stays visible behind a dark gradient on the left.
 
@@ -24,6 +25,10 @@ var _rows: Array[Button] = []
 var _last_row: Button                  # refocus(): back to the row a controller left from
 var _race: Button
 var _list: VBoxContainer
+var _online_list: VBoxContainer       # ONLINE's rows, shown in place of the main ones
+var _online_row: Button
+var _sub: Label
+var _map_text := ""
 var _pfp: Button
 var _pfp_letter: Label
 var _pfp_user: TextureRect
@@ -59,19 +64,26 @@ func _ready() -> void:
 	add_child(col)
 	col.add_child(_wordmark())
 	var cur := Terrain.saved_style()
-	var sub := _text(String(Terrain.STYLE_NAMES[cur]), 18, UiStyle.DIM)
-	col.add_child(sub)
+	_map_text = String(Terrain.STYLE_NAMES[cur])
+	_sub = _text(_map_text, 18, UiStyle.DIM)
+	col.add_child(_sub)
 	var gap := Control.new()
 	gap.custom_minimum_size = Vector2(0, 40)
 	col.add_child(gap)
 	_list = VBoxContainer.new()
 	_list.add_theme_constant_override("separation", 2)
 	col.add_child(_list)
+	_online_list = VBoxContainer.new()
+	_online_list.add_theme_constant_override("separation", 2)
+	_online_list.hide()
+	col.add_child(_online_list)
 	_row("RIDE", func() -> void: ride_pressed.emit())
 	_race = _row("RACE", func() -> void: race_pressed.emit())
 	_race.hide()
-	_row("MULTIPLAYER", func() -> void: multiplayer_pressed.emit())
-	_row("COMMUNITY MAPS", func() -> void: community_pressed.emit())
+	_online_row = _row("ONLINE", _show_online.bind(true))
+	_row("MULTIPLAYER", func() -> void: multiplayer_pressed.emit(), _online_list)
+	_row("COMMUNITY MAPS", func() -> void: community_pressed.emit(), _online_list)
+	_row("BACK", _show_online.bind(false), _online_list)
 	# the generated ground: Green Hills, Ridgelands, Badlands or Forest (your edits on each are kept
 	# separately); the row steps to the next one
 	var other := (cur + 1) % Terrain.STYLE_NAMES.size()
@@ -101,7 +113,28 @@ func open(_rollers_available := false) -> void:
 	set_interactive(true)
 	show()
 	update_profile()
+	if _online_list.visible:
+		_show_online(false)
 	_rows[0].grab_focus()
+
+
+## ONLINE's rows in place of the main ones (open), or back to the main rows on ONLINE.
+func _show_online(open: bool) -> void:
+	_online_list.visible = open
+	_list.visible = not open
+	_sub.text = "Online" if open else _map_text
+	if open:
+		(_online_list.get_child(0) as Button).grab_focus()
+	else:
+		_online_row.grab_focus()
+
+
+## Esc / B: out of ONLINE's rows. True if it did something.
+func back() -> bool:
+	if _online_list.visible:
+		_show_online(false)
+		return true
+	return false
 
 
 # ------------------------------------------------------------------ profile button (top right)
@@ -211,13 +244,18 @@ func update_profile() -> void:
 
 ## RACE shows only when this map has a track (a start and a finish from the Workshop).
 func set_race(available: bool, ranked: bool) -> void:
-	_race.visible = available
+	_race.visible = false and available       # hidden until the race system is redone
 	_race.tooltip_text = "Timed run · leaderboard" if ranked else "Timed test run"
 
 
 func focus_row(label: String) -> void:
 	for b in _rows:
 		if b.text.strip_edges() == label:
+			var in_online := b.get_parent() == _online_list
+			if in_online != _online_list.visible:
+				_online_list.visible = in_online
+				_list.visible = not in_online
+				_sub.text = "Online" if in_online else _map_text
 			b.grab_focus()
 
 
@@ -227,6 +265,7 @@ func set_interactive(on: bool) -> void:
 		b.focus_mode = Control.FOCUS_ALL if on else Control.FOCUS_NONE
 		b.mouse_filter = Control.MOUSE_FILTER_STOP if on else Control.MOUSE_FILTER_IGNORE
 	_list.modulate.a = 1.0 if on else 0.35
+	_online_list.modulate.a = _list.modulate.a
 	_pfp.modulate.a = 1.0 if on else 0.35
 
 
@@ -252,14 +291,14 @@ func _text(t: String, size_px: int, c: Color) -> Label:
 
 ## A plain text row: dim until selected (mouse over or controller focus), then full white with
 ## a short clay bar at its left.
-func _row(label: String, cb: Callable) -> Button:
+func _row(label: String, cb: Callable, into: VBoxContainer = null) -> Button:
 	var b := Button.new()
 	b.custom_minimum_size = Vector2(ROW_W, 46)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	b.text = label
 	b.add_theme_font_override("font", UiStyle.bold_font())
 	b.add_theme_font_size_override("font_size", 30)
-	var dim := Color(UiStyle.TEXT, 0.62 if label != "QUIT" else 0.42)
+	var dim := Color(UiStyle.TEXT, 0.62 if label not in ["QUIT", "BACK"] else 0.42)
 	b.add_theme_color_override("font_color", dim)
 	for k in ["font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color"]:
 		b.add_theme_color_override(k, Color.WHITE)
@@ -279,7 +318,7 @@ func _row(label: String, cb: Callable) -> Button:
 	b.mouse_entered.connect(b.grab_focus)
 	b.focus_entered.connect(func() -> void: _last_row = b)
 	b.pressed.connect(cb)
-	_list.add_child(b)
+	(into if into else _list).add_child(b)
 	_rows.append(b)
 	return b
 

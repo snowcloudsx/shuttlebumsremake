@@ -128,7 +128,7 @@ static func _frame(item: Dictionary) -> Array:
 	var side := Vector3(-f.z, 0, f.x)
 	var h: float = item["height"]
 	var core := float(item["width"]) * 0.5
-	var reach := core + h / tan(deg_to_rad(SIDE_SLOPE)) + 1.8
+	var reach := core + 1.5 * h / tan(deg_to_rad(SIDE_SLOPE)) + 2.0
 	var u0: float = prof[0]
 	var u1: float = u0 + (prof[1] as PackedFloat32Array).size() * STEP
 	return [prof, p, f, side, core, reach, u0, u1]
@@ -144,11 +144,12 @@ static func _add_at(fr: Array, x: float, z: float) -> Vector2:
 		return Vector2.ZERO
 	var core: float = fr[4]
 	var ph := _at(fr[0], u)
-	# rounded shoulders: full height across the riding width, then a soft fall-off whose
-	# width grows with the local height (tall lips get wide, natural sides)
-	var local_shoulder := ph / tan(deg_to_rad(SIDE_SLOPE)) + 0.8
+	# rounded shoulders: full height across the riding width, then one soft fall-off whose
+	# width grows with the local height (tall lips get wide, natural sides). A smoothstep is 1.5x
+	# its average slope at the middle, so the run is 1.5x height / tan: the steepest point of the
+	# side is SIDE_SLOPE, not steeper.
+	var local_shoulder := 1.5 * ph / tan(deg_to_rad(SIDE_SLOPE)) + 1.0
 	var s := 1.0 - smoothstep(core, core + local_shoulder, l)
-	s = s * s * (3.0 - 2.0 * s)
 	var dirt_w := 1.0 - smoothstep(core * 0.8, core + local_shoulder + 0.6, l) if ph > 0.01 else 0.0
 	return Vector2(ph * s, dirt_w)
 

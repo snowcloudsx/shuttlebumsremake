@@ -105,7 +105,7 @@ var _field := {
 	"polish": true,                   # iron short bumps out along a built trail / berm / run-in
 	"bowl": false, "fence": true,     # Berm tool as a tall bank wall (day2video4) + brick wall / fence on top
 	# Blocks tool (block_sculpt.gd)
-	"block_h": 0.25, "block_brush": 0, "block_mode": 0, "block_smooth": 0.0,
+	"block_h": 0.25, "block_brush": 0, "block_mode": 0, "block_smooth": 1.0,
 	# Freeride tool (freeride_shapes.gd): spine / chute / drop / bench / hip
 	"fr_shape": 0, "fr_h": 3.0, "fr_top": 1.2, "fr_side": 50.0, "fr_depth": 2.0,
 	"hip_angle": 35.0, "hip_gap": 6.0, "drop_landing": true,

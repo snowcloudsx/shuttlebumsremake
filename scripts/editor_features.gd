@@ -15,6 +15,7 @@ var _flag := U.mat(Color("#51dbc1"))
 
 
 func _ready() -> void:
+	WeatherGround.register(_stone)        # placed boulders get wet and take snow too
 	_objects = Node3D.new()
 	_markers = Node3D.new()
 	add_child(_objects)

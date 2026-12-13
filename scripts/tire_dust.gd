@@ -93,7 +93,7 @@ func show_contacts(contacts: Array[Sample], active := true) -> void:
 	for wheel in 2:
 		var sample := contacts[wheel]
 		var emitter := _roost[wheel]
-		var dry_strength := sample.strength * lerpf(0.14, 1.0, sample.dirt)
+		var dry_strength := sample.strength * lerpf(0.14, 1.0, sample.dirt) * _dry()
 		emitter.emitting = active and dry_strength > 0.055
 		if not emitter.emitting:
 			continue
@@ -109,7 +109,7 @@ func show_contacts(contacts: Array[Sample], active := true) -> void:
 func burst(wheel: int, sample: Sample) -> void:
 	if sample == null:
 		return
-	var strength := sample.strength * lerpf(0.22, 1.0, sample.dirt)
+	var strength := sample.strength * lerpf(0.22, 1.0, sample.dirt) * _dry()
 	if strength < 0.075:
 		return
 	var emitter := _bursts[wheel]
@@ -145,9 +145,11 @@ func clear() -> void:
 func _show_roost(sample: Sample, active: bool) -> void:
 	var dry := sample.strength * lerpf(0.1, 1.0, sample.dirt)
 	var on := active and roost_enabled and dry > ROOST_MIN
+	# wet or snowy ground still throws clods (mud, or powder), but no dust goes up with them
+	var damp := _dry()
 	_spray.emitting = on
-	_spray_dust.emitting = on
-	_show_cloud(sample, dry, active and roost_enabled)
+	_spray_dust.emitting = on and damp > 0.3
+	_show_cloud(sample, dry * damp, active and roost_enabled)
 	if not on:
 		return
 	var k := smoothstep(ROOST_MIN, 0.9, dry)
@@ -157,7 +159,8 @@ func _show_roost(sample: Sample, active: bool) -> void:
 	_spray.direction = dir
 	_spray.initial_velocity_min = lerpf(2.6, 4.0, k)
 	_spray.initial_velocity_max = lerpf(4.5, 7.5, k)
-	var clod := _tint(sample.dirt, 1.0).darkened(0.25)
+	var clod := _tint(sample.dirt, 1.0).darkened(0.25 + 0.3 * WeatherGround.wet)
+	clod = clod.lerp(Color(0.9, 0.92, 0.96), smoothstep(0.2, 0.6, WeatherGround.snow))
 	_spray.color = clod
 	_spray_dust.global_position = sample.point + Vector3.UP * 0.15
 	_spray_dust.direction = dir
@@ -221,7 +224,7 @@ func _track_takeoff(contacts: Array[Sample], active: bool) -> void:
 		return
 	_air_fired = true
 	var dirt := contacts[0].dirt
-	if dirt < 0.25:
+	if dirt < 0.25 or _dry() < 0.4:
 		return
 	var col := _columns[_column_i]
 	_column_i = (_column_i + 1) % _columns.size()
@@ -349,6 +352,13 @@ func _column() -> CPUParticles3D:
 	return e
 
 
+## How dusty the ground can be: soaked or snowy ground throws none.
+static func _dry() -> float:
+	if not WeatherGround.active():
+		return 1.0
+	return clampf(1.0 - WeatherGround.wet * 0.9 - WeatherGround.snow * 0.95, 0.0, 1.0)
+
+
 static func _tint(dirt: float, opacity: float) -> Color:
 	var soil := Color(0.61, 0.56, 0.40).lerp(Color(0.84, 0.67, 0.48), dirt)
 	soil.a = opacity
@@ -376,6 +386,7 @@ static func _build_puff() -> QuadMesh:
 	material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	material.billboard_keep_scale = true
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.render_priority = Material.RENDER_PRIORITY_MAX   # after the helmet cam's fisheye (head_cam.gd)
 	material.vertex_color_use_as_albedo = true
 	material.albedo_texture = ImageTexture.create_from_image(img)
 	material.normal_enabled = true

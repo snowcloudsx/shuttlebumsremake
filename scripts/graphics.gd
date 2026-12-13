@@ -169,8 +169,19 @@ static func noise_table() -> ImageTexture:
 		data.resize(256 * 256)
 		for i in data.size():
 			data[i] = rng.randi() & 255
+		_noise_data = data
 		_noise_table = ImageTexture.create_from_image(Image.create_from_data(256, 256, false, Image.FORMAT_R8, data))
 	return _noise_table
+
+
+static var _noise_data: PackedByteArray
+
+
+## The same values on the CPU (WeatherGround finds puddles where the ground shader draws them).
+static func noise_data() -> PackedByteArray:
+	if _noise_data.is_empty():
+		noise_table()
+	return _noise_data
 
 
 static var _bump: NoiseTexture2D

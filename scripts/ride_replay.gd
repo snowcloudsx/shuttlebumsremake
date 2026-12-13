@@ -344,6 +344,8 @@ var _free_vel := Vector3.ZERO
 var _walk_vy := 0.0
 var _walk_phase := 0.0
 var _tools: HFlowContainer
+var _top_bar: PanelContainer
+var _bottom: PanelContainer
 var _tool_play: Button
 var _tool_speed: Button
 var _tool_cam: Button
@@ -796,6 +798,8 @@ func _split_prog(p: float) -> int:
 	if float(c.b) - t < MIN_SEG * 0.5:
 		return i + 1
 	var right := _new_seg(t, float(c.b))
+	if c.has("cam"):
+		right.cam = c.cam          # both halves keep the clip's camera until you change one
 	c.b = t
 	_seq.insert(i + 1, right)
 	_recalc_seq()
@@ -865,13 +869,23 @@ func _in_slow(t: float) -> bool:
 	return _slow_weight(t) > 0.5
 
 
-func _camera_at(t: float) -> int:
+## The camera filming recording time t. use_clip: the playing clip's own camera (its "cam", set
+## from its first block on the timeline's camera track) starts it, and only cuts inside the clip
+## change it; without one (or use_clip false) the cuts before t decide, else the base camera.
+func _camera_at(t: float, use_clip := true) -> int:
+	var clip_cam := -1
+	var a := -INF
+	if use_clip and _seg >= 0 and _seg < _seq.size():
+		var c: Dictionary = _seq[_seg]
+		if t >= float(c.a) - 0.0001 and t <= float(c.b) + 0.0001:
+			clip_cam = int(c.get("cam", -1))
+			a = float(c.a)
 	if not _director:
-		return _camera_i
-	var cam := _camera_i
-	var found := false
+		return clip_cam if clip_cam >= 0 else _camera_i
+	var cam := clip_cam if clip_cam >= 0 else _camera_i
+	var found := clip_cam >= 0
 	for c: Dictionary in _cuts:
-		if c.t <= t + 0.0001:
+		if c.t <= t + 0.0001 and (clip_cam < 0 or c.t > a + 0.0001):
 			cam = c.cam
 			found = true
 	return cam if found else _camera_i
@@ -1432,6 +1446,9 @@ func _trim_seg(i: int, side: int, dp: float) -> void:
 
 func _cam_block_clicked(cut: int, _p: float, at: Vector2) -> void:
 	_popup_pos = at
+	if cut <= -2:
+		_pick_clip_camera(-2 - cut, null)
+		return
 	var cur := int(_cuts[cut].cam) if cut >= 0 else _camera_i
 	_popup_list(CAMERAS, cur, null, func(i: int) -> void:
 		_push_undo()
@@ -1442,6 +1459,26 @@ func _cam_block_clicked(cut: int, _p: float, at: Vector2) -> void:
 		_cam_continuous = false
 		_refresh_bar()
 		_toast_show("Camera · %s" % CAMERAS[i]))
+
+
+## Pick the camera for one clip (from its first block on the camera track or the clip's settings).
+## "Follow cuts" gives it back to the cuts and the base camera.
+func _pick_clip_camera(i: int, anchor: Control) -> void:
+	if i < 0 or i >= _seq.size():
+		return
+	var c: Dictionary = _seq[i]
+	var items: Array = CAMERAS.duplicate()
+	items.append("Follow cuts")
+	var cur := int(c.get("cam", -1))
+	_popup_list(items, cur if cur >= 0 else items.size() - 1, anchor, func(k: int) -> void:
+		_push_undo()
+		if k >= CAMERAS.size():
+			c.erase("cam")
+		else:
+			c.cam = k
+		_cam_continuous = false
+		_refresh_bar()
+		_toast_show("Clip %d · %s" % [i + 1, items[k]]))
 
 
 ## The runs of this replay (and saved clips) as buttons that add them to the end of the video.
@@ -1535,7 +1572,7 @@ func _sync_inspector() -> void:
 		return
 	var sig := "%s %d %d" % [_sel_kind, _sel_i, _seq.size()]
 	if _sel_kind == "seg" and _sel_i >= 0 and _sel_i < _seq.size():
-		sig += " %d %.2f" % [int(_seq[_sel_i].tr), float(_seq[_sel_i].td)]
+		sig += " %d %.2f %d" % [int(_seq[_sel_i].tr), float(_seq[_sel_i].td), int(_seq[_sel_i].get("cam", -1))]
 	elif _sel_kind == "title" and _sel_i >= 0 and _sel_i < _titles.size():
 		sig += " %d %.1f" % [int(_titles[_sel_i].style), float(_titles[_sel_i].d)]
 	if sig == _insp_sig:
@@ -1571,6 +1608,9 @@ func _sync_inspector() -> void:
 					var k := TR_LENGTHS.find(float(c.td))
 					c.td = TR_LENGTHS[(k + 1) % TR_LENGTHS.size()]
 					_refresh_bar(), "", _inspector)
+		var cb := _tool_button("Camera: %s" % (CAMERAS[int(c.cam)] if int(c.get("cam", -1)) >= 0 else "follow cuts"),
+			"The camera this clip starts on (cuts inside the clip still switch)", Callable(), "", _inspector)
+		cb.pressed.connect(func() -> void: _pick_clip_camera(i, cb))
 		_tool_button("Delete clip", "Takes this clip out of the video (Ctrl+Z brings it back)", func() -> void: _delete_seg(i), "Del", _inspector)
 	elif _sel_kind == "title" and _sel_i >= 0 and _sel_i < _titles.size():
 		var t: Dictionary = _titles[_sel_i]
@@ -2209,6 +2249,10 @@ func _input(event: InputEvent) -> void:
 		_set_look((_look_i + (LOOKS.size() - 1 if event.shift_pressed else 1)) % LOOKS.size())
 	elif _is(event, KEY_N, JOY_BUTTON_INVALID):
 		_set_lens((_lens_i + (LENSES.size() - 1 if event.shift_pressed else 1)) % LENSES.size())
+	elif _is(event, KEY_J, JOY_BUTTON_INVALID) and event.shift_pressed:
+		_goto_key(-1)                      # Shift J / L: the keyframes
+	elif _is(event, KEY_L, JOY_BUTTON_INVALID) and event.shift_pressed:
+		_goto_key(1)
 	elif _is(event, KEY_J, JOY_BUTTON_LEFT_SHOULDER):
 		_jump_event(-1)
 	elif _is(event, KEY_L, JOY_BUTTON_RIGHT_SHOULDER):
@@ -3069,7 +3113,7 @@ func _clip_data() -> Dictionary:
 	if not _cuts.is_empty():
 		for ri in kept:
 			var t: float = (kept[ri] as Vector2).x
-			cuts.append({"t": moved.call(t), "cam": _camera_at(t)})
+			cuts.append({"t": moved.call(t), "cam": _camera_at(t, false)})
 	cuts.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.t < b.t)
 	var slow := _slow.filter(func(r: Vector2) -> bool: return inside.call(r.x) or inside.call(r.y)) \
 		.map(func(r: Vector2) -> Vector2: return Vector2(moved.call(r.x if inside.call(r.x) else r.y), moved.call(r.y if inside.call(r.y) else r.x)))
@@ -3369,13 +3413,16 @@ func _refresh_bar() -> void:
 	for i in _seq.size():
 		var c: Dictionary = _seq[i]
 		var p0 := _seq_starts[i]
-		var start_cut := -1
-		var cam := _camera_i
-		if _director:
-			for k in _cuts.size():
-				if float(_cuts[k].t) <= float(c.a) + 0.0001:
-					start_cut = k
-					cam = int(_cuts[k].cam)
+		# the first block: the clip's own camera if it has one (clicking it sets that clip's camera
+		# alone: encoded as -2 - clip), else whatever the cuts before it left on
+		var start_cut := -2 - i
+		var cam := int(c.get("cam", -1))
+		if cam < 0:
+			cam = _camera_i
+			if _director:
+				for k in _cuts.size():
+					if float(_cuts[k].t) <= float(c.a) + 0.0001:
+						cam = int(_cuts[k].cam)
 		var marks: Array = [[float(c.a), cam, start_cut]]
 		if _director:
 			for k in _cuts.size():
@@ -3523,28 +3570,46 @@ func _build_overlay() -> void:
 	_ui_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_overlay.add_child(_ui_root)
 
-	# title, top-left
-	var title := HBoxContainer.new()
-	title.position = Vector2(24, 16)
-	title.add_theme_constant_override("separation", 10)
-	var bar := ColorRect.new()
-	bar.color = ORANGE
-	bar.custom_minimum_size = Vector2(4, 50)
-	title.add_child(bar)
+	# the top bar (like the Workshop's): REPLAY and where you are, then every tool
+	_top_bar = PanelContainer.new()
+	var tstyle := StyleBoxFlat.new()
+	tstyle.bg_color = PANEL
+	tstyle.set_corner_radius_all(10)
+	tstyle.content_margin_left = 16
+	tstyle.content_margin_right = 12
+	tstyle.content_margin_top = 8
+	tstyle.content_margin_bottom = 8
+	_top_bar.add_theme_stylebox_override("panel", tstyle)
+	_top_bar.anchor_right = 1.0
+	_top_bar.offset_left = 16
+	_top_bar.offset_right = -16
+	_top_bar.offset_top = 12
+	_ui_root.add_child(_top_bar)
+	var trow := HBoxContainer.new()
+	trow.add_theme_constant_override("separation", 18)
+	_top_bar.add_child(trow)
 	var tcol := VBoxContainer.new()
-	tcol.add_theme_constant_override("separation", -4)
-	tcol.add_child(_shadow(_label("REPLAY", 34, TEXT)))
-	_title_sub = _shadow(_label("", 14, DIM))
+	tcol.add_theme_constant_override("separation", -6)
+	tcol.alignment = BoxContainer.ALIGNMENT_CENTER
+	var heading := _label("REPLAY", 28, TEXT)
+	heading.add_theme_font_override("font", UiStyle.heavy_font())
+	tcol.add_child(heading)
+	_title_sub = _label("", 12, DIM)
 	tcol.add_child(_title_sub)
-	title.add_child(tcol)
-	_ui_root.add_child(title)
+	trow.add_child(tcol)
+	_tools = HFlowContainer.new()
+	_tools.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tools.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_tools.add_theme_constant_override("h_separation", 5)
+	_tools.add_theme_constant_override("v_separation", 5)
+	trow.add_child(_tools)
 
 	# playback-rate pill, top-centre
 	_rate_pill = _pill()
 	_rate_pill.anchor_left = 0.5
 	_rate_pill.anchor_right = 0.5
 	_rate_pill.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_rate_pill.offset_top = 34
+	_rate_pill.offset_top = 84          # under the top bar (_layout_ui keeps it there)
 	var rrow := HBoxContainer.new()
 	rrow.add_theme_constant_override("separation", 8)
 	rrow.add_child(_dot(ORANGE))
@@ -3567,6 +3632,7 @@ func _build_overlay() -> void:
 	crow.add_child(_cam_label)
 	cam_pill.add_child(crow)
 	_ui_root.add_child(cam_pill)
+	cam_pill.hide()                     # the top bar's camera button says it now
 
 	# gauges, bottom-left above the timeline
 	_gauges = Gauges.new()
@@ -3574,8 +3640,8 @@ func _build_overlay() -> void:
 	_gauges.anchor_top = 1.0
 	_gauges.anchor_bottom = 1.0
 	_gauges.offset_left = 26
-	_gauges.offset_top = -257
-	_gauges.offset_bottom = -162
+	_gauges.offset_bottom = -198          # clear of the timeline panel's top edge
+	_gauges.offset_top = -198 - _gauges.size.y
 
 	# button hints, bottom-right above the timeline
 	_hints = HBoxContainer.new()
@@ -3605,8 +3671,9 @@ func _build_overlay() -> void:
 	panel.anchor_right = 1.0
 	panel.offset_left = 20
 	panel.offset_right = -20
-	panel.offset_top = -164
+	panel.offset_top = -110
 	panel.offset_bottom = -16
+	_bottom = panel
 	panel.grow_vertical = Control.GROW_DIRECTION_BEGIN     # the timeline editor makes it taller, upwards
 	_ui_root.add_child(panel)
 	var col := VBoxContainer.new()
@@ -3646,33 +3713,24 @@ func _build_overlay() -> void:
 		_seek_prog(t, true))
 	col.add_child(_bar)
 	_build_editor(col)
-	# the toolbar: three labelled groups, every button shows its key (hover for what it does)
-	_tools = HFlowContainer.new()
-	_tools.add_theme_constant_override("h_separation", 5)
-	_tools.add_theme_constant_override("v_separation", 5)
-	col.add_child(_tools)
-	_tool_group("PLAY")
+	# the tools, in the top bar: play, camera, edit, then lens / undo / menu on the right. Every
+	# button shows its key; J / L (jumps), Shift J / L (keyframes) and Del work without buttons.
 	_tool_play = _tool_button("Play", "Play / pause", _toggle_play, "Space")
-	_tool_button("‹ Jump", "Back to the previous jump", func() -> void: _jump_event(-1), "J")
-	_tool_button("Jump ›", "On to the next jump", func() -> void: _jump_event(1), "L")
 	_tool_speed = _tool_button("", "Playback speed", _speed_popup, "↑ ↓")
-	_tool_group("CAMERA")
-	_tool_cam = _tool_button("", "Pick the camera (C goes through them)", _camera_popup, "C")
+	_tool_group("")
+	_tool_cam = _tool_button("", "Pick the camera (C goes through them). In the timeline, click a clip's camera block to give that clip its own.", _camera_popup, "C")
 	_tool_fly = _tool_button("Fly cam", "Fly the free camera: mouse to look, W A S D to move, Q E down / up (Tab, Esc or right-click again to stop)", _toggle_fly, "Tab")
-	_tool_button("+ Keyframe", "Keep what the camera shows now as a keyframe: the Keyframes camera flies between them", _add_key, "F")
-	_tool_button("‹ Key", "Previous keyframe", func() -> void: _goto_key(-1))
-	_tool_button("Key ›", "Next keyframe", func() -> void: _goto_key(1))
-	_tool_fx = _tool_button("Lens & look", "Lens (fisheye, old cam, phone…), look and picture settings", _toggle_fx_panel)
-	_tool_group("EDIT")
+	_tool_button("+ Keyframe", "Keep what the camera shows now as a keyframe: the Keyframes camera flies between them (Shift J / L: previous / next)", _add_key, "F")
+	_tool_group("")
 	_tool_edit = _tool_button("Timeline", "The timeline editor: clips, cameras, slow motion and titles on tracks", _toggle_editor, "T")
 	_tool_button("Cut", "From here on, switch to the next camera", func() -> void: _add_cut(), "X")
 	_tool_slow = _tool_button("", "Slow motion: press at the start, then again at the end", _mark_slow, "S")
 	_tool_remove = _tool_button("", "Cut a section out of the video: press at the start, then again at the end (Ctrl+Z brings it back)", _mark_remove, "R")
-	_tool_button("Delete", "Delete the selected clip or title, else the keyframe, cut or slow motion at the playhead", _delete_here, "Del")
-	_tool_button("Undo", "Undo the last edit", _undo_edit, "Ctrl Z")
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_tools.add_child(spacer)
+	_tool_fx = _tool_button("Lens & look", "Lens (fisheye, old cam, phone…), look and picture settings", _toggle_fx_panel)
+	_tool_button("Undo", "Undo the last edit", _undo_edit, "Ctrl Z")
 	_tool_button("Menu", "Save the clip, videos, photos and every option", func() -> void: _open_menu(), "Esc")
 	_build_fx_panel()
 	_sync_tools()
@@ -3775,6 +3833,27 @@ func _build_overlay() -> void:
 	_overlay.add_child(_render_box)
 	_render_box.hide()
 	_overlay.hide()
+	_top_bar.resized.connect(_layout_ui)
+	_bottom.resized.connect(_layout_ui)
+	_layout_ui.call_deferred()
+
+
+## What sits between the bars follows their size (the top bar wraps on a narrow window, the
+## bottom one grows when the timeline editor opens): the gauges, hints and flying help just above
+## the timeline, the speed pill, jump card and toasts just under the top bar.
+func _layout_ui() -> void:
+	if _top_bar == null or _bottom == null:
+		return
+	var below := 12.0 + _top_bar.size.y + 10.0
+	var above := -(16.0 + _bottom.size.y + 10.0)
+	_rate_pill.offset_top = below
+	if not _render_child:              # a render sizes the card for its own frame (render_job)
+		_card.offset_top = below
+	_toast.offset_top = below + 44.0
+	_gauges.offset_bottom = above
+	_gauges.offset_top = above - _gauges.custom_minimum_size.y
+	_hints.offset_bottom = above + 2.0
+	_pilot_hint.offset_bottom = above - 30.0
 
 
 ## A small toolbar button (never takes keyboard focus: Space and the arrows stay replay keys),
@@ -3787,6 +3866,9 @@ func _tool_button(text: String, tip: String, action: Callable, key := "", into: 
 	b.mouse_filter = Control.MOUSE_FILTER_STOP
 	UiStyle.style_button(b, 14)
 	b.custom_minimum_size.y = 28
+	# the top bar keeps to one line: its keys are in the tooltips; the timeline's rows show them
+	if into == null or into == _tools:
+		key = ""
 	if key != "":
 		var kw := 8.0 + 7.0 * key.length()
 		for st: String in ["normal", "disabled", "hover", "focus", "pressed", "hover_pressed"]:
@@ -3819,11 +3901,12 @@ func _tool_button(text: String, tip: String, action: Callable, key := "", into: 
 func _tool_group(text: String) -> void:
 	if _tools.get_child_count() > 0:
 		var gap := Control.new()
-		gap.custom_minimum_size.x = 12
+		gap.custom_minimum_size.x = 14
 		_tools.add_child(gap)
-	var l := _label(text, 11, DIM)
-	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_tools.add_child(l)
+	if text != "":
+		var l := _label(text, 11, DIM)
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_tools.add_child(l)
 
 
 func _sync_tools() -> void:

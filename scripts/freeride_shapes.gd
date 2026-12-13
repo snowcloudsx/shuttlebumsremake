@@ -90,6 +90,20 @@ static func centre(terrain: Terrain, item: Dictionary) -> PackedVector3Array:
 	return out
 
 
+const TOE := 0.7                  # m: how wide the rounded foot / top of a side slope is
+
+
+## Smooth max / min (polynomial): exactly max / min once a and b are `k` apart, rounded between.
+static func _smax(a: float, b: float, k: float) -> float:
+	var h := clampf(0.5 + 0.5 * (a - b) / k, 0.0, 1.0)
+	return lerpf(b, a, h) + k * h * (1.0 - h) * 0.5
+
+
+static func _smin(a: float, b: float, k: float) -> float:
+	var h := clampf(0.5 + 0.5 * (b - a) / k, 0.0, 1.0)
+	return lerpf(b, a, h) - k * h * (1.0 - h) * 0.5
+
+
 static func _at(a: PackedFloat32Array, us: PackedFloat32Array, u: float) -> float:
 	for i in range(1, us.size()):
 		if us[i] >= u:
@@ -162,10 +176,11 @@ static func compute(terrain: Terrain, item: Dictionary) -> Dictionary:
 			f = tan_s * (d * d / (2.0 * SHOULDER) if d < SHOULDER else d - SHOULDER * 0.5)
 		var ground: float = terrain.heights[idx]
 		var nh := ground
+		# the side slope meets the ground with a rounded toe (a plain max / min folds it sharply)
 		match mode:
-			1: nh = maxf(ground, v.y - f)
-			-1: nh = minf(ground, v.y + f)
-			_: nh = clampf(ground, v.y - f, v.y + f)
+			1: nh = _smax(ground, v.y - f, TOE)
+			-1: nh = _smin(ground, v.y + f, TOE)
+			_: nh = _smin(_smax(ground, v.y - f, TOE), v.y + f, TOE)
 		var w := 1.0 - smoothstep(hw * 0.7, hw + 0.8, v.x)
 		if absf(nh - ground) < 0.005 and w <= 0.0:
 			continue

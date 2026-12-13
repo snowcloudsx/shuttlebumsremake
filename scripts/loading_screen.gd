@@ -24,7 +24,7 @@ const TIPS := [
 	"Lean the bike into a berm and keep your speed through the turn.",
 	"Land with both wheels together and the bike pointing down the slope.",
 	"After a run, open the replay to cut a video with transitions and titles.",
-	"Settings > Riding > Legacy turning brings back the older handling.",
+	"Settings > Riding > Bike > Legacy turning brings back the older handling.",
 	"Share your trails in Community Maps, or ride someone else's.",
 ]
 

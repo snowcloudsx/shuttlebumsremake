@@ -33,6 +33,16 @@ uniform int ground_kind = 0;
 uniform float realism = 0.0;       // Graphics style: 1 = Realistic (surface bumps, grass breakup)
 uniform sampler2D noise_table : filter_linear, repeat_enable;     // Graphics.noise_table()
 uniform sampler2D bump_tex : hint_normal, filter_linear_mipmap, repeat_enable;   // Graphics.bump_texture()
+// WeatherGround: how wet the ground is, how far the puddles have filled, settled snow, rain now
+global uniform float weather_wet;
+global uniform float weather_puddle;
+global uniform float weather_snow;
+global uniform float weather_rain;
+// WeatherField: waves on the puddles near the rider, and how packed the snow is (ruts)
+global uniform sampler2D weather_wave_tex : filter_linear, repeat_enable;    // 64 x 64, 0.2 m cells, wrapped
+global uniform sampler2D weather_pack_tex : filter_linear, repeat_enable;    // 128 x 128, 0.25 m cells, wrapped
+global uniform vec2 weather_field_at;
+global uniform vec2 weather_pack_origin;
 varying float world_y;
 varying vec2 world_xz;
 varying vec3 world_n;
@@ -58,6 +68,11 @@ float rnoise(vec2 p, float a) {
 	float c = cos(a);
 	float s = sin(a);
 	return vnoise(vec2(c * p.x - s * p.y, s * p.x + c * p.y));
+}
+
+// where water collects (WeatherGround.puddle_noise() is the same sum on the CPU: keep in step)
+float puddle_noise(vec2 p) {
+	return 0.65 * vnoise(p * 0.31 + vec2(13.0, 47.0)) + 0.35 * vnoise(p * 0.93 + vec2(71.0, 5.0));
 }
 
 float fbm(vec2 p) {
@@ -208,6 +223,91 @@ void fragment() {
 			col = mix(under, sand * (1.0 - 0.07 * rim), sand_w);
 		}
 	}
+	// ---- weather on the ground: wet, puddles, settled snow
+	float rough = 1.0;
+	float spec = 0.1;
+	vec2 ripple = vec2(0.0);
+	float trail_k = smoothstep(0.3, 0.6, dd);
+	if (weather_wet > 0.001) {
+		// soil darkens as it soaks (bare dirt most, grass a little) and gets a damp sheen
+		float soak = weather_wet * mix(0.55, 1.0, trail_k);
+		// wet soil: darker and a little richer in colour
+		vec3 wet_c = col * 0.55;
+		float lum = dot(wet_c, vec3(0.3, 0.55, 0.15));
+		wet_c = mix(vec3(lum), wet_c, 1.18);
+		col = mix(col, wet_c, soak);
+		rough = mix(1.0, 0.5, soak);
+		spec = mix(0.1, 0.35, soak);
+		if (weather_puddle > 0.001 && trail_k > 0.0) {
+			float thr = 1.0 - 0.28 * weather_puddle;
+			float pn = puddle_noise(wp);
+			float flat_p = smoothstep(0.93, 0.985, world_n.y);
+			float pd = smoothstep(thr, thr + 0.05, pn) * flat_p * trail_k;
+			if (pd > 0.001) {
+				// muddy water: dark, brown, mirror-smooth; a darker wet rim where it soaks out
+				float rim = smoothstep(thr - 0.06, thr, pn) * flat_p * trail_k;
+				col = mix(col, col * 0.72, rim * (1.0 - pd));
+				col = mix(col, vec3(0.11, 0.085, 0.06), pd * 0.9);
+				rough = mix(rough, 0.04, pd);
+				spec = mix(spec, 0.32, pd);
+				// rain rings: two drifting layers of noise as a wobble on the water's normal
+				if (weather_rain > 0.01) {
+					float tt = TIME;
+					vec2 r1 = vec2(vnoise(wp * 6.0 + vec2(tt * 2.1, 0.0)), vnoise(wp * 6.0 + vec2(5.0, tt * 1.7))) - 0.5;
+					vec2 r2 = vec2(vnoise(wp * 13.0 - vec2(tt * 2.9, 1.0)), vnoise(wp * 13.0 + vec2(3.0, -tt * 3.3))) - 0.5;
+					ripple = (r1 * 0.7 + r2 * 0.5) * weather_rain * pd * fade_mid * 0.6;
+				}
+				// wakes and rings from the wave simulation, near the rider only
+				vec2 rel = wp - weather_field_at;
+				float near_w = 1.0 - smoothstep(4.6, 5.5, max(abs(rel.x), abs(rel.y)));
+				if (near_w > 0.0) {
+					vec2 uv = wp / 12.8;
+					float e = 1.0 / 64.0;
+					float hx = textureLod(weather_wave_tex, uv + vec2(e, 0.0), 0.0).r - textureLod(weather_wave_tex, uv - vec2(e, 0.0), 0.0).r;
+					float hz = textureLod(weather_wave_tex, uv + vec2(0.0, e), 0.0).r - textureLod(weather_wave_tex, uv - vec2(0.0, e), 0.0).r;
+					ripple += vec2(hx, hz) * 9.0 * pd * near_w;
+					// crests catch the light, troughs go dark: reads even when the sky's flat
+					float hc = textureLod(weather_wave_tex, uv, 0.0).r - 0.5;
+					col *= 1.0 + clamp(hc * 3.0, -0.35, 0.5) * pd * near_w;
+				}
+			}
+		}
+	}
+	if (weather_snow > 0.001) {
+		// snow settles on what faces up first; the ridden line is packed down to grey slush
+		float lump = fbm(wp * 0.6 + vec2(31.0, 3.0));
+		// it whitens over the first part of the build-up (weather_snow 0 .. 0.45), patchy at first
+		float s_cov = clamp(weather_snow / 0.45, 0.0, 1.0);
+		float s_depth = smoothstep(0.3, 1.0, weather_snow);
+		float cover = smoothstep(0.55, 0.85, world_n.y + (lump - 0.5) * 0.35 - (1.0 - s_cov) * 0.9);
+		float sparkle = mix(0.5, rnoise(wp * 11.0, 0.3), fade_fine);
+		vec3 snow_c = vec3(0.90, 0.94, 1.0) * (0.97 + 0.08 * sparkle);   // a cool white: warm sun on it reads as sand otherwise
+		vec3 slush = mix(col * 0.8 + vec3(0.12), vec3(0.62, 0.62, 0.64), 0.55);
+		float packed_line = trail_k * smoothstep(0.75, 1.0, dd);
+		// a thin layer shows the line through it; a deep one hides it until it's ridden in
+		snow_c = mix(snow_c, slush, packed_line * mix(0.7, 0.25, s_depth));
+		// ruts the tyres packed (WeatherField): grey compressed snow, a shaded wall on one side
+		vec2 rut_n = vec2(0.0);
+		vec2 rel_s = wp - weather_field_at;
+		float near_s = 1.0 - smoothstep(12.0, 14.0, max(abs(rel_s.x), abs(rel_s.y)));
+		if (near_s > 0.0 && s_depth > 0.01) {
+			vec2 uv = wp / 32.0;
+			float e = 1.0 / 128.0;
+			float pk = textureLod(weather_pack_tex, uv, 0.0).r * near_s;
+			float gx = textureLod(weather_pack_tex, uv + vec2(e, 0.0), 0.0).r - textureLod(weather_pack_tex, uv - vec2(e, 0.0), 0.0).r;
+			float gz = textureLod(weather_pack_tex, uv + vec2(0.0, e), 0.0).r - textureLod(weather_pack_tex, uv - vec2(0.0, e), 0.0).r;
+			float rut = sqrt(pk) * s_depth;
+			// packed snow: greyer and a little blue, with a shaded wall where the rut cuts in
+			snow_c = mix(snow_c, snow_c * vec3(0.62, 0.66, 0.76), rut * 0.85);
+			snow_c *= 1.0 - 0.45 * clamp((gx + gz) * 1.4, 0.0, 1.0) * s_depth * near_s;
+			snow_c *= 1.0 + 0.15 * clamp(-(gx + gz) * 1.4, 0.0, 1.0) * s_depth * near_s;
+			rut_n = -vec2(gx, gz) * 1.6 * s_depth * near_s;
+		}
+		col = mix(col, snow_c, cover);
+		rough = mix(rough, mix(0.75, 0.55, packed_line), cover);
+		spec = mix(spec, 0.25, cover);
+		ripple = ripple * (1.0 - cover) + rut_n * cover;
+	}
 	if (canopy_amt > 0.001) {
 		float shade = texture(canopy_tex, (wp + 256.0) / 512.0).r * canopy_amt;
 		if (shade > 0.002) {
@@ -238,13 +338,17 @@ void fragment() {
 	ALBEDO = col;
 	// Realistic: lumps, clods and grain from a tiling normal map (two reads, a coarse and a fine
 	// scale, so the repeat never shows); the fine one only on the ridden dirt and up close
+	// (water lies flat: the bumps fade out under a puddle, its ripples take over)
+	float water = 1.0 - smoothstep(0.03, 0.4, rough);
 	if (realism > 0.0 && fade_mid > 0.0) {
 		vec2 b1 = texture(bump_tex, wp * 0.11).xy * 2.0 - 1.0;
 		vec2 b2 = texture(bump_tex, wp * 0.43 + vec2(0.37, 0.71)).xy * 2.0 - 1.0;
-		vec2 slope = b1 * 1.2 + b2 * mix(0.5, 1.1, dd) * fade_fine;
+		vec2 slope = (b1 * 1.2 + b2 * mix(0.5, 1.1, dd) * fade_fine) * (1.0 - water) + ripple;
 		vec3 n = normalize(world_n + vec3(slope.x, 0.0, slope.y) * realism * fade_mid);
 		NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+	} else if (ripple != vec2(0.0)) {
+		NORMAL = normalize((VIEW_MATRIX * vec4(normalize(world_n + vec3(ripple.x, 0.0, ripple.y)), 0.0)).xyz);
 	}
-	ROUGHNESS = 1.0;
-	SPECULAR = 0.1;
+	ROUGHNESS = rough;
+	SPECULAR = spec;
 }

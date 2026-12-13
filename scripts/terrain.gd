@@ -1389,51 +1389,69 @@ func _set_vertex(index: int, value: Vector2) -> void:
 
 func build_corridor(line: PackedVector3Array, width: float, surface: float, bank: float) -> void:
 	line = _ease_ends(line)
+	var count := line.size()
+	if count < 2:
+		return
 	var core := width * 0.5
-	var shoulder := maxf(1.8, core * 0.55)
-	var reach := core + shoulder
-	var best := {}
-	for k in range(1, line.size()):
-		var a := line[k - 1]
-		var b := line[k]
-		var start := Vector2(a.x, a.z)
-		var run := Vector2(b.x - a.x, b.z - a.z)
-		var length := run.length()
-		if length < 0.001:
-			continue
-		var tangent := run / length
-		var prev := line[maxi(k - 2, 0)]
-		var next := line[mini(k + 1, line.size() - 1)]
-		var first := Vector2(a.x - prev.x, a.z - prev.z).normalized()
-		var last := Vector2(next.x - b.x, next.z - b.z).normalized()
-		var turn := clampf((first.cross(tangent) + tangent.cross(last)) * 4.0, -1.0, 1.0)
-		for z in range(maxi(1, floori(minf(a.z, b.z) - reach + HALF)), mini(N - 2, ceili(maxf(a.z, b.z) + reach + HALF)) + 1):
-			for x in range(maxi(1, floori(minf(a.x, b.x) - reach + HALF)), mini(N - 2, ceili(maxf(a.x, b.x) + reach + HALF)) + 1):
-				var offset := Vector2(x - HALF, z - HALF) - start
-				var u := clampf(offset.dot(tangent) / length, 0.0, 1.0)
-				var distance := (offset - run * u).length()
-				var index := z * N + x
-				var existing: Vector3 = best.get(index, Vector3(reach, 0.0, 0.0))
-				if distance < existing.x:
-					var outer := maxf(0.0, -tangent.cross(offset) * signf(turn))
-					var berm := pow(clampf(outer / core, 0.0, 1.0), 2.0) * bank * absf(turn)
-					# how far past the very start / end of the whole line this cell lies
-					var beyond := 0.0
-					if k == 1:
-						beyond = maxf(beyond, -offset.dot(tangent))
-					if k == line.size() - 1:
-						beyond = maxf(beyond, offset.dot(tangent) - length)
-					best[index] = Vector3(distance, lerpf(a.y, b.y, u) + berm, beyond)
+	var pts := PackedVector2Array()
+	var tops := PackedFloat32Array()
+	for p in line:
+		pts.append(Vector2(p.x, p.z))
+		tops.append(p.y)
+	# shoulders: as wide as they must be for the cut / fill to meet the ground at about 26 degrees
+	# (a trail cut into a steep hillside, or raised over a dip, gets a long bank, never a ledge)
+	var shoulders := fill_runs(pts, tops, core, 0.0, 26.0, maxf(1.8, core * 0.55), 9.0)
+	var reach := core + 4.0
+	for sh in shoulders:
+		reach = maxf(reach, core + sh)
+	# how hard the line turns at each point (+ left), eased along it: the bank on the outside of a
+	# bend grows and fades smoothly instead of stepping from one segment to the next
+	var turn := PackedFloat32Array()
+	turn.resize(count)
+	if bank > 0.0:
+		for k in count:
+			var t0 := pts[mini(k + 1, count - 1)] - pts[maxi(k - 1, 0)]
+			var t1 := pts[mini(k + 3, count - 1)] - pts[mini(k + 1, count - 1)]
+			var t2 := pts[maxi(k - 1, 0)] - pts[maxi(k - 3, 0)]
+			var c := 0.0
+			if t0.length_squared() > 1e-6 and t1.length_squared() > 1e-6:
+				c += t0.normalized().cross(t1.normalized())
+			if t0.length_squared() > 1e-6 and t2.length_squared() > 1e-6:
+				c += t2.normalized().cross(t0.normalized())
+			turn[k] = clampf(c * 2.0, -1.0, 1.0)
+		turn = _smooth(turn, 3, 3)
+	var start_dir := (pts[1] - pts[0]).normalized()
+	var end_dir := (pts[count - 1] - pts[count - 2]).normalized()
+	var fade0 := end_run(pts[0], -start_dir, tops[0], 1.5, 9.0)
+	var fade1 := end_run(pts[count - 1], end_dir, tops[count - 1], 1.5, 9.0)
+	reach = maxf(reach, maxf(fade0, fade1) + 1.0)
+	var best := line_cells(pts, reach)
 	for index: int in best:
-		var sample: Vector3 = best[index]
-		var blend := 1.0 - smoothstep(core * 0.75, reach, sample.x)
+		var v: Vector4 = best[index]
+		var k := int(v.y)
+		var u := v.z
+		var h := lerpf(line[k - 1].y, line[k].y, u)
+		if bank > 0.0:
+			var tn := lerpf(turn[k - 1], turn[k], u)
+			var outer := maxf(0.0, -v.w * signf(tn))
+			h += pow(clampf(outer / core, 0.0, 1.0), 2.0) * bank * absf(tn)
+		# how far past the very start / end of the whole line this cell lies
+		var cell := Vector2(index % N - HALF, index / N - HALF)
+		var beyond := 0.0
+		if k == 1:
+			beyond = maxf(beyond, -(cell - pts[0]).dot(start_dir))
+		if k == count - 1:
+			beyond = maxf(beyond, (cell - pts[count - 1]).dot(end_dir))
+		var shoulder := lerpf(shoulders[k - 1], shoulders[k], u)
+		var blend := 1.0 - smoothstep(core * 0.75, core + shoulder, v.x)
 		# no flat round cap past the ends: it cut a wall into rising ground (a ledge to ride off).
-		# The eased end ramp already meets the ground, so just fade out over 1.5 m.
-		blend *= 1.0 - smoothstep(0.0, 1.5, sample.z)
+		# The eased end ramp already meets the ground, so just fade out (wider where it's higher).
+		if beyond > 0.0:
+			blend *= 1.0 - smoothstep(0.0, fade0 if k == 1 else fade1, beyond)
 		# soft ~2.5-3 m ramp: the ground shader cuts a crisp edge at dirt ~0.56 (a steep ramp follows the 1 m triangles)
-		var paint_blend := 1.0 - smoothstep(core - 0.9, core + 1.6, sample.x)
+		var paint_blend := 1.0 - smoothstep(core - 0.9, core + 1.6, v.x)
 		var paint := lerpf(dirt[index], surface, paint_blend) if surface >= 0.0 else dirt[index]
-		_set_vertex(index, Vector2(lerpf(heights[index], sample.y, blend), paint))
+		_set_vertex(index, Vector2(lerpf(heights[index], h, blend), paint))
 
 
 ## Where the ground just past either end of a corridor sits well above or below the end point,
@@ -1483,102 +1501,220 @@ func _ease_ends(line: PackedVector3Array) -> PackedVector3Array:
 	return out
 
 
-## Scooped berm along `line` (entry, apex, exit, any spacing). The floor follows the ground
-## under the line (smoothed), never a straight ramp between clicks, so it sits in the hillside
-## instead of standing out of it. Across the trail the tread dishes slightly and curves up into a
-## tall concave outside wall (`wall` metres at the apex) with a rounded crest; behind the crest
-## the back slope runs down into the existing ground, and where the hill is higher than the wall
-## the wall is cut into it. The outside of the turn comes from the line's own curvature (`turn`
-## only decides a straight line). Wall height eases in over the first and last quarter.
+## Shared by the line tools (berm, trail, bank wall). For every vertex within `reach` of the
+## polyline `pts` (x, z): Vector4(distance, segment k (from 1), u on it, signed side). The side is
+## measured against the line's smoothed tangent at the closest point, so it's continuous across
+## segment joints (a per-segment tangent creases the ground at every bend).
+func line_cells(pts: PackedVector2Array, reach: float) -> Dictionary:
+	var count := pts.size()
+	var tang := PackedVector2Array()
+	tang.resize(count)
+	for k in count:
+		var t := pts[mini(k + 2, count - 1)] - pts[maxi(k - 2, 0)]
+		tang[k] = t.normalized() if t.length_squared() > 1e-8 else Vector2.RIGHT
+	var best := {}
+	for k in range(1, count):
+		var a := pts[k - 1]
+		var b := pts[k]
+		var run := b - a
+		var length2 := run.length_squared()
+		if length2 < 1e-6:
+			continue
+		for z in range(maxi(1, floori(minf(a.y, b.y) - reach + HALF)), mini(N - 2, ceili(maxf(a.y, b.y) + reach + HALF)) + 1):
+			for x in range(maxi(1, floori(minf(a.x, b.x) - reach + HALF)), mini(N - 2, ceili(maxf(a.x, b.x) + reach + HALF)) + 1):
+				var offset := Vector2(x - HALF, z - HALF) - a
+				var u := clampf(offset.dot(run) / length2, 0.0, 1.0)
+				var distance := (offset - run * u).length()
+				var index := z * N + x
+				if distance < ((best[index] as Vector4).x if best.has(index) else reach):
+					best[index] = Vector4(distance, float(k), u, 0.0)
+	for index: int in best:
+		var v: Vector4 = best[index]
+		var k := int(v.y)
+		var tangent := tang[k - 1].lerp(tang[k], v.z).normalized()
+		var cell := Vector2(index % N - HALF, index / N - HALF)
+		var side := tangent.cross(cell - pts[k - 1].lerp(pts[k], v.z))
+		v.w = v.x * (1.0 if side >= 0.0 else -1.0)
+		best[index] = v
+	return best
+
+
+## Height of the ground blurred over about 2 m around one vertex: the base that back slopes and
+## shoulders ease into, so a built feature doesn't copy every small bump at its edges.
+func soft_height(index: int) -> float:
+	var x := index % N
+	var z := index / N
+	var acc := 0.0
+	var wsum := 0.0
+	for dz in range(-2, 3):
+		for dx in range(-2, 3):
+			var w := 3.0 - absf(dx) * 0.5 - absf(dz) * 0.5
+			acc += heights[clampi(z + dz, 0, N - 1) * N + clampi(x + dx, 0, N - 1)] * w
+			wsum += w
+	return acc / wsum
+
+
+## Per point of a line: how far a fill / cut slope must run from height `top[k]` (at `from`
+## metres out on side `side`, +1 left of the line's direction, 0 both sides) so it meets the ground
+## at about `angle` degrees, between `least` and `most` metres; eased along the line.
+func fill_runs(pts: PackedVector2Array, top: PackedFloat32Array, from: float, side: float, angle: float,
+		least: float, most: float) -> PackedFloat32Array:
+	var count := pts.size()
+	var out := PackedFloat32Array()
+	out.resize(count)
+	var slope := tan(deg_to_rad(angle))
+	for k in count:
+		var t := (pts[mini(k + 2, count - 1)] - pts[maxi(k - 2, 0)]).normalized()
+		var left := Vector2(-t.y, t.x)
+		var need := least
+		for sgn: float in ([side] if side != 0.0 else [1.0, -1.0]):
+			for probe: float in [0.5, 1.5, 3.0, 5.0, 7.5]:
+				# a cell `probe` m beyond the edge, `drop` off the top, needs the run to reach
+				# past it at that slope: run >= drop / slope (+ the probe distance it sits at,
+				# since the slope starts at the edge, minus nothing: measured from the edge)
+				var q := pts[k] + left * sgn * (from + probe)
+				var drop := absf(top[k] - get_height(q.x, q.y))
+				need = maxf(need, drop / slope + 1.0)
+		out[k] = minf(need, most)
+	return _smooth(out, 4, 2)
+
+
+## How far past one end of a line its fade-out must run so the ground it leaves at height `top`
+## meets the ground ahead (`dir`, pointing away from the line) at about 26 degrees: 3..12 m.
+## One value per end, so neighbouring cells fade together (a per-cell length notches the corner).
+func end_run(p: Vector2, dir: Vector2, top: float, least := 3.0, most := 12.0) -> float:
+	var need := least
+	for probe: float in [1.0, 2.5, 4.5, 7.0, 10.0]:
+		var q := p + dir.normalized() * probe
+		need = maxf(need, absf(top - get_height(q.x, q.y)) / tan(deg_to_rad(26.0)) + 1.0)
+	return minf(need, most)
+
+
+## A few soft passes over the target heights of a built footprint ({index: height}): irons the
+## 1 m grid steps out without moving the outline (cells outside the footprint aren't read).
+static func smooth_targets(targets: Dictionary, passes: int, self_w := 4.0) -> Dictionary:
+	for _pass in passes:
+		var next := targets.duplicate()
+		for index: int in targets:
+			var acc: float = targets[index] * self_w
+			var wsum := self_w
+			for off: int in [1, -1, N, -N]:
+				if targets.has(index + off):
+					acc += float(targets[index + off])
+					wsum += 1.0
+			next[index] = acc / wsum
+		targets = next
+	return targets
+
+
+## Scooped berm along `line` (entry, apex, exit, any spacing), always smooth however the points
+## were clicked. The centreline is resampled and eased (no kink at the apex), the floor follows the
+## ground under it but heavily smoothed, and every cell is shaped by its true distance to that
+## line, so the profile has no seams between segments. Across the trail the tread dishes slightly
+## and curves up into a concave outside wall (`wall` metres at the apex) with a rounded crest;
+## behind the crest the back slope runs down into a smoothed copy of the ground (cut into it where
+## the hill is higher). The outside comes from the line's own curvature (`turn` only decides a
+## straight line). Wall height eases in and out over the first and last third. A last masked
+## smoothing pass irons the 1 m grid steps out of the whole footprint.
 func build_berm(line: PackedVector3Array, width: float, wall: float, turn: float, surface: float) -> void:
 	if line.size() < 2:
 		return
-	# resample the line every 0.5 m so curvature and the floor profile are smooth
-	var pts := PackedVector3Array([line[0]])
+	# centreline every 0.5 m, then eased (ends fixed) so the curvature has no kinks
+	var pts := PackedVector2Array([Vector2(line[0].x, line[0].z)])
 	for k in range(1, line.size()):
-		var a := line[k - 1]
-		var b := line[k]
-		var n := maxi(1, ceili(Vector2(b.x - a.x, b.z - a.z).length() / 0.5))
+		var a := Vector2(line[k - 1].x, line[k - 1].z)
+		var b := Vector2(line[k].x, line[k].z)
+		var n := maxi(1, ceili(a.distance_to(b) / 0.5))
 		for m in range(1, n + 1):
 			pts.append(a.lerp(b, float(m) / n))
 	var count := pts.size()
-	if count < 3:
+	if count < 4:
 		return
+	for _pass in 12:
+		var sm := pts.duplicate()
+		for k in range(1, count - 1):
+			sm[k] = pts[k] * 0.5 + (pts[k - 1] + pts[k + 1]) * 0.25
+		pts = sm
 	var along := PackedFloat32Array([0.0])
 	for k in range(1, count):
-		along.append(along[k - 1] + Vector2(pts[k].x - pts[k - 1].x, pts[k].z - pts[k - 1].z).length())
+		along.append(along[k - 1] + pts[k].distance_to(pts[k - 1]))
 	var total := maxf(along[count - 1], 0.01)
 	# turn direction from the geometry: positive cross = turning toward +cross side (the inside)
 	var bend := 0.0
 	for k in range(1, count - 1):
-		var t1 := Vector2(pts[k].x - pts[k - 1].x, pts[k].z - pts[k - 1].z)
-		var t2 := Vector2(pts[k + 1].x - pts[k].x, pts[k + 1].z - pts[k].z)
-		bend += t1.cross(t2)
+		bend += (pts[k] - pts[k - 1]).cross(pts[k + 1] - pts[k])
 	var inside_sign := signf(bend) if absf(bend) > 0.05 else -signf(turn)
 	if inside_sign == 0.0:
 		inside_sign = 1.0
-	# floor: ground under the line, smoothed along it (2.5 m window)
+	# floor: the ground under the line, smoothed along it (about 4 m each way, 4 passes)
 	var floor_h := PackedFloat32Array()
 	floor_h.resize(count)
 	for k in count:
-		floor_h[k] = get_height(pts[k].x, pts[k].z)
-	for _pass in 3:
+		floor_h[k] = get_height(pts[k].x, pts[k].y)
+	for _pass in 4:
 		var sm := floor_h.duplicate()
 		for k in count:
 			var acc := 0.0
 			var wsum := 0.0
-			for d in range(-5, 6):
+			for d in range(-8, 9):
 				var q := clampi(k + d, 0, count - 1)
-				var wq := 1.0 - absf(d) / 6.0
+				var wq := 1.0 - absf(d) / 9.0
 				acc += floor_h[q] * wq
 				wsum += wq
 			sm[k] = acc / wsum
 		floor_h = sm
 	var hw := width * 0.5
-	var crest := maxf(0.6, wall * 0.35)                   # rounded top beyond the tread edge
-	var back := wall / tan(deg_to_rad(34.0)) + 1.0
-	var reach := hw + crest + back + 1.5
-	var best := {}
-	for k in range(1, count):
-		var a := pts[k - 1]
-		var b := pts[k]
-		var start := Vector2(a.x, a.z)
-		var run := Vector2(b.x - a.x, b.z - a.z)
-		var length := run.length()
-		if length < 0.001:
-			continue
-		var tangent := run / length
-		for z in range(maxi(1, floori(minf(a.z, b.z) - reach + HALF)), mini(N - 2, ceili(maxf(a.z, b.z) + reach + HALF)) + 1):
-			for x in range(maxi(1, floori(minf(a.x, b.x) - reach + HALF)), mini(N - 2, ceili(maxf(a.x, b.x) + reach + HALF)) + 1):
-				var offset := Vector2(x - HALF, z - HALF) - start
-				var u := clampf(offset.dot(tangent) / length, 0.0, 1.0)
-				var distance := (offset - run * u).length()
-				var index := z * N + x
-				var limit: float = (best[index] as Vector4).x if best.has(index) else reach
-				if distance < limit:
-					var lateral := -tangent.cross(offset) * inside_sign     # + toward the outside
-					best[index] = Vector4(distance, lateral, (along[k - 1] + length * u) / total,
-						lerpf(floor_h[k - 1], floor_h[k], u))
+	var crest := maxf(0.8, wall * 0.4)                    # rounded top beyond the tread edge
+	# the back slope runs as far as it must to meet the ground at about 24 degrees (a berm on a
+	# falling hillside gets a long tail, never a cliff); the inside verge likewise
+	var tops := PackedFloat32Array()
+	tops.resize(count)
+	for k in count:
+		var t := along[k] / total
+		tops[k] = floor_h[k] + wall * 1.12 * smoothstep(0.0, 0.33, t) * (1.0 - smoothstep(0.67, 1.0, t))
+	var backs := fill_runs(pts, tops, hw + crest, -inside_sign, 24.0, wall / tan(deg_to_rad(30.0)) + 1.5, 16.0)
+	var verges := fill_runs(pts, floor_h, hw, inside_sign, 24.0, 2.5, 10.0)
+	var back_max := 0.0
+	var verge_max := 0.0
+	for k in count:
+		back_max = maxf(back_max, backs[k])
+		verge_max = maxf(verge_max, verges[k])
+	var fade0 := end_run(pts[0], pts[0] - pts[1], floor_h[0])
+	var fade1 := end_run(pts[count - 1], pts[count - 1] - pts[count - 2], floor_h[count - 1])
+	var reach := hw + maxf(maxf(crest + back_max, verge_max), maxf(fade0, fade1)) + 1.5
+	# every cell in reach: true distance to the line, which side, how far along
+	var best := line_cells(pts, reach)
+	var target_of := {}
+	var blend_of := {}
 	for index: int in best:
 		var v: Vector4 = best[index]
-		var t := v.z
-		var ramp := smoothstep(0.0, 0.3, t) * (1.0 - smoothstep(0.7, 1.0, t))
+		var k := int(v.y)
+		var u := v.z
+		var a := pts[k - 1]
+		var b := pts[k]
+		var cell := Vector2(index % N - HALF, index / N - HALF)
+		var closest := a.lerp(b, u)
+		var lat := -v.w * inside_sign                                # + toward the outside
+		var t := lerpf(along[k - 1], along[k], u) / total
+		var ramp := smoothstep(0.0, 0.33, t) * (1.0 - smoothstep(0.67, 1.0, t))
 		var hgt := wall * ramp
-		var lat := clampf(v.y, -reach, reach)
-		var fl := v.w
-		var ground := heights[index]
+		var fl := lerpf(floor_h[k - 1], floor_h[k], u)
+		var ground := soft_height(index)
+		var back := lerpf(backs[k - 1], backs[k], u)
+		var verge := lerpf(verges[k - 1], verges[k], u)
 		var target: float
 		var blend := 1.0
 		if lat <= -hw:
 			# inside verge: ease from the tread back to the ground
-			target = fl
-			blend = 1.0 - smoothstep(0.0, 2.0, -lat - hw)
+			var d := (-lat - hw) / verge
+			target = lerpf(fl, ground, smoothstep(0.0, 1.0, d))
+			blend = 1.0 - smoothstep(0.75, 1.0, d)
 		elif lat <= hw:
 			# tread: slight dish, then a concave curve up the wall
 			var q := (lat + hw) / (2.0 * hw)
-			target = fl - 0.08 * hgt * sin(PI * q) + hgt * pow(q, 2.2)
+			target = fl - 0.06 * hgt * sin(PI * q) + hgt * q * q * (3.0 - 2.0 * q) * 0.35 + hgt * 0.65 * pow(q, 2.4)
 		elif lat <= hw + crest:
-			# rounded crest: keeps rising a little and flattens
+			# rounded crest: keeps rising a little and flattens (slope matches the wall at its foot)
 			var c := (lat - hw) / crest
 			target = fl + hgt * (1.0 + 0.12 * sin(c * PI * 0.5))
 		else:
@@ -1586,15 +1722,27 @@ func build_berm(line: PackedVector3Array, width: float, wall: float, turn: float
 			var top := fl + hgt * 1.12
 			var d := (lat - hw - crest) / back
 			target = lerpf(top, ground, smoothstep(0.0, 1.0, d))
-			blend = 1.0 - smoothstep(0.85, 1.0, d)
+			blend = 1.0 - smoothstep(0.75, 1.0, d)
 		if lat > hw:
 			target = maxf(target, minf(ground, fl + hgt * 1.12))   # cut into a higher hillside
-		# the round end caps (beyond the first / last point) blend out to the ground
-		if t <= 0.0 or t >= 1.0:
-			blend *= 1.0 - smoothstep(0.0, 1.0, maxf(0.0, v.x - absf(lat)) / 2.0)
-		var paint_blend := (1.0 - smoothstep(hw + crest - 1.0, hw + crest + 1.5, absf(lat))) * blend
+		# beyond the first / last point: ease out to the ground
+		var past := 0.0
+		if (k == 1 and u <= 0.0) or (k == count - 1 and u >= 1.0):
+			var end_dir := (pts[1] - pts[0]) if k == 1 else (pts[count - 2] - pts[count - 1])
+			past = maxf(0.0, -(cell - closest).dot(end_dir.normalized()))
+		# fade out past the ends over a run that suits the height there (no cliff at a tall end)
+		blend *= 1.0 - smoothstep(0.0, fade0 if k == 1 else fade1, past)
+		target_of[index] = target
+		blend_of[index] = blend
+	# a few soft passes over the footprint iron out the 1 m grid steps
+	target_of = smooth_targets(target_of, 3)
+	for index: int in target_of:
+		var v: Vector4 = best[index]
+		var blend: float = blend_of[index]
+		var lat_abs := v.x
+		var paint_blend := (1.0 - smoothstep(hw + crest - 1.0, hw + crest + 1.5, lat_abs)) * blend
 		var paint := lerpf(dirt[index], surface, paint_blend) if surface >= 0.0 else dirt[index]
-		_set_vertex(index, Vector2(lerpf(ground, target, blend), paint))
+		_set_vertex(index, Vector2(lerpf(heights[index], float(target_of[index]), blend), paint))
 
 
 func has_dirty() -> bool:

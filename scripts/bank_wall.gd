@@ -28,8 +28,14 @@ static func build(terrain: Terrain, line: PackedVector3Array, height: float, sur
 		for m in range(1, n + 1):
 			pts.append(line[k - 1].lerp(line[k], float(m) / n))
 	var count := pts.size()
-	if count < 3:
+	if count < 4:
 		return fence
+	# ease the centreline (ends fixed) so the bank has no kink where the clicks bend
+	for _pass in 12:
+		var sm := pts.duplicate()
+		for k in range(1, count - 1):
+			sm[k] = pts[k] * 0.5 + (pts[k - 1] + pts[k + 1]) * 0.25
+		pts = sm
 	var along := PackedFloat32Array([0.0])
 	for k in range(1, count):
 		along.append(along[k - 1] + Vector2(pts[k].x - pts[k - 1].x, pts[k].z - pts[k - 1].z).length())
@@ -59,49 +65,59 @@ static func build(terrain: Terrain, line: PackedVector3Array, height: float, sur
 	var amax := deg_to_rad(MAX_ANGLE)
 	var radius := height / (1.0 - cos(amax))
 	var x_top := radius * sin(amax)
-	var back := height / tan(deg_to_rad(BACK)) + 1.0
-	var reach := FLOOR + x_top + DECK + back + 1.5
-	var best := {}
+	var flat0 := PackedVector2Array()
+	var tops := PackedFloat32Array()
+	for k in count:
+		flat0.append(Vector2(pts[k].x, pts[k].z))
+		var t0 := along[k] / total
+		tops.append(floor_h[k] + height * smoothstep(0.0, 0.15, t0) * (1.0 - smoothstep(0.85, 1.0, t0)))
+	# the back slope runs as far as it must to meet a falling hillside at about 26 degrees
+	var backs := terrain.fill_runs(flat0, tops, x_top + DECK, -inside_sign, 26.0, height / tan(deg_to_rad(BACK)) + 1.0, 18.0)
+	var back_max := 0.0
+	for b in backs:
+		back_max = maxf(back_max, b)
+	var fade0 := terrain.end_run(flat0[0], flat0[0] - flat0[1], floor_h[0])
+	var fade1 := terrain.end_run(flat0[count - 1], flat0[count - 1] - flat0[count - 2], floor_h[count - 1])
+	var reach := FLOOR + x_top + DECK + maxf(back_max, maxf(fade0, fade1)) + 1.5
 	var half := Terrain.HALF
 	var nn := Terrain.N
-	for k in range(1, count):
-		var a := pts[k - 1]
-		var b := pts[k]
-		var start := Vector2(a.x, a.z)
-		var run := Vector2(b.x - a.x, b.z - a.z)
-		var length := run.length()
-		if length < 0.001:
-			continue
-		var tangent := run / length
-		for z in range(maxi(1, floori(minf(a.z, b.z) - reach + half)), mini(nn - 2, ceili(maxf(a.z, b.z) + reach + half)) + 1):
-			for x in range(maxi(1, floori(minf(a.x, b.x) - reach + half)), mini(nn - 2, ceili(maxf(a.x, b.x) + reach + half)) + 1):
-				var offset := Vector2(x - half, z - half) - start
-				var u := clampf(offset.dot(tangent) / length, 0.0, 1.0)
-				var distance := (offset - run * u).length()
-				var index := z * nn + x
-				var limit: float = (best[index] as Vector4).x if best.has(index) else reach
-				if distance < limit:
-					var lateral := -tangent.cross(offset) * inside_sign       # + toward the wall
-					best[index] = Vector4(distance, lateral, (along[k - 1] + length * u) / total,
-						lerpf(floor_h[k - 1], floor_h[k], u))
-	for index: int in best:
-		var v: Vector4 = best[index]
-		var t := v.z
-		# the bank grows in and out over the first / last 12% (rounded ends, rideable in and out)
-		var ramp := smoothstep(0.0, 0.12, t) * (1.0 - smoothstep(0.88, 1.0, t))
+	var flat := PackedVector2Array()
+	for p in pts:
+		flat.append(Vector2(p.x, p.z))
+	var cells := terrain.line_cells(flat, reach)
+	var targets := {}
+	var blends := {}
+	var paints := {}
+	for index: int in cells:
+		var c: Vector4 = cells[index]
+		var k := int(c.y)
+		var u := c.z
+		var t := lerpf(along[k - 1], along[k], u) / total
+		var cell := Vector2(index % nn - half, index / nn - half)
+		var past := 0.0
+		if (k == 1 and u <= 0.0) or (k == count - 1 and u >= 1.0):
+			var end_dir := (flat[1] - flat[0]) if k == 1 else (flat[count - 2] - flat[count - 1])
+			past = maxf(0.0, -(cell - flat[k - 1].lerp(flat[k], u)).dot(end_dir.normalized()))
+		# lateral: + toward the wall
+		var v := Vector4(c.x, -c.w * inside_sign, t, lerpf(floor_h[k - 1], floor_h[k], u))
+		# the bank grows in and out over the first / last 15% (rounded ends, rideable in and out)
+		var ramp := smoothstep(0.0, 0.15, t) * (1.0 - smoothstep(0.85, 1.0, t))
 		var hgt := height * ramp
 		var rad := radius * maxf(ramp, 0.05)
 		var xt := rad * sin(amax)
 		var lat := clampf(v.y, -reach, reach)
 		var fl := v.w
-		var ground: float = terrain.heights[index]
+		var back := lerpf(backs[k - 1], backs[k], u)
+		var ground := terrain.soft_height(index)
 		var target: float
 		var blend := 1.0
 		var face := false
 		if lat <= 0.0:
 			# floor; beyond it ease back into the ground
-			target = fl
-			blend = 1.0 - smoothstep(FLOOR, FLOOR + 2.5, -lat)
+			var verge := clampf(absf(fl - ground) / tan(deg_to_rad(26.0)) + 1.0, 2.5, 10.0)
+			var d := maxf(0.0, -lat - FLOOR) / verge
+			target = lerpf(fl, ground, smoothstep(0.0, 1.0, d))
+			blend = 1.0 - smoothstep(0.75, 1.0, d)
 		elif lat <= xt:
 			var q := minf(lat, xt)
 			target = fl + rad - sqrt(maxf(rad * rad - q * q, 0.0))
@@ -114,14 +130,21 @@ static func build(terrain: Terrain, line: PackedVector3Array, height: float, sur
 			blend = 1.0 - smoothstep(0.85, 1.0, d)
 		if lat > xt:
 			target = maxf(target, minf(ground, fl + hgt))          # cut into a higher hillside
-		if t <= 0.0 or t >= 1.0:
-			blend *= 1.0 - smoothstep(0.0, 2.5, maxf(0.0, v.x - absf(lat)))
+		# fade out past the ends over a run that suits the height there (no cliff at a tall end)
+		blend *= 1.0 - smoothstep(0.0, fade0 if k == 1 else fade1, past)
 		var paint_w := (1.0 - smoothstep(xt + DECK - 0.5, xt + DECK + 1.5, lat)) * (1.0 - smoothstep(FLOOR, FLOOR + 2.0, -lat))
 		paint_w *= blend
 		var paint: float = terrain.dirt[index]
 		if surface >= 0.0:
 			paint = lerpf(paint, surface, paint_w if face or lat <= 0.0 else paint_w * 0.8)
-		terrain.set_cell(index, lerpf(ground, target, blend), paint)
+		targets[index] = target
+		blends[index] = blend
+		paints[index] = paint
+	# one light pass irons the grid steps out of the floor, back slope and ends (the coping stays crisp)
+	targets = Terrain.smooth_targets(targets, 1, 6.0)
+	for index: int in targets:
+		var blend: float = blends[index]
+		terrain.set_cell(index, lerpf(terrain.heights[index], float(targets[index]), blend), float(paints[index]))
 	# wall / fence line along the deck, where the bank is (nearly) full height
 	var step := 0
 	for k in count:

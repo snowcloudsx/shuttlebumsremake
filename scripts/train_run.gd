@@ -45,6 +45,8 @@ var _invite_text: Label
 var _layer: CanvasLayer
 var _banner: Label
 var _status: Label
+var _wx_t := 0.0                  # leader: seconds until the weather goes out again
+const WX_EVERY := 4.0
 
 
 func _ready() -> void:
@@ -117,12 +119,17 @@ func _on_msg(msg: Dictionary) -> void:
 				_clear()
 				return
 			leader = int(msg.get("leader", 0))
+			var n_was := members.size()
 			members = _ints(msg.get("members", []))
 			gap = float(msg.get("gap", 1.0))
 			run = int(msg.get("run", 0))
 			down = _ints(msg.get("down", []))
 			var was_running := running
 			running = bool(msg.get("running", false))
+			if is_leader():
+				main.weather.follow({}, main.hud.settings)     # leading now: your own weather again
+				if members.size() > n_was or was == 0:
+					_wx_t = 0.0                                  # a new rider: send it now
 			if was == 0:
 				pending_invite = {}       # in a train now (accepted here, by chat or in the menu)
 				_note("You're in %s's train. %s" % [name_of(leader),
@@ -138,6 +145,10 @@ func _on_msg(msg: Dictionary) -> void:
 			_play(990.0, 0.18, 0.13)
 		"train_note":
 			_note(str(msg.get("text", "")))
+		"train_weather":
+			# the leader's sky and ground (trains only: public rooms each keep their own)
+			if id != 0 and not is_leader() and msg.get("wx") is Dictionary:
+				main.weather.follow(msg["wx"], main.hud.settings)
 
 
 ## Slot lists from the server: JSON numbers arrive as floats (1.0), and [1.0].has(1) is false.
@@ -151,6 +162,7 @@ static func _ints(v: Variant) -> Array:
 
 func _clear() -> void:
 	var was_waiting := _go_at >= 0.0
+	main.weather.follow({}, main.hud.settings)       # back to your own weather
 	id = 0
 	leader = 0
 	members = []
@@ -375,6 +387,12 @@ func _process(delta: float) -> void:
 	for s in members:
 		keep[int(s)] = true
 	main.net.always_show = keep
+	# the leader's weather goes to the train every few seconds (and at once when someone joins)
+	if id != 0 and is_leader() and members.size() > 1:
+		_wx_t -= delta
+		if _wx_t <= 0.0:
+			_wx_t = WX_EVERY
+			send("weather", {"wx": main.weather.snapshot()})
 	if get_tree().paused:
 		_update_text(now)
 		return

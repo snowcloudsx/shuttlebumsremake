@@ -74,6 +74,7 @@ func build() -> void:
 	_mat.vertex_color_is_srgb = true       # same convention as the terrain's colours
 	_mat.roughness = 0.92
 	Graphics.style_material(_mat)       # Realistic: triplanar grain and bump
+	WeatherGround.register(_mat)        # darker when wet, snow on top
 	_rng.seed = SEED
 	_big_rng.seed = SEED + 1
 	var loop := _loop_line()

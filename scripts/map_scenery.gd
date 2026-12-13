@@ -63,6 +63,7 @@ func build() -> void:
 	_shrub_mat.vertex_color_is_srgb = true
 	_shrub_mat.roughness = 0.95
 	_shrub_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	WeatherGround.register(_shrub_mat)
 	_build_ring()
 	if terrain.style == Terrain.Style.FOREST:
 		_build_water()

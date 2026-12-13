@@ -255,6 +255,17 @@ func bake(smoothing: float, surface: float) -> int:
 				var avg := (src[c] * 4.0 + (src[c - 1] + src[c + 1] + src[c - w] + src[c + w]) * 2.0
 					+ src[c - w - 1] + src[c - w + 1] + src[c + w - 1] + src[c + w + 1]) / 16.0
 				fill[c] = maxf(src[c], avg)
+	# 3. with rounding on, one last gentle pass also softens the convex edges (tops of the tiers,
+	# the outer rim), never taking more than 30% off a column, so the shape still reads
+	if passes > 0:
+		for _p in 2:
+			var src2 := fill.duplicate()
+			for y in range(1, hgt - 1):
+				for x in range(1, w - 1):
+					var c := y * w + x
+					var avg := (src2[c] * 4.0 + (src2[c - 1] + src2[c + 1] + src2[c - w] + src2[c + w]) * 2.0
+						+ src2[c - w - 1] + src2[c - w + 1] + src2[c + w - 1] + src2[c + w + 1]) / 16.0
+					fill[c] = maxf(avg, src2[c] * 0.7)
 	var written := 0
 	for y in hgt:
 		for x in w:
