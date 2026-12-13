@@ -272,6 +272,8 @@ func _ready() -> void:
 	build.exited.connect(_on_build_exited)
 	if render_job == "":
 		add_child(Updater.new())              # desktop auto-update (Settings > Auto-update)
+		if not _auto:
+			add_child(RemoteNotice.new())
 	var co := CoEdit.ensure(get_tree())       # Workshop co-editing (lives across scene reloads)
 	co.attach(terrain, build)
 	build.test_requested.connect(_start_editor_test)

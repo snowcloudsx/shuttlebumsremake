@@ -1,4 +1,4 @@
-# Handoff: current state (2026-12-12, late) - read this first
+# Handoff: current state (2026-12-13, evening) - read this first
 
 Written for two Claudes who have not been on the project for a while. Older notes are further
 down (and in COLLAB.md); where they disagree with this section, this section wins.
@@ -9,6 +9,75 @@ down (and in COLLAB.md); where they disagree with this section, this section win
 online multiplayer server, a Trail Workshop map editor, community maps, a Garage for the rider's
 look, and a replay editor that exports photos and videos. The user has the original inspiration
 game's developer's permission to copy it 1:1. The V10 model's brand logos were replaced with "SANTAS SHOES" on 2026-12-13 for trademark reasons (tools/rebrand_v10.*); keep the model's CC-BY credit in CREDITS.md.
+
+## Latest (2026-12-13, Linux laptop session): read this before anything else
+Production is on **build 202612132031** for Windows, Linux, Mac and web. Everything is committed and pushed
+on `vps-beta`: run `git pull` on the other computer before working. Player-facing contents are in CHANGELOG.md
+(builds 202612131652, 202612131716 and 202612131826) and on the download page.
+
+What changed today, newest last:
+- **Trick detection** (`scripts/progress.gd`; no trick buttons, everything comes from what the bike does):
+  - Laid-over tricks are named by where the nose points at the deepest lay-over (`yaw_off` against the roll):
+    - nearly straight (< 22°) is a **TABLETOP**;
+    - turned with the lay-over is a **TURNDOWN**;
+    - turned against it is a **WHIP**.
+  - **SCRUB**: a lip of 10°+, leaving it laid over 25°+, and launching at most 0.6× the lip's angle.
+  - **MANUAL / WHEELIE / NOSE MANUAL**: on one wheel for 0.8 s+, paid per metre.
+  - **LATE was removed** at the user's request.
+  - Thresholds are first guesses. Scrubs and manuals were only tested with made-up inputs, not on real jumps.
+- **Steer turndowns** (Settings > Controls, `steer_turndowns`, off by default): in `bike.gd _air_control`, front
+  whip + hard steer the same way blends the yaw goal to a turndown. It's for players who use sticks only.
+- **Replay**:
+  - a 4:3 picture shape;
+  - the render process (`main._render_replay`) now hides every CanvasLayer outside the replay each frame, so
+    game UI stays out of videos;
+  - **other riders are recorded** (`RideReplay._record_others`: up to 4 within 150 m, from `net.players` buffers;
+    `Frame.others`, `Run.looks`; packed as frame index 17 and run "looks", so old clips still load) and played
+    back as `RemoteRider`s with no name tags. Uploaded kit art isn't saved in clips.
+  - Idea not done: let the cameras follow another rider.
+- **Landing bounce fix** (`bike.gd`):
+  - Cause: the suspension rebound damping was too light, so landings sprang the bike back into the air.
+  - Fix: for `LAND_SOAK_TIME` 0.5 s after a landing from 0.25 s+ of air, rebound damping is up to
+    `LAND_SOAK_REB` 2.5×.
+- **Trick school** (`scripts/trick_school.gd`):
+  - 14 lessons;
+  - the how-to text is built from the player's own bindings and settings (`Keybinds.fill`, `Pad.using_pad`);
+  - ticks off on `Progress.trick_landed`; done lessons are saved in `progress.cfg` under `rider/school`.
+  - Where players find it:
+    - shown on the main menu once (`settings.school_offered`);
+    - after that only via the hidden Settings > Misc tab toggle `school_menu`, which adds the pause row;
+    - the pause row also shows while a lesson is running.
+- **Remote notice** (`scripts/remote_notice.gd`, added in `main.gd` next to Updater; all platforms):
+  - The game reads `<server>/desktop/notice.json` at start and every 30 min. Fields: `{"id", "message", "url",
+    "ended"}`.
+  - With a message: a banner with OK / Open.
+  - With `"ended": true`: a full-screen wall that pauses the game; it's cached so it still shows offline.
+  - A 404 turns it off. There is no notice.json on the server, so it's off.
+  - Leave it out of CHANGELOG.md, the download page and in-game text. Only upload notice.json when the user
+    asks.
+  - Mac / Linux builds have no auto-updater, so they only get changes by re-downloading. Auto-update for them is a
+    suggested next step.
+
+Linux laptop setup:
+- The project is at `/home/dev/shuttlebumsremake`. Godot is `~/.local/bin/godot`.
+- Beep: `sh ~/.claude/beep.sh`.
+- The deploy venv with paramiko is `~/.cache/loam-deploy-venv`. Run each deploy as
+  `GODOT=~/.local/bin/godot VPS_DETAILS=$PWD/vpsdetails.txt ~/.cache/loam-deploy-venv/bin/python <script>`.
+- Deploy order: `deploy_desktop_fast.py prod`, `deploy_linux.py prod`, `deploy_mac.py prod --page`,
+  `deploy_web_fast.py`.
+- After a deploy, check:
+  - `desktop/version.json` has the new version and an `exe_sha256`;
+  - `loam-prod.zip` holds only `Loam/loam.exe`;
+  - the Linux tar holds only `Loam/loam.x86_64`;
+  - the Mac zip passes testzip;
+  - `/`, `download/` and `spotify-connect/` return 200.
+
+Open threads:
+- Tune scrubs and manuals on real Ridgelands jumps.
+- Add tests for trick naming and the landing bounce.
+- Lobby admin kick / ban / mute. Also, how hard Steam lobbies would be.
+- Rerun `tools/stats_report.py 7` in a few days.
+- Spotify 403: most likely the account isn't under User Management.
 
 ## Where things are
 | Worktree | Branch | What |
@@ -100,7 +169,7 @@ mp_server.py = multiplayer, prod service `mtbmp` on 8790, beta `mtbmp-beta` stil
 4. ~~mtbmp-beta on the old mp_server.py~~: updated 2026-12-12 to the same file as prod (backup mp_server.py.bak-20261212).
 5. ~~Credit the music~~: done (cobbomusic, CREDITS.md).
 6. `shlarp_flat` test failure (known since before Dec 12).
-7. **Latest deploy (2026-12-13 ~15:38 UTC): build 202612131536 is on production for Windows, Linux, Mac and web** (see CHANGELOG.md; earlier today 202612131404 added anonymous stats and 202612131505 rider levels / trick XP / race medals / unlockable kits). One-file builds: Windows and Linux embed the pck; `version.json` has `exe` / `exe_size` / `exe_sha256` and `loam-prod.zip` holds only `Loam/loam.exe` (checked after each deploy). The updater's apply.bat path (swap the exe, delete the old sibling `loam.pck`) is untested on real Windows. Anonymous stats: `server/share_server.py` (POST /api/stats, `stats` table) is live on prod `mtbshare` only (backup `/opt/mtbshare/share_server.py.bak-202612131404`; beta not updated); read them with `tools/stats_report.py`. Progress (XP, levels, medals) is local only (`user://progress.cfg`, scripts/progress.gd); your level rides to other riders inside the look dict as "lvl" (no server change). The Spotify callback page (`site/spotify-connect/index.html`) is kept by deploy_web_fast.py; the Spotify app's redirect URI is https://dirt.schoolcalender.org/spotify-connect and it is in development mode (only accounts under User Management can sign in; a 403 on connect is most likely that). The train weather relay (`server/mp_server.py`) is live on `mtbmp` and `mtbmp-beta` since 2026-12-13 04:32 UTC (backups `mp_server.py.bak-202612130432` in /opt/mtbshare and /opt/mtbshare-beta).
+7. (Superseded by "Latest" at the top: production is now 202612132031.) **Deploy of 2026-12-13 ~15:38 UTC: build 202612131536 was on production for Windows, Linux, Mac and web** (see CHANGELOG.md; earlier today 202612131404 added anonymous stats and 202612131505 rider levels / trick XP / race medals / unlockable kits). One-file builds: Windows and Linux embed the pck; `version.json` has `exe` / `exe_size` / `exe_sha256` and `loam-prod.zip` holds only `Loam/loam.exe` (checked after each deploy). The updater's apply.bat path (swap the exe, delete the old sibling `loam.pck`) is untested on real Windows. Anonymous stats: `server/share_server.py` (POST /api/stats, `stats` table) is live on prod `mtbshare` only (backup `/opt/mtbshare/share_server.py.bak-202612131404`; beta not updated); read them with `tools/stats_report.py`. Progress (XP, levels, medals) is local only (`user://progress.cfg`, scripts/progress.gd); your level rides to other riders inside the look dict as "lvl" (no server change). The Spotify callback page (`site/spotify-connect/index.html`) is kept by deploy_web_fast.py; the Spotify app's redirect URI is https://dirt.schoolcalender.org/spotify-connect and it is in development mode (only accounts under User Management can sign in; a 403 on connect is most likely that). The train weather relay (`server/mp_server.py`) is live on `mtbmp` and `mtbmp-beta` since 2026-12-13 04:32 UTC (backups `mp_server.py.bak-202612130432` in /opt/mtbshare and /opt/mtbshare-beta).
    Older: **Update deployed (2026-12-12 evening): build 202612122133 is on production for Windows, Linux and web.** Its contents are in CHANGELOG.md. The web export templates are now installed on the Linux laptop. The multiplayer server with trains is live too: `mtbmp` and `mtbmp-beta` were updated 2026-12-12 16:38 (backups mp_server.py.bak-202612121638).
    - Done, not deployed: **pop pose fix** (ce67408). Holding pop squats down over the pedals, no longer back
      onto the rear tyre (gap 0 -> 7 cm); TUCK fixed the same way.
