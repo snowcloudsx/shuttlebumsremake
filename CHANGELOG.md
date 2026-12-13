@@ -1,5 +1,17 @@
 # Changelog
 
+## Build 202612130429 — deployed to production 2026-12-13 (Windows + Linux + web)
+
+- **Weather on the ground accumulates** (`weather.gd`, `weather_ground.gd`, `weather_field.gd`): maps start dry and bare. Rain wets the dirt, then fills puddles; snow covers, then deepens; the 0.7 rain / 0.8 snow presets reach full coverage at 30 min. Puddles carry a 64x64 wave grid (tyre wakes, raindrops); snow keeps a 128x128 packed grid that tyres rut into. Both are global shader textures read by `terrain_ground.gdshader`.
+- **Grip and drag follow the ground** (Settings > Visuals > Weather > The ground): wet, cover, depth and puddles lower grip (min 0.55) and add rolling drag; packed ruts and trails drag less.
+- **Weather in first person:** rain / snow / dust particles draw after the fisheye overlay (render priority).
+- **HUD split** (`gauges.gd` modes): speed alone bottom-left, input dials + F/R suspension bars bottom-middle with no panel (Settings > Riding > HUD > show inputs).
+- **Settings** grouped on the side (Riding / Controls / Visuals / Audio / Online) with tabs on top (Q / E, LB / RB). Camera tab: Helmet cam angle (-15..35°).
+- **Main menu:** RIDE, ONLINE (Multiplayer, Community maps), CHANGE MAP, GARAGE, SETTINGS, QUIT; Race hidden. **Pause menu:** Race (Race mode, Leaderboard) and Online (Train, Community maps) groups, Back / Esc returns.
+- **Train weather sync:** the train leader's weather is followed by members (`train_run.gd`, `weather.follow`). Needs the new `server/mp_server.py` (relay op "weather"), **not deployed yet**: until then nothing is relayed and everyone keeps their own weather.
+- **Replay editor:** tools in a Workshop-style top bar, only the timeline at the bottom; each clip can have its own camera (CAM track block or the clip's Camera button; "Follow cuts" clears it). Shift+J / L step keyframes.
+- **Workshop tools smoothed:** berm rebuilt (eased centreline, smoothed floor, continuous side, masked smoothing). Shared `Terrain.line_cells / fill_runs / end_run / soft_height / smooth_targets` used by the trail corridor (smooth banking, shoulders sized to the cut / fill), berm and bank wall (back slopes sized to the drop, per-end fades). Jump shoulders peak at SIDE_SLOPE instead of 2.25x it. Freeride shapes meet the ground with a rounded toe. Trail profile: 3-pass box smoothing, two-way max-grade limit. Blocks: rounding defaults to 1 m and softens convex edges (at most 30%).
+
 ## Build 202612130120 — deployed to production 2026-12-13 (Windows + Linux + web)
 
 - **Ultra lighting** (Settings > Graphics > Lighting, Standard / Ultra; desktop Forward+ only, the Ultra preset turns it on; `Graphics._apply_ultra`): SDFGI bounce light (sun only: the grey-violet sky tinted everything teal, so the sky fill stays Weather's ambient colour at 0.8), volumetric haze that takes the weather's fog colour and thickens in fog and rain, contact-hardening sun shadows (`light_angular_distance` 0.55) to 180 m, stronger SSAO, a sky-only bloom (HDR threshold 1.35), saturation +0.1. About 1 fps on the dev laptop's Intel HD 620: for real graphics cards. Settings saved on Ultra before this get Lighting Ultra.
