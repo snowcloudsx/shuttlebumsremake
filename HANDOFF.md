@@ -97,7 +97,7 @@ mp_server.py = multiplayer, prod service `mtbmp` on 8790, beta `mtbmp-beta` stil
 4. ~~mtbmp-beta on the old mp_server.py~~: updated 2026-12-12 to the same file as prod (backup mp_server.py.bak-20261212).
 5. ~~Credit the music~~: done (cobbomusic, CREDITS.md).
 6. `shlarp_flat` test failure (known since before Dec 12).
-7. **Latest deploy (2026-12-13 04:30 UTC): build 202612130429 is on production for Windows, Linux and web** (see CHANGELOG.md). The train weather relay in `server/mp_server.py` is committed but NOT deployed to `mtbmp` / `mtbmp-beta` (needs the user's OK).
+7. **Latest deploy (2026-12-13 04:30 UTC): build 202612130429 is on production for Windows, Linux and web** (see CHANGELOG.md). The train weather relay (`server/mp_server.py`) is live on `mtbmp` and `mtbmp-beta` since 2026-12-13 04:32 UTC (backups `mp_server.py.bak-202612130432` in /opt/mtbshare and /opt/mtbshare-beta).
    Older: **Update deployed (2026-12-12 evening): build 202612122133 is on production for Windows, Linux and web.** Its contents are in CHANGELOG.md. The web export templates are now installed on the Linux laptop. The multiplayer server with trains is live too: `mtbmp` and `mtbmp-beta` were updated 2026-12-12 16:38 (backups mp_server.py.bak-202612121638).
    - Done, not deployed: **pop pose fix** (ce67408). Holding pop squats down over the pedals, no longer back
      onto the rear tyre (gap 0 -> 7 cm); TUCK fixed the same way.
