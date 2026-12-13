@@ -1,5 +1,17 @@
 # Changelog
 
+## Build 202612130627 — deployed to production 2026-12-13 (Windows + Linux + Mac + web)
+
+- **Spotify** (`spotify.gd`, `SpotifyLink`; Settings > Sound > Spotify): Authorization Code with PKCE, client ID in project setting `loam/spotify_client_id` (no secret in the game). The redirect URI https://dirt.schoolcalender.org/spotify-connect (`site/spotify-connect/index.html`) forwards the code to the game's listener on 127.0.0.1:43821-43825 (state `loam-d<port>-...`), or for the web build leaves it in localStorage (`loam-w-...`). Refresh token in `user://spotify.cfg`. Polls /me/player every 2 s; play / pause / skip need Premium (403 is shown as such). `MediaControl` hands over to it while connected (`live()`), so the pocket player, music keys and toast use it. The Spotify app is in development mode: only accounts added under User Management can sign in.
+- **Now playing card** top-left (`hud._build_np_card`, setting `np_card`): cover (Spotify), title, artist, progress; sits under Telemetry when that's on.
+- **Day & weather cycle** (Settings > Weather): Off / Slow 30x / Normal 60x / Fast 120x, sets Time speed and Changing weather (Custom otherwise). `Weather.apply` now only resets the clock when the time of day setting itself changed.
+- **Replay editor multi-select** (`replay_timeline.gd`): box from an empty spot or Shift + drag, Ctrl / Shift + click toggles, Ctrl + A; group move, delete (keeps one clip), camera and transition for all.
+- **Replay keyframes** (`ReplayShots.keyframed`): time-aware cubic path, rotation and FOV through the keys (eased only at the first / last); follow / track keys use `steady_subject` (rider position averaged over ±0.25 s), no suspension jitter.
+- **Mud** (`weather_fx.gd`): splatter noise in each part's own space and the height fade in the bike's frame, so it no longer swims over the bike; noise rotated off-axis (no stair-step edges).
+- **Controller whips swapped:** whip left / right on LB / RB, the Q / E whips on the right stick (analog).
+- **Bike model rebrand:** the V10 frame decals and head badge read "SANTAS SHOES" (IBM Plex Sans); Santa Cruz / VPP / V10 marks removed (`tools/rebrand_v10.*`).
+- **One-file downloads** (embed-pck): Windows and Linux exports embed the pck; the updater downloads `loam-<v>.exe` (old two-file installs take the pck once, then switch).
+
 ## macOS download — published 2026-12-13 (build 202612130429)
 
 - **Mac download** (`deploy_mac.py`, `desktop/loam-mac.zip`): universal Loam.app (Intel + Apple Silicon), ad-hoc signed by Godot's built-in signer on Linux, not notarized (first launch: right-click > Open, or Privacy & Security > Open Anyway). No self-update. The project now also imports ETC2/ASTC textures (required for arm64 exports). Untested on a real Mac.

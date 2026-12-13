@@ -2,23 +2,29 @@ class_name Updater
 extends CanvasLayer
 ## Desktop auto-update (Settings > Auto-update; the web build updates itself on reload).
 ##
-## deploy_desktop.sh puts a new game pack on the server next to the web build:
-##   <share server>/desktop/version.json  {"version", "pck", "size", "sha256", "engine"}
-##   <share server>/desktop/<pck>
+## deploy_desktop_fast.py puts the new build on the server next to the web build:
+##   <share server>/desktop/version.json  {"version", "engine", "exe", "exe_size", "exe_sha256",
+##                                         "pck", "size", "sha256"}
+##   <share server>/desktop/<exe>   the whole game in one file (the pack is embedded, 2026-12-13)
+##   <share server>/desktop/<pck>   the pack alone, for installs from before that (see below)
 ## (share server = Account.server, so a beta build follows the beta site.) At start and every
 ## CHECK_EVERY seconds the game reads version.json; a newer version for the same engine is
-## downloaded in the background to user://update/ready.pck (checked against size + sha256).
-## Installing means replacing the pack next to the exe, which is open while the game runs (and
-## release builds can't be pointed at another pack), so a small batch file does it: the game
-## writes user://update/apply.bat, starts it and quits; it waits for the game to close, moves
-## ready.pck over the game's pack and starts the game again. That happens first thing at start
-## (boot()) when a newer pack is waiting, or straight away with "Restart now". If the pack can't
-## be replaced (the game folder isn't writable) the game starts as it was and that version is
-## not tried again (failed.json).
+## downloaded in the background to user://update/ready.exe (checked against size + sha256).
+## Installing means replacing loam.exe, which is in use while the game runs, so a small batch
+## file does it: the game writes user://update/apply.bat, starts it and quits; it waits for the
+## game to close, moves ready.exe over the game's exe (deleting an old loam.pck beside it, left
+## from the two-file installs) and starts the game again. That happens first thing at start
+## (boot()) when an update is waiting, or straight away with "Restart now". If the exe can't be
+## replaced (the game folder isn't writable) the game starts as it was and that version is not
+## tried again (failed.json).
+## Older builds' updater only knows "pck" and swaps the pack beside their exe: that's why the
+## server keeps a pack too. Once one of them runs this code it moves itself to the one-file exe.
+## If the server has no "exe" (an older deploy) a two-file install still takes the pack.
 ## Only exported desktop builds with a version (BuildInfo.VERSION > 0) take part.
 
 const DIR := "user://update"
 const READY_PCK := "user://update/ready.pck"
+const READY_EXE := "user://update/ready.exe"
 const READY_JSON := "user://update/ready.json"
 const PART := "user://update/download.part"
 const FAILED_JSON := "user://update/failed.json"
@@ -46,10 +52,25 @@ static func setting_on() -> bool:
 
 
 static func ready_version() -> int:
-	if not FileAccess.file_exists(READY_PCK) or not FileAccess.file_exists(READY_JSON):
+	if not FileAccess.file_exists(READY_JSON):
 		return 0
 	var meta: Variant = JSON.parse_string(FileAccess.get_file_as_string(READY_JSON))
-	return int(meta.get("version", 0)) if meta is Dictionary else 0
+	if meta is not Dictionary:
+		return 0
+	if not FileAccess.file_exists(READY_EXE if _ready_kind(meta) == "exe" else READY_PCK):
+		return 0
+	return int(meta.get("version", 0))
+
+
+static func _ready_kind(meta: Dictionary) -> String:
+	return str(meta.get("kind", "pck"))
+
+
+## The loose pack beside the exe (two-file installs from before 2026-12-13), or "".
+static func _side_pck() -> String:
+	var exe := OS.get_executable_path()
+	var p := exe.get_base_dir().path_join(exe.get_file().get_basename().trim_suffix(".console") + ".pck")
+	return p if FileAccess.file_exists(p) else ""
 
 
 ## main, before anything else. True: the game is closing to install an update (stop setting up).
@@ -65,10 +86,15 @@ static func boot(tree: SceneTree) -> bool:
 	return setting_on() and restart_into_update(tree)
 
 
-## Hand over to apply.bat (swap the pack, start the game again) and quit.
+## Hand over to apply.bat (swap the exe or the pack, start the game again) and quit.
 static func restart_into_update(tree: SceneTree) -> bool:
 	var exe := OS.get_executable_path()
-	var target := exe.get_base_dir().path_join(exe.get_file().get_basename().trim_suffix(".console") + ".pck")
+	var meta: Variant = JSON.parse_string(FileAccess.get_file_as_string(READY_JSON))
+	var kind := _ready_kind(meta) if meta is Dictionary else "pck"
+	var game_exe := exe.get_base_dir().path_join(exe.get_file().get_basename().trim_suffix(".console") + ".exe")
+	var side := game_exe.get_basename() + ".pck"
+	var target := game_exe if kind == "exe" else side
+	var src := _abs(READY_EXE if kind == "exe" else READY_PCK)
 	var win := func(p: String) -> String: return p.replace("/", "\\")
 	var args := ""
 	for a in OS.get_cmdline_args():
@@ -86,9 +112,22 @@ static func restart_into_update(tree: SceneTree) -> bool:
 		"  ping -n 2 127.0.0.1 >nul",
 		"  goto wait",
 		")",
-		"copy /y \"%s\" \"%s.new\" >nul || goto failed" % [win.call(_abs(READY_PCK)), win.call(target)],
-		"move /y \"%s.new\" \"%s\" >nul || goto failed" % [win.call(target), win.call(target)],
-		"del \"%s\" \"%s\" >nul 2>&1" % [win.call(_abs(READY_PCK)), win.call(_abs(READY_JSON))],
+		"copy /y \"%s\" \"%s.new\" >nul || goto failed" % [win.call(src), win.call(target)],
+		# the exe can stay locked a moment after the game closes (antivirus scans): a few tries
+		"set tries=0",
+		":swap",
+		"move /y \"%s.new\" \"%s\" >nul && goto swapped" % [win.call(target), win.call(target)],
+		"set /a tries+=1",
+		"if %tries% geq 10 (",
+		"  del \"%s.new\" >nul 2>&1" % win.call(target),
+		"  goto failed",
+		")",
+		"ping -n 2 127.0.0.1 >nul",
+		"goto swap",
+		":swapped",
+		# one-file exe now: the old loose pack would only confuse (the embedded one is used)
+		("del \"%s\" >nul 2>&1" % win.call(side)) if kind == "exe" else "rem",
+		"del \"%s\" \"%s\" >nul 2>&1" % [win.call(src), win.call(_abs(READY_JSON))],
 		"goto run",
 		":failed",
 		"move /y \"%s\" \"%s\" >nul 2>&1" % [win.call(_abs(READY_JSON)), win.call(_abs(FAILED_JSON))],
@@ -119,7 +158,7 @@ static func failed_version() -> int:
 
 
 static func _forget_ready() -> void:
-	for p in [READY_PCK, READY_JSON]:
+	for p in [READY_PCK, READY_EXE, READY_JSON]:
 		if FileAccess.file_exists(p):
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
 
@@ -178,18 +217,26 @@ func _on_done(result: int, code: int, _headers: PackedStringArray, body: PackedB
 		var v := int(m.get("version", 0))
 		var ev := Engine.get_version_info()
 		var engine := "%d.%d.%d" % [ev.major, ev.minor, ev.patch]
-		var pck := str(m.get("pck", ""))
-		if v <= maxi(maxi(BuildInfo.VERSION, ready_version()), failed_version()) or str(m.get("engine", "")) != engine \
-				or not pck.is_valid_filename() or not pck.ends_with(".pck"):
+		if v <= maxi(maxi(BuildInfo.VERSION, ready_version()), failed_version()) or str(m.get("engine", "")) != engine:
 			return
-		_want = m
+		# the one-file exe; only a two-file install can make do with the pack alone
+		var file := str(m.get("exe", ""))
+		var kind := "exe"
+		if not (file.is_valid_filename() and file.ends_with(".exe")):
+			file = str(m.get("pck", ""))
+			kind = "pck"
+			if _side_pck() == "" or not (file.is_valid_filename() and file.ends_with(".pck")):
+				return
+		_want = {"version": v, "kind": kind,
+			"size": int(m.get("exe_size" if kind == "exe" else "size", -1)),
+			"sha256": str(m.get("exe_sha256" if kind == "exe" else "sha256", ""))}
 		_busy = true
 		_http.download_file = ProjectSettings.globalize_path(PART)
-		if _http.request(_base() + pck) != OK:
+		if _http.request(_base() + file) != OK:
 			_busy = false
 			_want = {}
 		return
-	# the pack itself
+	# the exe (or pack) itself
 	var part := ProjectSettings.globalize_path(PART)
 	var ok := FileAccess.file_exists(PART) \
 		and FileAccess.open(PART, FileAccess.READ).get_length() == int(_want.get("size", -1)) \
@@ -199,9 +246,10 @@ func _on_done(result: int, code: int, _headers: PackedStringArray, body: PackedB
 		_want = {}
 		return
 	_forget_ready()
-	DirAccess.rename_absolute(part, ProjectSettings.globalize_path(READY_PCK))
+	var kind := str(_want.kind)
+	DirAccess.rename_absolute(part, ProjectSettings.globalize_path(READY_EXE if kind == "exe" else READY_PCK))
 	var f := FileAccess.open(READY_JSON, FileAccess.WRITE)
-	f.store_string(JSON.stringify({"version": int(_want.version)}))
+	f.store_string(JSON.stringify({"version": int(_want.version), "kind": kind}))
 	f.close()
 	_show_banner(int(_want.version))
 	_want = {}

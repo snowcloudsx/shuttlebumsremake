@@ -1,5 +1,5 @@
-"""Native Linux download: exports the "Linux" preset and publishes Loam/loam.x86_64 + Loam/loam.pck
-as <remote>/loam-linux.tar.gz (prod: /srv/mtb/web/desktop, linked from the download page).
+"""Native Linux download: exports the "Linux" preset and publishes Loam/loam.x86_64 (one file: the
+game pack is embedded, since 2026-12-13) as <remote>/loam-linux.tar.gz (prod: /srv/mtb/web/desktop, linked from the download page).
 
     python deploy_linux.py [beta|prod] [--version N] [--page]
 
@@ -42,9 +42,11 @@ def export(version):
                 print(line)
     finally:
         open(info, "w", encoding="utf-8", newline="").write(src)
-    for f in ("loam.x86_64", "loam.pck"):
-        if not os.path.isfile(os.path.join(out, f)):
-            sys.exit(f"EXPORT FAILED: build/linux/{f} missing")
+    exe = os.path.join(out, "loam.x86_64")
+    if not os.path.isfile(exe):
+        sys.exit("EXPORT FAILED: build/linux/loam.x86_64 missing")
+    if os.path.isfile(os.path.join(out, "loam.pck")):
+        sys.exit("EXPORT FAILED: loose loam.pck: the Linux preset should embed it (binary_format/embed_pck)")
     return out
 
 
@@ -86,7 +88,7 @@ def main():
 
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz", compresslevel=6) as tf:
-        for f in ("loam.x86_64", "loam.pck"):
+        for f in ("loam.x86_64",):
             ti = tf.gettarinfo(os.path.join(out, f), arcname=f"Loam/{f}")
             ti.uid = ti.gid = 0
             ti.uname = ti.gname = ""

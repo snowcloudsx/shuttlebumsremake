@@ -631,11 +631,12 @@ func _setup_input() -> void:
 	_add_action("lean_forward", [_key(KEY_UP), _joy_axis(JOY_AXIS_RIGHT_Y, -1.0)])
 	_add_action("whip_left", [_key(KEY_LEFT)])
 	_add_action("whip_right", [_key(KEY_RIGHT)])
-	# the right stick's whip on its own: front / rear controls can invert it (Invert stick rear whip)
-	_add_action("whip_stick_left", [_joy_axis(JOY_AXIS_RIGHT_X, -1.0)])
-	_add_action("whip_stick_right", [_joy_axis(JOY_AXIS_RIGHT_X, 1.0)])
-	_add_action("whip_q", [_key(KEY_Q), _joy_btn(JOY_BUTTON_LEFT_SHOULDER)])
-	_add_action("whip_e", [_key(KEY_E), _joy_btn(JOY_BUTTON_RIGHT_SHOULDER)])
+	# controller: Whip left / right are on the bumpers, the Q / E whips on the right stick
+	# (swapped 2026-12-13, user's pick). The stick stays analog through whip_q / whip_e.
+	_add_action("whip_stick_left", [_joy_btn(JOY_BUTTON_LEFT_SHOULDER)])
+	_add_action("whip_stick_right", [_joy_btn(JOY_BUTTON_RIGHT_SHOULDER)])
+	_add_action("whip_q", [_key(KEY_Q), _joy_axis(JOY_AXIS_RIGHT_X, -1.0)])
+	_add_action("whip_e", [_key(KEY_E), _joy_axis(JOY_AXIS_RIGHT_X, 1.0)])
 	_add_action("menu_back", [_joy_btn(JOY_BUTTON_B)])      # B: back out of menus (Esc does it on keys)
 	# the built-in UI actions have no pad buttons in this project: A presses the focused button,
 	# B cancels (D-pad / left stick already move the focus)
@@ -681,7 +682,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		hud.sync_camera_view()
 		get_viewport().set_input_as_handled()
 		return
-	if media and media.enabled and not build.active:
+	if media and media.live() and not build.active:
 		var hit := true
 		if event.is_action_pressed("music_play_pause"):
 			media.play_pause()
@@ -793,7 +794,7 @@ func _update_music(delta: float) -> void:
 		return
 	var in_menu := hud.is_menu_open() or community.visible
 	# your own music app instead: the game's music stays quiet
-	var own_app := media != null and media.enabled
+	var own_app := media != null and media.live()
 	var target := 1.0 if in_menu and _music_volume > 0.0 and not music_hold and not own_app else 0.0
 	var fade_time := MUSIC_FADE_IN if target > _music_fade else MUSIC_FADE_OUT
 	_music_fade = move_toward(_music_fade, target, delta / fade_time)
@@ -891,7 +892,7 @@ func _physics_process(delta: float) -> void:
 		bike.in_pitch = Input.get_axis("lean_forward", "lean_back") * inv
 		var stick_whip := Input.get_axis("whip_stick_left", "whip_stick_right")
 		if bike.beta_whip and bool(hud.settings.get("invert_rear_stick", true)):
-			stick_whip = -stick_whip     # the rear whip swings the tail: stick left turns the bike left like LB
+			stick_whip = -stick_whip     # the rear whip swings the tail: LB turns the bike left like the stick
 		var side_whip := clampf(Input.get_axis("whip_left", "whip_right") + stick_whip, -1.0, 1.0)
 		bike.in_rear_whip = side_whip if bike.beta_whip else 0.0
 		var standard_whip := 0.0 if bike.beta_whip else side_whip

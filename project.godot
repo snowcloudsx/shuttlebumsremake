@@ -83,3 +83,7 @@ weather_rain={
 "type": "float",
 "value": 0.0
 }
+
+[loam]
+
+spotify_client_id="97a73b334e2241a780441251156ae022"

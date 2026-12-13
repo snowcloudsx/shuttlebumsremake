@@ -9,13 +9,17 @@ extends Control
 ##   FX     slow motion
 ##   T1     titles
 ##
-## Click or drag on the ruler or an empty spot to move the playhead. Click a clip or title to
-## select it; drag a clip to move it, drag its ends to trim it; drag a title to move it, its
-## ends to change how long it shows. Ctrl + wheel zooms (around the pointer), the wheel scrolls.
+## Click or drag on the ruler to move the playhead. Click a clip or title to select it; drag a
+## clip to move it, drag its ends to trim it; drag a title to move it, its ends to change how
+## long it shows. Drag a box from an empty spot (or Shift + drag over the clips) to select
+## several clips; Ctrl / Shift + click adds or takes away one. Dragging one of several selected
+## clips moves them all. Ctrl + wheel zooms (around the pointer), the wheel scrolls.
 
 signal seek(p: float)
 signal selected(kind: String, index: int)           # "seg", "title" or "" (nothing)
 signal seg_moved(index: int, to_index: int)
+signal segs_selected(indices: Array)                 # a box or Ctrl / Shift + click: several clips
+signal segs_moved(indices: Array, to_index: int)     # several selected clips dragged together
 signal seg_trimmed(index: int, side: int, dp: float) # side -1 start, 1 end; dp = how far that edge was dragged
 signal edit_finished                                  # after a drag (one undo step per drag)
 signal title_changed(index: int, t: float, d: float)
@@ -52,6 +56,7 @@ var graph := PackedVector2Array()   # (p, 0..1 speed)
 var marks := Vector2(-1, -1)
 var sel_kind := ""
 var sel_index := -1
+var multi: Array = []       # the clips selected together (sel_kind "segs"), sorted
 var transition_names: Array = []
 
 # --- view
@@ -59,7 +64,11 @@ var view_t0 := 0.0
 var view_len := -1.0        # < 0: fit everything
 
 # --- dragging
-var _drag := ""             # "seek", "seg", "seg_edge", "title", "title_edge"
+var _drag := ""             # "seek", "seg", "seg_edge", "title", "title_edge", "box"
+var _box_from := Vector2.ZERO
+var _box_to := Vector2.ZERO
+var _group := false         # the drag moves all the selected clips
+var _box_add := false       # Ctrl / Shift held: the box adds to the selection
 var _drag_i := -1
 var _drag_side := 0
 var _drag_from := 0.0
@@ -128,15 +137,40 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
-			_press(event.position)
+			_press(event.position, event.shift_pressed, event.ctrl_pressed or event.meta_pressed)
 		else:
 			if _drag in ["seg", "seg_edge", "title", "title_edge"] and _drag_moved:
-				if _drag == "seg":
+				if _drag == "seg" and _group:
+					var to := _drop_index(_drag_p)
+					if not (to >= multi[0] and to <= multi[-1] + 1 and multi.size() == multi[-1] - multi[0] + 1):
+						segs_moved.emit(multi.duplicate(), to)
+				elif _drag == "seg":
 					var to := _drop_index(_drag_p)
 					if to != _drag_i and to != _drag_i + 1:
 						seg_moved.emit(_drag_i, to if to < _drag_i else to - 1)
 				edit_finished.emit()
+			elif _drag == "seg" and _group:
+				selected.emit("seg", _drag_i)       # a plain click on one of several: just that one
+			elif _drag == "box":
+				var hit := _seg_at(_box_from.x) if _row_at(_box_from.y) == 1 else -1
+				if _box_to.distance_to(_box_from) >= 4.0:
+					var now := _selection() if _box_add else []
+					for i: int in _in_box():
+						if not now.has(i):
+							now.append(i)
+					segs_selected.emit(now)
+				elif _box_add and hit >= 0:
+					var now := _selection()              # Ctrl / Shift + click: that clip in or out
+					if now.has(hit):
+						now.erase(hit)
+					else:
+						now.append(hit)
+					segs_selected.emit(now)
+				else:
+					selected.emit("", -1)
+					seek.emit(clampf(_p(_box_from.x), 0.0, total))
 			_drag = ""
+			_group = false
 			queue_redraw()
 		accept_event()
 	elif event is InputEventMouseMotion and _drag != "":
@@ -144,13 +178,17 @@ func _gui_input(event: InputEvent) -> void:
 		accept_event()
 
 
-func _press(pos: Vector2) -> void:
+func _press(pos: Vector2, shift := false, ctrl := false) -> void:
 	var p := clampf(_p(pos.x), 0.0, total)
 	var row := _row_at(pos.y)
 	_drag_moved = false
 	_drag_from = p
 	_drag_p = p
+	_group = false
 	if pos.x < GUTTER:
+		return
+	if row == 1 and (shift or ctrl):
+		_start_box(pos, true)                    # a drag: a box; a click: that clip in / out
 		return
 	if row == 1:
 		for i in segs.size():
@@ -166,6 +204,9 @@ func _press(pos: Vector2) -> void:
 				else:
 					continue
 				_drag_i = i
+				if _drag == "seg" and sel_kind == "segs" and multi.has(i):
+					_group = true                    # move them all (a click alone picks just this one)
+					return
 				selected.emit("seg", i)
 				seek.emit(p)
 				return
@@ -189,9 +230,45 @@ func _press(pos: Vector2) -> void:
 				_drag_i = i
 				selected.emit("title", i)
 				return
+	if row in [1, 3, 4] or (row == -1 and pos.y > RULER_H):
+		_start_box(pos)                          # an empty spot: a click seeks, a drag selects clips
+		return
 	selected.emit("", -1)
 	_drag = "seek"
 	seek.emit(p)
+
+
+func _start_box(pos: Vector2, adding := false) -> void:
+	_drag = "box"
+	_box_from = pos
+	_box_to = pos
+	_box_add = adding
+
+
+func _seg_at(x: float) -> int:
+	for i in segs.size():
+		if x >= _x(segs[i].p0) and x < _x(segs[i].p1):
+			return i
+	return -1
+
+
+func _selection() -> Array:
+	if sel_kind == "segs":
+		return multi.duplicate()
+	if sel_kind == "seg" and sel_index >= 0:
+		return [sel_index]
+	return []
+
+
+## The clips the box reaches across (any part of them inside its left..right).
+func _in_box() -> Array:
+	var a := minf(_box_from.x, _box_to.x)
+	var b := maxf(_box_from.x, _box_to.x)
+	var out := []
+	for i in segs.size():
+		if _x(segs[i].p1) > a and _x(segs[i].p0) < b:
+			out.append(i)
+	return out
 
 
 func _motion(pos: Vector2) -> void:
@@ -200,6 +277,8 @@ func _motion(pos: Vector2) -> void:
 		_drag_moved = true
 	_drag_p = p
 	match _drag:
+		"box":
+			_box_to = Vector2(clampf(pos.x, GUTTER, size.x), clampf(pos.y, 0.0, size.y))
 		"seek":
 			seek.emit(p)
 		"seg_edge":
@@ -261,10 +340,13 @@ func _draw() -> void:
 		var s: Dictionary = segs[i]
 		var x0 := _x(s.p0)
 		var x1 := _x(s.p1)
-		if _drag == "seg" and _drag_i == i and _drag_moved:
+		if _drag == "seg" and _drag_moved and (_drag_i == i or (_group and multi.has(i))):
 			x0 += _x(_drag_p) - _x(_drag_from)
 			x1 += _x(_drag_p) - _x(_drag_from)
-		var sel := sel_kind == "seg" and sel_index == i
+		var sel := (sel_kind == "seg" and sel_index == i) or (sel_kind == "segs" and multi.has(i))
+		if _drag == "box" and _box_to.distance_to(_box_from) >= 4.0 \
+				and x1 > minf(_box_from.x, _box_to.x) and x0 < maxf(_box_from.x, _box_to.x):
+			sel = true                               # what the box will select
 		var r := Rect2(x0 + 1, y1, maxf(x1 - x0 - 2, 2.0), V1_H)
 		draw_rect(r, SEG_SEL if sel else SEG)
 		if sel:
@@ -322,6 +404,11 @@ func _draw() -> void:
 		if sel:
 			draw_rect(r, TEXT, false, 2.0)
 		draw_string(_font, Vector2(x0 + 5, y4 + 16), String(tt.text), HORIZONTAL_ALIGNMENT_LEFT, maxf(x1 - x0 - 8, 1.0), 11, TEXT)
+	# the selection box
+	if _drag == "box" and _box_to.distance_to(_box_from) >= 4.0:
+		var br := Rect2(_box_from, Vector2.ZERO).expand(_box_to)
+		draw_rect(br, Color(TEXT, 0.12))
+		draw_rect(br, Color(TEXT, 0.7), false, 1.0)
 	# playhead
 	var px := _x(playhead)
 	if px >= GUTTER - 1.0:

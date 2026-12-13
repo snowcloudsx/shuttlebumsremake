@@ -13,8 +13,12 @@ const MUD_SHADER := """
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_back;
 uniform float mud = 0.0;
-uniform float ground_y = 0.0;
-varying vec3 wp;
+// the bike's frame (world -> bike) and how far below its origin the tyres touch, so the
+// "near the ground" fade rides with the bike instead of sliding over it on slopes and jumps
+uniform mat4 bike_inv;
+uniform float floor_y = 0.0;
+varying vec3 lp;      // the part's own position in metres: splatters stick to it as it moves
+varying float h;      // height above the tyres' contact, in the bike's frame
 
 float h3(vec3 p) {
 	return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
@@ -29,16 +33,21 @@ float vn(vec3 p) {
 	return mix(a, b, u.z);
 }
 void vertex() {
-	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	vec3 sc = vec3(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz));
+	lp = VERTEX * sc;
+	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	h = (bike_inv * vec4(wp, 1.0)).y - floor_y;
 }
 void fragment() {
-	float h = wp.y - ground_y;
 	// thrown up from the tyres: thickest near the ground, reaching higher as it builds up
 	float reach = 0.35 + 1.0 * mud;
 	float low = 1.0 - smoothstep(reach * 0.35, reach, h);
-	float n = 0.6 * vn(wp * 9.0) + 0.4 * vn(wp * 23.0 + 5.0);
-	float a = smoothstep(0.62, 0.7, n + low * 0.55 * mud + mud * 0.25 - 0.1);
-	ALBEDO = mix(vec3(0.20, 0.15, 0.10), vec3(0.33, 0.25, 0.17), vn(wp * 41.0));
+	// turned off the axes, so the blobs don't come out in square steps
+	const mat3 R = mat3(vec3(0.36, 0.48, -0.8), vec3(-0.8, 0.6, 0.0), vec3(0.48, 0.64, 0.6));
+	vec3 q = R * lp;
+	float n = 0.55 * vn(q * 9.0) + 0.3 * vn(R * q * 23.0 + 5.0) + 0.15 * vn(q * 57.0 + 11.0);
+	float a = smoothstep(0.6, 0.68, n + low * 0.55 * mud + mud * 0.25 - 0.1);
+	ALBEDO = mix(vec3(0.20, 0.15, 0.10), vec3(0.33, 0.25, 0.17), vn(q * 41.0));
 	ALPHA = a * 0.95;
 	ROUGHNESS = 0.9;
 }
@@ -50,7 +59,7 @@ var _powder: Array[CPUParticles3D] = []
 var _mat: ShaderMaterial
 var _meshes: Array[MeshInstance3D] = []
 var _gather_t := 0.0
-var _ground_y := 0.0
+var _floor_y := -0.4                     # tyre contact height in the bike's frame
 var _on := false
 
 
@@ -137,10 +146,9 @@ func _process(delta: float) -> void:
 			var wet_dirt := WeatherGround.wet * (1.0 - WeatherGround.snow) * dirt
 			mud = minf(mud + delta * speed * (0.0035 * wet_dirt + 0.03 * pd + 0.01 * wet_dirt * skid), 1.0)
 		if bike.grounded[w]:
-			_ground_y = lerpf(_ground_y, p.y, 0.3) if absf(_ground_y - p.y) < 2.0 else p.y
-	if not bike.grounded[0] and not bike.grounded[1]:
-		var want := bike.global_position.y - 0.4
-		_ground_y = want if absf(_ground_y - want) > 3.0 else lerpf(_ground_y, want, 1.0 - exp(-2.0 * delta))
+			# (in the air it keeps the last value: the wheels hang only a little lower)
+			var ly := (bike.global_transform.affine_inverse() * p).y
+			_floor_y = lerpf(_floor_y, clampf(ly, -1.5, 0.5), 1.0 - exp(-4.0 * delta))
 	# dries slowly in the open, rain rinses some off
 	if not mud_enabled:
 		mud = 0.0
@@ -174,7 +182,8 @@ func _show_mud(delta: float) -> void:
 		_meshes = found
 		_set_overlay(_mat)
 	_mat.set_shader_parameter("mud", mud)
-	_mat.set_shader_parameter("ground_y", _ground_y)
+	_mat.set_shader_parameter("bike_inv", Projection(bike.global_transform.affine_inverse()))
+	_mat.set_shader_parameter("floor_y", _floor_y)
 
 
 func _set_overlay(m: Material) -> void:

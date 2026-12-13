@@ -4,7 +4,7 @@ extends RefCounted
 ##
 ## Each row has a keyboard slot and a controller slot, each driving one InputMap action (usually
 ## the same one; the side whips use whip_left / right for keys and whip_stick_left / right for
-## the stick, so the stick can be inverted). The defaults are whatever the game set up
+## the controller (the bumpers by default), so those can be inverted). The defaults are whatever the game set up
 ## (main._setup_input and friends), captured once at start-up. Changes are saved in
 ## user://keybinds.cfg and put back over the defaults by apply().
 ##

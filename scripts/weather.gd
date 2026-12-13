@@ -192,6 +192,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 ## Call after Graphics.apply (it resets the view-distance fog this layers on).
+var _set_time := -1.0          # the time of day last set (settings or a train leader)
+
+
 func apply(settings: Dictionary) -> void:
 	var src := settings
 	if not train_wx.is_empty():
@@ -203,7 +206,11 @@ func apply(settings: Dictionary) -> void:
 		src["w_changing"] = false        # the leader's weather does the changing
 	for k: String in _s:
 		_s[k] = src.get(k, _s[k])
-	time = float(_s["w_time"])
+	# the clock jumps only when the time of day itself was changed (a running day cycle keeps going
+	# while you change anything else)
+	if float(_s["w_time"]) != _set_time:
+		_set_time = float(_s["w_time"])
+		time = _set_time
 	WeatherGround.affects_riding = bool(_s["w_grip"])
 	WeatherFx.mud_enabled = bool(_s["w_mud"])
 	_drift_k = 1.0

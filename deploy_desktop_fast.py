@@ -4,11 +4,14 @@
 
 - one SSH login (paramiko) for everything; the host and root password come from the gitignored
   vpsdetails.txt (VPS_DETAILS overrides the path) and are never printed
-- the game pack goes up once, gzip-compressed (deploy_desktop.sh sent it twice: alone and in the zip)
-- loam.exe only goes up when it changed (the server compares it with the exe in its current zip)
-- the full-game zip for new players is built on the server from that exe + the new pack
-- pack checked by sha256 on the server before version.json is swapped in (clients never see a
-  half upload); old packs pruned to the newest three; prod also refreshes shuttlebums-prod.zip
+- loam.exe has the game pack embedded (one file, since 2026-12-13): it goes up gzip-compressed as
+  loam-<version>.exe, which the in-game updater downloads, and the download zip holds just it
+- the pack is also exported on its own (--export-pack) as loam-<version>.pck for installs from
+  before then: their updater only swaps the pack, and the new build's updater then moves them to
+  the one-file exe
+- both checked by sha256 on the server before version.json is swapped in (clients never see a
+  half upload); old exes and packs pruned to the newest three; prod also refreshes
+  shuttlebums-prod.zip
 """
 import gzip, hashlib, io, json, os, re, shutil, subprocess, sys, time
 from datetime import datetime, timezone
@@ -41,15 +44,20 @@ def export(version):
     os.makedirs(out)
     try:
         open(info, "w", encoding="utf-8", newline="").write(re.sub(r"(?m)^const VERSION := .*$", f"const VERSION := {version}", src))
-        r = subprocess.run([GODOT, "--headless", "--path", ROOT, "--export-release", "Windows Desktop",
-                            os.path.join(out, "loam.exe")], capture_output=True, text=True, errors="replace")
-        for line in (r.stdout + r.stderr).splitlines():
-            if "ERROR" in line or re.search(r"WARNING: .*export", line):
-                print(line)
+        for flag, name in (("--export-release", "loam.exe"), ("--export-pack", "loam.pck")):
+            r = subprocess.run([GODOT, "--headless", "--path", ROOT, flag, "Windows Desktop",
+                                os.path.join(out, name)], capture_output=True, text=True, errors="replace")
+            for line in (r.stdout + r.stderr).splitlines():
+                if "ERROR" in line or re.search(r"WARNING: .*export", line):
+                    print(line)
     finally:
         open(info, "w", encoding="utf-8", newline="").write(src)
-    if not os.path.isfile(os.path.join(out, "loam.pck")):
-        sys.exit("EXPORT FAILED: build/desktop/loam.pck missing")
+    for name in ("loam.exe", "loam.pck"):
+        if not os.path.isfile(os.path.join(out, name)):
+            sys.exit(f"EXPORT FAILED: build/desktop/{name} missing")
+    # the exe must carry the pack (embed_pck in the preset): bigger than the bare template
+    if os.path.getsize(os.path.join(out, "loam.exe")) < os.path.getsize(os.path.join(out, "loam.pck")):
+        sys.exit("EXPORT FAILED: loam.exe has no embedded pack (Windows preset: binary_format/embed_pck)")
     return out
 
 
@@ -63,6 +71,7 @@ def main():
     log(f"exporting build {version}")
     out = export(version)
     pck_name = f"loam-{version}.pck"
+    exe_name = f"loam-{version}.exe"
     pck = os.path.join(out, "loam.pck")
     exe = os.path.join(out, "loam.exe")
     engine = subprocess.run([GODOT, "--version"], capture_output=True, text=True).stdout.strip()
@@ -70,7 +79,10 @@ def main():
     if engine.count(".") == 1:
         engine += ".0"
     pck_sha = sha256(pck)
-    meta = {"version": int(version), "pck": pck_name, "size": os.path.getsize(pck), "sha256": pck_sha, "engine": engine}
+    exe_sha = sha256(exe)
+    meta = {"version": int(version), "engine": engine,
+            "exe": exe_name, "exe_size": os.path.getsize(exe), "exe_sha256": exe_sha,
+            "pck": pck_name, "size": os.path.getsize(pck), "sha256": pck_sha}
     log("exported: " + json.dumps(meta))
 
     txt = open(DETAILS, encoding="utf-8", errors="ignore").read()
@@ -107,33 +119,14 @@ def main():
         run(f"gzip -dc '{remote_path}.gz' > '{remote_path}' && rm -f '{remote_path}.gz'")
 
     run(f"mkdir -p {remote}")
-    # the exe: reuse the one inside the current zip when it's the same file
-    exe_sha = sha256(exe)
-    have = run(f"""cd {remote} && python3 - <<'EOF'
-import hashlib, os, zipfile
-z = 'loam-{ch}.zip'
-h = ''
-if os.path.exists('loam.exe'):
-    h = hashlib.sha256(open('loam.exe', 'rb').read()).hexdigest()
-if h != '{exe_sha}' and os.path.exists(z):
-    with zipfile.ZipFile(z) as zf:
-        if 'Loam/loam.exe' in zf.namelist():
-            d = zf.read('Loam/loam.exe')
-            if hashlib.sha256(d).hexdigest() == '{exe_sha}':
-                open('loam.exe', 'wb').write(d)
-                h = '{exe_sha}'
-print(h)
-EOF""")
-    if have == exe_sha:
-        log("loam.exe unchanged on the server: not uploaded")
-    else:
-        put_gz(exe, f"{remote}/loam.exe", "loam.exe (changed)")
-    put_gz(pck, f"{remote}/{pck_name}", "game pack")
-    got = run(f"sha256sum {remote}/{pck_name} | cut -d' ' -f1")
-    if got != pck_sha:
-        sys.exit("pack checksum mismatch on the server: not published")
+    put_gz(exe, f"{remote}/{exe_name}", "loam.exe (game pack embedded)")
+    put_gz(pck, f"{remote}/{pck_name}", "game pack (for two-file installs)")
+    for name, want in ((exe_name, exe_sha), (pck_name, pck_sha)):
+        got = run(f"sha256sum {remote}/{name} | cut -d' ' -f1")
+        if got != want:
+            sys.exit(f"{name}: checksum mismatch on the server: not published")
 
-    # full-game zip built on the server, then version.json last (renamed into place)
+    # download zip (just the exe) built on the server, then version.json last (renamed into place)
     with sftp.open(f"{remote}/version.json.tmp", "w") as f:
         f.write(json.dumps(meta) + "\n")
     relink = ""
@@ -142,10 +135,10 @@ EOF""")
     run(f"""cd {remote} && python3 - <<'EOF'
 import zipfile
 with zipfile.ZipFile('loam-{ch}.zip.tmp', 'w', zipfile.ZIP_DEFLATED) as z:
-    z.write('loam.exe', 'Loam/loam.exe')
-    z.write('{pck_name}', 'Loam/loam.pck')
+    z.write('{exe_name}', 'Loam/loam.exe')
 EOF
-chmod 644 {pck_name} loam.exe loam-{ch}.zip.tmp version.json.tmp && mv loam-{ch}.zip.tmp loam-{ch}.zip && mv version.json.tmp version.json{relink} && (ls -1t loam-*.pck | tail -n +4 | xargs -r rm -f)""")
+chmod 644 {pck_name} {exe_name} loam-{ch}.zip.tmp version.json.tmp && mv loam-{ch}.zip.tmp loam-{ch}.zip && mv version.json.tmp version.json{relink} \
+  && (ls -1t loam-*.pck | tail -n +4 | xargs -r rm -f) && (ls -1t loam-*.exe | tail -n +4 | xargs -r rm -f) && rm -f loam.exe""")
     sftp.close()
     c.close()
     log(f"published desktop build {version} to {ch} ({remote}) in {time.time() - t0:.0f} s")

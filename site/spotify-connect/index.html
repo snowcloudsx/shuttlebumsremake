@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Loam · Spotify</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1d1a17; color: #efe7da;
+    font: 18px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { min-height: 100%; display: grid; place-items: center; padding: 24px; box-sizing: border-box; }
+  .card { max-width: 460px; text-align: center; }
+  h1 { font-size: 15px; letter-spacing: .18em; color: #d4743c; margin: 0 0 12px; }
+  p { margin: 0 0 10px; }
+  .dim { color: #a39a8c; font-size: 15px; }
+</style>
+</head>
+<body>
+<main><div class="card">
+  <h1>LOAM · SPOTIFY</h1>
+  <p id="msg">Connecting…</p>
+  <p class="dim" id="sub"></p>
+</div></main>
+<script>
+// Spotify's sign-in sends the browser here (the app's redirect URI) with ?code=..&state=..
+// (or ?error=..). The state says where the game is waiting:
+//   loam-d<port>-...  the game on this computer listens on 127.0.0.1:<port>: pass it on there
+//   loam-w-...        the web build (same site): leave it in localStorage for the game to read
+// Nothing is sent anywhere else, and the code is useless without the game's own secret
+// verifier (PKCE).
+(function () {
+  var q = new URLSearchParams(location.search);
+  var state = q.get("state") || "";
+  var code = q.get("code") || "";
+  var error = q.get("error") || "";
+  var msg = document.getElementById("msg");
+  var sub = document.getElementById("sub");
+  if (!state) {
+    msg.textContent = "This page finishes connecting Spotify to Loam.";
+    sub.textContent = "Start from Settings › Sound › Spotify in the game.";
+    return;
+  }
+  var d = /^loam-d(\d{4,5})-[A-Za-z0-9]+$/.exec(state);
+  if (d) {
+    var port = Number(d[1]);
+    if (port >= 1024 && port <= 65535) {
+      var on = new URLSearchParams();
+      if (code) on.set("code", code);
+      if (error) on.set("error", error);
+      on.set("state", state);
+      location.replace("http://127.0.0.1:" + port + "/callback?" + on.toString());
+      sub.textContent = "If nothing happens, make sure Loam is still open and try again.";
+      return;
+    }
+  }
+  if (/^loam-w-[A-Za-z0-9]+$/.test(state)) {
+    try {
+      localStorage.setItem("loam_spotify", JSON.stringify({ state: state, code: code, error: error, at: Date.now() }));
+    } catch (e) {}
+    history.replaceState(null, "", location.pathname);
+    msg.textContent = error ? "Spotify wasn't connected." : "Spotify is connected to Loam.";
+    sub.textContent = "You can close this tab and go back to the game.";
+    return;
+  }
+  msg.textContent = "That link didn't come from Loam.";
+})();
+</script>
+</body>
+</html>

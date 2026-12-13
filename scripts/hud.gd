@@ -25,7 +25,7 @@ var settings := {
 	"ride_motion": 0.8, "ride_volume": 0.8, "amb_volume": 0.7, "music_volume": 0.5,
 	"steer_sens": 1.0, "whip_strength": 1.0, "pop_strength": 1.0,
 	"invert_lean": false, "show_controls": true, "show_telemetry": false, "show_inputs": true,
-	"qe_whips": true, "air_controls": true, "legacy_turning": false, "susp_preset": 1, "left_stick_lean": false, "analog_whips": false, "invert_rear_stick": true, "music_app": false, "ghost": true, "online": true, "show_riders": true,
+	"qe_whips": true, "air_controls": true, "legacy_turning": false, "susp_preset": 1, "left_stick_lean": false, "analog_whips": false, "invert_rear_stick": true, "music_app": false, "np_card": true, "ghost": true, "online": true, "show_riders": true,
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true,
 	"pocket_pause": false, "misc_unlocked": false,
 }
@@ -121,6 +121,7 @@ func _ready() -> void:
 	_telemetry = _label("", 12)
 	_telemetry.add_theme_color_override("font_color", Color(0.85, 1.0, 0.85))
 	_telemetry_box.add_child(_telemetry)
+	_build_np_card()
 	# speed bottom-left on its own; the input dials and suspension bars bottom-middle
 	_speed_gauge = Gauges.new()
 	_speed_gauge.mode = Gauges.Mode.SPEED
@@ -187,13 +188,16 @@ func _input(event: InputEvent) -> void:
 		pad_active = pad
 		if _controls:
 			_build_hints()
-	# Settings: Q / E (LB / RB) step through the open group's tabs
+	# Settings: Q / E (LB / RB) step through the open group's tabs. Keys follow the Q / E whip
+	# binds; on a controller it's always the bumpers (the whips may be on the stick)
 	if _settings_page and _settings_page.visible and not event.is_echo():
-		if event.is_action_pressed("whip_q"):
-			_cycle_tab(-1)
-			get_viewport().set_input_as_handled()
-		elif event.is_action_pressed("whip_e"):
-			_cycle_tab(1)
+		var step := 0
+		if event is InputEventKey:
+			step = -1 if event.is_action_pressed("whip_q") else (1 if event.is_action_pressed("whip_e") else 0)
+		elif event is InputEventJoypadButton and event.pressed:
+			step = {JOY_BUTTON_LEFT_SHOULDER: -1, JOY_BUTTON_RIGHT_SHOULDER: 1}.get(event.button_index, 0)
+		if step != 0:
+			_cycle_tab(step)
 			get_viewport().set_input_as_handled()
 
 
@@ -222,6 +226,11 @@ func _process(delta: float) -> void:
 	_crash.visible = _crash.text != "" and not is_menu_open()
 	if not visible:
 		return
+	_update_np_card(delta)
+	_spotify_t -= delta
+	if _spotify_t <= 0.0 and _spotify_show.is_valid():
+		_spotify_t = 0.5
+		_spotify_show.call()
 	if _menu.visible:
 		_update_screen(delta)
 	_gauges.modulate.a = 0.0 if is_menu_open() else 1.0   # menus read clean
@@ -1024,11 +1033,101 @@ func _show_now(open: bool) -> void:
 		_now_button.grab_focus()
 
 
+# ------------------------------------------------------------------ now playing card (top left)
+
+var _np: PanelContainer
+var _np_art: TextureRect
+var _np_title: Label
+var _np_artist: Label
+var _np_bar: ProgressBar
+var _np_fade := 0.0
+var _spotify_show: Callable
+var _spotify_t := 0.0
+
+
+## What's playing on your music app or Spotify, small in the top-left corner while you ride
+## (Settings > Sound > Now playing on screen). The pause menu's player shows it big.
+func _build_np_card() -> void:
+	_np = PanelContainer.new()
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.07, 0.06, 0.05, 0.62)
+	st.set_corner_radius_all(6)
+	st.set_content_margin_all(8)
+	st.content_margin_right = 12
+	_np.add_theme_stylebox_override("panel", st)
+	_np.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_np.position = Vector2(16, 16)
+	_np.modulate.a = 0.0
+	_np.visible = false
+	add_child(_np)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	_np.add_child(row)
+	_np_art = TextureRect.new()
+	_np_art.custom_minimum_size = Vector2(48, 48)
+	_np_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_np_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	row.add_child(_np_art)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 1)
+	col.alignment = BoxContainer.ALIGNMENT_CENTER
+	col.custom_minimum_size.x = 190
+	row.add_child(col)
+	_np_title = UiStyle.label("", 15)
+	_np_title.add_theme_font_override("font", UiStyle.bold_font())
+	_np_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_np_title.custom_minimum_size.x = 190
+	col.add_child(_np_title)
+	_np_artist = UiStyle.label("", 12, UiStyle.DIM)
+	_np_artist.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_np_artist.custom_minimum_size.x = 190
+	col.add_child(_np_artist)
+	_np_bar = ProgressBar.new()
+	_np_bar.show_percentage = false
+	_np_bar.custom_minimum_size = Vector2(190, 3)
+	_np_bar.max_value = 1.0
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(1, 1, 1, 0.18)
+	var fg := StyleBoxFlat.new()
+	fg.bg_color = UiStyle.ORANGE
+	_np_bar.add_theme_stylebox_override("background", bg)
+	_np_bar.add_theme_stylebox_override("fill", fg)
+	col.add_child(_np_bar)
+
+
+func _update_np_card(delta: float) -> void:
+	if _np == null:
+		return
+	var media := _media()
+	var d := media.info() if media else {}
+	var has_song := str(d.get("title", "")) != ""
+	var want := bool(settings.get("np_card", true)) and has_song and not is_menu_open()
+	_np_fade = move_toward(_np_fade, 1.0 if want else 0.0, delta * 4.0)
+	_np.modulate.a = _np_fade
+	_np.visible = _np_fade > 0.0
+	if not _np.visible or not has_song:
+		return
+	_np_title.text = str(d["title"])
+	var artist := str(d.get("artist", ""))
+	_np_artist.text = artist if d.get("playing", true) else ("Paused · " + artist if artist != "" else "Paused")
+	var sp := media.spotify if media.spotify and media.spotify.active() else null
+	_np_art.texture = sp.art if sp else null
+	_np_art.visible = _np_art.texture != null
+	var length: float = d.get("length", 0.0)
+	_np_bar.visible = length > 0.0
+	_np_bar.value = media.position() / maxf(length, 0.01)
+	# under the telemetry box when that's showing
+	var y := 16.0
+	if _telemetry_box.visible:
+		y = _telemetry_box.position.y + _telemetry_box.size.y + 8.0
+	_np.position = Vector2(16, y)
+
+
 ## The player's own music app, when Settings > Sound > Use my music app is on; else null.
 func _media() -> MediaControl:
 	var m := get_tree().current_scene
 	var mc: MediaControl = m.get("media") as MediaControl if m else null
-	return mc if mc and mc.enabled else null
+	return mc if mc and mc.live() else null
 
 
 func _music() -> AudioStreamPlayer:
@@ -1298,13 +1397,13 @@ func _build_settings() -> void:
 	gi = _group(list, "CONTROLS")
 	p = _tab(pages, gi, "Options", "How the inputs behave")
 	_toggle(p, "Invert lean", "invert_lean", "Push forward to lean back, pull back to lean forward.")
-	_toggle(p, "Q / E whips", "qe_whips", "Whip with {key:whip_q|Q} and {key:whip_e|E} ({pad:whip_q|LB} and {pad:whip_e|RB} on a controller).")
+	_toggle(p, "Q / E whips", "qe_whips", "Whip with {key:whip_q|Q} and {key:whip_e|E} ({pad:whip_q|R stick} left / right on a controller).")
 	_toggle(p, "Analog whips", "analog_whips",
-		"In the air, how far you push the whip stick sets how far the bike lays over. Off: any push lays it all the way.")
+		"In the air, how far you push the right stick sets how far the bike lays over. Off: any push lays it all the way.")
 	_toggle(p, "Lean on left stick", "left_stick_lean",
 		"Controller: lean forward / back with the left stick's up / down instead of the right stick's. How far you push sets how far you lean.")
 	var inv := _toggle(p, "Invert stick rear whip", "invert_rear_stick",
-		"Front / rear air controls: pushing the right stick left swings the bike left, the same way as LB. Off: the stick moves the tail that way instead.")
+		"Front / rear air controls: LB swings the bike left, the same way as pushing the right stick left. Off: LB moves the tail that way instead.")
 	_invert_rear_row = inv.get_parent().get_parent() as Control
 	_toggle(p, "Controller vibration", "vibration")
 	p = _tab(pages, gi, "Keys & buttons", "Pick one, then press the new key or button")
@@ -1322,6 +1421,8 @@ func _build_settings() -> void:
 	_slider(p, "Ride", "ride_volume", 0.0, 1.0, 0.05, false, _percent, "Tyres, freehub, suspension and wind.")
 	_slider(p, "Ambience", "amb_volume", 0.0, 1.0, 0.05, false, _percent, "Birds, trees and weather.")
 	_slider(p, "Music", "music_volume", 0.0, 1.0, 0.05, false, _percent, "Plays in the menus.")
+	_spotify_row(p)
+	_toggle(p, "Now playing on screen", "np_card", "What's playing on Spotify or your music app, small in the top-left corner while you ride.")
 	if MediaControl.supported():
 		_toggle(p, "Use my music app", "music_app",
 			("Control Spotify or Apple Music" if OS.get_name() == "macOS" else "Control Spotify (or any music app on this computer)") + ": {key:music_prev|F7} / {key:music_play_pause|F8} / {key:music_next|F9} for previous, play / pause and next, and the pause menu's player. The game's own music stays off.")
@@ -1909,6 +2010,12 @@ func _gfx_custom(_i := 0) -> void:
 var _w_sliders := {}        # key -> [HSlider, value Label, format Callable]
 var _w_preset: OptionButton
 var _w_lightning: Button
+var _w_cycle: OptionButton
+var _w_changing: Button
+## Day & weather cycle: [name, clock speed (× real time)]; each also turns changing weather on.
+## Off stops both. Anything else set by hand below reads "Custom".
+const W_CYCLES := [["Off", 0.0], ["Slow · a day in 48 min", 30.0], ["Normal · a day in 24 min", 60.0],
+	["Fast · a day in 12 min", 120.0]]
 var _view_option: OptionButton
 
 
@@ -1927,11 +2034,29 @@ func _build_weather(parent: Control) -> void:
 			Weather.use_preset(settings, i)
 			_refresh_weather())
 	_gfx_options.erase("w_preset")
+	# one switch for the lot: the sun goes round and the weather changes by itself
+	_w_cycle = OptionButton.new()
+	for c: Array in W_CYCLES:
+		_w_cycle.add_item(c[0])
+	_w_cycle.add_item("Custom")
+	_w_cycle.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_w_cycle.fit_to_longest_item = false
+	_value_style(_w_cycle)
+	_w_cycle.item_selected.connect(func(i: int) -> void:
+		if i >= W_CYCLES.size():
+			_sync_cycle()                          # "Custom" isn't something to pick
+			return
+		settings["w_speed"] = W_CYCLES[i][1]
+		settings["w_changing"] = i > 0
+		_refresh_weather()
+		settings_changed.emit())
+	_setting_row(parent, "Day & weather cycle", "Day turns to night and back, and the weather changes on its own: clouds roll in, "
+		+ "rain sets in and clears, the odd fog or snow. Off keeps the time and weather you set below.", _w_cycle, _w_cycle)
 	var clock := func(v: float) -> String: return "%02d:%02d" % [int(v) % 24, int(fmod(v, 1.0) * 60.0)]
 	_slider(parent, "Time of day", "w_time", 0.0, 24.0, 0.25, false, clock)
 	_slider(parent, "Time speed", "w_speed", 0.0, 600.0, 10.0, false,
 		func(v: float) -> String: return "paused" if v <= 0.0 else "%d×" % roundi(v),
-		"How fast the clock runs: paused keeps the light where it is.")
+		"How fast the clock runs: paused keeps the light where it is.").value_changed.connect(func(_v: float) -> void: _sync_cycle())
 	_slider(parent, "Clouds", "w_clouds", 0.0, 1.0, 0.05, false, _percent, "", true)
 	_slider(parent, "Rain", "w_rain", 0.0, 1.0, 0.05, false, _percent, "", true)
 	_slider(parent, "Snow", "w_snow", 0.0, 1.0, 0.05, false, _percent, "", true)
@@ -1941,8 +2066,9 @@ func _build_weather(parent: Control) -> void:
 	_option(parent, "Sky colour", "w_sky", Weather.SKY_COLOURS, func(_i: int) -> void: pass)
 	_gfx_options.erase("w_sky")
 	_slider(parent, "Sky colour strength", "w_sky_amt", 0.0, 1.0, 0.05, false, _percent)
-	_toggle(parent, "Changing weather", "w_changing",
-		"Every few minutes the weather drifts to something nearby: clouds roll in, rain sets in and clears, the odd fog or snow.")
+	_w_changing = _toggle(parent, "Changing weather", "w_changing",
+		"Every few minutes the weather drifts to something nearby: clouds roll in, rain sets in and clears, the odd fog or snow.", _sync_cycle)
+	_sync_cycle()
 	_controls_gap(parent, "THE GROUND")
 	_option(parent, "Ground", "w_ground", Weather.GROUND, func(_i: int) -> void: pass,
 		"Follows the weather: rain soaks it over a minute and it dries after, snow settles and melts. Or hold it dry, damp, soaked or snowy.")
@@ -1952,6 +2078,42 @@ func _build_weather(parent: Control) -> void:
 	_toggle(parent, "Mud on bike and rider", "w_mud", "Wet dirt and puddles splash the bike and your legs. It dries off slowly.")
 	_toggle(parent, "Weather changes grip", "w_grip",
 		"Wet ground, puddles and snow grip less, and snow slows you down. Off: the bike rides the same in any weather.")
+
+
+## Settings > Sound > Spotify: connect (opens Spotify's sign-in in the browser) or disconnect.
+func _spotify_row(parent: Control) -> void:
+	var b := _action(parent, "Spotify", "Connect", func() -> void: pass,
+		"Shows what's playing on your Spotify (any device) in the game, and with Spotify Premium, "
+		+ "{key:music_prev|F7} / {key:music_play_pause|F8} / {key:music_next|F9} and the pause menu's player work it.")
+	var link := func() -> SpotifyLink:
+		var m := get_tree().current_scene if is_inside_tree() else null
+		var mc: MediaControl = m.get("media") as MediaControl if m else null
+		return mc.spotify if mc else null
+	var show := func() -> void:
+		var sp: SpotifyLink = link.call()
+		var t := "Connect"
+		if sp == null:
+			t = "Unavailable"
+		elif not sp.configured():
+			t = "Coming soon"
+		elif sp.state == SpotifyLink.State.ON:
+			t = ("%s · Disconnect" % sp.user_name) if sp.user_name != "" else "Connected · Disconnect"
+		elif sp.state == SpotifyLink.State.CONNECTING:
+			t = "Finish signing in in your browser… · Cancel"
+		elif sp.error != "":
+			t = "%s · Connect" % sp.error
+		if b.text != t:
+			b.text = t
+	b.pressed.connect(func() -> void:
+		var sp: SpotifyLink = link.call()
+		if sp == null:
+			return
+		if sp.state == SpotifyLink.State.OFF:
+			sp.connect_account()
+		else:
+			sp.disconnect_account()
+		show.call())
+	_spotify_show = show                          # kept up to date from _process (twice a second)
 
 
 func _weather_custom() -> void:
@@ -1969,6 +2131,23 @@ func _refresh_weather() -> void:
 		(entry[1] as Label).text = (entry[2] as Callable).call(float(settings[key]))
 	_w_lightning.set_pressed_no_signal(settings["w_lightning"])
 	_toggle_text(_w_lightning)
+	if _w_changing:
+		_w_changing.set_pressed_no_signal(settings["w_changing"])
+		_toggle_text(_w_changing)
+	_sync_cycle()
+
+
+## The cycle option shows the setting that matches the clock speed and changing weather, else Custom.
+func _sync_cycle() -> void:
+	if _w_cycle == null:
+		return
+	var speed := float(settings["w_speed"])
+	var changing := bool(settings["w_changing"])
+	var pick := W_CYCLES.size()
+	for i in W_CYCLES.size():
+		if is_equal_approx(speed, float(W_CYCLES[i][1])) and changing == (i > 0):
+			pick = i
+	_w_cycle.select(pick)
 
 
 func _refresh_graphics() -> void:
@@ -2008,12 +2187,18 @@ func _build_hints() -> void:
 		[k.call("pop"), "Pop"]]
 	var lean: String = two.call("lean_forward", "lean_back")
 	var whip: String = two.call("whip_left", "whip_right")
+	var qe: String = two.call("whip_q", "whip_e") if bool(settings["qe_whips"]) else ""
+	# one entry per control: inputs that share a stick are named together
 	if lean == whip:
 		list.append([lean, "Rear / pitch" if beta else "Lean / whip"])
+	elif lean == qe:
+		list.append([lean, "Lean / whip"])
+		list.append([whip, "Rear whip" if beta else "Whip"])
+		qe = ""
 	else:
 		list.append_array([[lean, "Lean"], [whip, "Rear whip" if beta else "Whip"]])
-	if bool(settings["qe_whips"]):
-		list.append([two.call("whip_q", "whip_e"), "Whip"])
+	if qe != "":
+		list.append([qe, "Whip"])
 	if tracing:
 		list.append([k.call("keep_line"), "Keep line"])
 	list.append_array([[k.call("reset"), "Reset"], [k.call("camera_cycle"), "Camera"], [k.call("start_wheel"), "Starts"]])

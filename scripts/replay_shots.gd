@@ -399,9 +399,11 @@ func _key_xf(k: Dictionary, t: float, subject: Vector3) -> Transform3D:
 	return Transform3D(Basis(rot), pos)
 
 
-## The keyframed camera at t (keys sorted by t): a Catmull-Rom path through the keys'
-## positions, eased rotation and lens between neighbours. Before the first / after the last
-## key it holds that key.
+## The keyframed camera at t (keys sorted by t). Positions, turns and lens run along smooth
+## curves through the keys that take the time between them into account, so the camera
+## doesn't rush through short gaps or overshoot, and it doesn't stop at each key: only at the
+## first (it eases out of it) and the last (it eases into it). Before the first / after the last
+## key it holds that key. subject: steady_subject(t), so rider-relative keys don't shake.
 func keyframed(keys: Array, t: float, subject: Vector3) -> Dictionary:
 	var n := keys.size()
 	if n == 0:
@@ -415,15 +417,42 @@ func keyframed(keys: Array, t: float, subject: Vector3) -> Dictionary:
 		i += 1
 	var a: Dictionary = keys[i]
 	var b: Dictionary = keys[i + 1]
-	var u := clampf((t - a.t) / maxf(b.t - a.t, 0.001), 0.0, 1.0)
+	var dt := maxf(float(b.t) - float(a.t), 0.001)
+	var u := clampf((t - float(a.t)) / dt, 0.0, 1.0)
 	var xa := _key_xf(a, t, subject)
 	var xb := _key_xf(b, t, subject)
-	var p0 := _key_xf(keys[maxi(i - 1, 0)], t, subject).origin
-	var p3 := _key_xf(keys[mini(i + 2, n - 1)], t, subject).origin
-	var pos := xa.origin.cubic_interpolate(xb.origin, p0, p3, u)
-	var e := smoothstep(0.0, 1.0, u)
-	var q := xa.basis.get_rotation_quaternion().slerp(xb.basis.get_rotation_quaternion(), e)
-	return {"xf": Transform3D(Basis(q), pos), "fov": lerpf(a.fov, b.fov, e)}
+	# the keys either side; at the ends the far key mirrored, so the move starts / ends at rest
+	var pre: Dictionary = keys[i - 1] if i > 0 else b
+	var post: Dictionary = keys[i + 2] if i + 2 < n else a
+	var xp := _key_xf(pre, t, subject)
+	var xn := _key_xf(post, t, subject)
+	var pre_t := float(pre.t) - float(a.t) if i > 0 else -dt
+	var post_t := float(post.t) - float(a.t) if i + 2 < n else 2.0 * dt
+	pre_t = minf(pre_t, -0.001)
+	post_t = maxf(post_t, dt + 0.001)
+	var pos := xa.origin.cubic_interpolate_in_time(xb.origin, xp.origin, xn.origin, u, dt, pre_t, post_t)
+	var qa := xa.basis.orthonormalized().get_rotation_quaternion()
+	var qb := xb.basis.orthonormalized().get_rotation_quaternion()
+	var qp := xp.basis.orthonormalized().get_rotation_quaternion()
+	var qn := xn.basis.orthonormalized().get_rotation_quaternion()
+	var q := qa.spherical_cubic_interpolate_in_time(qb, qp, qn, u, dt, pre_t, post_t).normalized()
+	var fov := cubic_interpolate_in_time(float(a.fov), float(b.fov), float(pre.fov), float(post.fov), u, dt, pre_t, post_t)
+	return {"xf": Transform3D(Basis(q), pos), "fov": clampf(fov, minf(a.fov, b.fov) - 5.0, maxf(a.fov, b.fov) + 5.0)}
+
+
+## The rider's position at t with the bumps taken out (a weighted average over about ±0.25 s
+## of the same run, smooth as t moves), at chest height: what keyframed cameras follow.
+func steady_subject(t: float) -> Vector3:
+	var at := locate(t)
+	var pos: PackedVector3Array = _pos[int(at.x)]
+	var last := float(pos.size() - 1)
+	var s := Vector3.ZERO
+	var wsum := 0.0
+	for k in range(-8, 9):
+		var w := 9.0 - absf(k)
+		s += _lerp3(pos, clampf(at.y + k, 0.0, last)) * w
+		wsum += w
+	return s / wsum + Vector3.UP * 0.65
 
 
 # ------------------------------------------------------------------ automatic edit

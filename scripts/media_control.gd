@@ -22,6 +22,9 @@ const MPRIS := "org.mpris.MediaPlayer2."
 const HELPER := "user://media_helper.ps1"
 
 var enabled := false
+## Settings > Sound > Spotify, once connected: takes over from the computer's media controls
+## (what's playing, the keys, the pause menu's player, the HUD card). Works in the web build too.
+var spotify: SpotifyLink
 
 var _thread: Thread
 var _mutex := Mutex.new()
@@ -69,6 +72,24 @@ func set_enabled(on: bool) -> void:
 		changed.emit()
 
 
+func _ready() -> void:
+	spotify = SpotifyLink.new()
+	spotify.name = "Spotify"
+	add_child(spotify)
+	spotify.changed.connect(func() -> void:
+		changed.emit()
+		_refresh_toast())
+
+
+## Something is answering: the connected Spotify account, or the computer's music app.
+func live() -> bool:
+	return enabled or (spotify != null and spotify.active())
+
+
+func _use_spotify() -> bool:
+	return spotify != null and spotify.active()
+
+
 func play_pause() -> void:
 	_send("playpause")
 
@@ -84,6 +105,8 @@ func previous() -> void:
 ## The latest state: {} when nothing is known yet, else app, title, artist, playing (bool),
 ## position and length in seconds (0 when the player doesn't say), at (msec it was read).
 func info() -> Dictionary:
+	if _use_spotify():
+		return spotify.info()
 	_mutex.lock()
 	var d := _info.duplicate()
 	_mutex.unlock()
@@ -92,6 +115,8 @@ func info() -> Dictionary:
 
 ## Where the song is now (seconds), counting on from the last read while it plays.
 func position() -> float:
+	if _use_spotify():
+		return spotify.position_now()
 	var d := info()
 	if d.is_empty():
 		return 0.0
@@ -106,12 +131,16 @@ func position() -> float:
 func describe() -> String:
 	var d := info()
 	if str(d.get("title", "")) == "":
-		return "No music app playing"
+		return str(d["error"]) if str(d.get("error", "")) != "" else ("Nothing playing on Spotify" if _use_spotify() else "No music app playing")
 	var a := str(d.get("artist", ""))
 	return str(d["title"]) + (" — " + a if a != "" else "")
 
 
 func _send(cmd: String) -> void:
+	if _use_spotify():
+		spotify.command(cmd)
+		_show_toast(cmd)
+		return
 	if not enabled:
 		return
 	_mutex.lock()

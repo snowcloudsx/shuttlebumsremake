@@ -2,8 +2,8 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dm5vuclhtja2s"
-path="res://.godot/imported/v10_M_SantaCruzBadge_orm.jpg-6acb0b65189c39a24253c51e1ecc227b.ctex"
+uid="uid://diebmqay1kch0"
+path="res://.godot/imported/v10_M_Badge_orm.jpg-3f13298ce75135aa833882c989901fdf.ctex"
 metadata={
 "vram_texture": false
 }
@@ -13,8 +13,8 @@ generator_parameters={
 
 [deps]
 
-source_file="res://assets/v10/v10_M_SantaCruzBadge_orm.jpg"
-dest_files=["res://.godot/imported/v10_M_SantaCruzBadge_orm.jpg-6acb0b65189c39a24253c51e1ecc227b.ctex"]
+source_file="res://assets/v10/v10_M_Badge_orm.jpg"
+dest_files=["res://.godot/imported/v10_M_Badge_orm.jpg-3f13298ce75135aa833882c989901fdf.ctex"]
 
 [params]
 

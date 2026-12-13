@@ -8,7 +8,7 @@ down (and in COLLAB.md); where they disagree with this section, this section win
 (GDScript, Jolt physics). Desktop (Windows, Forward+) and web (Compatibility renderer) builds, an
 online multiplayer server, a Trail Workshop map editor, community maps, a Garage for the rider's
 look, and a replay editor that exports photos and videos. The user has the original inspiration
-game's developer's permission to copy it 1:1. Keep the Santa Cruz V10 logos (CC-BY, CREDITS.md).
+game's developer's permission to copy it 1:1. The V10 model's brand logos were replaced with "SANTAS SHOES" on 2026-12-13 for trademark reasons (tools/rebrand_v10.*); keep the model's CC-BY credit in CREDITS.md.
 
 ## Where things are
 | Worktree | Branch | What |
@@ -100,7 +100,7 @@ mp_server.py = multiplayer, prod service `mtbmp` on 8790, beta `mtbmp-beta` stil
 4. ~~mtbmp-beta on the old mp_server.py~~: updated 2026-12-12 to the same file as prod (backup mp_server.py.bak-20261212).
 5. ~~Credit the music~~: done (cobbomusic, CREDITS.md).
 6. `shlarp_flat` test failure (known since before Dec 12).
-7. **Latest deploy (2026-12-13 04:30 UTC): build 202612130429 is on production for Windows, Linux and web** (see CHANGELOG.md). The train weather relay (`server/mp_server.py`) is live on `mtbmp` and `mtbmp-beta` since 2026-12-13 04:32 UTC (backups `mp_server.py.bak-202612130432` in /opt/mtbshare and /opt/mtbshare-beta).
+7. **Latest deploy (2026-12-13 06:29 UTC): build 202612130627 is on production for Windows, Linux, Mac and web** (see CHANGELOG.md). First one-file build: Windows and Linux embed the pck; `version.json` has `exe` / `exe_size` / `exe_sha256` and `loam-prod.zip` holds only `Loam/loam.exe` (both checked after the deploy). The updater's apply.bat path (swap the exe, delete the old sibling `loam.pck`) is untested on real Windows. The Spotify callback page (`site/spotify-connect/index.html`) is uploaded by hand to `/srv/mtb/web/spotify-connect/index.html` (no deploy script does it); the Spotify app's redirect URI is https://dirt.schoolcalender.org/spotify-connect and it is in development mode (only accounts under User Management can sign in). The train weather relay (`server/mp_server.py`) is live on `mtbmp` and `mtbmp-beta` since 2026-12-13 04:32 UTC (backups `mp_server.py.bak-202612130432` in /opt/mtbshare and /opt/mtbshare-beta).
    Older: **Update deployed (2026-12-12 evening): build 202612122133 is on production for Windows, Linux and web.** Its contents are in CHANGELOG.md. The web export templates are now installed on the Linux laptop. The multiplayer server with trains is live too: `mtbmp` and `mtbmp-beta` were updated 2026-12-12 16:38 (backups mp_server.py.bak-202612121638).
    - Done, not deployed: **pop pose fix** (ce67408). Holding pop squats down over the pedals, no longer back
      onto the rear tyre (gap 0 -> 7 cm); TUCK fixed the same way.

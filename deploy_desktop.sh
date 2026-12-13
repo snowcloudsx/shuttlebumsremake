@@ -1,4 +1,8 @@
 #!/bin/sh
+# RETIRED 2026-12-13: the Windows build is now one exe with the pack embedded, and the updater
+# downloads that exe. This script only knows the two-file layout: use deploy_desktop_fast.py.
+echo "deploy_desktop.sh is retired: use deploy_desktop_fast.py [beta|prod]" >&2
+exit 1
 # Builds the Windows desktop game and publishes its pack as an auto-update (scripts/updater.gd):
 # desktop players whose game talks to that site get it in the background and install it on
 # their next start (or "Restart now").

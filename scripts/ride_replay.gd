@@ -308,8 +308,9 @@ var _seq_total := 0.0
 var _seg := 0                              # the clip playing
 var _titles: Array = []                    # [{t, d, text, style}] in program time
 var _marks := Vector2(-1, -1)              # in / out marks (program time) for "Keep selection"
-var _sel_kind := ""                        # what's selected on the timeline: "seg", "title" or ""
+var _sel_kind := ""                        # what's selected on the timeline: "seg", "segs" (several), "title" or ""
 var _sel_i := -1
+var _sel_segs: Array = []                  # the clips selected together ("segs"), sorted
 var _prev_tex: ImageTexture                # the outgoing frame of a crossfade
 var _prev_for := -1                        # (the clip it fades into)
 var _drag_orig := {}                       # the clip as it was when a trim drag started
@@ -737,7 +738,7 @@ func _seq_changed() -> void:
 	_seg = clampi(_seg, 0, _seq.size() - 1)
 	_playhead = clampf(_playhead, float(_seq[_seg].a), float(_seq[_seg].b))
 	_prev_for = -1
-	if _sel_kind == "seg" and _sel_i >= _seq.size():
+	if (_sel_kind == "seg" and _sel_i >= _seq.size()) or (_sel_kind == "segs" and _sel_segs.any(func(i: int) -> bool: return i >= _seq.size())):
 		_select("", -1)
 	_titles.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.t) < float(b.t))
 	_refresh_bar()
@@ -1078,7 +1079,7 @@ func _place_camera(mode: int, crashed: bool, delta: float) -> void:
 		7:
 			shot = _shots.pan_follow(t, subject)
 		CAM_KEYS:
-			shot = _shots.keyframed(_keys, t, subject)
+			shot = _shots.keyframed(_keys, t, _shots.steady_subject(t))
 		CAM_FREE:
 			shot = {"xf": _free_xf, "fov": _free_fov}
 		CAM_WALK:
@@ -1366,6 +1367,8 @@ func _build_editor(col: VBoxContainer) -> void:
 		_seek_prog(p, true))
 	_timeline.selected.connect(_select)
 	_timeline.seg_moved.connect(_move_seg)
+	_timeline.segs_selected.connect(_select_segs)
+	_timeline.segs_moved.connect(_move_segs)
 	_timeline.seg_trimmed.connect(_trim_seg)
 	_timeline.edit_finished.connect(func() -> void:
 		_drag_undo = false
@@ -1405,12 +1408,74 @@ func _toggle_editor() -> void:
 func _select(kind: String, i: int) -> void:
 	_sel_kind = kind
 	_sel_i = i
+	if kind != "segs":
+		_sel_segs = []
 	if _timeline:
 		_timeline.sel_kind = kind
 		_timeline.sel_index = i
+		_timeline.multi = _sel_segs
 		_timeline.queue_redraw()
 	_sync_inspector()
 
+
+## Several clips at once (a box on the timeline, Ctrl / Shift + click, Ctrl + A). One or none
+## falls back to the plain selection.
+func _select_segs(indices: Array) -> void:
+	var list := []
+	for i: int in indices:
+		if i >= 0 and i < _seq.size() and not list.has(i):
+			list.append(i)
+	list.sort()
+	if list.size() <= 1:
+		_select("seg" if list.size() == 1 else "", list[0] if list.size() == 1 else -1)
+		return
+	_sel_segs = list
+	_select("segs", list[0])
+
+
+## The selected clips moved together, in their order, in front of clip `to` (as it was before).
+func _move_segs(indices: Array, to: int) -> void:
+	_push_undo()
+	var moving := []
+	for i: int in indices:
+		moving.append(_seq[i])
+	# the first clip from `to` on that stays put: they go in front of it
+	var stay := to
+	while stay < _seq.size() and indices.has(stay):
+		stay += 1
+	var before: Dictionary = _seq[stay] if stay < _seq.size() else {}
+	for c in moving:
+		_seq.erase(c)
+	var at := _seq.find(before) if not before.is_empty() else _seq.size()
+	for k in moving.size():
+		_seq.insert(at + k, moving[k])
+	if not _seq.is_empty():
+		_seq[0].tr = TR_CUT
+	_seq_changed()
+	var now := []
+	for c in moving:
+		now.append(_seq.find(c))
+	_select_segs(now)
+	_seek_prog(_seq_starts[now.min()])
+	_toast_show("%d clips moved" % moving.size())
+
+
+func _delete_segs(indices: Array) -> void:
+	if indices.size() >= _seq.size():
+		_toast_show("Keep at least one clip · that's all of them")
+		return
+	_push_undo()
+	var p := _seq_starts[indices.min()]
+	var gone := []
+	for i: int in indices:
+		gone.append(_seq[i])
+	for c in gone:
+		_seq.erase(c)
+	_seq[0].tr = TR_CUT
+	_select("", -1)
+	_seq_changed()
+	_seek_prog(minf(p, _seq_total))
+	_toast_show("%d clips deleted · Ctrl+Z brings them back" % gone.size())
 
 func _move_seg(i: int, to: int) -> void:
 	_push_undo()
@@ -1575,6 +1640,11 @@ func _sync_inspector() -> void:
 		sig += " %d %.2f %d" % [int(_seq[_sel_i].tr), float(_seq[_sel_i].td), int(_seq[_sel_i].get("cam", -1))]
 	elif _sel_kind == "title" and _sel_i >= 0 and _sel_i < _titles.size():
 		sig += " %d %.1f" % [int(_titles[_sel_i].style), float(_titles[_sel_i].d)]
+	elif _sel_kind == "segs":
+		sig += " %s" % str(_sel_segs)
+		for i: int in _sel_segs:
+			if i < _seq.size():
+				sig += " %d %d" % [int(_seq[i].tr), int(_seq[i].get("cam", -1))]
 	if sig == _insp_sig:
 		return
 	_insp_sig = sig
@@ -1612,6 +1682,43 @@ func _sync_inspector() -> void:
 			"The camera this clip starts on (cuts inside the clip still switch)", Callable(), "", _inspector)
 		cb.pressed.connect(func() -> void: _pick_clip_camera(i, cb))
 		_tool_button("Delete clip", "Takes this clip out of the video (Ctrl+Z brings it back)", func() -> void: _delete_seg(i), "Del", _inspector)
+	elif _sel_kind == "segs":
+		var picked := _sel_segs.duplicate()
+		var l := _label("%d CLIPS" % picked.size(), 11, ORANGE)
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_inspector.add_child(l)
+		var joins := picked.filter(func(i: int) -> bool: return i > 0)
+		if not joins.is_empty():
+			var tr0 := int(_seq[joins[0]].tr)
+			var same_tr := joins.all(func(i: int) -> bool: return int(_seq[i].tr) == tr0)
+			var tb := _tool_button("In: %s" % (TRANSITIONS[tr0] if same_tr else "mixed"),
+				"How each of these clips starts after the one before it", Callable(), "", _inspector)
+			tb.pressed.connect(func() -> void:
+				_popup_list(TRANSITIONS, tr0 if same_tr else -1, tb, func(k: int) -> void:
+					_push_undo()
+					for i: int in joins:
+						_seq[i].tr = k
+					_refresh_bar()))
+		var cam0 := int(_seq[picked[0]].get("cam", -1))
+		var same_cam := picked.all(func(i: int) -> bool: return int(_seq[i].get("cam", -1)) == cam0)
+		var cam_text: String = "mixed" if not same_cam else (CAMERAS[cam0] if cam0 >= 0 else "follow cuts")
+		var cb := _tool_button("Camera: %s" % cam_text, "The camera these clips start on (cuts inside them still switch)", Callable(), "", _inspector)
+		cb.pressed.connect(func() -> void:
+			var items: Array = CAMERAS.duplicate()
+			items.append("Follow cuts")
+			_popup_list(items, (cam0 if cam0 >= 0 else items.size() - 1) if same_cam else -1, cb, func(k: int) -> void:
+				_push_undo()
+				for i: int in picked:
+					if k >= CAMERAS.size():
+						_seq[i].erase("cam")
+					else:
+						_seq[i].cam = k
+				_cam_continuous = false
+				_refresh_bar()
+				_toast_show("Camera · %s · %d clips" % [items[k], picked.size()])))
+		_tool_button("Delete %d clips" % picked.size(), "Takes these clips out of the video (Ctrl+Z brings them back)",
+			func() -> void: _delete_segs(picked), "Del", _inspector)
+		_tool_button("Select none", "Clears the selection (Esc)", func() -> void: _select("", -1), "", _inspector)
 	elif _sel_kind == "title" and _sel_i >= 0 and _sel_i < _titles.size():
 		var t: Dictionary = _titles[_sel_i]
 		var l := _label("TITLE", 11, ORANGE)
@@ -1644,7 +1751,7 @@ func _sync_inspector() -> void:
 			_select("", -1)
 			_refresh_bar(), "Del", _inspector)
 	else:
-		var l := _label("Click a clip or title to change it  ·  drag clips to move them, their ends to trim them", 12, DIM)
+		var l := _label("Click a clip or title to change it  ·  drag a box (or Shift+drag) to select several, Ctrl+A all  ·  drag clips to move them, their ends to trim them", 12, DIM)
 		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		_inspector.add_child(l)
 
@@ -1768,7 +1875,7 @@ func _update_titles(rect: Rect2) -> void:
 ## A keyframe from what the camera shows now. Track keys stay where they are and turn to follow
 ## the rider; follow keys ride along with them; fixed keys don't move at all.
 func _add_key() -> void:
-	var key := _shots.make_key(_playhead, _key_mode, _camera.global_transform, _camera.fov, _subject)
+	var key := _shots.make_key(_playhead, _key_mode, _camera.global_transform, _camera.fov, _shots.steady_subject(_playhead))
 	_push_undo()
 	var replaced := _keys.any(func(k: Dictionary) -> bool: return absf(k.t - _playhead) <= 0.05)
 	_keys = _keys.filter(func(k: Dictionary) -> bool: return absf(k.t - _playhead) > 0.05)
@@ -1784,6 +1891,9 @@ func _add_key() -> void:
 func _delete_here() -> void:
 	if _editing and _sel_kind == "seg" and _sel_i >= 0:
 		_delete_seg(_sel_i)
+		return
+	if _editing and _sel_kind == "segs":
+		_delete_segs(_sel_segs.duplicate())
 		return
 	if _editing and _sel_kind == "title" and _sel_i >= 0:
 		_push_undo()
@@ -2208,6 +2318,11 @@ func _input(event: InputEvent) -> void:
 			return
 	if event is InputEventKey and event.pressed and not event.echo and event.ctrl_pressed and event.physical_keycode == KEY_Z:
 		_undo_edit()
+		get_viewport().set_input_as_handled()
+		return
+	if _editing and event is InputEventKey and event.pressed and not event.echo and event.ctrl_pressed \
+			and event.physical_keycode == KEY_A and not (get_viewport().gui_get_focus_owner() is LineEdit):
+		_select_segs(range(_seq.size()))             # Ctrl + A: every clip
 		get_viewport().set_input_as_handled()
 		return
 	var handled := true
@@ -3446,6 +3561,7 @@ func _refresh_bar() -> void:
 	_timeline.marks = _bar.trim
 	_timeline.sel_kind = _sel_kind
 	_timeline.sel_index = _sel_i
+	_timeline.multi = _sel_segs
 	_timeline.queue_redraw()
 	_sync_inspector()
 

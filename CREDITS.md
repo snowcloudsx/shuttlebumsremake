@@ -7,7 +7,9 @@
   Author: _TODO: author name and Sketchfab link_.
   Changes: rescaled to the game's bike geometry, split into moving parts (frame, swingarm,
   wheels, fork, bars, cranks, pedals), meshes simplified from ~597k to ~61k triangles, and
-  textures downsized and re-encoded as JPEG (`assets/v10/v10.glb`).
+  textures downsized and re-encoded as JPEG (`assets/v10/v10.glb`). The brand markings
+  (Santa Cruz, VPP, V10) were painted out and replaced with "SANTAS SHOES" in IBM Plex Sans
+  (`tools/rebrand_v10.gd` / `.py`, 2026-12-13).
 
 - **"Motocross Helmet (Final)"** by [Sharpsterman](https://sketchfab.com/Sharpsterman), from
   [Sketchfab](https://sketchfab.com/3d-models/motocross-helmet-final-b8487c414e6641eda2bb4c952d3772f7),

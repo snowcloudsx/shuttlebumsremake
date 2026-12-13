@@ -2,19 +2,19 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://b5xp3cenoxpca"
-path="res://.godot/imported/v10_frame_M_SantaCruzBadge_BaseColor.jpg-d033d8cf06674ea05ea094d7c377fd33.ctex"
+uid="uid://d1msmm4ueu2sk"
+path="res://.godot/imported/v10_M_Badge_normal.jpg-e23b933e2c9eb4024d93098a76f5fc07.ctex"
 metadata={
 "vram_texture": false
 }
 generator_parameters={
-"md5": "139d6cf81e0f7a813d863ff8afc1b6df"
+"md5": "5aeb4d9dd5ac0c1f2de4a820a6f6a9a5"
 }
 
 [deps]
 
-source_file="res://assets/v10/v10_frame_M_SantaCruzBadge_BaseColor.jpg"
-dest_files=["res://.godot/imported/v10_frame_M_SantaCruzBadge_BaseColor.jpg-d033d8cf06674ea05ea094d7c377fd33.ctex"]
+source_file="res://assets/v10/v10_M_Badge_normal.jpg"
+dest_files=["res://.godot/imported/v10_M_Badge_normal.jpg-e23b933e2c9eb4024d93098a76f5fc07.ctex"]
 
 [params]
 
