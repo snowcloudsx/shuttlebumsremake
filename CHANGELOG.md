@@ -1,5 +1,9 @@
 # Changelog
 
+## Build 202612130120 — deployed to production 2026-12-13 (Windows + Linux + web)
+
+- **Ultra lighting** (Settings > Graphics > Lighting, Standard / Ultra; desktop Forward+ only, the Ultra preset turns it on; `Graphics._apply_ultra`): SDFGI bounce light (sun only: the grey-violet sky tinted everything teal, so the sky fill stays Weather's ambient colour at 0.8), volumetric haze that takes the weather's fog colour and thickens in fog and rain, contact-hardening sun shadows (`light_angular_distance` 0.55) to 180 m, stronger SSAO, a sky-only bloom (HDR threshold 1.35), saturation +0.1. About 1 fps on the dev laptop's Intel HD 620: for real graphics cards. Settings saved on Ultra before this get Lighting Ultra.
+
 ## Build 202612122317 — deployed to production 2026-12-12 night (Windows + Linux + web)
 
 - **Trains fixed:** slot numbers arrive from JSON as floats, so nobody's turn matched and runs never reset (`TrainRun._ints()`).
