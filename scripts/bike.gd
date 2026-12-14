@@ -179,6 +179,8 @@ var analog_whips := false
 ## nose down with the lay-over (a turndown) instead of making the whip deeper. Works with both
 ## air control schemes (simple: the steer spin then only comes from steering the other way).
 var steer_turndowns := false
+const TURNDOWN_ROLL := 85.0      # deg laid over in a turndown
+const TURNDOWN_YAW := 80.0       # deg the front swings down (about the bike's own up axis, so laid flat it points down)
 ## Settings > Riding (each off / 100% = the handling as it was before them):
 ## Lip-loaded whips: a whip started on the lip (the last ~0.25 s on the ground) throws the bike
 ## into it at takeoff and keeps full authority in the air; started in the air, a whip has about
@@ -210,6 +212,7 @@ var grip_assist := false
 ## lean it into a gentle carve. Held into the pop, it preloads a flat whip.
 var side_weight := false
 var _side := 0.0                 # the hips now (-1 left .. 1 right), eased
+var _td_air := false             # a turndown was thrown this air (it snaps back quickly when let go)
 var _hips_out := 0.0             # 0..1 hips out of the turn now (more sideways grip: weight on the outside pedal)
 const WEIGHT_COM := 0.16          # m the centre of mass moves at full weight forward / back
 var in_weight := 0.0              # +1 = forward
@@ -854,6 +857,8 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 				# body english at takeoff: lean back lifts the nose, forward keeps it down
 				st.apply_torque_impulse(right * clampf(in_pitch - in_weight, -1.0, 1.0) * 7.0)
 		_was_airborne = airborne
+		if not airborne:
+			_td_air = false
 		var s_cmd := clampf(in_whip + in_rear_whip, -1.0, 1.0) if side_weight and not airborne else 0.0
 		_side = move_toward(_side, s_cmd, dt * 5.0)
 		var w_cmd := clampf(in_weight - in_pitch, -1.0, 1.0) if weight_shift and not airborne else 0.0
@@ -993,9 +998,16 @@ func _air_control(st: PhysicsDirectBodyState3D, fwd: Vector3, right: Vector3, up
 		# bars pushed down the way it's laid over: the nose swings round with the lay-over
 		# (simple air controls: steering the same way as the whip turns down instead of spinning;
 		# steering the other way still spins)
+		# (user's reference clip: laid flat first, ~85-90 deg, then the front wheel drops toward
+		# the ground until the bike is nearly upright on its nose from behind, rear wheel up)
 		var td := smoothstep(0.35, 0.9, absf(in_steer))
-		wanted_yaw = lerpf(wanted_yaw, signf(in_whip) * deg_to_rad(50.0), td)
-		wanted_roll = lerpf(wanted_roll, signf(in_whip) * deg_to_rad(60.0), td)
+		_td_air = _td_air or td > 0.5
+		var lvl_td := Vector3.UP - fwd * fwd.y
+		var roll_td := absf(lvl_td.normalized().signed_angle_to(up, fwd)) if lvl_td.length_squared() > 0.01 else 0.0
+		var drop := smoothstep(deg_to_rad(35.0), deg_to_rad(75.0), roll_td)     # the turn-down follows the lay-over
+		wanted_roll = lerpf(wanted_roll, signf(in_whip) * deg_to_rad(TURNDOWN_ROLL), td)
+		# (the same way a whip swings the nose: laid over, that's down toward the ground)
+		wanted_yaw = lerpf(wanted_yaw, -signf(in_whip) * deg_to_rad(lerpf(25.0, TURNDOWN_YAW, drop)), td)
 		if not beta_whip:
 			spin_mix *= 1.0 - td
 	wanted_roll *= auth
@@ -1031,13 +1043,13 @@ func _air_control(st: PhysicsDirectBodyState3D, fwd: Vector3, right: Vector3, up
 	if level_up.length_squared() > 0.01:
 		var roll := level_up.normalized().signed_angle_to(up, fwd)
 		# swinging back toward straight (input eased off) is slower than whipping out (user)
-		var roll_rate := AIR_WHIP_RATE if absf(wanted_roll) >= absf(roll) - 0.02 else AIR_WHIP_RETURN_RATE
+		var roll_rate := AIR_WHIP_RATE if absf(wanted_roll) >= absf(roll) - 0.02 else (AIR_WHIP_RATE if _td_air else AIR_WHIP_RETURN_RATE)
 		roll_goal = clampf((wanted_roll - roll) * 8.0 * whip_strength,
 			-roll_rate, roll_rate) * whip_assist
 	var yaw_goal := 0.0
 	if absf(yaw_off) < deg_to_rad(85.0):
 		var yaw_gain := 8.0 if settle_beta else 6.0
-		var yaw_rate := 3.0 if absf(wanted_yaw) >= absf(yaw_off) - 0.02 else AIR_YAW_RETURN_RATE
+		var yaw_rate := 3.0 if absf(wanted_yaw) >= absf(yaw_off) - 0.02 else (3.0 if _td_air else AIR_YAW_RETURN_RATE)
 		yaw_goal = clampf((wanted_yaw - yaw_off) * yaw_gain * whip_strength, -yaw_rate, yaw_rate) * whip_assist
 	yaw_goal = lerpf(yaw_goal, -spin_input * AIR_SPIN_RATE, spin_mix)
 

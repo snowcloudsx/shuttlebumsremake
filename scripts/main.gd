@@ -1368,7 +1368,10 @@ func _scenarios() -> Array:
 			return {"throttle": pedal.call(t, 3.4), "pop": t > 3.2 and t < 3.6, "whip": 1.0 if t > 2.8 and t < 3.6 else 0.0}},
 		{"name": "td_simple_whip", "dur": 6.0, "crash": null, "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "whip": 1.0 if t > 4.05 and t < 4.6 else 0.0}},
-		{"name": "td_simple", "set": {"steer_turndowns": true}, "dur": 6.0, "crash": null, "f": func(t: float) -> Dictionary:
+		{"name": "td_beta", "set": {"steer_turndowns": true, "beta_whip": true}, "dur": 6.0, "crash": null, "shots": [4.6], "f": func(t: float) -> Dictionary:
+			var on := t > 4.05 and t < 4.6
+			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "whip": 1.0 if on else 0.0, "steer": 1.0 if on else 0.0}},
+		{"name": "td_simple", "set": {"steer_turndowns": true}, "dur": 6.5, "crash": null, "shots": [4.6], "f": func(t: float) -> Dictionary:
 			var on := t > 4.05 and t < 4.6
 			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "whip": 1.0 if on else 0.0, "steer": 1.0 if on else 0.0}},
 		{"name": "td_simple_spin", "set": {"steer_turndowns": true}, "dur": 6.0, "crash": null, "f": func(t: float) -> Dictionary:
@@ -1486,7 +1489,7 @@ func _next_scenario() -> void:
 	reset_bike()
 	# Settings > Riding extras: off unless the scenario turns them on
 	var extras := {"weight_shift": false, "pump_pop": false, "lip_whips": false, "air_assist": 1.0, "landing_assist": 1.0,
-		"grip_assist": false, "side_weight": false, "steer_turndowns": false}
+		"grip_assist": false, "side_weight": false, "steer_turndowns": false, "beta_whip": false}
 	extras.merge(_sc[_sc_i].get("set", {}), true)
 	for k: String in extras:
 		bike.set(k, extras[k])
