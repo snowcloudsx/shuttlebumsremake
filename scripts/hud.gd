@@ -28,7 +28,34 @@ var settings := {
 	"qe_whips": true, "air_controls": true, "legacy_turning": false, "susp_preset": 1, "left_stick_lean": false, "steer_turndowns": false, "analog_whips": false, "build_whips": false, "invert_rear_stick": true, "music_app": false, "np_card": true, "xp_popups": true, "share_stats": true, "ghost": true, "online": true, "show_riders": true,
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true,
 	"pocket_pause": false, "misc_unlocked": false, "school_menu": false, "school_offered": false,
+	"ride_tweaks": 0,
 }
+
+## Riding > Bike > Tweaks: whole riding + controller setups in one pick. Each sets every key in
+## TWEAK_KEYS (anything not listed takes the default). Changing one of those keys by hand shows
+## "Custom". The pick isn't trusted from the save: it's worked out from the settings themselves.
+const TWEAK_KEYS := ["steer_sens", "whip_strength", "pop_strength", "air_controls", "legacy_turning",
+	"susp_preset", "invert_lean", "qe_whips", "analog_whips", "build_whips", "left_stick_lean",
+	"steer_turndowns", "invert_rear_stick", "vibration"]
+const TWEAKS := [
+	{"name": "Default", "desc": "The game as it comes.", "set": {}},
+	{"name": "Cobbo's tweaks", "desc": "Controller: simple air controls, analog whips, lean on the left stick, steer turndowns, vibration.",
+		"set": {"air_controls": false, "analog_whips": true, "left_stick_lean": true, "steer_turndowns": true, "vibration": true}},
+	{"name": "Snow's tweaks", "desc": "Keyboard: front / rear air controls, Q / E whips you hold to build.",
+		"set": {"air_controls": true, "qe_whips": true, "build_whips": true}},
+	{"name": "Flow", "desc": "Smooth and planted for cruising and carving: calmer steering, the softer Original suspension, steadier turning.",
+		"set": {"steer_sens": 0.85, "whip_strength": 0.9, "legacy_turning": true, "susp_preset": 0, "analog_whips": true}},
+	{"name": "Send it", "desc": "Big air and big whips: more pop, stronger whips, Stiff suspension, steer turndowns.",
+		"set": {"whip_strength": 1.35, "pop_strength": 1.25, "susp_preset": 2, "steer_turndowns": true, "analog_whips": true}},
+	{"name": "Beginner", "desc": "Forgiving: gentler steering and whips, simple air controls, keyboard whips that build up as you hold.",
+		"set": {"steer_sens": 0.85, "whip_strength": 0.8, "pop_strength": 0.9, "air_controls": false, "legacy_turning": true, "build_whips": true}},
+	{"name": "Controller pro", "desc": "Every controller option on: lean on the left stick, analog whips, steer turndowns, quicker steering.",
+		"set": {"steer_sens": 1.1, "left_stick_lean": true, "analog_whips": true, "steer_turndowns": true, "vibration": true}},
+]
+var _tweak_defaults := {}      # TWEAK_KEYS -> default value (taken before the save is loaded)
+var _tweak_option: OptionButton
+var _toggles := {}             # settings key -> its On / Off Button
+var _applying_tweaks := false
 
 ## True while the player is using a controller (last input came from a pad): the key hints
 ## show pad buttons. Starts true when a pad is plugged in.
@@ -80,6 +107,8 @@ var _telemetry_delay := 0.0
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	for k: String in TWEAK_KEYS:
+		_tweak_defaults[k] = settings[k]
 	settings.merge(Graphics.defaults(OS.has_feature("web")))
 	settings.merge(Weather.defaults())
 	settings.merge({"ed_fly_speed": 14.0, "ed_look_sens": 1.0, "ed_invert": false,
@@ -1423,6 +1452,12 @@ func _build_settings() -> void:
 
 	var gi := _group(list, "RIDING")
 	var p := _tab(pages, gi, "Bike", "How the bike handles")
+	var tw: Array = TWEAKS.map(func(t: Dictionary) -> String: return t["name"])
+	tw.append("Custom")
+	settings["ride_tweaks"] = _match_tweaks()
+	_tweak_option = _option(p, "Tweaks", "ride_tweaks", tw, _apply_tweaks,
+		"Whole riding and controller setups in one pick (they change settings here and in Controls, Options).\n"
+		+ "\n".join(TWEAKS.map(func(t: Dictionary) -> String: return t["name"] + ": " + t["desc"])))
 	_slider(p, "Steering", "steer_sens", 0.4, 1.6, 0.05, false, _times)
 	_slider(p, "Whip strength", "whip_strength", 0.4, 1.6, 0.05, false, _times)
 	_slider(p, "Pop strength", "pop_strength", 0.5, 1.6, 0.05, false, _times)
@@ -1901,11 +1936,58 @@ func _option(parent: Control, text: String, key: String, items: Array, on_change
 	_value_style(ob)
 	ob.item_selected.connect(func(i: int) -> void:
 		settings[key] = i
+		_tweak_touched(key)
 		on_change.call(i)
 		settings_changed.emit())
 	_setting_row(parent, text, hint, ob, ob)
 	_gfx_options[key] = ob
 	return ob
+
+
+## The Tweaks entry whose values the settings have now (TWEAKS.size() = Custom).
+func _match_tweaks() -> int:
+	for i in TWEAKS.size():
+		var want: Dictionary = TWEAKS[i]["set"]
+		var ok := true
+		for k: String in TWEAK_KEYS:
+			var v: Variant = want.get(k, _tweak_defaults.get(k, settings[k]))
+			if typeof(v) == TYPE_FLOAT or typeof(settings[k]) == TYPE_FLOAT:
+				ok = ok and is_equal_approx(float(settings[k]), float(v))
+			else:
+				ok = ok and settings[k] == v
+		if ok:
+			return i
+	return TWEAKS.size()
+
+
+func _apply_tweaks(i: int) -> void:
+	if i >= TWEAKS.size():
+		return                          # Custom: keep what's set
+	var want: Dictionary = TWEAKS[i]["set"]
+	_applying_tweaks = true
+	for k: String in TWEAK_KEYS:
+		var v: Variant = want.get(k, _tweak_defaults[k])
+		settings[k] = v
+		if _toggles.has(k):
+			var b: Button = _toggles[k]
+			b.set_pressed_no_signal(bool(v))
+			_toggle_text(b)
+		if _w_sliders.has(k):
+			var sl: HSlider = _w_sliders[k][0]
+			sl.set_value_no_signal(float(v))
+			(_w_sliders[k][1] as Label).text = (_w_sliders[k][2] as Callable).call(float(v))
+		if _gfx_options.has(k):
+			(_gfx_options[k] as OptionButton).select(int(v))
+	_applying_tweaks = false
+	_apply_visibility()
+
+
+## A riding / controller setting changed by hand: the Tweaks pick shows what it now matches.
+func _tweak_touched(key: String) -> void:
+	if _applying_tweaks or key not in TWEAK_KEYS or _tweak_option == null:
+		return
+	settings["ride_tweaks"] = _match_tweaks()
+	_tweak_option.select(int(settings["ride_tweaks"]))
 
 
 ## On / off: the value reads On or Off; clicking anywhere on the row flips it.
@@ -1916,9 +1998,11 @@ func _toggle(parent: Control, text: String, key: String, hint := "", on_change :
 	b.alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_value_style(b)
 	_toggle_text(b)
+	_toggles[key] = b
 	b.toggled.connect(func(on: bool) -> void:
 		_toggle_text(b)
 		settings[key] = on
+		_tweak_touched(key)
 		_apply_visibility()
 		if on_change.is_valid():
 			on_change.call()
@@ -1955,6 +2039,8 @@ func _slider(parent: Control, text: String, key: String, lo: float, hi: float, s
 	s.value_changed.connect(func(x: float) -> void:
 		var changed := not is_equal_approx(float(settings[key]), x)
 		settings[key] = x
+		if changed:
+			_tweak_touched(key)
 		val.text = f.call(x)
 		if gfx and changed:
 			_gfx_custom()
