@@ -5,6 +5,13 @@
 
 
 
+## Build 202612140529
+
+- **Turndowns reworked:** the bike lays flat first, then the front drops toward the landing, like the real thing. They no longer spin you round, and they snap back quickly when you let go.
+- **Steer turndowns now work with air controls off** (e.g. Cobbo's tweaks): whip + steer the same way turns down; steer the other way to spin.
+- **Side weight** (Settings > Riding > Bike, on in Tweaks > Sim): on the ground, move your hips with the whip controls. Hips out of a turn grip better on wet ground and snow, hips alone carve, and holding them to one side into a pop starts a flat whip.
+- **First person:** turndowns keep looking at the landing instead of straight down / backwards.
+
 ## Build 202612140429
 
 - **Grip assist** (Settings > Riding > Bike, on): stops you washing out in corners on wet ground, puddles and snow. The lean you can ask for is capped at what the tyres can hold right now (less while pedalling or braking hard). Dry riding is unchanged. Turn it off to wash out like real life.
