@@ -55,6 +55,10 @@ enum Style { GREEN_HILLS, RIDGELANDS, BADLANDS, FOREST }
 const STYLE_NAMES := ["Green Hills", "Ridgelands", "Badlands", "Forest"]
 const STYLE_KEYS := ["green_hills", "ridgelands", "badlands", "forest"]
 const STYLE_FLAG := 8          # the style is stored as (style << 3) in the save's flags byte (8 = Ridgelands)
+## Set in saves made since the 2026-12-14 Ridgelands (wider, lower ridges). A Ridgelands save
+## without it holds heights edited on the old ridges: loading it moves each edit onto the new
+## ground (see _migrate_ridge_edits). Older builds ignore the bit (style is read as & 3).
+const RIDGE_GEN2_FLAG := 32
 ## The map you start on with no save file (a new player, or after a reset of the default map).
 ## Green Hills before 2026-12-12. Main sets it back to Green Hills for autotests.
 static var default_style: int = Style.RIDGELANDS
@@ -116,6 +120,11 @@ var _b_hi := 1.0
 var _b_sub := FastNoiseLite.new()
 var _r_ridge := FastNoiseLite.new()
 var _r_warp := FastNoiseLite.new()
+var _r_spur := FastNoiseLite.new()
+var _ridge_legacy := false          # _ridge_raw / _ridgelands_heights: the pre-2026-12-14 ridges
+var _seed := 0
+var _r_lo := 0.0
+var _r_hi := 1.0
 var _has_ridge := true
 var has_roller_line := false
 var editor_data: Dictionary = {}
@@ -144,6 +153,7 @@ func generate(sd: int) -> void:
 	pm.bounce = 0.0
 	physics_material_override = pm
 	style = saved_style()
+	_seed = sd
 	_init_noise(sd)
 	_spawn_h = _raw_height(SPAWN.x, SPAWN.y)
 	heights.resize(N * N)
@@ -453,6 +463,11 @@ func far_height(x: float, z: float) -> float:
 			return _badlands_shape((_badlands_raw(x, z) - _b_lo) / (_b_hi - _b_lo))
 		Style.FOREST:
 			return _forest_shore(_forest_raw(x, z))
+		Style.RIDGELANDS:
+			# the same ridges on past the edge, at the height the map's edge eases down to
+			# (MapScenery's vista ring can grow them back toward full height further out)
+			var t := clampf((_ridge_raw(x, z) - _r_lo) / maxf(_r_hi - _r_lo, 0.001), 0.0, 1.0)
+			return pow(t, 1.5) * RIDGE_RELIEF * 0.35
 	return 0.0
 
 
@@ -461,44 +476,65 @@ func far_height(x: float, z: float) -> float:
 ## Big sweeping grass ridges: one broad ridged-noise layer for the main ridgelines, a finer one
 ## for the spurs (and the gullies between them) running down their flanks, domain-warped so they
 ## wander, lightly blurred so crests stay defined but round. Steep faces get bare dirt scars.
-const RIDGE_RELIEF := 95.0
+## The ridge field before scaling (also used past the map edge, see far_height).
+func _ridge_raw(x: float, z: float) -> float:
+	if _ridge_legacy:
+		var lx := x + _r_warp.get_noise_2d(x, z) * 60.0
+		var lz := z + _r_warp.get_noise_2d(x + 517.0, z - 211.0) * 60.0
+		var lm := _r_ridge.get_noise_2d(lx, lz)
+		var lf := smoothstep(-0.6, 0.2, lm) * (1.0 - smoothstep(0.75, 1.0, lm))
+		return lm + 0.28 * lf * _r_spur.get_noise_2d(lx, lz) + 0.35 * _n_big.get_noise_2d(x, z)
+	var wx := x + _r_warp.get_noise_2d(x, z) * 75.0
+	var wz := z + _r_warp.get_noise_2d(x + 517.0, z - 211.0) * 75.0
+	# ridged noise has knife crests: round them off (a soft max near the top) so the ridges are
+	# broad shoulders rather than peaks
+	var main := _r_ridge.get_noise_2d(wx, wz)
+	main = main - 0.22 * smoothstep(0.35, 1.0, main) * (main - 0.35)
+	# spurs only on the flanks: strongest part-way down, none on the valley floors
+	var flank := smoothstep(-0.6, 0.2, main) * (1.0 - smoothstep(0.75, 1.0, main))
+	return main + 0.2 * flank * _r_spur.get_noise_2d(wx, wz) + 0.35 * _n_big.get_noise_2d(x, z)
 
-func _ridgelands_heights(sd: int) -> void:
+
+const RIDGE_RELIEF := 58.0        # (95 until 2026-12-14; user: "wider, less tall")
+
+func _ridgelands_noise(sd: int) -> void:
 	_r_ridge.seed = sd + 11
 	_r_ridge.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	_r_ridge.fractal_type = FastNoiseLite.FRACTAL_RIDGED
-	_r_ridge.frequency = 0.0027
+	_r_ridge.frequency = 0.0027 if _ridge_legacy else 0.0019    # broad ridges: ~525 m apart (was 0.0027)
 	_r_ridge.fractal_octaves = 1
 	_r_warp.seed = sd + 12
 	_r_warp.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	_r_warp.fractal_type = FastNoiseLite.FRACTAL_FBM
-	_r_warp.frequency = 0.0035
+	_r_warp.frequency = 0.0035 if _ridge_legacy else 0.0026
 	_r_warp.fractal_octaves = 2
-	var spur := FastNoiseLite.new()
+	var spur := _r_spur
 	spur.seed = sd + 13
 	spur.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	spur.fractal_type = FastNoiseLite.FRACTAL_RIDGED
-	spur.frequency = 0.0095
+	spur.frequency = 0.0095 if _ridge_legacy else 0.0075
 	spur.fractal_octaves = 2
+
+
+func _ridgelands_heights(sd: int) -> void:
+	_ridgelands_noise(sd)
 	var lo := INF
 	var hi := -INF
 	for j in N:
 		var z := float(j) - HALF
 		for i in N:
 			var x := float(i) - HALF
-			var wx := x + _r_warp.get_noise_2d(x, z) * 60.0
-			var wz := z + _r_warp.get_noise_2d(x + 517.0, z - 211.0) * 60.0
-			var main := _r_ridge.get_noise_2d(wx, wz)
-			# spurs only on the flanks: strongest part-way down, none on the valley floors
-			var flank := smoothstep(-0.6, 0.2, main) * (1.0 - smoothstep(0.75, 1.0, main))
-			var h := main + 0.28 * flank * spur.get_noise_2d(wx, wz) + 0.35 * _n_big.get_noise_2d(x, z)
+			var h := _ridge_raw(x, z)
 			heights[j * N + i] = h
 			lo = minf(lo, h)
 			hi = maxf(hi, h)
+	_r_lo = lo
+	_r_hi = hi
 	for k in N * N:
 		var t := clampf((heights[k] - lo) / maxf(hi - lo, 0.001), 0.0, 1.0)   # (float32 rounding can dip below lo)
-		heights[k] = pow(t, 1.3) * RIDGE_RELIEF
-	heights = _blur2d(heights, N, 2, 2)
+		# valleys open out wide and flat-bottomed, the climb gets steeper toward the top
+		heights[k] = pow(t, 1.3) * 95.0 if _ridge_legacy else pow(t, 1.5) * RIDGE_RELIEF
+	heights = _blur2d(heights, N, 2, 2) if _ridge_legacy else _blur2d(heights, N, 3, 3)
 	# the map edge: ease the ground down so the hills fall away into the haze instead of ending
 	# in a cut-off cliff
 	for j in N:
@@ -506,11 +542,48 @@ func _ridgelands_heights(sd: int) -> void:
 			var e := mini(mini(i, j), mini(N - 1 - i, N - 1 - j))
 			var k := smoothstep(0.0, 70.0, float(e))
 			heights[j * N + i] = lerpf(heights[j * N + i] * 0.35, heights[j * N + i], k)
+	# the ground between the ridges: rolling knolls and hollows, and gullies cut down the flanks
+	# (deepest part-way down a slope, none on the crests or the valley floors)
+	var roll := FastNoiseLite.new()
+	roll.seed = sd + 15
+	roll.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	roll.fractal_type = FastNoiseLite.FRACTAL_FBM
+	roll.frequency = 0.011
+	roll.fractal_octaves = 3
+	var gully := FastNoiseLite.new()
+	gully.seed = sd + 16
+	gully.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	gully.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	gully.frequency = 0.011
+	gully.fractal_octaves = 2
+	var base := heights.duplicate()
+	var detail := PackedFloat32Array()
+	detail.resize(N * N)
+	for j in range(1, N - 1 if not _ridge_legacy else 1):     # (none on the old ridges)
+		var z := float(j) - HALF
+		for i in range(1, N - 1):
+			var x := float(i) - HALF
+			var k := j * N + i
+			var gx := (base[k + 1] - base[k - 1]) * 0.5
+			var gz := (base[k + N] - base[k - N]) * 0.5
+			var slope := sqrt(gx * gx + gz * gz)
+			var mid := smoothstep(0.08, 0.3, slope) * (1.0 - smoothstep(0.75, 0.95, base[k] / RIDGE_RELIEF))
+			# gullies run down the fall line: stretch the noise along the slope
+			var dn := Vector2(gx, gz) / slope if slope > 0.01 else Vector2.RIGHT
+			var q := Vector2(x, z)
+			var g := gully.get_noise_2d(q.dot(dn) * 0.35, q.dot(Vector2(-dn.y, dn.x)))
+			detail[k] = roll.get_noise_2d(x, z) * 2.2 * (1.0 - 0.6 * mid) - smoothstep(0.35, 1.0, g) * 2.6 * mid
+	# soft-sided: gullies are rounded swales, not cracks
+	detail = _blur2d(detail, N, 2, 2)
+	for k in N * N:
+		heights[k] += detail[k]
 	for j in N:
 		var z := float(j) - HALF
 		for i in N:
 			var x := float(i) - HALF
 			heights[j * N + i] += _n_mid.get_noise_2d(x, z) * 0.9 + _n_small.get_noise_2d(x, z) * 0.25
+	if _ridge_legacy:
+		return           # only the old shape is needed (_migrate_ridge_edits)
 	# bare scars where the grass can't hold on: the steepest faces, in patches
 	var scar := FastNoiseLite.new()
 	scar.seed = sd + 14
@@ -528,7 +601,7 @@ func _ridgelands_heights(sd: int) -> void:
 			var along := q.dot(dn) * 0.25
 			var across := q.dot(Vector2(-dn.y, dn.x))
 			var patch := smoothstep(0.3, 0.6, scar.get_noise_2d(along, across))
-			dirt[k] = smoothstep(0.8, 1.15, slope) * patch * 0.8
+			dirt[k] = smoothstep(0.5, 0.85, slope) * patch * 0.8     # (0.8..1.15 on the old, steeper ridges)
 
 
 ## Thin trails straight down the spines of the other peaks (the main one is carved after).
@@ -1774,7 +1847,7 @@ func save_edits() -> bool:
 	f.store_32(SAVE_VERSION)
 	f.store_32(N)
 	f.store_8(int(_has_ridge) | (int(has_roller_line) << 1) | (0 if _sparse_save else DENSE_SAVE)
-		| (style << 3))
+		| (style << 3) | RIDGE_GEN2_FLAG)
 	if _sparse_save:
 		var bytes := PackedByteArray()
 		bytes.resize(_modified.size() * 12)
@@ -1851,12 +1924,41 @@ func _load_sparse(f: FileAccess, flags: int, green_heights: PackedFloat32Array,
 		_carve_rollers()
 	if data is Dictionary:
 		editor_data = data
+	if style == Style.RIDGELANDS and (flags & RIDGE_GEN2_FLAG) == 0 and not changes.is_empty():
+		_migrate_ridge_edits(changes)
 	for index: int in changes:
 		var value: Vector2 = changes[index]
 		heights[index] = value.x
 		dirt[index] = value.y
 	_modified = changes
 	return true
+
+
+## Edits saved on the old (taller, narrower) Ridgelands hold absolute heights. Rebuild the old
+## ridge shape once, and move each edited cell by the same amount above / below it onto the new
+## ground, so jumps and builds keep their shape. Saved with RIDGE_GEN2_FLAG afterwards.
+func _migrate_ridge_edits(changes: Dictionary) -> void:
+	var keep_h := heights
+	var keep_d := dirt
+	var keep_lo := _r_lo
+	var keep_hi := _r_hi
+	heights = PackedFloat32Array()
+	heights.resize(N * N)
+	dirt = PackedFloat32Array()
+	dirt.resize(N * N)
+	_ridge_legacy = true
+	_ridgelands_heights(_seed)
+	_ridge_legacy = false
+	var old := heights
+	heights = keep_h
+	dirt = keep_d
+	_r_lo = keep_lo
+	_r_hi = keep_hi
+	_ridgelands_noise(_seed)             # back to the new ridges' noise settings (far_height)
+	for index: int in changes:
+		var v: Vector2 = changes[index]
+		changes[index] = Vector2(_original_heights[index] + (v.x - old[index]), v.y)
+	print("terrain: moved %d Ridgelands edits onto the new ridges" % changes.size())
 
 
 func _index_saved_changes() -> void:
@@ -1928,7 +2030,7 @@ static func _write_blank(st: int) -> void:
 		return
 	f.store_32(SAVE_VERSION)
 	f.store_32(N)
-	f.store_8(st << 3)
+	f.store_8((st << 3) | RIDGE_GEN2_FLAG)
 	f.store_32(0)
 	f.store_var({})
 	f.close()
