@@ -5,6 +5,13 @@
 
 
 
+## Build 202612140626
+
+- Real hands: the rider's gloves are now a real hand (five jointed fingers, knuckles, palm)
+  wrapped round the grip, with glove detail: suede palm, padded knuckles, grip dots on the
+  fingertips, ribbed cuff. Glove colour from the Garage still applies.
+- Forearm skin looks less like plastic.
+
 ## Build 202612140529
 
 - **Turndowns reworked:** the bike lays flat first, then the front drops toward the landing, like the real thing. They no longer spin you round, and they snap back quickly when you let go.
