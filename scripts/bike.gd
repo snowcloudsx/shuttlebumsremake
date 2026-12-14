@@ -196,6 +196,13 @@ const MANUAL_TOP_RATE := 0.35       # rad/s near and past the balance point (slo
 const MANUAL_RATE_GAIN := 700.0     # N·m per rad/s of rate error
 const MANUAL_SAVE_TQ := 260.0       # most the rider can hold back a nose that rises too fast
 const MANUAL_DAMP := 170.0          # N·m per rad/s, passive, while the front is up
+# nose manual (weight forward with the front wheel down): the same controller about the front axle
+const NOSE_LIFT_RATE := 1.1         # rad/s tail-up rate asked for low down
+const NOSE_TOP_RATE := 0.3          # near the balance point (front axle under the combined mass)
+const NOSE_TQ := 700.0              # most it drives the tail up with
+const NOSE_SAVE_TQ := 110.0         # most the rider can hold a tail that's going over (less than a manual:
+                                    # arms locked out over the bars have little to give)
+const NOSE_OVER := 28.0             # deg past the nose balance point: over the bars
 const RIDER_COM := Vector3(0, 0.60, 0.08)
 const RIDER_INERTIA := Vector3(16, 11, 13)
 const BIKE_MASS := 14.0
@@ -286,6 +293,7 @@ var lean_target := 0.0
 ## bike past the tyres' grip (up to SLIDE_LEAN), the rear steps out and scrubs speed; let go and
 ## it stands back up. Read by the body pose / dust.
 var slide := 0.0
+var _nose_manual := false          # rolling on the front wheel only (nose manual)
 var _prev_lv := Vector3.ZERO
 var _whip_pitch_lock := INF   # world pitch held while a whip swings back (INF = not holding)
 var _turn_lean := 0.0     # lean the bike's actual turn needs (from its sideways acceleration), smoothed
@@ -956,19 +964,38 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			var pitch_rate := av.dot(right)
 			var com_b := center_of_mass - hub_rear
 			var balance := atan2(-com_b.z, maxf(com_b.y + wheel_r, 0.1))
-			if pitch_g > deg_to_rad(4.0):
-				# the rider's own hips / arms soak up pitch motion while on the back wheel
+			var com_f := center_of_mass - hub_front
+			# nose manual balance: the combined mass straight over the front contact patch
+			var nose_balance := atan2(maxf(com_f.z, 0.02), maxf(com_f.y + wheel_r, 0.1))
+			var on_back: bool = pitch_g > deg_to_rad(4.0) and grounded[0] and not grounded[1]
+			var on_nose: bool = pitch_g < deg_to_rad(-4.0) and grounded[1] and not grounded[0]
+			if pitch_g > deg_to_rad(4.0) or on_nose:
+				# the rider's own hips / arms soak up pitch motion while on one wheel
 				st.apply_torque(right * -MANUAL_DAMP * pitch_rate)
-				if grounded[0] and not grounded[1]:
-					# the wheel ray runs along the bike's down axis, so nose-up it meets the ground
-					# R·sin(pitch) ahead of the real contact patch: put back the moment that loses,
-					# or the balance point never arrives
-					st.apply_torque(right * mass * 9.81 * wheel_r * sin(pitch_g))
+			if on_back or on_nose:
+				# the wheel ray runs along the bike's down axis, so on one wheel it meets the ground
+				# R·sin(pitch) off the real contact patch: put back the moment that loses, or the
+				# balance point never arrives (same sign both ways)
+				st.apply_torque(right * mass * 9.81 * wheel_r * sin(pitch_g))
+			_nose_manual = on_nose
+			# (the front ray runs along the bike's down axis: well past vertical-ish it loses the
+			# ground, so don't ask for contact, just that the rear's up and it was down a moment ago)
+			if not grounded[0] and since_ground < 0.25 and -pitch_g > nose_balance + deg_to_rad(NOSE_OVER):
+				_do_crash.call_deferred("Over the bars")
 			if in_pitch > 0.05:
 				var near := smoothstep(0.0, balance, pitch_g)
 				var want_rate := in_pitch * lerpf(MANUAL_LIFT_RATE, MANUAL_TOP_RATE, near)
 				var tp := clampf(MANUAL_RATE_GAIN * (want_rate - pitch_rate), -MANUAL_SAVE_TQ, 950.0)
 				st.apply_torque(right * tp)
+			elif in_pitch < -0.05 and grounded[1] and fwd_speed > 0.5:
+				# nose manual: the mirror of the manual, about the front axle. Weight forward lifts
+				# the rear at a rate, quick at first and slow near the balance point so it can be
+				# feathered there; hold on past it and you go over the bars. Ease off to set it down.
+				var nd := -pitch_g
+				var near_n := smoothstep(0.0, nose_balance, nd)
+				var want_n := in_pitch * lerpf(NOSE_LIFT_RATE, NOSE_TOP_RATE, near_n)    # (negative: nose down)
+				var tn := clampf(MANUAL_RATE_GAIN * (want_n - pitch_rate), -NOSE_TQ, NOSE_SAVE_TQ)
+				st.apply_torque(right * tn)
 			elif in_pitch < -0.05:
 				st.apply_torque(right * in_pitch * 380.0)
 			# pop load_t: rider drives the bike into the ground

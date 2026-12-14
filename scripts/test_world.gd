@@ -9,6 +9,8 @@ var spawns := {}          # name -> Transform3D (bike stands at origin, faces -Z
 var step_boxes: Array[AABB] = []
 const LEDGE_H := 0.45
 const LEDGE_FACE := 105.0
+const PAD_H := 0.22
+const PAD_LEN := 7.0
 const STAIR_RISE := 0.17
 const STAIR_RUN := 0.30     # the rock-step lane's ledges (tests measure tyre overlap)
 var _mat: StandardMaterial3D
@@ -102,6 +104,10 @@ func build() -> void:
 	# street (dirt jumper tests): a 45 cm ledge, face at z = LEDGE_FACE, 12 m long, along -Z at x = 110
 	_box(Vector3(6, LEDGE_H, 12), Transform3D(Basis(), Vector3(110, Y + LEDGE_H * 0.5, LEDGE_FACE - 6.0)))
 	spawns["ledge"] = _t(Vector3(110, Y, 140))
+	spawns["ledge_top"] = _t(Vector3(110, Y + LEDGE_H, LEDGE_FACE - 0.6))
+	# a manual pad (urban box): 22 cm high, 7 m long, face at z = LEDGE_FACE, at x = -160
+	_box(Vector3(3, PAD_H, PAD_LEN), Transform3D(Basis(), Vector3(-160, Y + PAD_H * 0.5, LEDGE_FACE - PAD_LEN * 0.5)))
+	spawns["pad"] = _t(Vector3(-160, Y, 125))
 	# a 6-stair: 1.02 m run-in platform ending at z = 100, then six 17 cm / 30 cm steps, at x = 140
 	_box(Vector3(6, 6 * STAIR_RISE, 50), Transform3D(Basis(), Vector3(140, Y + 3 * STAIR_RISE, 125)))
 	for k in 5:

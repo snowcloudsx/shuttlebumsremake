@@ -1486,6 +1486,8 @@ func _auto_drive(delta: float) -> void:
 	bike.in_weight = inp.get("weight", 0.0)
 	if bike.grounded[1] and not bike.grounded[0] and not bike.is_crashed:
 		_st["rear_up"] += delta
+	if bike.grounded[0] and not bike.grounded[1] and not bike.is_crashed:
+		_st["manual"] += delta
 	_st["min_pitch"] = minf(_st["min_pitch"], rad_to_deg(asin(clampf(-bike.global_basis.z.y, -1, 1))))
 	_st["slide"] = maxf(_st["slide"], bike.slide)
 	_st["turned"] += absf(bike.angular_velocity.y) * delta
@@ -1514,7 +1516,7 @@ func _auto_drive(delta: float) -> void:
 		print("%-18s %s  crashed=%-5s kmh_max=%5.1f air=%4.2f lean_max=%5.1f pitch_max=%5.1f yaw_max=%5.1f impact=%4.1f bottom_outs=%d%s" % [
 			sc["name"], ("PASS" if sc["crash"] != null else "INFO") if ok else "FAIL", str(bike.is_crashed), _st["max_v"] * 3.6, _st["max_air"],
 			_st["max_lean"], _st["max_pitch"], _st["max_yaw"], bike.peak_impact, bike.bottom_outs, ("  crash_t=%.2f" % _st["crash_t"]) if _st.has("crash_t") else ""]
-			+ "  rear_only=%.2f min_pitch=%.1f end_kmh=%.1f slide=%.2f turned=%.0f rise=%.2f end_rise=%.2f" % [_st["rear_up"], _st["min_pitch"], _st["end_v"] * 3.6, _st["slide"], rad_to_deg(_st["turned"]), _st["rise"], _st["end_rise"]])
+			+ "  rear_only=%.2f min_pitch=%.1f end_kmh=%.1f slide=%.2f turned=%.0f rise=%.2f end_rise=%.2f manual=%.2f" % [_st["rear_up"], _st["min_pitch"], _st["end_v"] * 3.6, _st["slide"], rad_to_deg(_st["turned"]), _st["rise"], _st["end_rise"], _st["manual"]])
 		_next_scenario()
 
 
@@ -1540,6 +1542,29 @@ func _bike_tests(pedal: Callable) -> Array:
 				return {"throttle": 0.3, "pop": z < 2.5 and z > 1.2}},
 			{"name": "b_carve_" + tag, "model": m, "dur": 10.0, "crash": null, "f": func(t: float) -> Dictionary:
 				return {"throttle": pedal.call(t, 10.0), "steer": (1.0 if fmod(t, 3.0) < 1.5 else -1.0) if t > 3.0 else 0.0}},
+			# nose manual on the flat: weight forward, feathered to hold the tail ~14 deg up
+			{"name": "b_nose_" + tag, "model": m, "dur": 9.0, "crash": null, "f": func(t: float) -> Dictionary:
+				var pg := rad_to_deg(asin(clampf(-bike.global_basis.z.y, -1, 1)))
+				return {"throttle": pedal.call(t, 2.4), "pitch": (-1.0 if pg > -14.0 else 0.0) if t > 2.6 else 0.0}},
+			# manual the pad: front up before the face, rear rolls up, hold it the length of the box
+			{"name": "b_padmanual_" + tag, "model": m, "spawn": "pad", "speed": 5.0, "dur": 8.0, "crash": null, "f": func(_t: float) -> Dictionary:
+				var pg := rad_to_deg(asin(clampf(-bike.global_basis.z.y, -1, 1)))
+				var z: float = bike.global_position.z - TestWorld.LEDGE_FACE
+				return {"pitch": (1.0 if pg < 18.0 else 0.0) if z < 4.0 and z > -TestWorld.PAD_LEN - 1.0 else 0.0}},
+			# hold the nose manual on past the balance point: over the bars
+			{"name": "b_noseover_" + tag, "model": m, "dur": 12.0, "crash": true, "f": func(t: float) -> Dictionary:
+				return {"throttle": pedal.call(t, 2.4), "pitch": -1.0 if t > 2.6 else 0.0}},
+			# manual, hop the back wheel up onto the pad from the manual, hold it on top
+			{"name": "b_padhop_" + tag, "model": m, "spawn": "pad", "speed": 5.0, "dur": 8.0, "crash": null, "f": func(_t: float) -> Dictionary:
+				var pg := rad_to_deg(asin(clampf(-bike.global_basis.z.y, -1, 1)))
+				var z: float = bike.global_position.z - TestWorld.LEDGE_FACE
+				var zr: float = z + bike.wheelbase * 0.5          # (rear axle, roughly)
+				return {"pitch": (1.0 if pg < 18.0 else 0.0) if z < 4.0 and z > -TestWorld.PAD_LEN - 1.0 else 0.0,
+					"pop": zr < 1.6 and zr > 0.9}},
+			# nose manual along the top of the 45 cm ledge and off the end
+			{"name": "b_ledgenose_" + tag, "model": m, "spawn": "ledge_top", "speed": 4.5, "dur": 7.0, "crash": null, "f": func(t: float) -> Dictionary:
+				var pg := rad_to_deg(asin(clampf(-bike.global_basis.z.y, -1, 1)))
+				return {"pitch": (-1.0 if pg > -12.0 else 0.0) if t > 0.3 and t < 2.4 else 0.0}},
 		])
 	return out
 
@@ -1576,7 +1601,7 @@ func _next_scenario() -> void:
 	if OS.get_cmdline_user_args().has("--verbose"):
 		print("start %s: mass=%.1f com=%s inertia=%s crashed=%s rider_vis=%s" % [_sc[_sc_i]["name"], bike.mass, bike.center_of_mass, bike.inertia, bike.is_crashed, bike.rider.visible])
 	_st = {"max_h": 0.0, "max_v": 0.0, "max_air": 0.0, "max_lean": 0.0, "max_pitch": -90.0, "max_yaw": 0.0,
-		"rear_up": 0.0, "min_pitch": 90.0, "slide": 0.0, "end_v": 0.0, "turned": 0.0,
+		"rear_up": 0.0, "manual": 0.0, "min_pitch": 90.0, "slide": 0.0, "end_v": 0.0, "turned": 0.0,
 		"y0": bike.global_position.y, "rise": 0.0, "end_rise": 0.0}
 
 
