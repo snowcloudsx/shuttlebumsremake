@@ -1786,7 +1786,7 @@ func _sync_inspector() -> void:
 	elif _sel_kind == "title" and _sel_i >= 0 and _sel_i < _titles.size():
 		sig += " %d %.1f" % [int(_titles[_sel_i].style), float(_titles[_sel_i].d)]
 	elif _sel_kind == "key" and _sel_i >= 0 and _sel_i < _keys.size():
-		sig += " %d %.2f %d" % [int(_keys[_sel_i].mode), float(_keys[_sel_i].t), _keys.size()]
+		sig += " %d %.2f %d %d" % [int(_keys[_sel_i].mode), float(_keys[_sel_i].t), _keys.size(), int(_keys[_sel_i].get("into", 0))]
 	elif _sel_kind == "segs":
 		sig += " %s" % str(_sel_segs)
 		for i: int in _sel_segs:
@@ -1817,6 +1817,11 @@ func _sync_inspector() -> void:
 			Callable(), "", _inspector)
 		mb.pressed.connect(func() -> void:
 			_popup_list(ReplayShots.KEY_NAMES, int(k.mode), mb, func(m: int) -> void: _set_key_mode(ki, m)))
+		var ib := _tool_button("Into: %s" % ReplayShots.INTO_NAMES[int(k.get("into", 0))],
+			"How the camera gets here from the keyframe before: Smooth curves through the keys, Linear goes straight at a steady speed, Instant holds the one before and cuts (teleports) here",
+			Callable(), "", _inspector)
+		ib.pressed.connect(func() -> void:
+			_popup_list(ReplayShots.INTO_NAMES, int(k.get("into", 0)), ib, func(m: int) -> void: _set_key_into(ki, m)))
 		_tool_button("Update to this view", "Moves this keyframe's camera to what the camera shows now (line it up with Fly cam first)",
 			func() -> void: _update_key(ki), "", _inspector)
 		_tool_button("‹ Key", "The keyframe before", func() -> void: _goto_key(-1), "", _inspector)
@@ -2041,6 +2046,9 @@ func _add_key() -> void:
 	var key := _shots.make_key(_playhead, _key_mode, _camera.global_transform, _camera.fov, _shots.steady_subject(_playhead))
 	_push_undo()
 	var replaced := _keys.any(func(k: Dictionary) -> bool: return absf(k.t - _playhead) <= 0.05)
+	for k: Dictionary in _keys:
+		if absf(k.t - _playhead) <= 0.05 and k.has("into"):
+			key["into"] = k.into
 	_keys = _keys.filter(func(k: Dictionary) -> bool: return absf(k.t - _playhead) > 0.05)
 	_keys.append(key)
 	_keys.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.t < b.t)
@@ -2092,6 +2100,8 @@ func _key_menu(i: int, at: Vector2) -> void:
 	if i < 0 or i >= _keys.size():
 		return
 	_select("key", i)
+	if _camera_i == CAM_FREE:
+		_fly_to_key(i)
 	_refresh_bar()
 	var pm := PopupMenu.new()
 	pm.add_theme_font_override("font", UiStyle.bold_font())
@@ -2100,12 +2110,18 @@ func _key_menu(i: int, at: Vector2) -> void:
 	for m in ReplayShots.KEY_NAMES.size():
 		pm.add_radio_check_item(ReplayShots.KEY_NAMES[m], m)
 		pm.set_item_checked(pm.get_item_index(m), m == int(_keys[i].mode))
+	pm.add_separator("Getting here")
+	for m in ReplayShots.INTO_NAMES.size():
+		pm.add_radio_check_item(ReplayShots.INTO_NAMES[m], 20 + m)
+		pm.set_item_checked(pm.get_item_index(20 + m), m == int(_keys[i].get("into", 0)))
 	pm.add_separator()
 	pm.add_item("Go to it", 10)
 	pm.add_item("Update to this view", 11)
 	pm.add_item("Delete", 12)
 	pm.id_pressed.connect(func(id: int) -> void:
-		if id < 10:
+		if id >= 20:
+			_set_key_into(i, id - 20)
+		elif id < 10:
 			_set_key_mode(i, id)
 		elif id == 10:
 			for q: float in _to_prog(float(_keys[i].t)):
@@ -2132,6 +2148,8 @@ func _set_key_mode(i: int, mode: int) -> void:
 	var subject := _shots.steady_subject(t)
 	var xf := _shots._key_xf(k, t, subject)
 	var nk := _shots.make_key(t, mode, xf, float(k.fov), subject)
+	if k.has("into"):
+		nk["into"] = k.into
 	_keys[i] = nk
 	_select("key", i)
 	_toast_show("Keyframe %d · %s" % [i + 1, ReplayShots.KEY_NAMES[mode]])
@@ -2145,10 +2163,40 @@ func _update_key(i: int) -> void:
 	_push_undo()
 	var k: Dictionary = _keys[i]
 	var t := float(k.t)
-	_keys[i] = _shots.make_key(t, int(k.mode), _camera.global_transform, _camera.fov, _shots.steady_subject(t))
+	var nk := _shots.make_key(t, int(k.mode), _camera.global_transform, _camera.fov, _shots.steady_subject(t))
+	if k.has("into"):
+		nk["into"] = k.into
+	_keys[i] = nk
 	_select("key", i)
 	_toast_show("Keyframe %d updated to this view" % (i + 1))
 	_refresh_bar()
+
+
+## How the camera gets to keyframe i from the one before: smooth, linear or instant (a cut).
+func _set_key_into(i: int, v: int) -> void:
+	if i < 0 or i >= _keys.size() or int(_keys[i].get("into", 0)) == v:
+		return
+	_push_undo()
+	_keys[i]["into"] = v
+	_select("key", i)
+	_toast_show("Keyframe %d · %s%s" % [i + 1, ReplayShots.INTO_NAMES[v],
+		" (cuts here from the keyframe before)" if v == ReplayShots.Into.INSTANT else ""])
+	_refresh_bar()
+
+
+## Free cam: stand exactly where keyframe i's camera is, at its moment (to adjust it, then
+## "Update to this view").
+func _fly_to_key(i: int) -> void:
+	var k: Dictionary = _keys[i]
+	var t := float(k.t)
+	_set_playing(false)
+	for q: float in _to_prog(t):
+		_seek_prog(q)
+		break
+	_free_xf = _shots._key_xf(k, t, _shots.steady_subject(t))
+	if not _lens_is_focal():
+		_free_fov = float(k.fov)
+	_toast_show("At keyframe %d · fly to adjust, then Update to this view" % (i + 1))
 
 
 func _delete_key(i: int) -> void:
@@ -3795,7 +3843,7 @@ func _refresh_bar() -> void:
 		var k: Dictionary = _keys[ki]
 		for p: float in _to_prog(float(k.t)):
 			keys.append({"t": p, "i": ki})
-			tl_keys.append({"p": p, "i": ki, "mode": int(k.mode)})
+			tl_keys.append({"p": p, "i": ki, "mode": int(k.mode), "into": int(k.get("into", 0))})
 	var events: Array = []
 	for e: Dictionary in _shots.events:
 		if e.kind == "jump":

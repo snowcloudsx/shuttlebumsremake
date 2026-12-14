@@ -20,6 +20,11 @@ const MIN_AIR := 0.35            # s in the air before it counts as a jump
 
 enum Key { FIXED, TRACK, FOLLOW }
 const KEY_NAMES := ["Fixed", "Track rider", "Follow rider"]
+## How the camera gets to a keyframe from the one before ("into" in the key; missing = smooth):
+## smooth = the curve through all the keys, linear = straight there at a steady speed,
+## instant = it holds the keyframe before, then cuts (teleports) to this one at its time.
+enum Into { SMOOTH, LINEAR, INSTANT }
+const INTO_NAMES := ["Smooth", "Linear", "Instant"]
 
 var runs: Array = []             # RideReplay.Run (frames: Array[Frame])
 var starts: Array[float] = []
@@ -448,11 +453,29 @@ func keyframed(keys: Array, t: float, subject: Vector3, subject_at: Callable = C
 	var b: Dictionary = keys[i + 1]
 	var dt := maxf(float(b.t) - float(a.t), 0.001)
 	var u := clampf((t - float(a.t)) / dt, 0.0, 1.0)
+	var into := int(b.get("into", Into.SMOOTH))
+	if into == Into.INSTANT:
+		return {"xf": _key_xf(a, t, subject), "fov": a.fov}
+	if into == Into.LINEAR:
+		var la := _key_xf(a, t, subject)
+		var lb := _key_xf(b, t, subject)
+		var lpos := la.origin.lerp(lb.origin, u)
+		var lh := lb.origin - la.origin
+		lh.y = 0.0
+		lh = lh.normalized() if lh.length_squared() > 1e-6 else Vector3.FORWARD
+		var loa := _key_framing(a, la, subject, subject_at, lh)
+		var lob := _key_framing(b, lb, subject, subject_at, lh)
+		var loff := loa.slerp(lob if loa.dot(lob) >= 0.0 else -lob, u).normalized()
+		return {"xf": Transform3D(Basis((_aim(lpos, subject, lh) * loff).normalized()), lpos),
+			"fov": lerpf(float(a.fov), float(b.fov), u)}
 	# the keys either side; at the ends the far key mirrored, so the move starts / ends at rest
-	var pre: Dictionary = keys[i - 1] if i > 0 else b
-	var post: Dictionary = keys[i + 2] if i + 2 < n else a
-	var pre_t := float(pre.t) - float(a.t) if i > 0 else -dt
-	var post_t := float(post.t) - float(a.t) if i + 2 < n else 2.0 * dt
+	# (a cut is an end too: the curve doesn't bend toward a view it teleports from / to)
+	var has_pre := i > 0 and int(a.get("into", Into.SMOOTH)) != Into.INSTANT
+	var has_post := i + 2 < n and int(keys[i + 2].get("into", Into.SMOOTH)) != Into.INSTANT
+	var pre: Dictionary = keys[i - 1] if has_pre else b
+	var post: Dictionary = keys[i + 2] if has_post else a
+	var pre_t := float(pre.t) - float(a.t) if has_pre else -dt
+	var post_t := float(post.t) - float(a.t) if has_post else 2.0 * dt
 	pre_t = minf(pre_t, -0.001)
 	post_t = maxf(post_t, dt + 0.001)
 	var xa := _key_xf(a, t, subject)

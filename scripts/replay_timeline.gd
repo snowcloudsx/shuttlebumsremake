@@ -7,7 +7,8 @@ extends Control
 ##   V1     the clips (each a part of a run), transitions on the joins, jumps and crashes inside
 ##   CAM    which camera films each part (click one to change it)
 ##   KEY    camera keyframes: click one to select it (the inspector edits it), drag it to move it
-##          in time, right-click for its menu
+##          in time, right-click for its menu. Diamonds: the camera moves there; squares: it cuts
+##          there (Instant)
 ##   FX     slow motion
 ##   T1     titles
 ##
@@ -437,15 +438,25 @@ func _draw() -> void:
 	# KEY: camera keyframes, the move between them as a line, coloured by kind
 	var y5 := _row_y(5)
 	var ky := y5 + KEY_H * 0.5
+	# the move between keys: a soft line (smooth), a solid one (linear), none but a cut mark (instant)
 	for j in range(1, keys.size()):
 		if int(keys[j].i) == int(keys[j - 1].i) + 1:
-			draw_line(Vector2(_x(float(keys[j - 1].p)), ky), Vector2(_x(float(keys[j].p)), ky), Color(KEY_COLORS[0], 0.4), 2.0)
+			var xa := _x(float(keys[j - 1].p))
+			var xb := _x(float(keys[j].p))
+			match int(keys[j].get("into", 0)):
+				0: draw_line(Vector2(xa, ky), Vector2(xb, ky), Color(KEY_COLORS[0], 0.4), 2.0)
+				1: draw_line(Vector2(xa, ky), Vector2(xb, ky), Color(KEY_COLORS[0], 0.8), 1.0)
+				2:
+					draw_dashed_line(Vector2(xa, ky), Vector2(xb, ky), Color(DIM, 0.5), 1.0, 4.0)
 	for k: Dictionary in keys:
 		var x := _x(float(k.p))
 		var sel := sel_kind == "key" and sel_index == int(k.i)
 		var r := 8.0 if sel else 6.0
 		var c: Color = KEY_COLORS[clampi(int(k.mode), 0, KEY_COLORS.size() - 1)]
 		var pts := PackedVector2Array([Vector2(x, ky - r), Vector2(x + r, ky), Vector2(x, ky + r), Vector2(x - r, ky)])
+		if int(k.get("into", 0)) == 2:         # instant: a square, the camera cuts here
+			r *= 0.8
+			pts = PackedVector2Array([Vector2(x - r, ky - r), Vector2(x + r, ky - r), Vector2(x + r, ky + r), Vector2(x - r, ky + r)])
 		draw_colored_polygon(pts, c)
 		if sel:
 			pts.append(pts[0])
