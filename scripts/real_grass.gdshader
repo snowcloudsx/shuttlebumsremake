@@ -11,6 +11,7 @@ uniform float radius = 20.0;
 uniform float inner = 0.0;          // this ring's part of the field
 uniform float outer = 20.0;
 uniform float cell = 0.4;
+uniform float spread = 1.0;         // clump width (bigger in the sparse outer rings)
 uniform float height_scale = 0.3;
 uniform float half = 256.0;
 uniform float n = 513.0;
@@ -49,13 +50,12 @@ void vertex() {
 	float on_grass = 1.0 - smoothstep(0.12, 0.3, f.g);
 	float keep = step(h3, mix(0.8, 1.0, clump) * mix(0.3, 1.0, edge)) * on_grass * in_ring;
 	float size = height_scale * (0.55 + 0.9 * h2 * h2) * mix(0.7, 1.25, clump) * mix(0.15, 1.0, edge) * keep;
-	size *= cell / 0.3;                 // the sparser ring's clumps are bigger, to cover the same
 	float a = h1 * 6.2832 + h3 * 3.0;
 	mat2 rot = mat2(vec2(cos(a), sin(a)), vec2(-sin(a), cos(a)));
 	vec3 v = VERTEX;
 	v.xz = rot * v.xz;
 	v *= size;                                // (the clump mesh is about one unit tall)
-	v.xz *= mix(1.0, 1.5, clump);
+	v.xz *= mix(1.0, 1.5, clump) * spread;
 	// wind: tips sway in slow gusts that roll across the field
 	float bend = UV.y * UV.y;
 	float gust = sin(TIME * 1.3 + p.x * 0.21 + p.y * 0.13) * 0.5 + 0.5;

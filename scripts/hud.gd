@@ -2062,6 +2062,7 @@ func _build_graphics(parent: Control) -> void:
 			"Ultra: light that bounces off the ground, sun shafts through haze, soft shadows and a gentle bloom. Needs a strong graphics card.")
 	_toggle(parent, "Dust roosts", "dust_roost", "Dirt sprays off the rear tyre in hard turns.")
 	if not web:
+		_toggle(parent, "Grass", "gfx_grass", "Real life style: real grass blades out to 40 m round you (20 m on Low). Off for more frames per second.")
 		_toggle(parent, "VSync", "gfx_vsync")
 		_option(parent, "FPS limit", "gfx_fps", Graphics.FPS, func(_i: int) -> void: pass)
 	else:
