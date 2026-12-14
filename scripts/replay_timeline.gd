@@ -6,6 +6,8 @@ extends Control
 ##   ruler  time marks, the in / out marks of a selection
 ##   V1     the clips (each a part of a run), transitions on the joins, jumps and crashes inside
 ##   CAM    which camera films each part (click one to change it)
+##   KEY    camera keyframes: click one to select it (the inspector edits it), drag it to move it
+##          in time, right-click for its menu
 ##   FX     slow motion
 ##   T1     titles
 ##
@@ -24,6 +26,9 @@ signal seg_trimmed(index: int, side: int, dp: float) # side -1 start, 1 end; dp 
 signal edit_finished                                  # after a drag (one undo step per drag)
 signal title_changed(index: int, t: float, d: float)
 signal cam_clicked(cut_index: int, p: float, at: Vector2)
+signal key_moved(index: int, p: float)              # a keyframe dragged to video time p (live)
+signal key_drag_done
+signal key_menu(index: int, at: Vector2)            # right-click on a keyframe
 
 const GUTTER := 48.0
 const RULER_H := 20.0
@@ -31,6 +36,13 @@ const V1_H := 50.0
 const CAM_H := 24.0
 const FX_H := 14.0
 const T1_H := 24.0
+const KEY_H := 20.0
+## Rows top to bottom (row ids: 0 ruler, 1 V1, 2 CAM, 5 KEY, 3 FX, 4 T1)
+const ROWS := [0, 1, 2, 5, 3, 4]
+const ROW_H := {0: RULER_H, 1: V1_H, 2: CAM_H, 5: KEY_H, 3: FX_H, 4: T1_H}
+const ROW_NAMES := {1: "V1", 2: "CAM", 5: "KEY", 3: "FX", 4: "T1"}
+const KEY_COLORS := [Color("#4fd6c4"), Color("#7fe7a0"), Color("#ffd166")]   # fixed, track rider, follow rider
+const KEY_PX := 8.0                      # grab distance for a keyframe
 const GAP := 4.0
 const EDGE_PX := 7.0                     # grab distance for a clip's / title's ends
 const MIN_LEN := 0.25                    # s, the shortest clip or title
@@ -52,6 +64,7 @@ var cams: Array = []        # [{p0, p1, name, cut}] cut = index into the cuts (-
 var slows: Array = []       # [Vector2(p0, p1)]
 var titles: Array = []      # [{p0, p1, text}]
 var events: Array = []      # [{p0, p1, kind}]
+var keys: Array = []        # [{p, i (index into RideReplay._keys), mode}]
 var graph := PackedVector2Array()   # (p, 0..1 speed)
 var marks := Vector2(-1, -1)
 var sel_kind := ""
@@ -81,7 +94,7 @@ func _ready() -> void:
 	clip_contents = true
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	focus_mode = Control.FOCUS_NONE
-	custom_minimum_size.y = RULER_H + V1_H + CAM_H + FX_H + T1_H + GAP * 4 + 4
+	custom_minimum_size.y = RULER_H + V1_H + CAM_H + KEY_H + FX_H + T1_H + GAP * 5 + 4
 	_font = UiStyle.body_font()
 
 
@@ -98,17 +111,30 @@ func _p(x: float) -> float:
 
 
 func _row_y(row: int) -> float:
-	var ys := [0.0, RULER_H + GAP, RULER_H + V1_H + GAP * 2, RULER_H + V1_H + CAM_H + GAP * 3,
-		RULER_H + V1_H + CAM_H + FX_H + GAP * 4]
-	return ys[row]
+	var y := 0.0
+	for r: int in ROWS:
+		if r == row:
+			return y
+		y += float(ROW_H[r]) + (GAP if r != 0 else GAP)
+	return y
 
 
 func _row_at(y: float) -> int:
-	var hs := [RULER_H, V1_H, CAM_H, FX_H, T1_H]
-	for r in 5:
-		if y >= _row_y(r) and y < _row_y(r) + hs[r] + GAP:
+	for r: int in ROWS:
+		if y >= _row_y(r) and y < _row_y(r) + float(ROW_H[r]) + GAP:
 			return r
 	return -1
+
+
+func _key_at(x: float) -> int:
+	var best := -1
+	var bd := KEY_PX
+	for j in keys.size():
+		var d := absf(_x(float(keys[j].p)) - x)
+		if d <= bd:
+			bd = d
+			best = j
+	return best
 
 
 ## Keep the playhead in view while it plays (zoomed in only).
@@ -135,11 +161,22 @@ func _gui_input(event: InputEvent) -> void:
 		queue_redraw()
 		accept_event()
 		return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed \
+			and _row_at(event.position.y) == 5:
+		var kj := _key_at(event.position.x)
+		if kj >= 0:
+			selected.emit("key", int(keys[kj].i))
+			key_menu.emit(int(keys[kj].i), get_global_transform() * event.position)
+		accept_event()
+		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
 			_press(event.position, event.shift_pressed, event.ctrl_pressed or event.meta_pressed)
 		else:
-			if _drag in ["seg", "seg_edge", "title", "title_edge"] and _drag_moved:
+			if _drag == "key":
+				if _drag_moved:
+					key_drag_done.emit()
+			elif _drag in ["seg", "seg_edge", "title", "title_edge"] and _drag_moved:
 				if _drag == "seg" and _group:
 					var to := _drop_index(_drag_p)
 					if not (to >= multi[0] and to <= multi[-1] + 1 and multi.size() == multi[-1] - multi[0] + 1):
@@ -215,6 +252,14 @@ func _press(pos: Vector2, shift := false, ctrl := false) -> void:
 			if p >= c.p0 and p < c.p1:
 				cam_clicked.emit(int(c.cut), p, get_global_transform() * pos)
 				return
+	elif row == 5:
+		var kj := _key_at(pos.x)
+		if kj >= 0:
+			_drag = "key"
+			_drag_i = int(keys[kj].i)
+			selected.emit("key", _drag_i)
+			seek.emit(float(keys[kj].p))
+			return
 	elif row == 4:
 		for i in titles.size():
 			var tt: Dictionary = titles[i]
@@ -230,7 +275,7 @@ func _press(pos: Vector2, shift := false, ctrl := false) -> void:
 				_drag_i = i
 				selected.emit("title", i)
 				return
-	if row in [1, 3, 4] or (row == -1 and pos.y > RULER_H):
+	if row in [1, 3, 4, 5] or (row == -1 and pos.y > RULER_H):
 		_start_box(pos)                          # an empty spot: a click seeks, a drag selects clips
 		return
 	selected.emit("", -1)
@@ -283,6 +328,8 @@ func _motion(pos: Vector2) -> void:
 			seek.emit(p)
 		"seg_edge":
 			seg_trimmed.emit(_drag_i, _drag_side, p - _drag_from)
+		"key":
+			key_moved.emit(_drag_i, p)
 		"title":
 			var tt: Dictionary = titles[_drag_i]
 			var d: float = tt.p1 - tt.p0
@@ -308,12 +355,11 @@ func _draw() -> void:
 	var fs := 13
 	draw_rect(Rect2(0, 0, w, size.y), Color(0, 0, 0, 0.25))
 	# track names
-	var names := ["", "V1", "CAM", "FX", "T1"]
-	var hs := [RULER_H, V1_H, CAM_H, FX_H, T1_H]
-	for r in range(1, 5):
+	for r: int in ROW_NAMES:
 		var y := _row_y(r)
-		draw_rect(Rect2(GUTTER, y, w - GUTTER, hs[r]), Color(1, 1, 1, 0.05))
-		draw_string(_font, Vector2(8, y + hs[r] * 0.5 + 5), names[r], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, DIM)
+		var h: float = ROW_H[r]
+		draw_rect(Rect2(GUTTER, y, w - GUTTER, h), Color(1, 1, 1, 0.05))
+		draw_string(_font, Vector2(8, y + h * 0.5 + 5), ROW_NAMES[r], HORIZONTAL_ALIGNMENT_LEFT, -1, fs, DIM)
 	# ruler: a mark every 1 / 2 / 5 / 10 / 30 / 60 s, whichever fits
 	var step := 1.0
 	for s: float in [0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0]:
@@ -388,6 +434,22 @@ func _draw() -> void:
 		var x1 := _x(c.p1)
 		draw_rect(Rect2(x0 + 1, y2, maxf(x1 - x0 - 2, 1.0), CAM_H), Color(CAM_COLORS[i % CAM_COLORS.size()], 0.8))
 		draw_string(_font, Vector2(x0 + 5, y2 + 16), String(c.name), HORIZONTAL_ALIGNMENT_LEFT, maxf(x1 - x0 - 8, 1.0), 11, TEXT)
+	# KEY: camera keyframes, the move between them as a line, coloured by kind
+	var y5 := _row_y(5)
+	var ky := y5 + KEY_H * 0.5
+	for j in range(1, keys.size()):
+		if int(keys[j].i) == int(keys[j - 1].i) + 1:
+			draw_line(Vector2(_x(float(keys[j - 1].p)), ky), Vector2(_x(float(keys[j].p)), ky), Color(KEY_COLORS[0], 0.4), 2.0)
+	for k: Dictionary in keys:
+		var x := _x(float(k.p))
+		var sel := sel_kind == "key" and sel_index == int(k.i)
+		var r := 8.0 if sel else 6.0
+		var c: Color = KEY_COLORS[clampi(int(k.mode), 0, KEY_COLORS.size() - 1)]
+		var pts := PackedVector2Array([Vector2(x, ky - r), Vector2(x + r, ky), Vector2(x, ky + r), Vector2(x - r, ky)])
+		draw_colored_polygon(pts, c)
+		if sel:
+			pts.append(pts[0])
+			draw_polyline(pts, TEXT, 2.0)
 	# FX: slow motion
 	var y3 := _row_y(3)
 	for s: Vector2 in slows:

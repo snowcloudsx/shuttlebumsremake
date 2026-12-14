@@ -201,6 +201,9 @@ class Run:
 ## slow motion and the trim range. Click / drag scrubs.
 class TimelineBar extends Control:
 	signal seek(t: float)
+	signal key_moved(index: int, t: float)     # a keyframe diamond dragged (index into RideReplay._keys)
+	signal key_drag_done
+	signal key_menu(index: int, at: Vector2)
 	var total := 1.0
 	var playhead := 0.0
 	var run_starts: Array[float] = []
@@ -213,13 +216,62 @@ class TimelineBar extends Control:
 	var keys: Array = []
 	var graph := PackedVector2Array()       # (t, 0..1 speed) samples
 	var loop := false
+	var sel_key := -1                       # highlighted keyframe (index into RideReplay._keys)
+	var _key_drag := -1
+	var _key_dragged := false
+
+	## The keyframe diamond under a point (they sit above the bar), or -1.
+	func _key_at(pos: Vector2) -> int:
+		var mid := size.y * 0.5 + 4.0
+		if pos.y > mid - 6.0:
+			return -1
+		var best := -1
+		var bd := 8.0
+		for k: Dictionary in keys:
+			var d := absf(_x(float(k.t)) - pos.x)
+			if d <= bd:
+				bd = d
+				best = int(k.i)
+		return best
 
 	func _gui_input(event: InputEvent) -> void:
+		var t: float = clampf(event.position.x / maxf(size.x, 1.0), 0.0, 1.0) * total if event is InputEventMouse else 0.0
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+			var ki := _key_at(event.position)
+			if ki >= 0:
+				key_menu.emit(ki, get_global_transform() * event.position)
+				accept_event()
+			return
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				_key_drag = _key_at(event.position)
+				_key_dragged = false
+				if _key_drag >= 0:
+					sel_key = _key_drag
+					for k: Dictionary in keys:
+						if int(k.i) == _key_drag:
+							seek.emit(float(k.t))
+					accept_event()
+					return
+			elif _key_drag >= 0:
+				if _key_dragged:
+					key_drag_done.emit()
+				_key_drag = -1
+				accept_event()
+				return
+		if event is InputEventMouseMotion and _key_drag >= 0 and (event.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
+			_key_dragged = true
+			key_moved.emit(_key_drag, t)
+			accept_event()
+			return
 		var press: bool = event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed
 		var drag: bool = event is InputEventMouseMotion and (event.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0
 		if press or drag:
-			seek.emit(clampf(event.position.x / maxf(size.x, 1.0), 0.0, 1.0) * total)
+			seek.emit(t)
 			accept_event()
+		if event is InputEventMouseMotion:
+			# a hand over a diamond: it can be dragged
+			mouse_default_cursor_shape = Control.CURSOR_DRAG if _key_at(event.position) >= 0 else Control.CURSOR_ARROW
 
 	func _x(t: float) -> float:
 		return clampf(t / maxf(total, 0.001), 0.0, 1.0) * size.x
@@ -255,8 +307,13 @@ class TimelineBar extends Control:
 				Vector2(x, mid - 8)]), Color("#3d8bff"))
 		for k: Dictionary in keys:
 			var x := _x(k.t)
-			draw_colored_polygon(PackedVector2Array([Vector2(x, mid - 19), Vector2(x + 5, mid - 14), Vector2(x, mid - 9),
-				Vector2(x - 5, mid - 14)]), Color("#4fd6c4"))
+			var r := 7.0 if int(k.get("i", -1)) == sel_key else 5.0
+			var pts := PackedVector2Array([Vector2(x, mid - 14 - r), Vector2(x + r, mid - 14), Vector2(x, mid - 14 + r),
+				Vector2(x - r, mid - 14)])
+			draw_colored_polygon(pts, Color("#4fd6c4"))
+			if r > 5.0:
+				pts.append(pts[0])
+				draw_polyline(pts, Color.WHITE, 1.5)
 		if keys.size() > 1:
 			draw_line(Vector2(_x(keys[0].t), mid - 14), Vector2(_x(keys[-1].t), mid - 14), Color("#4fd6c4", 0.45), 2.0)
 		# removed sections: dark red, struck through
@@ -1468,6 +1525,9 @@ func _build_editor(col: VBoxContainer) -> void:
 		_titles[i].d = d
 		_refresh_bar())
 	_timeline.cam_clicked.connect(_cam_block_clicked)
+	_timeline.key_moved.connect(_key_dragged)
+	_timeline.key_drag_done.connect(_key_drag_finished)
+	_timeline.key_menu.connect(_key_menu)
 	_inspector = HFlowContainer.new()
 	_inspector.add_theme_constant_override("h_separation", 5)
 	_inspector.add_theme_constant_override("v_separation", 5)
@@ -1725,6 +1785,8 @@ func _sync_inspector() -> void:
 		sig += " %d %.2f %d" % [int(_seq[_sel_i].tr), float(_seq[_sel_i].td), int(_seq[_sel_i].get("cam", -1))]
 	elif _sel_kind == "title" and _sel_i >= 0 and _sel_i < _titles.size():
 		sig += " %d %.1f" % [int(_titles[_sel_i].style), float(_titles[_sel_i].d)]
+	elif _sel_kind == "key" and _sel_i >= 0 and _sel_i < _keys.size():
+		sig += " %d %.2f %d" % [int(_keys[_sel_i].mode), float(_keys[_sel_i].t), _keys.size()]
 	elif _sel_kind == "segs":
 		sig += " %s" % str(_sel_segs)
 		for i: int in _sel_segs:
@@ -1744,7 +1806,23 @@ func _sync_inspector() -> void:
 	var gap := Control.new()
 	gap.custom_minimum_size.x = 14
 	_inspector.add_child(gap)
-	if _sel_kind == "seg" and _sel_i >= 0 and _sel_i < _seq.size():
+	if _sel_kind == "key" and _sel_i >= 0 and _sel_i < _keys.size():
+		var ki := _sel_i
+		var k: Dictionary = _keys[ki]
+		var l := _label("KEYFRAME %d OF %d  ·  %s" % [ki + 1, _keys.size(), _clock_tenths(float(k.t))], 11, ORANGE)
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_inspector.add_child(l)
+		var mb := _tool_button("Type: %s" % ReplayShots.KEY_NAMES[int(k.mode)],
+			"Fixed: the camera stays put. Track rider: stays put and turns to follow. Follow rider: rides along with them",
+			Callable(), "", _inspector)
+		mb.pressed.connect(func() -> void:
+			_popup_list(ReplayShots.KEY_NAMES, int(k.mode), mb, func(m: int) -> void: _set_key_mode(ki, m)))
+		_tool_button("Update to this view", "Moves this keyframe's camera to what the camera shows now (line it up with Fly cam first)",
+			func() -> void: _update_key(ki), "", _inspector)
+		_tool_button("‹ Key", "The keyframe before", func() -> void: _goto_key(-1), "", _inspector)
+		_tool_button("Key ›", "The keyframe after", func() -> void: _goto_key(1), "", _inspector)
+		_tool_button("Delete key", "Removes this keyframe (Ctrl+Z brings it back)", func() -> void: _delete_key(ki), "Del", _inspector)
+	elif _sel_kind == "seg" and _sel_i >= 0 and _sel_i < _seq.size():
 		var i := _sel_i
 		var c: Dictionary = _seq[i]
 		var l := _label("CLIP %d OF %d" % [i + 1, _seq.size()], 11, ORANGE)
@@ -1971,9 +2049,124 @@ func _add_key() -> void:
 	_refresh_bar()
 
 
+# ------------------------------------------------------------------ editing keyframes
+
+func _over_tracks(at: Vector2) -> bool:
+	for c: Control in [_timeline, _bar]:
+		if c and c.is_visible_in_tree() and c.get_global_rect().has_point(at):
+			return true
+	return false
+
+
+var _key_undo := false
+
+
+## A keyframe dragged along the timeline (video time p): it moves in time, between its neighbours
+## (keyframes stay in order, so the camera's path between them doesn't tangle).
+func _key_dragged(i: int, p: float) -> void:
+	if i < 0 or i >= _keys.size() or _seq.is_empty():
+		return
+	if not _key_undo:
+		_push_undo()
+		_key_undo = true
+	var si := _seg_at(p)
+	var t := float(_seq[si].a) + clampf(p, 0.0, _seq_total) - _seq_starts[si]
+	var lo := float(_keys[i - 1].t) + 0.05 if i > 0 else 0.0
+	var hi := float(_keys[i + 1].t) - 0.05 if i + 1 < _keys.size() else _total
+	_keys[i].t = clampf(t, lo, maxf(lo, hi))
+	_select("key", i)
+	for q: float in _to_prog(float(_keys[i].t)):
+		_seek_prog(q, true)                      # show the frame the keyframe now sits on
+		break
+	_refresh_bar()
+
+
+func _key_drag_finished() -> void:
+	_key_undo = false
+	if _sel_kind == "key" and _sel_i >= 0 and _sel_i < _keys.size():
+		_toast_show("Keyframe %d moved to %s" % [_sel_i + 1, _clock_tenths(float(_keys[_sel_i].t))])
+
+
+## Right-click on a keyframe: its type, re-shoot it from the current view, or delete it.
+func _key_menu(i: int, at: Vector2) -> void:
+	if i < 0 or i >= _keys.size():
+		return
+	_select("key", i)
+	_refresh_bar()
+	var pm := PopupMenu.new()
+	pm.add_theme_font_override("font", UiStyle.bold_font())
+	pm.add_theme_font_size_override("font_size", 16)
+	pm.add_separator("Keyframe %d" % (i + 1))
+	for m in ReplayShots.KEY_NAMES.size():
+		pm.add_radio_check_item(ReplayShots.KEY_NAMES[m], m)
+		pm.set_item_checked(pm.get_item_index(m), m == int(_keys[i].mode))
+	pm.add_separator()
+	pm.add_item("Go to it", 10)
+	pm.add_item("Update to this view", 11)
+	pm.add_item("Delete", 12)
+	pm.id_pressed.connect(func(id: int) -> void:
+		if id < 10:
+			_set_key_mode(i, id)
+		elif id == 10:
+			for q: float in _to_prog(float(_keys[i].t)):
+				_set_playing(false)
+				_seek_prog(q)
+				break
+		elif id == 11:
+			_update_key(i)
+		elif id == 12:
+			_delete_key(i))
+	pm.popup_hide.connect(pm.queue_free)
+	_overlay.add_child(pm)
+	pm.reset_size()
+	pm.popup(Rect2i(Vector2i(at) + Vector2i(4, -pm.size.y - 4), Vector2i.ZERO))
+
+
+## A keyframe's camera exactly where it is now, as a new type (fixed / track / follow).
+func _set_key_mode(i: int, mode: int) -> void:
+	if i < 0 or i >= _keys.size() or int(_keys[i].mode) == mode:
+		return
+	_push_undo()
+	var k: Dictionary = _keys[i]
+	var t := float(k.t)
+	var subject := _shots.steady_subject(t)
+	var xf := _shots._key_xf(k, t, subject)
+	var nk := _shots.make_key(t, mode, xf, float(k.fov), subject)
+	_keys[i] = nk
+	_select("key", i)
+	_toast_show("Keyframe %d · %s" % [i + 1, ReplayShots.KEY_NAMES[mode]])
+	_refresh_bar()
+
+
+## Re-shoot a keyframe: its camera becomes what's on screen now (its time stays the same).
+func _update_key(i: int) -> void:
+	if i < 0 or i >= _keys.size():
+		return
+	_push_undo()
+	var k: Dictionary = _keys[i]
+	var t := float(k.t)
+	_keys[i] = _shots.make_key(t, int(k.mode), _camera.global_transform, _camera.fov, _shots.steady_subject(t))
+	_select("key", i)
+	_toast_show("Keyframe %d updated to this view" % (i + 1))
+	_refresh_bar()
+
+
+func _delete_key(i: int) -> void:
+	if i < 0 or i >= _keys.size():
+		return
+	_push_undo()
+	_keys.remove_at(i)
+	_select("", -1)
+	_toast_show("Keyframe deleted")
+	_refresh_bar()
+
+
 ## Delete / Backspace: takes away the edit under the playhead: a keyframe or camera cut close
 ## by, else the removed section or slow motion it sits in (a removed section comes back).
 func _delete_here() -> void:
+	if _sel_kind == "key" and _sel_i >= 0 and _sel_i < _keys.size():
+		_delete_key(_sel_i)
+		return
 	if _editing and _sel_kind == "seg" and _sel_i >= 0:
 		_delete_seg(_sel_i)
 		return
@@ -2381,6 +2574,9 @@ func _input(event: InputEvent) -> void:
 		_set_pilot(false)
 		get_viewport().set_input_as_handled()
 		return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed and not _pilot \
+			and _over_tracks(event.position):
+		return                                   # a right-click on the timeline: its keyframe menu
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
 		if event.pressed and steerable and not _pilot:
 			_set_pilot(true, true)
@@ -3594,9 +3790,12 @@ func _refresh_bar() -> void:
 	if _slow_start >= 0.0:
 		slow.append_array(_range_to_prog(Vector2(_slow_start, maxf(_slow_start, _playhead))))
 	var keys: Array = []
-	for k: Dictionary in _keys:
+	var tl_keys: Array = []
+	for ki in _keys.size():
+		var k: Dictionary = _keys[ki]
 		for p: float in _to_prog(float(k.t)):
-			keys.append({"t": p})
+			keys.append({"t": p, "i": ki})
+			tl_keys.append({"p": p, "i": ki, "mode": int(k.mode)})
 	var events: Array = []
 	for e: Dictionary in _shots.events:
 		if e.kind == "jump":
@@ -3623,6 +3822,7 @@ func _refresh_bar() -> void:
 	_bar.remove_start = _remove_start
 	_bar.events = events
 	_bar.keys = keys
+	_bar.sel_key = _sel_i if _sel_kind == "key" else -1
 	_bar.graph = graph
 	_bar.queue_redraw()
 	if _timeline == null:
@@ -3667,6 +3867,7 @@ func _refresh_bar() -> void:
 	_timeline.slows = slow
 	_timeline.titles = titles
 	_timeline.events = events
+	_timeline.keys = tl_keys
 	_timeline.graph = graph
 	_timeline.marks = _bar.trim
 	_timeline.sel_kind = _sel_kind
@@ -3938,6 +4139,9 @@ func _build_overlay() -> void:
 	_bar.seek.connect(func(t: float) -> void:
 		_set_playing(false)
 		_seek_prog(t, true))
+	_bar.key_moved.connect(_key_dragged)
+	_bar.key_drag_done.connect(_key_drag_finished)
+	_bar.key_menu.connect(_key_menu)
 	col.add_child(_bar)
 	_build_editor(col)
 	# the tools, in the top bar: play, camera, edit, then lens / undo / menu on the right. Every
