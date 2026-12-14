@@ -41,21 +41,24 @@ const SequenceTimeline := preload("res://scripts/replay_timeline.gd")
 const RATES := [1.0, 0.5, 0.25]
 const SLOW_RATE := 0.3                     # director-mode slow motion
 const CAMERAS := ["Chase", "Low filmer", "Side track", "Helmet cam", "Chin cam", "Drone", "Tripod",
-	"Pan & follow", "Keyframes", "Free cam", "Orbit", "Overhead", "Walk"]
+	"Pan & follow", "Keyframes", "Free cam", "Orbit", "Overhead", "Walk", "VX filmer"]
 const CAM_KEYS := 8
 const CAM_FREE := 9
 const CAM_ORBIT := 10
 const CAM_OVERHEAD := 11
 const CAM_WALK := 12                       # a filmer on foot: walks the ground, you steer it (Tab)
+const CAM_VX := 13                         # a skate-video filmer right on your wheel with a VX1000 + fisheye
 const WALK_EYE := 1.65                     # m, eye height above the ground on foot
 ## Camera looks (replay_look.gdshader), in photos and videos too.
-const LOOKS := ["Clean", "Modern digital", "Action cam", "Vintage camcorder", "VHS", "16 mm film", "Super 8", "Black & white"]
+const LOOKS := ["Clean", "Modern digital", "Action cam", "Vintage camcorder", "VHS", "16 mm film", "Super 8", "Black & white", "VX1000"]
+const LOOK_VX := 8
 ## Lenses: 0 = each camera's own; a focal length (full-frame equivalent) fixes the view for every
 ## camera; the fisheye renders ultra wide and bends it round; Old cam and Phone keep each camera's
 ## view and change the picture (curved old lens / a vertical phone video). Each lens is a preset
 ## of the lens settings (LENS_FX), which the Lens & look panel can change.
-const LENSES := ["Auto", "Fisheye", "14 mm", "24 mm", "35 mm", "50 mm", "85 mm", "200 mm", "Old cam", "Phone"]
-const LENS_MM := [0.0, 0.0, 14.0, 24.0, 35.0, 50.0, 85.0, 200.0, 0.0, 0.0]
+const LENSES := ["Auto", "Fisheye", "14 mm", "24 mm", "35 mm", "50 mm", "85 mm", "200 mm", "Old cam", "Phone", "VX fisheye"]
+const LENS_MM := [0.0, 0.0, 14.0, 24.0, 35.0, 50.0, 85.0, 200.0, 0.0, 0.0, 0.0]
+const LENS_VX := 10                         # the skate-video "death lens" on a VX1000: 4:3, round dark corners
 const LENS_FISHEYE := 1
 const LENS_FOCAL_FIRST := 2
 const LENS_FOCAL_LAST := 7
@@ -69,6 +72,7 @@ const LENS_FX := {
 	1: {"distortion": 1.1, "vignette": 1.0, "chroma": 0.2},
 	8: {"distortion": -0.5, "chroma": 0.3, "vignette": 0.35},
 	9: {"frame": 1, "dof": 1},
+	10: {"distortion": 1.2, "vignette": 0.75, "frame": 4},
 }
 ## The panel's sliders: key, label, min, max, step.
 const FX_SLIDERS := [["distortion", "Distortion", -1.0, 1.5, 0.05], ["scale", "Distortion zoom", 0.5, 2.0, 0.05],
@@ -1161,11 +1165,13 @@ func _place_camera(mode: int, crashed: bool, delta: float) -> void:
 			shot = _orbit_shot(t, subject)
 		CAM_OVERHEAD:
 			shot = _overhead_shot(t, subject)
+		CAM_VX:
+			shot = _shots.vx_filmer(t, subject)
 	if shot.is_empty():
 		shot = _shots.chase(t, subject)
 	var xf: Transform3D = shot.xf
-	if _handheld and mode in [1, 2, 5, 6, 7, CAM_KEYS, CAM_ORBIT, CAM_WALK]:
-		xf.basis = xf.basis * _shake(t, 0.5 if mode == 5 else (1.6 if mode == CAM_WALK else 1.0))
+	if (_handheld and mode in [1, 2, 5, 6, 7, CAM_KEYS, CAM_ORBIT, CAM_WALK]) or mode == CAM_VX:
+		xf.basis = xf.basis * _shake(t, 0.5 if mode == 5 else (1.6 if mode in [CAM_WALK, CAM_VX] else 1.0))
 	_camera.near = 0.05
 	_camera.global_transform = xf
 	_camera.fov = _lens_fov(shot.fov)
@@ -1197,7 +1203,9 @@ func _fly_free(delta: float) -> void:
 	for pad in Input.get_connected_joypads():
 		var l := Pad.stick(pad, JOY_AXIS_LEFT_X)
 		var r := Pad.stick(pad, JOY_AXIS_RIGHT_X)
-		move += Vector3(l.x, 0.0, l.y)
+		var updown := float(Input.is_joy_button_pressed(pad, JOY_BUTTON_RIGHT_SHOULDER)) \
+			- float(Input.is_joy_button_pressed(pad, JOY_BUTTON_LEFT_SHOULDER))
+		move += Vector3(l.x, updown if not walk else 0.0, l.y)
 		look += r * 2.2 * delta
 	var fine := Input.is_physical_key_pressed(KEY_CTRL) or Input.is_physical_key_pressed(KEY_ALT)
 	var fast := Input.is_physical_key_pressed(KEY_SHIFT)
@@ -1266,9 +1274,9 @@ func _overhead_shot(t: float, subject: Vector3) -> Dictionary:
 ## The lens: Auto keeps each camera's own field of view; a focal length fixes it (vertical FOV
 ## of a full-frame sensor, 24 mm tall); the fisheye renders ~150° wide for the barrel pass.
 func _lens_fov(own: float) -> float:
-	if not _lens_is_focal() and _lens_i != LENS_FISHEYE:
+	if not _lens_is_focal() and _lens_i not in [LENS_FISHEYE, LENS_VX]:
 		return own
-	if _lens_i == LENS_FISHEYE:
+	if _lens_i in [LENS_FISHEYE, LENS_VX]:
 		# 120 degrees across the picture (wider leaves too few pixels in the middle)
 		var s := _picture_rect().size
 		var aspect := s.x / maxf(s.y, 1.0)
@@ -2398,23 +2406,36 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	var handled := true
-	if _is(event, KEY_ESCAPE, JOY_BUTTON_START):
+	# controller: Start / Options plays, View opens the menu, D-pad left / right moves along the
+	# timeline (held), bumpers move the free cam up (RB) / down (LB) or step the camera, X keyframe
+	if event is InputEventJoypadButton and event.button_index in [JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT]:
+		if event.pressed:
+			_set_playing(false)
+			_scrub = -1.0 if event.button_index == JOY_BUTTON_DPAD_LEFT else 1.0
+		else:
+			_scrub = 0.0
+		get_viewport().set_input_as_handled()
+		return
+	if event is InputEventJoypadButton and event.button_index in [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER]:
+		if event.pressed and _camera_at(_playhead) != CAM_FREE:
+			_set_camera(wrapi(_camera_i + (1 if event.button_index == JOY_BUTTON_RIGHT_SHOULDER else -1), 0, CAMERAS.size()))
+		get_viewport().set_input_as_handled()      # on the free cam they're held to fly up / down (_fly_free)
+		return
+	if _is(event, KEY_ESCAPE, JOY_BUTTON_BACK):
 		_open_menu()
-	elif _is(event, KEY_SPACE, JOY_BUTTON_A) or _is(event, KEY_K, JOY_BUTTON_INVALID):
+	elif _is(event, KEY_SPACE, JOY_BUTTON_A) or _is(event, KEY_K, JOY_BUTTON_START):
 		_toggle_play()
-	elif _is(event, KEY_C, JOY_BUTTON_DPAD_RIGHT):
+	elif _is(event, KEY_C, JOY_BUTTON_INVALID):
 		_set_camera((_camera_i + (CAMERAS.size() - 1 if event is InputEventKey and event.shift_pressed else 1)) % CAMERAS.size())
-	elif _is(event, KEY_NONE, JOY_BUTTON_DPAD_LEFT):
-		_set_camera((_camera_i + CAMERAS.size() - 1) % CAMERAS.size())
 	elif _is(event, KEY_UP, JOY_BUTTON_DPAD_UP):
 		_rate_i = maxi(_rate_i - 1, 0)
 	elif _is(event, KEY_DOWN, JOY_BUTTON_DPAD_DOWN):
 		_rate_i = mini(_rate_i + 1, RATES.size() - 1)
-	elif _is(event, KEY_X, JOY_BUTTON_X):
+	elif _is(event, KEY_X, JOY_BUTTON_B):
 		_add_cut()
 	elif _is(event, KEY_S, JOY_BUTTON_Y):
 		_mark_slow()
-	elif _is(event, KEY_F, JOY_BUTTON_B):
+	elif _is(event, KEY_F, JOY_BUTTON_X):
 		if event is InputEventKey and event.shift_pressed:
 			_cycle_key_mode()
 		else:
@@ -2440,15 +2461,15 @@ func _input(event: InputEvent) -> void:
 		_goto_key(-1)                      # Shift J / L: the keyframes
 	elif _is(event, KEY_L, JOY_BUTTON_INVALID) and event.shift_pressed:
 		_goto_key(1)
-	elif _is(event, KEY_J, JOY_BUTTON_LEFT_SHOULDER):
+	elif _is(event, KEY_J, JOY_BUTTON_INVALID):
 		_jump_event(-1)
-	elif _is(event, KEY_L, JOY_BUTTON_RIGHT_SHOULDER):
+	elif _is(event, KEY_L, JOY_BUTTON_INVALID):
 		_jump_event(1)
 	elif _is(event, KEY_BRACKETLEFT, JOY_BUTTON_LEFT_STICK):
 		_mark_in()
 	elif _is(event, KEY_BRACKETRIGHT, JOY_BUTTON_RIGHT_STICK):
 		_mark_out()
-	elif _is(event, KEY_H, JOY_BUTTON_BACK):
+	elif _is(event, KEY_H, JOY_BUTTON_INVALID):
 		_hide_ui = not _hide_ui
 	elif _is(event, KEY_O, JOY_BUTTON_INVALID):
 		_loop = not _loop
@@ -2515,6 +2536,12 @@ func _set_camera(i: int) -> void:
 		_toast_show("Walk · Tab to walk (W A S D, Shift run, Ctrl slow, wheel zoom) · F keyframe")
 	elif i == CAM_KEYS and _keys.is_empty():
 		_toast_show("No keyframes yet · line up a shot (Free cam or any camera) and press F")
+	if i == CAM_VX and _camera_i != CAM_VX:
+		if _lens_i == 0:
+			_set_lens(LENS_VX)
+		if _look_i == 0:
+			_set_look(LOOK_VX)
+		_toast_show("VX filmer · VX1000 look and fisheye (change them in Lens & look)")
 	_camera_i = i
 	_cam_continuous = false
 	# with director mode on and cuts placed, a manual change at this point is a new cut
@@ -3683,8 +3710,9 @@ func _update_hints() -> void:
 	var pad := Input.get_connected_joypads().size() > 0
 	var list: Array
 	if pad:
-		list = [["A", "Pause" if _playing else "Play"], ["LT RT", "Scrub"], ["LB RB", "Jumps"], ["D-pad", "Camera / speed"],
-			["X", "Cut"], ["Y", "Slow-mo"], ["B", "Keyframe"], ["View", "Hide UI"], ["Start", "Menu"]]
+		var free := _camera_at(_playhead) == CAM_FREE
+		list = [["Start", "Pause" if _playing else "Play"], ["D-pad ← →", "Move along the timeline"], ["D-pad ↑ ↓", "Speed"],
+			["LB RB", "Camera down / up" if free else "Camera"], ["X", "Keyframe"], ["B", "Cut"], ["Y", "Slow-mo"], ["View", "Menu"]]
 	else:
 		list = [["Click / drag", "the timeline to move"], ["← →", "Scrub (Shift faster)"], [", .", "Frame by frame"],
 			["H", "Hide UI"], ["Esc", "Menu · all keys"]]

@@ -330,6 +330,16 @@ func low_filmer(t: float, subject: Vector3) -> Dictionary:
 	return {"xf": _look(eye, subject + h * 0.6), "fov": 77.0}
 
 
+## VX filmer: the skate / BMX video shot. Right on your back wheel, low and a little off to
+## the side, a fisheye nearly touching you, following every move (the handheld shake is added on top).
+func vx_filmer(t: float, subject: Vector3) -> Dictionary:
+	var h := heading(t)
+	var side := h.cross(Vector3.UP)
+	var follow := smooth_position(t, 0.25) + Vector3.UP * 0.65
+	var eye := _clear(subject, follow - h * 1.7 + side * 0.55 - Vector3.UP * 0.15)
+	return {"xf": _look(eye, subject + h * 0.9 - Vector3.UP * 0.1), "fov": 80.0}
+
+
 ## Side track: running alongside, square-on.
 func side_track(t: float, subject: Vector3) -> Dictionary:
 	var h := heading(t)

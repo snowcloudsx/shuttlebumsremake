@@ -117,6 +117,13 @@ void fragment() {
 		float luma = dot(y, vec3(0.299, 0.587, 0.114));
 		vec3 chr = ch - vec3(dot(ch, vec3(0.299, 0.587, 0.114)));
 		c = vec3(luma) + chr * (look == 4 ? 0.85 : 0.95);
+	} else if (look == 8) {
+		// VX1000: a very little gaussian blur softens the picture
+		vec2 px = 1.0 / res;
+		vec3 m = grab(uv);
+		vec3 blur = (grab(uv + vec2(px.x, 0)) + grab(uv - vec2(px.x, 0)) + grab(uv + vec2(0, px.y)) + grab(uv - vec2(0, px.y))) * 0.25;
+		c = mix(m, blur, 0.45);
+		c = m + (c - m) * (1.0 - sharpen);
 	} else if (look == 1 || look == 2) {
 		// clean glass and a touch of sharpening
 		vec2 px = 1.0 / res;
@@ -177,6 +184,17 @@ void fragment() {
 		float speck = step(0.99985, hash(floor(UV * res / 2.0) + tf * 3.7));
 		c = mix(c, vec3(0.05), speck);
 		c *= 1.0 - smoothstep(0.12, 0.42, vig) * 0.75;
+	} else if (look == 8) {
+		// VX1000 (90s skate / BMX videos), the classic edit recipe: desaturated a bit, a little film
+		// grain, a touch more yellow (LAB "more yellow"), a very little sepia; 4:3 and the wide
+		// "spherize" come from the VX fisheye lens
+		c = sat(c, 0.82);
+		c += vec3(0.022, 0.016, -0.03);
+		float l8 = dot(c, vec3(0.299, 0.587, 0.114));
+		c = mix(c, vec3(l8) * vec3(1.07, 0.98, 0.8), 0.12);
+		c = scurve(c, 0.15);
+		c += g * 0.045;
+		c *= 1.0 - vig * 0.2;
 	} else if (look == 7) {
 		// black & white: contrasty, a little grain
 		float l = dot(c, vec3(0.3, 0.59, 0.11));
