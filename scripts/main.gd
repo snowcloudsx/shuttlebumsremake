@@ -1291,7 +1291,7 @@ var _st := {}
 
 func _scenarios() -> Array:
 	var pedal := func(t: float, until: float) -> float: return 1.0 if t > 0.2 and t < until else 0.0
-	return [
+	return _bike_tests(pedal) + [
 		{"name": "standstill", "dur": 5.0, "crash": false, "f": func(_t: float) -> Dictionary: return {}},
 		{"name": "cruise", "dur": 7.0, "crash": false, "f": func(t: float) -> Dictionary: return {"throttle": pedal.call(t, 7.0)}},
 		{"name": "carve", "dur": 10.0, "crash": false, "f": func(t: float) -> Dictionary:
@@ -1456,6 +1456,8 @@ func _auto_drive(delta: float) -> void:
 	_st["slide"] = maxf(_st["slide"], bike.slide)
 	_st["turned"] += absf(bike.angular_velocity.y) * delta
 	_st["end_v"] = bike.speed
+	_st["rise"] = maxf(_st["rise"], bike.global_position.y - _st["y0"])      # bunny hop / ledge
+	_st["end_rise"] = bike.global_position.y - _st["y0"]
 	var p := bike.global_position
 	var gh := terrain.get_height(p.x, p.z)
 	var fwd := -bike.global_transform.basis.z
@@ -1478,8 +1480,34 @@ func _auto_drive(delta: float) -> void:
 		print("%-18s %s  crashed=%-5s kmh_max=%5.1f air=%4.2f lean_max=%5.1f pitch_max=%5.1f yaw_max=%5.1f impact=%4.1f bottom_outs=%d%s" % [
 			sc["name"], ("PASS" if sc["crash"] != null else "INFO") if ok else "FAIL", str(bike.is_crashed), _st["max_v"] * 3.6, _st["max_air"],
 			_st["max_lean"], _st["max_pitch"], _st["max_yaw"], bike.peak_impact, bike.bottom_outs, ("  crash_t=%.2f" % _st["crash_t"]) if _st.has("crash_t") else ""]
-			+ "  rear_only=%.2f min_pitch=%.1f end_kmh=%.1f slide=%.2f turned=%.0f" % [_st["rear_up"], _st["min_pitch"], _st["end_v"] * 3.6, _st["slide"], rad_to_deg(_st["turned"])])
+			+ "  rear_only=%.2f min_pitch=%.1f end_kmh=%.1f slide=%.2f turned=%.0f rise=%.2f end_rise=%.2f" % [_st["rear_up"], _st["min_pitch"], _st["end_v"] * 3.6, _st["slide"], rad_to_deg(_st["turned"]), _st["rise"], _st["end_rise"]])
 		_next_scenario()
+
+
+## The street / dirt jumper rides, once on each bike ("model": 0 downhill, 1 dirt jumper; INFO):
+## manual, bunny hop, 1 m drop, 6-stair at 7 m/s, pop onto a 45 cm ledge, carve at ~25 km/h.
+func _bike_tests(pedal: Callable) -> Array:
+	var out := []
+	for m in 2:
+		var tag: String = ["dh", "dj"][m]
+		out.append_array([
+			{"name": "b_manual_" + tag, "model": m, "dur": 9.0, "crash": null, "f": func(t: float) -> Dictionary:
+				var pg := rad_to_deg(asin(clampf(-bike.global_basis.z.y, -1, 1)))
+				return {"throttle": pedal.call(t, 2.4), "pitch": (1.0 if pg < 24.0 else 0.0) if t > 2.5 else 0.0}},
+			{"name": "b_hop_" + tag, "model": m, "dur": 6.0, "crash": null, "f": func(t: float) -> Dictionary:
+				return {"throttle": pedal.call(t, 3.4), "pop": t > 3.2 and t < 3.6}},
+			{"name": "b_drop1_" + tag, "model": m, "spawn": "drop_1_flat", "dur": 12.0, "crash": null, "f": func(t: float) -> Dictionary:
+				return {"throttle": pedal.call(t, 12.0)}},
+			{"name": "b_stairs_" + tag, "model": m, "spawn": "stairs", "speed": 7.0, "dur": 9.0, "crash": null, "f": func(_t: float) -> Dictionary:
+				return {}},
+			{"name": "b_ledge_" + tag, "model": m, "spawn": "ledge", "speed": 4.2, "dur": 9.0, "crash": null, "f": func(_t: float) -> Dictionary:
+				# crouch ~0.3 s, release (the pop) ~1.2 m before the face
+				var z: float = bike.global_position.z - TestWorld.LEDGE_FACE
+				return {"throttle": 0.3, "pop": z < 2.5 and z > 1.2}},
+			{"name": "b_carve_" + tag, "model": m, "dur": 10.0, "crash": null, "f": func(t: float) -> Dictionary:
+				return {"throttle": pedal.call(t, 10.0), "steer": (1.0 if fmod(t, 3.0) < 1.5 else -1.0) if t > 3.0 else 0.0}},
+		])
+	return out
 
 
 func _next_scenario() -> void:
@@ -1492,6 +1520,8 @@ func _next_scenario() -> void:
 		return
 	if _use_pad:
 		_test_pad = test_world.spawns[_sc[_sc_i].get("spawn", "flat")]
+	if bike.has_method("set_model"):
+		bike.call("set_model", int(_sc[_sc_i].get("model", 0)))     # downhill unless the ride says
 	reset_bike()
 	# Settings > Riding extras: off unless the scenario turns them on
 	var extras := {"weight_shift": false, "pump_pop": false, "lip_whips": false, "air_assist": 1.0, "landing_assist": 1.0,
@@ -1512,7 +1542,8 @@ func _next_scenario() -> void:
 	if OS.get_cmdline_user_args().has("--verbose"):
 		print("start %s: mass=%.1f com=%s inertia=%s crashed=%s rider_vis=%s" % [_sc[_sc_i]["name"], bike.mass, bike.center_of_mass, bike.inertia, bike.is_crashed, bike.rider.visible])
 	_st = {"max_h": 0.0, "max_v": 0.0, "max_air": 0.0, "max_lean": 0.0, "max_pitch": -90.0, "max_yaw": 0.0,
-		"rear_up": 0.0, "min_pitch": 90.0, "slide": 0.0, "end_v": 0.0, "turned": 0.0}
+		"rear_up": 0.0, "min_pitch": 90.0, "slide": 0.0, "end_v": 0.0, "turned": 0.0,
+		"y0": bike.global_position.y, "rise": 0.0, "end_rise": 0.0}
 
 
 var _bench_rows: Array = []

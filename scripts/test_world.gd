@@ -6,7 +6,11 @@ extends Node3D
 
 const Y := -400.0
 var spawns := {}          # name -> Transform3D (bike stands at origin, faces -Z)
-var step_boxes: Array[AABB] = []     # the rock-step lane's ledges (tests measure tyre overlap)
+var step_boxes: Array[AABB] = []
+const LEDGE_H := 0.45
+const LEDGE_FACE := 105.0
+const STAIR_RISE := 0.17
+const STAIR_RUN := 0.30     # the rock-step lane's ledges (tests measure tyre overlap)
 var _mat: StandardMaterial3D
 var _mat2: StandardMaterial3D
 
@@ -95,6 +99,18 @@ func build() -> void:
 			var c := Vector3(70, y_mid, z0 - rl * cos(ra) * 0.5)
 			_box(Vector3(8, 1.0, rl + 0.06), Transform3D(bb, c - bb.y * 0.5))
 	spawns["rollers"] = _t(Vector3(70, Y, 140))
+	# street (dirt jumper tests): a 45 cm ledge, face at z = LEDGE_FACE, 12 m long, along -Z at x = 110
+	_box(Vector3(6, LEDGE_H, 12), Transform3D(Basis(), Vector3(110, Y + LEDGE_H * 0.5, LEDGE_FACE - 6.0)))
+	spawns["ledge"] = _t(Vector3(110, Y, 140))
+	# a 6-stair: 1.02 m run-in platform ending at z = 100, then six 17 cm / 30 cm steps, at x = 140
+	_box(Vector3(6, 6 * STAIR_RISE, 50), Transform3D(Basis(), Vector3(140, Y + 3 * STAIR_RISE, 125)))
+	for k in 5:
+		var st_top := (5 - k) * STAIR_RISE
+		_box(Vector3(6, st_top, STAIR_RUN), Transform3D(Basis(), Vector3(140, Y + st_top * 0.5, 100 - STAIR_RUN * (k + 0.5))))
+	spawns["stairs"] = _t(Vector3(140, Y + 6 * STAIR_RISE, 140))
+	# a 1 m drop to flat, edge at z = -20, at x = 170
+	_box(Vector3(10, 1.0, 80), Transform3D(Basis(), Vector3(170, Y + 0.5, 20)))
+	spawns["drop_1_flat"] = _t(Vector3(170, Y + 1.0, 55))
 	# steep bowl: a ring of 68 deg wall segments (berm-wall carving, video4)
 	var bc := Vector3(-140, Y, 150)
 	var bank := deg_to_rad(68.0)
