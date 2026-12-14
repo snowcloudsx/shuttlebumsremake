@@ -182,6 +182,7 @@ func _ready() -> void:
 	hud.ride_requested.connect(_start_ride)
 	hud.main_menu_requested.connect(_show_main_menu)
 	hud.park_requested.connect(_start_park)
+	hud.urban_requested.connect(_start_urban)
 	replay = RideReplay.new()
 	replay.bike = bike
 	replay.terrain = terrain
@@ -383,6 +384,10 @@ func _rider_shots() -> void:
 		get_viewport().get_texture().get_image().save_png(_auto_dir.path_join("pause_now.png"))
 		hud.settings["pocket_pause"] = false
 		hud.call("_apply_pause_style")
+		get_tree().quit()
+		return
+	if OS.get_cmdline_user_args().has("--urban-shot"):   # the urban spot: riding, then its editor
+		await preload("res://scripts/urban_shots.gd").run(self, _auto_dir)
 		get_tree().quit()
 		return
 	if OS.get_cmdline_user_args().has("--menu-shot"):   # the main menu as you start the game
@@ -778,7 +783,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 	if event.is_action_pressed("build_toggle") and not hud.is_menu_open():
-		if build.active:
+		if urban != null and urban.rider_here() and not build.active:
+			urban.editor.open()        # the urban spot has its own editor (no dirt to move)
+		elif build.active:
 			build.exit()
 		else:
 			_enter_build()
@@ -1267,6 +1274,33 @@ func _start_park(station: int) -> void:
 	race.leave()
 	_editor_start = {"spawn": start["xf"], "velocity": start["vel"]}
 	reset_bike()
+
+
+## Main menu > Urban spot (urban_spot.gd, built on first use): a concrete street spot off the
+## map with its own piece editor (B there). R goes back to its start; Ride on the main menu leaves.
+var urban: UrbanSpot
+
+
+func _start_urban() -> void:
+	if build.active:
+		return
+	if urban == null:
+		urban = UrbanSpot.new()
+		urban.bike = bike
+		add_child(urban)
+		urban.build()
+		urban.test_requested.connect(_urban_ride)
+		urban.editor_toggled.connect(func(on: bool) -> void:
+			hud.visible = not on)
+	race.leave()
+	_urban_ride(urban.start_xf())
+
+
+func _urban_ride(xf: Transform3D) -> void:
+	bike.freeze = false
+	_editor_start = {"spawn": xf, "velocity": Vector3.ZERO}
+	reset_bike()
+	cam.snap()
 
 
 ## Physics test geometry far below the world (see test_world.gd).

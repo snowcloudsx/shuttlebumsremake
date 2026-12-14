@@ -147,9 +147,9 @@ func _read_bike(frame: Frame) -> void:
 	frame.slip = bike.contact_skid
 	frame.roughness = bike.contact_roughness
 	var pose := bike.global_transform
-	frame.rear = pose * Bike.HUB_REAR
-	frame.front = pose * Bike.HUB_FRONT
-	frame.crank = pose * Bike.V10_BB
+	frame.rear = pose * bike.hub_rear
+	frame.front = pose * bike.hub_front
+	frame.crank = pose * (bike.rig["bb"] as Vector3)
 	frame.dirt = Vector2.ONE
 	for i in 2:
 		if frame.roll[i] <= 0.0:

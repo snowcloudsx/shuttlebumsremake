@@ -771,6 +771,10 @@ func _wrap(t: String) -> Label:
 # ------------------------------------------------------------------ bike tab
 
 func _build_bike() -> void:
+	# which bike (shown once bike.gd can switch: set_model)
+	if bike and bike.has_method("set_model"):
+		_choice("Bike", "bike_model", GarageLook.BIKE_MODELS, false, false)
+		_list.add_child(_wrap("Downhill: big travel, stable at speed. Dirt jumper: small, light and quick, for street, ramps and the urban spot."))
 	_kits("Stock paint", GarageLook.BIKE_KITS, "bike_kit", func(i: int) -> void: GarageLook.use_bike_kit(_look, i))
 	_fold("CUSTOM PAINT", true)
 	_paint_row("Frame", "frame_on", "frame")
@@ -1039,7 +1043,7 @@ func _choice(label: String, key: String, items: Array, rider: bool, marks_kit :=
 		_changed()
 		if key == "hub":
 			_preview_hub(i)
-		if key in ["helmet", "armor", "bottom_style"]:
+		if key in ["helmet", "armor", "bottom_style", "bike_model"]:
 			_show_tab(_tab))
 	row.add_child(ob)
 	_list.add_child(row)

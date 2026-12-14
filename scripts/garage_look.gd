@@ -60,6 +60,7 @@ const DEFAULT := {
 	"bike_kit": 0, "frame_on": false, "frame": "#d52a1e", "accent_on": false, "accent": "#151618",
 	"decal_on": false, "decal": "#f2f2ef", "fork_on": false, "fork": "#f06a1d", "finish": 0,
 	"hub": 0,
+	"bike_model": 0,            # BIKE_MODELS: 0 the V10 downhill bike, 1 the dirt jumper
 	# suspension tuning, % of stock (Garage > Bike > Suspension); not part of paint kits
 	"fork_spring": 100, "fork_comp": 100, "fork_reb": 100, "fork_bottom": 100,
 	"shock_spring": 100, "shock_comp": 100, "shock_reb": 100, "shock_bottom": 100,
@@ -168,7 +169,10 @@ const BIKE_KITS := [
 const RIDER_KEYS := ["name", "top_style", "top_pattern", "top_a", "top_b", "top_c", "bottom_pattern", "bottom_a",
 	"bottom_b", "bottom_c", "bottom_style", "armor", "armor_a", "armor_b", "gloves", "shoes", "soles", "helmet", "helmet_a", "helmet_b", "lens", "goggle",
 	"beanie_a", "beanie_b", "beanie_pattern", "beanie_cuff", "top_fit", "bottom_fit", "skin", "hair", "hair_style", "fh_shell_on", "fh_shell", "fh_accent_on", "fh_accent", "fh_clean", "fh_stickers", "fh_finish"]
-const BIKE_KEYS := ["frame_on", "frame", "accent_on", "accent", "decal_on", "decal", "fork_on", "fork", "finish", "hub"]
+const BIKE_KEYS := ["frame_on", "frame", "accent_on", "accent", "decal_on", "decal", "fork_on", "fork", "finish", "hub", "bike_model"]
+## Garage > Bike > Bike. The model and handling come from bike.gd (set_model), which reads
+## look["bike_model"]; older clients ignore the key and show a V10.
+const BIKE_MODELS := ["Downhill (V10)", "Dirt jumper"]
 
 ## Artwork sent to other riders: WebP, small enough for one multiplayer message.
 const ART_NET_MAX := 60000          # base64 characters (the server takes 64 KB frames)
@@ -420,6 +424,8 @@ static func apply_rider_to(look: Dictionary, mat: Callable, with_art: bool, othe
 
 
 static func apply_bike(bike: Node, look: Dictionary) -> void:
+	if bike and bike.has_method("set_model"):
+		bike.set_model(clampi(int(look.get("bike_model", 0)), 0, BIKE_MODELS.size() - 1))
 	if bike and bike.has_method("apply_paint"):
 		bike.apply_paint(look)
 	if bike and bike.has_method("apply_suspension"):

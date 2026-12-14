@@ -15,6 +15,7 @@ signal community_pressed
 signal multiplayer_pressed
 signal profile_pressed
 signal garage_pressed
+signal urban_pressed           # the urban spot (urban_spot.gd)
 signal settings_pressed
 signal quit_pressed
 
@@ -97,6 +98,8 @@ func _ready() -> void:
 		Terrain.switch_style(other)
 		get_tree().reload_current_scene())
 	map_row.tooltip_text = "Switch to %s" % Terrain.STYLE_NAMES[other]
+	var urban_row := _row("URBAN SPOT", func() -> void: urban_pressed.emit())
+	urban_row.tooltip_text = "Concrete, rails and wooden ramps, with its own editor"
 	_row("GARAGE", func() -> void: garage_pressed.emit())
 	_row("SETTINGS", func() -> void: settings_pressed.emit())
 	if OS.get_name() != "Web":

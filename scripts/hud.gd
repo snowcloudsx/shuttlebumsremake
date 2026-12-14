@@ -11,6 +11,7 @@ signal community_requested(section: String)   # "maps" (Community Maps) or "prof
 signal ride_requested(rollers: bool)
 signal main_menu_requested
 signal park_requested(station: int)      # Settings > Physics test park (physics_park.gd)
+signal urban_requested                  # main menu > Urban spot (urban_spot.gd)
 signal leaderboard_requested            # race.gd
 signal race_requested(on: bool)         # race mode on / off (main.gd)
 signal look_changed                     # the Garage closed: outfit / paint may be new (Net)
@@ -407,6 +408,10 @@ func _build_main_menu() -> void:
 		_show_settings(true))
 	_main.quit_pressed.connect(func() -> void: get_tree().quit())
 	_main.garage_pressed.connect(_open_garage)
+	_main.urban_pressed.connect(func() -> void:
+		WeatherFx.wash()
+		_leave_main_menu()
+		urban_requested.emit())
 
 
 func _open_garage() -> void:

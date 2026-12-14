@@ -16,6 +16,11 @@ const R_TORSO := 0.13
 const R_HEAD := 0.12
 
 # pose drivers (set by Bike every frame)
+## The bike being ridden: grips, pedals, saddle (Bike.MODELS entry; Bike.set_model sets it).
+var rig: Dictionary = Bike.MODELS[0]
+## Where the bike's model sits against its rest place (a hardtail rises and pitches on the rear
+## hub: Bike._update_bike_visual): grips and pedals move with it.
+var frame_xf := Transform3D()
 var crouch := 0.0        # 0..1 (pop preload)
 var lean_fb := 0.0       # -1 forward .. +1 back
 var body_lean := 0.0     # side lean of upper body relative to bike (rad)
@@ -93,14 +98,14 @@ func _add(n: String, mi: MeshInstance3D, m: Material) -> void:
 
 
 func _grip(side: float) -> Vector3:
-	var pivot := Bike.V10_STEER_PIVOT
-	var g := Bike.V10_GRIP_CENTER + Vector3(Bike.V10_GRIP_HALF * side, 0, 0)
-	return pivot + Basis(Bike.V10_STEER_AXIS.normalized(), -steer) * (g - pivot)
+	var pivot: Vector3 = rig["steer_pivot"]
+	var g: Vector3 = rig["grip"] + Vector3(float(rig["grip_half"]) * side, 0, 0)
+	return frame_xf * (pivot + Basis((rig["steer_axis"] as Vector3).normalized(), -steer) * (g - pivot))
 
 
 func _pedal(side: float) -> Vector3:
 	var a := crank + (0.0 if side > 0.0 else PI)
-	return Bike.V10_BB + Vector3(0.13 * side, 0, 0) + Vector3(0, -sin(a), cos(a)) * Bike.V10_CRANK_LEN
+	return frame_xf * ((rig["bb"] as Vector3) + Vector3(0.13 * side, 0, 0) + Vector3(0, -sin(a), cos(a)) * float(rig["crank"]))
 
 
 ## The riding ("attack") position of the pelvis in bike space, before limb reach.
@@ -134,15 +139,15 @@ func _torso_dir(cb: Basis) -> Vector3:
 ## saddle and the rear tyre unless the hips are hung off to the side, and the chest can't fold
 ## down onto the bars (shoulders at least SHOULDER_TO_GRIP from the grips).
 const SEAT_CLEAR := 0.10              # seat bones below the pelvis point
-const SADDLE_TOP := 0.42              # Bike.V10_SADDLE.y
 const SHOULDER_TO_GRIP := 0.25
 func clear_bike(pel: Vector3, cb: Basis) -> Vector3:
 	var floor_y := -INF
 	if pel.z > -0.30 and pel.z < 0.45:
-		floor_y = SADDLE_TOP + SEAT_CLEAR - (0.04 if pel.z < 0.05 else 0.0)   # saddle / top tube
-	var dz := pel.z - 0.58                                                     # rear tyre (hub z, R 0.36)
-	if absf(dz) < 0.36 + SEAT_CLEAR:
-		floor_y = maxf(floor_y, sqrt(maxf(0.0, pow(0.36 + SEAT_CLEAR, 2.0) - dz * dz)))
+		floor_y = (rig["saddle"] as Vector3).y + SEAT_CLEAR - (0.04 if pel.z < 0.05 else 0.0)   # saddle / top tube
+	var tyre_r: float = rig["r"]
+	var dz := pel.z - (rig["hub_rear"] as Vector3).z                          # rear tyre
+	if absf(dz) < tyre_r + SEAT_CLEAR:
+		floor_y = maxf(floor_y, sqrt(maxf(0.0, pow(tyre_r + SEAT_CLEAR, 2.0) - dz * dz)))
 	# hung off to the side in a corner: the hips can go lower beside the bike
 	floor_y -= smoothstep(0.14, 0.32, absf(pel.x)) * 0.6
 	if pel.y < floor_y:
@@ -211,7 +216,7 @@ func update_pose() -> void:
 		seg["ua_" + sn] = [sh, arm[0], 0.055]
 		seg["fa_" + sn] = [arm[0], arm[1], 0.05]
 		# the grip and the bar's direction there: RiderSkin aims the glove at it (fingers on the bar)
-		var bar := Basis(Bike.V10_STEER_AXIS.normalized(), -steer) * Vector3.RIGHT
+		var bar := Basis((rig["steer_axis"] as Vector3).normalized(), -steer) * Vector3.RIGHT
 		seg["grip_" + sn] = [grip, grip + bar * 0.1, 0.0]
 		U.place(parts["ua_" + sn], sh, arm[0])
 		U.place(parts["fa_" + sn], arm[0], arm[1])

@@ -25,7 +25,7 @@ const SEAT_CLUSTER := Vector3(0, 0.45, 0.24)
 
 # ---- V10 visual model (visual only; physics still uses the raycast wheels above)
 # assets/v10/v10.glb is baked (topped out, both wheels fully extended) with its hubs on
-# HUB_REAR / HUB_FRONT in *model* space. The suspension tops out at _hub_y = -SUSP_DOWN, so the
+# HUB_REAR / HUB_FRONT in *model* space. The suspension tops out at _hub_y = -susp_down, so the
 # model is mounted V10_DROP lower in bike space; at ride sag (fork ~9%, shock ~17%) the fork/shock
 # are only that far into their travel and the lowers never slide out of the stanchions.
 # Rig nodes: Frame, Swingarm/RearWheel/RearSpin, Steer/{ForkUpper, Bars, ForkLower/FrontWheel/FrontSpin}, Cranks/{PedalL, PedalR}
@@ -46,6 +46,47 @@ const V10_SADDLE := Vector3(0, 0.42, 0.26)
 const SUSP_UP := 0.12
 const SUSP_DOWN := 0.10
 const RAY_LEN := SUSP_UP + SUSP_DOWN + R
+
+# ---- the bikes (Garage > Bike > Bike: GarageLook.BIKE_MODELS, look["bike_model"], set_model)
+# The consts above are the V10's. Code that rides reads the per-bike values below instead
+# (wheel_r, hub_rear, hub_front, wheelbase, susp_up, susp_down, rig).
+# Rig points are in BIKE space: model space minus "drop" in y (the model is mounted topped out,
+# its hubs at _hub_y = -susp_down). Each model uses the same rig node names (see above).
+# "up" / "down": travel per wheel [rear, fork] above / below the top-out-to-origin line; the
+# spring, damping and bumper are scaled to the stroke so the bike sags the same share of it
+# (travel_scale). The dirt jumper's numbers are measured from its model by
+# tools/prep_dirt_jumper.gd; its travel / springs are a starting point for tuning.
+const DJ_SCENE := "res://assets/dj/dirt_jumper.scn"
+const PART_PATHS := ["Swingarm", "Swingarm/RearWheel/RearSpin", "Steer", "Steer/ForkLower",
+	"Steer/ForkLower/FrontWheel/FrontSpin", "Cranks", "Cranks/PedalL", "Cranks/PedalR"]
+const MODELS := [
+	{"name": "V10", "scene": V10_SCENE, "r": R, "hub_rear": HUB_REAR, "hub_front": HUB_FRONT,
+		"up": [SUSP_UP, SUSP_UP], "down": SUSP_DOWN, "hardtail": false,
+		"swing_pivot": V10_SWING_PIVOT, "steer_pivot": V10_STEER_PIVOT, "steer_axis": V10_STEER_AXIS,
+		"bb": V10_BB, "crank": V10_CRANK_LEN, "grip": V10_GRIP_CENTER, "grip_half": V10_GRIP_HALF,
+		"saddle": V10_SADDLE},
+	# 26" hardtail, 68.5 deg head angle, 100 mm fork ("fork": what the model shows).
+	# The physics travel is the V10's: on a hardtail the rider's legs are the rear suspension
+	# (bike + rider are one body here). A short stiff rear (tyre only) bounced the rear tyre off
+	# the ground in corners and it stepped out: you fell over (user, Dec 14). The model rides
+	# the rear hub instead (_update_bike_visual): the frame rises and pitches under the rider.
+	{"name": "Dirt jumper", "scene": DJ_SCENE, "r": 0.342, "hub_rear": Vector3(0, 0, 0.521),
+		"hub_front": Vector3(0, 0, -0.521), "up": [SUSP_UP, SUSP_UP], "down": SUSP_DOWN, "hardtail": true, "fork": 0.10,
+		# measured in model space (tools/prep_dirt_jumper.gd), minus "down" (0.10) for bike space
+		"swing_pivot": Vector3(0, -0.1155, 0.1355), "steer_pivot": Vector3(0, 0.323, -0.3207),
+		"steer_axis": Vector3(0, 0.9307, 0.3658), "bb": Vector3(0, -0.1155, 0.1355), "crank": 0.156,
+		"grip": Vector3(0, 0.528, -0.261), "grip_half": 0.362, "saddle": Vector3(0, 0.257, 0.251)},
+]
+var model := -1                  # index into MODELS; -1 until _ready picks the Garage one
+var rig: Dictionary = MODELS[0]
+var wheel_r := R
+var hub_rear := HUB_REAR
+var hub_front := HUB_FRONT
+var wheelbase := WHEELBASE
+var susp_up: Array[float] = [SUSP_UP, SUSP_UP]              # [rear, fork] (doubles: the V10 stays exact)
+var susp_down := SUSP_DOWN                                  # both wheels: the model is mounted this low
+var travel_scale: Array[float] = [1.0, 1.0]                 # stroke / the V10's
+var _wheel_shapes: Array[CollisionShape3D] = []
 ## The tyre's leading edge: extra feelers fanned forward from the hub (degrees from straight
 ## down, in the wheel plane). A rock face or square step is met where the tyre really touches
 ## it, and the wheel rolls up it, instead of the tyre sinking in until the hub is over the edge.
@@ -368,6 +409,7 @@ func _ready() -> void:
 	pm.friction = 0.7
 	pm.bounce = 0.05
 	physics_material_override = pm
+	_use_model(clampi(int(GarageLook.get_look().get("bike_model", 0)), 0, MODELS.size() - 1))
 	_build_shapes()
 	_build_visual()
 	if terrain:   # contact-shadow quad; used whenever sun shadows are off (Graphics settings)
@@ -376,6 +418,7 @@ func _ready() -> void:
 	_dust = TireDust.new()
 	add_child(_dust)
 	rider = Rider.new()
+	rider.rig = rig
 	add_child(rider)
 	body_shape_entered.connect(_on_body_shape_entered)
 
@@ -403,7 +446,8 @@ func _build_shapes() -> void:
 	frame.shape = fb
 	frame.position = Vector3(0, 0.28, -0.05)
 	add_child(frame)
-	for hub: Vector3 in [HUB_REAR, HUB_FRONT]:
+	_wheel_shapes.clear()
+	for hub: Vector3 in [hub_rear, hub_front]:
 		var wc := CollisionShape3D.new()
 		var cy := CylinderShape3D.new()
 		# well inside the 0.36 m tyre: laid over (berm carves, shlarps) the rim must not touch
@@ -413,6 +457,7 @@ func _build_shapes() -> void:
 		wc.shape = cy
 		wc.transform = Transform3D(Basis(Vector3.BACK, PI * 0.5), hub)
 		add_child(wc)
+		_wheel_shapes.append(wc)
 	_torso_shape = CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
 	cap.radius = 0.15
@@ -509,7 +554,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 	# (user: "leaning a lot in the berms but not turning as much as I should")
 	var rel_now := atan2(-right.dot(avg_normal), up.dot(avg_normal)) if since_ground < 0.25 else lean
 	var rel_cos := maxf(cos(rel_now), 0.45)
-	var st_eq := atan(WHEELBASE * 9.81 * tan(lean_target) / (maxf(fwd_speed * fwd_speed, 1.0) * rel_cos))
+	var st_eq := atan(wheelbase * 9.81 * tan(lean_target) / (maxf(fwd_speed * fwd_speed, 1.0) * rel_cos))
 	var st_cmd := st_eq * f_spd + steer_cmd * deg_to_rad(35.0) * (1.0 - f_spd)
 	# the tyres slip, so the fork angle alone turns the bike less than its lean asks: measure the
 	# real turn and steer in until it matches the lean (user: "leaning a lot in the berms but not
@@ -537,7 +582,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 	# speed the fork is clamped to ~4 deg and the bike can neither bite into the berm nor flick
 	# from one lean to the other)
 	var grip_acc := 9.81 * (MU * WeatherGround.grip() * lerpf(_corner_grip(), 1.0, slide) * 0.95 + tan(clampf(absf(bank), 0.0, deg_to_rad(LEAN_MAX))))
-	max_st = minf(max_st, atan(WHEELBASE * grip_acc / (maxf(spd * spd, 0.01) * rel_cos)))
+	max_st = minf(max_st, atan(wheelbase * grip_acc / (maxf(spd * spd, 0.01) * rel_cos)))
 	if not ctrl:
 		st_cmd = 0.0
 	elif since_ground > 0.08:
@@ -595,14 +640,17 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		var previous_dust := dust.strength
 		dust.strength = 0.0
 		var front := wi == 1
-		var hub: Vector3 = HUB_FRONT if front else HUB_REAR
-		var origin := xf * (hub + Vector3(0, SUSP_UP, 0))
+		var hub: Vector3 = hub_front if front else hub_rear
+		var up_w: float = susp_up[wi]
+		var ts: float = travel_scale[wi]
+		var ray_len := up_w + susp_down + wheel_r
+		var origin := xf * (hub + Vector3(0, up_w, 0))
 		_wheel_ray.from = origin
-		_wheel_ray.to = origin + down_w * RAY_LEN
+		_wheel_ray.to = origin + down_w * ray_len
 		var hit := space.intersect_ray(_wheel_ray)
 		# contact direction (hub -> touch point) and the surface normal for the ground average
 		var cdir := down_w
-		var x_best := RAY_LEN - origin.distance_to(hit.position) if not hit.is_empty() else -1.0
+		var x_best := ray_len - origin.distance_to(hit.position) if not hit.is_empty() else -1.0
 		var ground_n: Vector3 = hit.normal if not hit.is_empty() else Vector3.ZERO
 		var edge_n := Vector3.ZERO
 		if ctrl and edge_feelers_on:
@@ -612,11 +660,11 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			for deg: float in EDGE_FEELERS:
 				var dir := down_w.rotated(axis, deg_to_rad(deg)) if axis.length_squared() > 0.5 else down_w
 				_wheel_ray.from = hub_w
-				_wheel_ray.to = hub_w + dir * (R + SUSP_DOWN)
+				_wheel_ray.to = hub_w + dir * (wheel_r + susp_down)
 				var eh := space.intersect_ray(_wheel_ray)
 				if eh.is_empty():
 					continue
-				var xe := R + SUSP_DOWN - hub_w.distance_to(eh.position)
+				var xe := wheel_r + susp_down - hub_w.distance_to(eh.position)
 				if xe > x_best + 0.004:
 					x_best = xe
 					hit = eh
@@ -626,7 +674,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		if hit.is_empty():
 			grounded[wi] = false
 			_wheel_air[wi] += dt
-			_hub_y[wi] = move_toward(_hub_y[wi], -SUSP_DOWN, dt * 1.5)
+			_hub_y[wi] = move_toward(_hub_y[wi], -susp_down, dt * 1.5)
 			_omega[wi] *= 0.998
 			if in_brake > 0.2 and ctrl and (not beta_whip or since_ground <= 0.08):
 				_omega[wi] = move_toward(_omega[wi], 0.0, dt * 60.0)
@@ -650,36 +698,40 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		nsum += ground_n if ground_n != Vector3.ZERO else n
 		var x := x_best
 		_susp_peak = maxf(_susp_peak, x)
-		var d := RAY_LEN - x
-		_hub_y[wi] = SUSP_UP + R - d
+		var d := ray_len - x
+		_hub_y[wi] = up_w + wheel_r - d
 		var vc := lv + av.cross(p - com)
 		var x_dot := vc.dot(cdir)
 		compression_speed = maxf(compression_speed, x_dot)
 		var normal_speed := maxf(-vc.dot(n), 0.0)
 		var matched_landing := 0.0
-		var compression_damping := c_comp * susp_comp[wi]
+		# a shorter stroke (ts < 1): stiffer, so the bike sags the same share of it, with damping
+		# raised to keep the same damping ratio (exactly the V10's numbers at ts = 1)
+		var damp_s := 1.0 / sqrt(ts)
+		var compression_damping := c_comp * susp_comp[wi] * damp_s
 		if landing_contact:
 			var grade := smoothstep(0.05, 0.40, -fwd.y)
 			var alignment := smoothstep(0.65, 0.97, up.dot(n))
 			var pitch_match := 1.0 - smoothstep(0.08, 0.40, absf(fwd.dot(n)))
 			matched_landing = grade * alignment * pitch_match
-			compression_damping += 500.0 * matched_landing * smoothstep(0.02, 0.13, x)
+			compression_damping += 500.0 * damp_s * matched_landing * smoothstep(0.02 * ts, 0.13 * ts, x)
 			landing_load = maxf(landing_load, normal_speed * lerpf(1.12, 0.72, matched_landing))
 			landing_normal_speed = maxf(landing_normal_speed, normal_speed)
 		# progression stops climbing at full travel: laid over, the feeler can read past it, and
 		# an ever-rising rate there catapults the bike (past full travel the bumper takes over)
-		var prog := 1.0 + k_prog * 0.5 * minf(x, SUSP_UP + SUSP_DOWN) / (SUSP_UP + SUSP_DOWN)
-		var fs := k_spring * susp_spring[wi] * x * prog + (compression_damping if x_dot > 0.0 else C_REB * susp_reb[wi] * soak) * x_dot
+		var stroke := up_w + susp_down
+		var prog := 1.0 + k_prog * 0.5 * minf(x, stroke) / stroke
+		var fs := k_spring / ts * susp_spring[wi] * x * prog + (compression_damping if x_dot > 0.0 else C_REB * damp_s * susp_reb[wi] * soak) * x_dot
 		# bottom-out resistance: a firmer bumper that also starts a little earlier in the travel
-		var bottom_x := bottom_x0 - 0.03 * clampf(susp_bottom[wi] - 1.0, 0.0, 1.0)
+		var bottom_x := (bottom_x0 - 0.03 * clampf(susp_bottom[wi] - 1.0, 0.0, 1.0)) * ts
 		if ctrl and x > bottom_x:
-			fs += K_BOTTOM * susp_bottom[wi] * (x - bottom_x)
+			fs += K_BOTTOM / ts * susp_bottom[wi] * (x - bottom_x)
 		if not ctrl:
 			# a riderless bike: the same spring / damping ratio scaled to its own weight (the
 			# rates for bike + rider fired the 14 kg bike off at 7 g), capped below a catapult
 			fs = minf(fs * RIDERLESS_SCALE, BIKE_MASS * 9.81 * 6.0)
 		peak_impact = maxf(peak_impact, x_dot)
-		var bo := x > 0.2
+		var bo := x > 0.2 * ts
 		if bo and not _bottomed[wi]:
 			bottom_outs += 1
 		if bo and landing_contact:
@@ -746,7 +798,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			var roll_tq := (p - com).cross(force).dot(fwd)
 			st.apply_torque(-fwd * roll_tq * LAND_ROLL_ABSORB * assist)
 		var locked := brake > 0.0 and absf(f_long) >= fmax * 0.98
-		_omega[wi] = 0.0 if locked else v_long / R
+		_omega[wi] = 0.0 if locked else v_long / wheel_r
 		if fs > 30.0:
 			contact_position[wi] = p
 			contact_speed[wi] = absf(v_long)
@@ -902,8 +954,8 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			# holding past it and gravity takes over: you loop out. Lean forward to save it.
 			var pitch_g := asin(clampf(fwd.dot(avg_normal), -1.0, 1.0))
 			var pitch_rate := av.dot(right)
-			var com_b := center_of_mass - HUB_REAR
-			var balance := atan2(-com_b.z, maxf(com_b.y + R, 0.1))
+			var com_b := center_of_mass - hub_rear
+			var balance := atan2(-com_b.z, maxf(com_b.y + wheel_r, 0.1))
 			if pitch_g > deg_to_rad(4.0):
 				# the rider's own hips / arms soak up pitch motion while on the back wheel
 				st.apply_torque(right * -MANUAL_DAMP * pitch_rate)
@@ -911,7 +963,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 					# the wheel ray runs along the bike's down axis, so nose-up it meets the ground
 					# R·sin(pitch) ahead of the real contact patch: put back the moment that loses,
 					# or the balance point never arrives
-					st.apply_torque(right * mass * 9.81 * R * sin(pitch_g))
+					st.apply_torque(right * mass * 9.81 * wheel_r * sin(pitch_g))
 			if in_pitch > 0.05:
 				var near := smoothstep(0.0, balance, pitch_g)
 				var want_rate := in_pitch * lerpf(MANUAL_LIFT_RATE, MANUAL_TOP_RATE, near)
@@ -1162,7 +1214,7 @@ func reset_to(xf: Transform3D, initial_velocity := Vector3.ZERO) -> void:
 		_dust_recorded_landings[wi] = null
 	_dust.clear()
 	var t := xf
-	t.origin += Vector3.UP * (R + 0.08)
+	t.origin += Vector3.UP * (wheel_r + 0.08)
 	PhysicsServer3D.body_set_state(get_rid(), PhysicsServer3D.BODY_STATE_TRANSFORM, t)
 	PhysicsServer3D.body_set_state(get_rid(), PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, initial_velocity)
 	PhysicsServer3D.body_set_state(get_rid(), PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, Vector3.ZERO)
@@ -1500,7 +1552,7 @@ func _update_gaze(delta: float) -> void:
 
 
 func suspension_travel() -> Vector2:
-	return (Vector2(_hub_y[1], _hub_y[0]) + Vector2.ONE * SUSP_DOWN) / (SUSP_UP + SUSP_DOWN)
+	return Vector2((_hub_y[1] + susp_down) / (susp_up[1] + susp_down), (_hub_y[0] + susp_down) / (susp_up[0] + susp_down))
 
 
 func rear_wheel_rate() -> float:
@@ -1606,9 +1658,98 @@ func set_contact_shadow(on: bool) -> void:
 
 
 func _build_visual() -> void:
-	_v10 = (load(V10_SCENE) as PackedScene).instantiate()
-	add_child(_v10)
-	_v10.position = Vector3(0, -V10_DROP, 0)
+	_make_visual()
+	GarageLook.apply_all(self)
+
+
+## Garage > Bike > Bike (GarageLook.apply_bike): ride another bike. Cheap when unchanged.
+func set_model(i: int) -> void:
+	i = clampi(i, 0, MODELS.size() - 1)
+	if i == model:
+		return
+	_use_model(i)
+	for w in 2:
+		_hub_y[w] = clampf(_hub_y[w], -susp_down, susp_up[w])
+		_ip_hub[w] = _hub_y[w]
+	for w in mini(_wheel_shapes.size(), 2):
+		_wheel_shapes[w].position = hub_rear if w == 0 else hub_front
+	if rider:
+		rider.rig = rig
+		rider.frame_xf = Transform3D()
+	if _v10:
+		_make_visual()
+		apply_paint(GarageLook.get_look())
+
+
+func _use_model(i: int) -> void:
+	model = i
+	rig = MODELS[i]
+	wheel_r = rig["r"]
+	hub_rear = rig["hub_rear"]
+	hub_front = rig["hub_front"]
+	wheelbase = hub_rear.z - hub_front.z
+	susp_down = rig["down"]
+	for w in 2:
+		susp_up[w] = rig["up"][w]
+		travel_scale[w] = 1.0 if i == 0 else (susp_up[w] + susp_down) / (SUSP_UP + SUSP_DOWN)
+
+
+## Rig nodes and the nodes leading to them ("" = the root): kept across bike swaps.
+static func _rig_path(path: String) -> bool:
+	if path == "":
+		return true
+	for p: String in PART_PATHS:
+		if p == path or p.begins_with(path + "/"):
+			return true
+	return false
+
+
+## Make `old` look like `fresh`: same transforms on the rig nodes, fresh's meshes moved in.
+static func _swap_rig(old: Node3D, fresh: Node3D, path: String) -> void:
+	old.transform = fresh.transform
+	for c in old.get_children():
+		var cp := str(c.name) if path == "" else path + "/" + str(c.name)
+		if not _rig_path(cp):
+			old.remove_child(c)
+			c.queue_free()
+	for c in fresh.get_children():
+		var cp := str(c.name) if path == "" else path + "/" + str(c.name)
+		if _rig_path(cp):
+			var keep := old.get_node_or_null(NodePath(c.name)) as Node3D
+			if keep:
+				_swap_rig(keep, c as Node3D, cp)
+				continue
+		fresh.remove_child(c)
+		old.add_child(c)
+
+
+static var _templates := {}       # model -> its scene, prepared (not in the tree): copies share its meshes
+
+
+## A fresh copy of a bike's model with the rig nodes (PART_PATHS), unbatched: this bike and
+## other riders' (RemoteRider) are built from it.
+static func visual_copy(i: int) -> Node3D:
+	i = clampi(i, 0, MODELS.size() - 1)
+	if not _templates.has(i):
+		var t := (load(MODELS[i]["scene"]) as PackedScene).instantiate() as Node3D
+		if i == 0:
+			_fix_stanchions(t)
+		_templates[i] = t
+	var c := (_templates[i] as Node3D).duplicate(0) as Node3D
+	c.position = Vector3(0, -float(MODELS[i]["down"]), 0)
+	return c
+
+
+func _make_visual() -> void:
+	var fresh := visual_copy(model)
+	if _v10 == null:
+		_v10 = fresh
+		add_child(_v10)
+	else:
+		# switching bikes: keep the rig nodes themselves (the replay recorder, Net and the race
+		# ghost hold on to replay_parts()) and swap what hangs off them
+		_swap_rig(_v10, fresh, "")
+		fresh.free()
 	_swing = _v10.get_node("Swingarm")
 	_rear_spin = _v10.get_node("Swingarm/RearWheel/RearSpin")
 	_steer = _v10.get_node("Steer")
@@ -1616,19 +1757,18 @@ func _build_visual() -> void:
 	_front_spin = _v10.get_node("Steer/ForkLower/FrontWheel/FrontSpin")
 	_cranks = _v10.get_node("Cranks")
 	_pedals = [_v10.get_node("Cranks/PedalL"), _v10.get_node("Cranks/PedalR")]
-	_fix_stanchions()
 	for mi: MeshInstance3D in _v10.find_children("*", "MeshInstance3D", true, false):
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	# one draw per material per moving part instead of ~170 (each also drawn into both shadow splits)
 	_batch_static_rig_parts()
-	GarageLook.apply_all(self)
 
 
 # ------------------------------------------------------------------ Garage paint
 
 const PAINT_SHADER := preload("res://scripts/garage_paint.gdshader")
 ## V10 material -> stock hue of its paint (frame red; fork/shock orange accents)
-const PAINTABLE := {"M_Frame": 0.0, "M_Fox40_1": 0.08, "M_FoxDHX2": 0.08}
+const PAINTABLE := {"M_Frame": 0.0, "M_Fox40_1": 0.08, "M_FoxDHX2": 0.08, "M_DJ_Frame": 0.5}
+const PAINT_FRAMES := ["M_Frame", "M_DJ_Frame"]     # frame paint + accents + decals; the rest: fork accents
 var _paint := {}          # material name -> ShaderMaterial
 const BIKE_KEYS_DEFAULTS := ["frame_on", "frame", "accent_on", "accent", "decal_on", "decal", "fork_on", "fork", "finish"]
 
@@ -1660,7 +1800,7 @@ static func paint_tree(root: Node, look: Dictionary, cache: Dictionary) -> void:
 			if not PAINTABLE.has(name_key):
 				continue
 			var sm := _paint_material(cache, name_key, base as StandardMaterial3D)
-			var frame := name_key == "M_Frame"
+			var frame := name_key in PAINT_FRAMES
 			var custom := false
 			if frame:
 				sm.set_shader_parameter("swap_paint", bool(look["frame_on"]))
@@ -1702,8 +1842,8 @@ static func _paint_material(cache: Dictionary, key: String, base: StandardMateri
 ## each spoke, fastener and component separately in WebGL.
 ## The model's stanchion tubes join their end rings with a twist, so they render as an
 ## hourglass. Rebuild each as a straight tube between the original end rings, keeping its material.
-func _fix_stanchions() -> void:
-	var src := _v10.get_node_or_null("Steer/ForkUpper/1Circle_003_M_Fox40_1_0") as MeshInstance3D
+static func _fix_stanchions(root: Node3D) -> void:
+	var src := root.get_node_or_null("Steer/ForkUpper/1Circle_003_M_Fox40_1_0") as MeshInstance3D
 	if src == null or src.mesh == null:
 		return
 	var parent := src.get_parent_node_3d()
@@ -1869,21 +2009,33 @@ func _rider_life(delta: float, airborne: bool) -> Vector2:
 
 func _update_bike_visual() -> void:
 	# work in model space (bike space + V10_DROP); travel 0 = topped out
-	var drop := Vector3(0, V10_DROP, 0)
+	var drop := Vector3(0, susp_down, 0)
 	var f := _ip_fraction()
-	var tr_r: float = lerpf(_ip_hub[0], _hub_y[0], f) + V10_DROP
-	var tr_f: float = lerpf(_ip_hub[1], _hub_y[1], f) + V10_DROP
-	# rear: swingarm swings about the pivot so the axle sits at the physics hub height
-	var piv := V10_SWING_PIVOT + drop
-	var arm := HUB_REAR - piv
-	var arm_len := Vector2(arm.y, arm.z).length()
-	var rest := atan2(arm.y, arm.z)
-	var want := asin(clampf((HUB_REAR.y + tr_r - piv.y) / arm_len, -1.0, 1.0))
-	_swing.basis = Basis(Vector3.RIGHT, -(want - rest))
+	var tr_r: float = lerpf(_ip_hub[0], _hub_y[0], f) + susp_down
+	var tr_f: float = lerpf(_ip_hub[1], _hub_y[1], f) + susp_down
+	# hardtail: the rear wheel is part of the frame, so the whole model rides the rear hub and
+	# pitches about it to meet the front; the fork takes what's left, up to its real travel
+	if rig["hardtail"]:
+		var fork_c := clampf(tr_f - tr_r, 0.0, float(rig["fork"]))
+		var lift_f := tr_f - fork_c
+		var pitch := atan2(lift_f - tr_r, hub_rear.z - hub_front.z)
+		var lift := Transform3D(Basis(Vector3.RIGHT, pitch), Vector3(0, (tr_r + lift_f) * 0.5, 0))
+		_v10.transform = Transform3D(Basis(), Vector3(0, -susp_down, 0)) * lift
+		if rider:
+			rider.frame_xf = lift
+		tr_f = fork_c
+	else:
+		var piv: Vector3 = rig["swing_pivot"] + drop
+		var arm := hub_rear - piv
+		var arm_len := Vector2(arm.y, arm.z).length()
+		var rest := atan2(arm.y, arm.z)
+		var want := asin(clampf((hub_rear.y + tr_r - piv.y) / arm_len, -1.0, 1.0))
+		_swing.basis = Basis(Vector3.RIGHT, -(want - rest))
 	_rear_spin.basis = Basis(Vector3.RIGHT, _spin[0])
-	# front: steer about the V10 head axis; lowers + wheel slide along it with fork travel
-	_steer.basis = Basis(V10_STEER_AXIS.normalized(), -lerpf(_ip_steer, steer, f))
-	_fork_lower.position = (HUB_FRONT - (V10_STEER_PIVOT + drop)) + V10_STEER_AXIS * (maxf(tr_f, 0.0) / V10_STEER_AXIS.y)
+	# front: steer about the head-tube axis; lowers + wheel slide up the stanchions along it
+	var axis: Vector3 = rig["steer_axis"]
+	_steer.basis = Basis(axis.normalized(), -lerpf(_ip_steer, steer, f))
+	_fork_lower.position = (hub_front - (rig["steer_pivot"] + drop)) + axis * (maxf(tr_f, 0.0) / axis.y)
 	_front_spin.basis = Basis(Vector3.RIGHT, _spin[1])
 	# cranks (same phase as Rider._pedal); pedals stay level
 	_cranks.basis = Basis(Vector3.RIGHT, _crank + PI)

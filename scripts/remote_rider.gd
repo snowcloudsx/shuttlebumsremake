@@ -24,6 +24,7 @@ var _style := {}
 var _look := {}
 var _art := {}                    # layer -> ImageTexture: their painted / uploaded artwork
 var _shadows := true
+var _model := -1                  # Bike.MODELS index of the bike they ride
 static var _plain: StandardMaterial3D        # untextured parts, coloured per vertex
 static var _tyre: StandardMaterial3D
 static var _hub: StandardMaterial3D
@@ -31,15 +32,10 @@ static var _merge_cache := {}     # bike model (its meshes) -> {group path: [mes
 static var _shadow_cache := {}    # rider body mesh -> its one-surface shadow stand-in
 
 
-func build(src: Bike, look: Dictionary, who: String) -> void:
+func build(_src: Bike, look: Dictionary, who: String) -> void:
 	rider_name = who
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF    # posed every frame from Net
-	_bike = src._v10.duplicate(0)
-	_bike.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
-	add_child(_bike)
-	for part in src.replay_parts():
-		_parts.append(_bike.get_node(src._v10.get_path_to(part)))
-	_merge_bike()
+	_build_bike(int(look.get("bike_model", 0)))
 	_tag = Label3D.new()
 	_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_tag.fixed_size = true
@@ -69,8 +65,32 @@ func build(src: Bike, look: Dictionary, who: String) -> void:
 	set_look(look)
 
 
+## Their bike (Garage > Bike > Bike): a copy of that model, merged for drawing.
+func _build_bike(i: int) -> void:
+	i = clampi(i, 0, Bike.MODELS.size() - 1)
+	if i == _model and _bike:
+		return
+	var keep := _bike.global_transform if _bike else Transform3D()
+	if _bike:
+		_bike.queue_free()
+		remove_child(_bike)
+	_model = i
+	_bike = Bike.visual_copy(i)
+	_bike.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	add_child(_bike)
+	if keep != Transform3D():
+		_bike.global_transform = keep
+	_parts.clear()
+	for path: String in Bike.PART_PATHS:
+		_parts.append(_bike.get_node(path))
+	_merge_bike()
+	_shadows = true
+
+
 ## Their outfit and paint changed (or first build). A new sleeves / helmet type rebuilds the rider.
+## A different bike rebuilds the bike.
 func set_look(look: Dictionary) -> void:
+	_build_bike(int(look.get("bike_model", 0)))
 	var st := GarageLook.geometry_style(look)
 	if _rider == null or st != _style:
 		var keep := _rider.global_transform if _rider else Transform3D()
