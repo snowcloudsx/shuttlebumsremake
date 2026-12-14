@@ -29,7 +29,7 @@ var settings := {
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true,
 	"pocket_pause": false, "misc_unlocked": false, "school_menu": false, "school_offered": false,
 	"ride_tweaks": 0, "lip_whips": false, "air_assist": 1.0, "landing_assist": 1.0, "pump_pop": false,
-	"weight_shift": false, "grip_assist": true, "combo_scoring": false,
+	"weight_shift": false, "grip_assist": true, "combo_scoring": false, "side_weight": false,
 }
 
 ## Riding > Bike > Tweaks: whole riding + controller setups in one pick. Each sets every key in
@@ -38,7 +38,7 @@ var settings := {
 const TWEAK_KEYS := ["steer_sens", "whip_strength", "pop_strength", "air_controls", "legacy_turning",
 	"susp_preset", "invert_lean", "qe_whips", "analog_whips", "build_whips", "left_stick_lean",
 	"steer_turndowns", "invert_rear_stick", "vibration", "lip_whips", "air_assist", "landing_assist",
-	"pump_pop", "weight_shift", "grip_assist"]
+	"pump_pop", "weight_shift", "grip_assist", "side_weight"]
 const TWEAKS := [
 	{"name": "Default", "desc": "The game as it comes.", "set": {}},
 	{"name": "Cobbo's tweaks", "desc": "Controller: simple air controls, analog whips, lean on the left stick, steer turndowns, vibration.",
@@ -53,7 +53,7 @@ const TWEAKS := [
 		"set": {"steer_sens": 0.85, "whip_strength": 0.8, "pop_strength": 0.9, "air_controls": false, "legacy_turning": true, "build_whips": true}},
 	{"name": "Sim", "desc": "As real as it gets: you set up whips on the lip and bring them back yourself, crooked landings and cases punish you, tyres wash out past their grip, pump the rollers, move your weight.",
 		"set": {"air_controls": true, "analog_whips": true, "build_whips": true, "lip_whips": true, "air_assist": 0.25,
-			"landing_assist": 0.2, "pump_pop": true, "weight_shift": true, "grip_assist": false, "susp_preset": 0}},
+			"landing_assist": 0.2, "pump_pop": true, "weight_shift": true, "grip_assist": false, "side_weight": true, "susp_preset": 0}},
 	{"name": "Controller pro", "desc": "Every controller option on: lean on the left stick, analog whips, steer turndowns, quicker steering.",
 		"set": {"steer_sens": 1.1, "left_stick_lean": true, "analog_whips": true, "steer_turndowns": true, "vibration": true}},
 ]
@@ -1474,6 +1474,10 @@ func _build_settings() -> void:
 	_toggle(p, "Weight shift", "weight_shift",
 		"On the ground, move your weight forward / back: left stick up / down on a controller, {key:lean_forward|Up} / {key:lean_back|Down} on keys. "
 		+ "Forward loads the front tyre: the rear steps out in hard turns and berms (shlarps), and a pop lifts the rear. Back lightens the front and makes manuals easier.")
+	_toggle(p, "Side weight", "side_weight",
+		"On the ground, move your hips side to side with the whip controls ({key:whip_q|Q} / {key:whip_e|E}, the arrows, or the right stick). "
+		+ "Hips out of a turn push the bike down under you: it lays over further and turns tighter on flat ground. With no steering, your hips alone lean it into a gentle carve. "
+		+ "Held into a pop, the bike leaves the ground already tipping into a whip. (Hips into the turn with full steer is still a shlarp.)")
 	_toggle(p, "Pump & pop", "pump_pop",
 		"Hold pop on the backside of a roller to pump speed out of it. Compress into a lip before you pop for more height. Lean back / forward as you leave the ground to set the nose.")
 	_toggle(p, "Lip-loaded whips", "lip_whips",

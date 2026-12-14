@@ -176,8 +176,8 @@ var legacy_turning := false
 ## the bike lays over (off: any push past the deadzone lays it the whole way, the pose's lay-over).
 var analog_whips := false
 ## Settings: steer turndowns. In the air, steering hard the same way as the front whip turns the
-## nose down with the lay-over (a turndown) instead of making the whip deeper. Needs the
-## front / rear air controls.
+## nose down with the lay-over (a turndown) instead of making the whip deeper. Works with both
+## air control schemes (simple: the steer spin then only comes from steering the other way).
 var steer_turndowns := false
 ## Settings > Riding (each off / 100% = the handling as it was before them):
 ## Lip-loaded whips: a whip started on the lip (the last ~0.25 s on the ground) throws the bike
@@ -204,6 +204,13 @@ var weight_shift := false
 ## with a margin. Dry and coasting it changes nothing (the usual cap is lower). Off: lean past it
 ## and the tyres wash out.
 var grip_assist := false
+## Side weight (setting): on the ground the whip input (Q / E, arrows, right stick) moves the
+## rider's hips side to side. Hips out of a turn (against the steer): the bike is pushed down under
+## an upright rider, lays over further and bites, so flat turns go tighter. No bars: the hips alone
+## lean it into a gentle carve. Held into the pop, it preloads a flat whip.
+var side_weight := false
+var _side := 0.0                 # the hips now (-1 left .. 1 right), eased
+var _hips_out := 0.0             # 0..1 hips out of the turn now (more sideways grip: weight on the outside pedal)
 const WEIGHT_COM := 0.16          # m the centre of mass moves at full weight forward / back
 var in_weight := 0.0              # +1 = forward
 var weight := 0.0                 # smoothed weight shift on the ground, +1 = forward (read by the HUD)
@@ -447,6 +454,13 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 	# Ground lean cap (day2 berm videos: 40-55 deg carves in berms, held clean): what the tyres
 	# hold on flat ground plus the bank of the ground leaning into the turn, so a berm lets the
 	# bike lay right over and flat ground cannot be leaned past its grip.
+	var hips_out := 0.0        # 0..1: hips pushed out of the turn (bike laid down under the rider)
+	if side_weight and ctrl and since_ground < 0.25:
+		if absf(steer_cmd) < 0.2:
+			steer_cmd += _side * 0.45 * (1.0 - absf(steer_cmd) / 0.2)    # hip steering: a gentle carve
+		else:
+			hips_out = clampf(-_side * signf(steer_cmd), 0.0, 1.0)
+	_hips_out = hips_out
 	var turn_side := signf(steer_cmd) if absf(steer_cmd) > 0.05 else signf(lean)
 	var flat_right := Vector3(right.x, 0.0, right.z)
 	var bank := 0.0
@@ -833,10 +847,15 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 				var roll_dir := _air_lip.x + _air_lip.y * (55.0 / 68.0)
 				var yaw_dir := -_air_lip.x + _air_lip.y * 1.2
 				st.apply_torque_impulse((fwd * clampf(roll_dir, -1.0, 1.0) * 9.0 + up * clampf(yaw_dir, -1.0, 1.0) * 5.0) * whip_strength)
+			if side_weight and not lip_whips and absf(_side) > 0.3:
+				# hips held to one side into the pop: the bike leaves the ground already tipping over
+				st.apply_torque_impulse(fwd * _side * 4.5 * whip_strength)
 			if pump_pop:
 				# body english at takeoff: lean back lifts the nose, forward keeps it down
 				st.apply_torque_impulse(right * clampf(in_pitch - in_weight, -1.0, 1.0) * 7.0)
 		_was_airborne = airborne
+		var s_cmd := clampf(in_whip + in_rear_whip, -1.0, 1.0) if side_weight and not airborne else 0.0
+		_side = move_toward(_side, s_cmd, dt * 5.0)
 		var w_cmd := clampf(in_weight - in_pitch, -1.0, 1.0) if weight_shift and not airborne else 0.0
 		weight = move_toward(weight, w_cmd, dt * 5.0)
 		if not airborne:
@@ -937,7 +956,7 @@ func air_pitch_input() -> float:
 
 
 func _corner_grip() -> float:
-	return 1.0 if legacy_turning else CORNER_GRIP
+	return (1.0 if legacy_turning else CORNER_GRIP) * (1.0 + 0.15 * _hips_out)
 
 
 func _air_control(st: PhysicsDirectBodyState3D, fwd: Vector3, right: Vector3, up: Vector3, lv: Vector3, av: Vector3) -> void:
@@ -970,11 +989,15 @@ func _air_control(st: PhysicsDirectBodyState3D, fwd: Vector3, right: Vector3, up
 		wanted_roll = clampf(wanted_roll, -deg_to_rad(72.0), deg_to_rad(72.0))
 		wanted_yaw = clampf(wanted_yaw, -deg_to_rad(65.0), deg_to_rad(65.0))
 		spin_mix = smoothstep(0.65, 0.98, -in_steer * in_rear_whip)
-		if steer_turndowns and absf(in_whip) > 0.2 and signf(in_steer) == signf(in_whip):
-			# bars pushed down the way it's laid over: the nose swings round with the lay-over
-			var td := smoothstep(0.35, 0.9, absf(in_steer))
-			wanted_yaw = lerpf(wanted_yaw, signf(in_whip) * deg_to_rad(50.0), td)
-			wanted_roll = lerpf(wanted_roll, signf(in_whip) * deg_to_rad(60.0), td)
+	if steer_turndowns and absf(in_whip) > 0.2 and signf(in_steer) == signf(in_whip):
+		# bars pushed down the way it's laid over: the nose swings round with the lay-over
+		# (simple air controls: steering the same way as the whip turns down instead of spinning;
+		# steering the other way still spins)
+		var td := smoothstep(0.35, 0.9, absf(in_steer))
+		wanted_yaw = lerpf(wanted_yaw, signf(in_whip) * deg_to_rad(50.0), td)
+		wanted_roll = lerpf(wanted_roll, signf(in_whip) * deg_to_rad(60.0), td)
+		if not beta_whip:
+			spin_mix *= 1.0 - td
 	wanted_roll *= auth
 	wanted_yaw *= auth
 	var pitch := asin(clampf(fwd.y, -1.0, 1.0))
@@ -1493,7 +1516,7 @@ func _process(delta: float) -> void:
 	var yaw := clampf(-yaw_off * 0.67, -0.53, 0.53) * whip_pose * yaw_pose
 	_vis_counter_roll = lerpf(_vis_counter_roll, roll, k)
 	_vis_counter_yaw = lerpf(_vis_counter_yaw, yaw, k)
-	_vis_body_lean = lerpf(_vis_body_lean, in_steer * 0.12 if not airborne else 0.0, k)
+	_vis_body_lean = lerpf(_vis_body_lean, (in_steer * 0.12 + _side * 0.2) if not airborne else 0.0, k)
 	_vis_pitch = lerpf(_vis_pitch, air_pitch_input() if airborne else in_pitch, k)
 	_landing_crouch *= exp(-5.5 * delta)
 	var pop_crouch := clampf(load_t / 0.25, 0.0, 1.0) if in_pop else 0.0
