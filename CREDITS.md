@@ -63,7 +63,10 @@
   [Leafy Grass](https://polyhaven.com/a/leafy_grass), [Grass Ground](https://polyhaven.com/a/grass_ground),
   [Red Dirt Mud 01](https://polyhaven.com/a/red_dirt_mud_01) and
   [Forest Ground 06](https://polyhaven.com/a/forest_ground_06) (`assets/realworld/`, colour at 2k,
-  normal maps at 1k; desktop builds only).
+  normal maps at 1k; desktop builds only); and, for the rocks, tree bark and the rider's cloth,
+  [Rock Boulder Dry](https://polyhaven.com/a/rock_boulder_dry), [Pine Bark](https://polyhaven.com/a/pine_bark),
+  [Cotton Jersey](https://polyhaven.com/a/cotton_jersey) and [Denim Fabric](https://polyhaven.com/a/denim_fabric)
+  (1k; the fabrics as normal maps only).
 
 - **Skies** for the Real life graphics style: HDRI panoramas from [Poly Haven](https://polyhaven.com/),
   [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain):

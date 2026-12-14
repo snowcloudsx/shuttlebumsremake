@@ -204,6 +204,14 @@ void fragment() {
 			vec3 big = texture(ph_grass_b, wp / 23.0).rgb;
 			float bl = dot(big, vec3(0.3, 0.55, 0.15)) / max(dot(pavg(ph_grass_b), vec3(0.3, 0.55, 0.15)), 0.02);
 			grass *= mix(1.0, clamp(bl, 0.6, 1.4), 0.45 * photo);
+			// terracettes: steep grass hillsides creep into narrow steps along the contours (the
+			// sheep-track lines on real hills), wavering, broken up, darker on the risers
+			float tsteep = smoothstep(0.93, 0.8, world_n.y) * smoothstep(0.5, 0.62, world_n.y);
+			if (tsteep > 0.0) {
+				float th = world_y * 1.25 + fbm(wp * 0.07 + vec2(41.0, 7.0)) * 2.2;
+				float riser = smoothstep(0.55, 0.92, fract(th)) * smoothstep(0.35, 0.6, fbm(wp * 0.05 + vec2(3.0, 61.0)));
+				grass *= 1.0 - 0.22 * riser * tsteep * photo;
+			}
 			// under the grass blades round the camera (RealGrass): the shaded ground between
 			// them, darker and deeper green, fading out with the blades
 			float gd = length(wp - CAMERA_POSITION_WORLD.xz);
@@ -435,6 +443,14 @@ void fragment() {
 		vec2 slope = (mix(ng, nd, tread_k) * 2.0 - 1.0) * vec2(1.0, -1.0) * 1.1 * (1.0 - water) + ripple;
 		vec2 b1 = texture(bump_tex, wp * 0.11).xy * 2.0 - 1.0;     // and the big lumps
 		slope += b1 * 0.8 * (1.0 - water);
+		// far hills: the fine relief has blurred away there, so big swells and runnels (~50 m and
+		// ~180 m) keep them from reading as smooth plastic
+		float far_k = smoothstep(30.0, 140.0, length(wp - CAMERA_POSITION_WORLD.xz));
+		if (far_k > 0.0) {
+			vec2 f1 = texture(bump_tex, wp * 0.019 + vec2(0.13, 0.57)).xy * 2.0 - 1.0;
+			vec2 f2 = texture(bump_tex, wp * 0.0056 + vec2(0.71, 0.29)).xy * 2.0 - 1.0;
+			slope += (f1 * 0.45 + f2 * 0.3) * far_k * (1.0 - water);
+		}
 		vec3 n = normalize(world_n + vec3(slope.x, 0.0, slope.y));
 		NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 	} else if (realism > 0.0 && fade_mid > 0.0) {

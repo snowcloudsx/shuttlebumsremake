@@ -37,6 +37,16 @@ const STYLE_REAL := 2
 const REAL_TEX := {"ph_grass_a": "leafy_grass", "ph_grass_b": "grass_ground", "ph_dirt": "red_dirt_mud_01",
 	"ph_loam": "forest_ground_06"}
 const REAL_DIR := "res://assets/realworld/"
+## Round 2 (Poly Haven, CC0, 1k): rocks, tree bark, and the rider's cloth weave (normal maps only)
+const REAL_MORE := {"rock": "rock_boulder_dry_diff", "rock_n": "rock_boulder_dry_nor", "bark": "pine_bark_diff",
+	"bark_n": "pine_bark_nor", "jersey_n": "cotton_jersey_nor", "denim_n": "denim_fabric_nor"}
+static var _real_more := {}
+
+
+static func real_more(k: String) -> Texture2D:
+	if not _real_more.has(k):
+		_real_more[k] = load(REAL_DIR + String(REAL_MORE[k]) + ".jpg")
+	return _real_more[k]
 ## Photographed skies (Poly Haven, CC0): file, where its sun is (u, v in the panorama) and the
 ## sky's average luminance without the sun (measured once from the files)
 const REAL_SKIES := [
@@ -245,6 +255,16 @@ static func _push_style(m: Material) -> void:
 				var tx := real_textures()
 				for k: String in tx:
 					shm.set_shader_parameter(k, tx[k])
+		elif shm.shader and shm.shader.resource_path.ends_with("garage_cloth.gdshader"):
+			shm.set_shader_parameter("photo", 1.0 if real_life else 0.0)
+			if real_life:
+				shm.set_shader_parameter("weave_jersey", real_more("jersey_n"))
+				shm.set_shader_parameter("weave_denim", real_more("denim_n"))
+		elif String(shm.get_meta("real_kind", "")) == "tree":
+			shm.set_shader_parameter("photo", 1.0 if real_life else 0.0)
+			if real_life:
+				shm.set_shader_parameter("bark_tex", real_more("bark"))
+				shm.set_shader_parameter("bark_n", real_more("bark_n"))
 	elif m is StandardMaterial3D:
 		var sm := m as StandardMaterial3D
 		var on := realism > 0.5
@@ -260,6 +280,15 @@ static func _push_style(m: Material) -> void:
 		sm.detail_albedo = _rock_albedo if on else null
 		sm.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
 		sm.detail_uv_layer = BaseMaterial3D.DETAIL_UV_1
+		# Real life: photographed rock, projected from all sides, in the rock's own colour
+		# (vertex colour × the photo, brightened back by the photo's average)
+		sm.albedo_texture = real_more("rock") if real_life else null
+		sm.albedo_color = Color(1.9, 1.9, 1.9) if real_life else Color.WHITE
+		if real_life:
+			sm.normal_texture = real_more("rock_n")
+			sm.normal_scale = 1.8
+			sm.uv1_scale = Vector3.ONE * 1.1
+			sm.detail_enabled = false
 
 
 static var _noise_table: ImageTexture

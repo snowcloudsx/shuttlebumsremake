@@ -26,6 +26,11 @@ render_mode cull_back;
 uniform float wind = 1.0;
 uniform vec2 wind_dir = vec2(0.8, 0.6);
 uniform float realism = 0.0;       // Graphics style: 1 = Realistic
+// Graphics style Real life: photographed pine bark on the trunks and branches (Poly Haven, CC0)
+uniform float photo = 0.0;
+uniform sampler2D bark_tex : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D bark_n : hint_normal, filter_linear_mipmap, repeat_enable;
+varying vec3 tree_n;
 global uniform float weather_wet;
 global uniform float weather_snow;
 varying vec3 tree_wp;
@@ -35,6 +40,7 @@ void vertex() {
 	float w = COLOR.a;
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	tree_wp = wp;
+	tree_n = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	float ph = dot(wp.xz, vec2(0.11, 0.07));
 	float sway = sin(TIME * 1.1 + ph) * 0.65 + sin(TIME * 2.3 + ph * 1.7) * 0.35;
 	float flutter = sin(TIME * 6.5 + dot(wp, vec3(1.9, 2.7, 1.3)));
@@ -57,6 +63,20 @@ void fragment() {
 		c = mix(c, v, realism);
 	}
 	float rough = 0.92;
+	// the wood: brown vertex colours (red over green), not the needles
+	float wood = photo * smoothstep(-0.01, 0.03, COLOR.r - COLOR.g) * (1.0 - smoothstep(0.35, 0.6, COLOR.a));
+	if (wood > 0.0) {
+		// bark wrapped round the trunk: projected from the sides, stretched up the grain
+		vec3 an = abs(tree_n);
+		vec2 uv = (an.x > an.z ? tree_wp.zy : tree_wp.xy) * vec2(2.4, 0.9);
+		// the photo itself, shifted toward this tree's own brown (the photo's average, linear)
+		vec3 bk = texture(bark_tex, uv).rgb;
+		vec3 bark = bk * clamp(c / vec3(0.14, 0.088, 0.055), vec3(0.5), vec3(1.8)) * 1.15;
+		c = mix(c, bark, wood);
+		NORMAL_MAP = mix(vec3(0.5, 0.5, 1.0), texture(bark_n, uv).rgb, wood);
+		NORMAL_MAP_DEPTH = 1.4;
+		rough = mix(rough, 0.95, wood);
+	}
 	if (weather_wet > 0.001) {
 		c *= 1.0 - 0.18 * weather_wet;
 		rough = mix(0.92, 0.55, weather_wet);
@@ -87,6 +107,7 @@ static func material() -> ShaderMaterial:
 		sh.code = WIND_SHADER
 		_mat = ShaderMaterial.new()
 		_mat.shader = sh
+		_mat.set_meta("real_kind", "tree")
 		Graphics.style_material(_mat)
 	return _mat
 

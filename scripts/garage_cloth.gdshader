@@ -28,6 +28,12 @@ uniform vec3 cloth_wind = vec3(0.0);
 uniform vec3 cloth_lag = vec3(0.0);
 uniform float cloth_amount = 1.0;
 
+// Graphics style Real life: a photographed weave (Poly Haven, CC0): cotton jersey for tops and
+// most trousers, denim for jeans, in body space (~6 cm a repeat)
+uniform float photo = 0.0;
+uniform sampler2D weave_jersey : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D weave_denim : hint_normal, filter_linear_mipmap, repeat_enable;
+
 const float SH_Y = 1.44;
 const float KNEE_Y = 0.56;
 const float PEL_Y = 1.0;
@@ -262,6 +268,12 @@ void fragment() {
 	c = pants ? trouser_detail(c, p, UV2.y, rough) : shirt_detail(c, p, UV2.y, rough);
 	ALBEDO = c;
 	ROUGHNESS = rough;
+	if (photo > 0.0) {
+		vec2 wuv = vec2(p.x + p.z * 0.8, p.y) * 16.0;
+		vec3 wn = (pants && fabric == 1) ? texture(weave_denim, wuv * 0.8).rgb : texture(weave_jersey, wuv).rgb;
+		NORMAL_MAP = mix(vec3(0.5, 0.5, 1.0), wn, photo);
+		NORMAL_MAP_DEPTH = 0.9;
+	}
 	// cloth catches light softly at grazing angles
 	RIM = 0.35;
 	RIM_TINT = 0.6;

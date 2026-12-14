@@ -230,6 +230,8 @@ static func for_other_rider(their_style: Dictionary) -> RiderSkin:
 		var key: String = by_mat.get(m, "surface%d" % i)
 		if not sk.own_mats.has(key):
 			sk.own_mats[key] = m.duplicate()
+			if key in ["shirt", "pants"]:
+				Graphics.style_material(sk.own_mats[key])     # Real life: the weave
 		sk.mesh_instance.set_surface_override_material(i, sk.own_mats[key])
 	var helmet := sk.skeleton.get_node_or_null("Helmet")
 	if helmet:
