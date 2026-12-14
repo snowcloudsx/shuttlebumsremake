@@ -2052,7 +2052,7 @@ func _build_graphics(parent: Control) -> void:
 			Graphics.use_preset(settings, i)
 			_refresh_graphics())
 	if not web:
-		_gfx_scale = _slider(parent, "Render scale", "gfx_scale", 0.5, 1.0, 0.05, true, _percent)
+		_gfx_scale = _slider(parent, "Render scale", "gfx_scale", 0.5, Graphics.SCALE_MAX, 0.05, true, _percent)
 	_option(parent, "Anti-aliasing", "gfx_aa", Graphics.AA, _gfx_custom)
 	_option(parent, "View distance", "gfx_view", Graphics.VIEW, _gfx_custom)
 	_option(parent, "Level of detail", "gfx_lod", Graphics.LOD, _gfx_custom)
@@ -2304,3 +2304,11 @@ func _load() -> void:
 	# saved on Ultra before Lighting existed: Ultra now includes it
 	if int(settings.get("gfx_preset", 0)) == 3 and not cf.has_section_key("settings", "gfx_light"):
 		settings["gfx_light"] = 1
+	# saved on Ultra before it used TAA: MSAA 8x and no LOD at all become TAA and half-pixel LOD
+	# (smoother foliage, and the time it saves pays for the rest of Ultra)
+	if int(settings.get("gfx_preset", 0)) == 3 and int(settings.get("gfx_aa", 0)) == 3 \
+			and not cf.has_section_key("settings", "gfx_ultra2"):
+		settings["gfx_aa"] = Graphics.AA_TAA
+		if is_equal_approx(float(settings.get("gfx_scale", 1.0)), 1.0):
+			settings["gfx_scale"] = 1.25
+	settings["gfx_ultra2"] = true

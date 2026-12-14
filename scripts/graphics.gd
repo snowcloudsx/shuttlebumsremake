@@ -9,14 +9,22 @@ extends RefCounted
 ## Values live in Hud.settings (saved with the other settings); apply() pushes them to the scene.
 
 const PRESETS := ["Low", "Medium", "High", "Ultra"]
+const SCALE_MAX := 1.5                          # render scale above 100 %: supersampling
 # SMAA / FXAA smooth edges after the frame is drawn: far cheaper than MSAA on the Forward+
 # renderer (MSAA 4x cost ~0.6 ms there, SMAA ~0.2), a touch softer. The browser's renderer has
 # no SMAA, so there it falls back to FXAA. (Appended: saved settings keep their index.)
-const AA := ["Off", "MSAA 2x", "MSAA 4x", "MSAA 8x", "SMAA", "FXAA"]
+# TAA (desktop Forward+): blends each frame with the last ones, so thin things (needles, grass,
+# cables, far fence posts) stop shimmering and crawling, which no MSAA level fixes; it also smooths
+# the GI's noise. Measured on a GTX 1080 Ti at 1080p: about what MSAA 8x cost. Falls back to FXAA
+# where there's no Forward+.
+const AA := ["Off", "MSAA 2x", "MSAA 4x", "MSAA 8x", "SMAA", "FXAA", "TAA"]
+const AA_TAA := 6
 const VIEW := ["Near", "Medium", "Far", "Max"]
 const VIEW_M := [220.0, 320.0, 550.0, 900.0]
 const LOD := ["Low", "Medium", "High", "Ultra"]
-const LOD_THRESHOLD := [4.0, 2.0, 1.0, 0.0]    # screen-space error in px before a lower LOD is used
+# screen-space error in px before a lower LOD is used (Ultra: half a pixel, which you can't see
+# but saves ~1 ms over never simplifying at all)
+const LOD_THRESHOLD := [4.0, 2.0, 1.0, 0.5]
 const SHADOWS := ["Off", "Low", "Medium", "High"]
 const SHADOW_DIST := [0.0, 35.0, 70.0, 120.0]
 const SHADOW_ATLAS := [1024, 1024, 2048, 4096]
@@ -33,7 +41,10 @@ const PRESET_VALUES := [
 	{"gfx_scale": 0.75, "gfx_aa": 0, "gfx_view": 0, "gfx_lod": 0, "gfx_shadows": 0, "gfx_light": 0},
 	{"gfx_scale": 0.9, "gfx_aa": 1, "gfx_view": 1, "gfx_lod": 1, "gfx_shadows": 1, "gfx_light": 0},
 	{"gfx_scale": 1.0, "gfx_aa": 4, "gfx_view": 2, "gfx_lod": 2, "gfx_shadows": 2, "gfx_light": 0},
-	{"gfx_scale": 1.0, "gfx_aa": 3, "gfx_view": 3, "gfx_lod": 3, "gfx_shadows": 3, "gfx_light": 1},
+	# Ultra renders at 125 % and scales down (supersampling): with the TAA, sharp and clean edges.
+	# With the cheaper GI / shadow filter it still runs faster than the old Ultra (GTX 1080 Ti,
+	# 1080p: 11.1 ms vs 13.4 ms a frame)
+	{"gfx_scale": 1.25, "gfx_aa": 6, "gfx_view": 3, "gfx_lod": 3, "gfx_shadows": 3, "gfx_light": 1},
 ]
 
 
@@ -67,12 +78,14 @@ static func apply(root: Node, settings: Dictionary, cam: Camera3D, terrain: Node
 	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X, Viewport.MSAA_8X][aa] if aa <= 3 \
 		else Viewport.MSAA_DISABLED
 	var smaa_ok := not web and RenderingServer.get_current_rendering_method() != "gl_compatibility"
-	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if aa <= 3 \
+	var taa_ok := not web and RenderingServer.get_current_rendering_method() == "forward_plus"
+	vp.use_taa = aa == AA_TAA and taa_ok
+	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED if aa <= 3 or vp.use_taa \
 		else (Viewport.SCREEN_SPACE_AA_SMAA if aa == 4 and smaa_ok else Viewport.SCREEN_SPACE_AA_FXAA)
 	# render scale (desktop; the web build keeps its own resolution budget option)
 	if not web:
 		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-		vp.scaling_3d_scale = clampf(float(settings["gfx_scale"]), 0.5, 1.0)
+		vp.scaling_3d_scale = clampf(float(settings["gfx_scale"]), 0.5, SCALE_MAX)
 	# LOD: terrain tiles and imported models switch detail by on-screen error
 	vp.mesh_lod_threshold = LOD_THRESHOLD[clampi(int(settings["gfx_lod"]), 0, 3)]
 	# view distance: far plane, fog to hide the cut-off, and distance culling
@@ -284,8 +297,11 @@ static func _apply_ultra(env: Environment, view: float) -> void:
 		env.sdfgi_normal_bias = 1.1
 		env.sdfgi_probe_bias = 1.1
 		env.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_75_PERCENT
-		RenderingServer.environment_set_sdfgi_ray_count(RenderingServer.ENV_SDFGI_RAY_COUNT_64)
-		RenderingServer.environment_set_sdfgi_frames_to_converge(RenderingServer.ENV_SDFGI_CONVERGE_IN_15_FRAMES)
+		# fewer rays, settled over more frames, GI worked out at half resolution: the world barely
+		# changes, so it looks the same and saves ~1.5 ms (TAA smooths what noise is left)
+		RenderingServer.environment_set_sdfgi_ray_count(RenderingServer.ENV_SDFGI_RAY_COUNT_32)
+		RenderingServer.environment_set_sdfgi_frames_to_converge(RenderingServer.ENV_SDFGI_CONVERGE_IN_30_FRAMES)
+	RenderingServer.gi_set_use_half_resolution(ultra)
 	# haze you can see the sun through: shafts of light between the trees, distance that reads as air
 	env.volumetric_fog_enabled = ultra
 	if ultra:
@@ -316,6 +332,15 @@ static func _apply_ultra(env: Environment, view: float) -> void:
 	if ultra and env.adjustment_enabled:
 		env.adjustment_saturation += 0.1
 		env.adjustment_contrast += 0.03
+	# reflections: the puddles and wet mud mirror the sky, trees and rider (Weather turns them on
+	# only when the ground is wet, so a dry day pays nothing)
+	if ultra:
+		env.ssr_max_steps = 48
+		env.ssr_fade_in = 0.15
+		env.ssr_fade_out = 2.0
+		env.ssr_depth_tolerance = 0.3
+	else:
+		env.ssr_enabled = false
 	# deeper contact shadow where things meet the ground
 	if ultra and env.ssao_enabled:
 		env.ssao_radius = 2.0
@@ -330,6 +355,10 @@ static func _apply_ultra_sun(sun: DirectionalLight3D, shadow_level: int) -> void
 	# a sun the size of the real one: shadows sharp at the base of a trunk, soft at the tip
 	sun.light_angular_distance = 0.55 if ultra and shadow_level > 0 else 0.0
 	sun.light_volumetric_fog_energy = 1.4 if ultra else 1.0
+	if ultra and shadow_level > 0:
+		# the sun's size already softens the shadow edges: the next filter level down looks the same
+		# here and saves ~1 ms
+		RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM)
 	if ultra and shadow_level >= 3:
 		sun.directional_shadow_max_distance = 180.0
 		sun.directional_shadow_split_1 = 0.04

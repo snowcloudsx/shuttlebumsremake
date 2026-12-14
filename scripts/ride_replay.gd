@@ -1322,7 +1322,12 @@ func _sync_buffer_settings() -> void:
 	_buf.use_debanding = vp.use_debanding
 	_buf.mesh_lod_threshold = vp.mesh_lod_threshold
 	_buf.scaling_3d_mode = vp.scaling_3d_mode
-	_buf.scaling_3d_scale = vp.scaling_3d_scale
+	# a render scale above 100 % (Ultra supersampling) stacks on the lens's own bigger buffer: keep
+	# the total within the same pixel budget (4K fisheye videos would otherwise render ~26 MP frames)
+	var sc := vp.scaling_3d_scale
+	if sc > 1.0:
+		sc = clampf(sqrt(BUFFER_MAX_PIXELS / maxf(float(_buf.size.x * _buf.size.y), 1.0)), 1.0, sc)
+	_buf.scaling_3d_scale = sc
 	_buf.anisotropic_filtering_level = vp.anisotropic_filtering_level
 	_buf.use_occlusion_culling = vp.use_occlusion_culling
 	_buf.positional_shadow_atlas_size = vp.positional_shadow_atlas_size

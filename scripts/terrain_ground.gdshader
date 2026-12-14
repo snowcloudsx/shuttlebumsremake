@@ -32,7 +32,7 @@ uniform float contour_step = 0.5;
 uniform int ground_kind = 0;
 uniform float realism = 0.0;       // Graphics style: 1 = Realistic (surface bumps, grass breakup)
 uniform sampler2D noise_table : filter_linear, repeat_enable;     // Graphics.noise_table()
-uniform sampler2D bump_tex : hint_normal, filter_linear_mipmap, repeat_enable;   // Graphics.bump_texture()
+uniform sampler2D bump_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;   // sharp at low angles (trail ahead)   // Graphics.bump_texture()
 // WeatherGround: how wet the ground is, how far the puddles have filled, settled snow, rain now
 global uniform float weather_wet;
 global uniform float weather_puddle;

@@ -43,6 +43,8 @@ common/physics_interpolation=true
 
 [rendering]
 
+textures/default_filters/anisotropic_filtering_level=4
+
 textures/vram_compression/import_etc2_astc=true
 
 renderer/rendering_method.mobile="gl_compatibility"
