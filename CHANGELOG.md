@@ -5,6 +5,18 @@
 
 
 
+## Build NEXTBUILD
+
+- **Urban spot** (main menu > URBAN SPOT): a concrete plaza in the city with stairs, handrails,
+  ledges, hubbas, banks, a manual pad and a wooden DIY corner with kickers, quarters, a funbox, a
+  spine and a wallride. Press B there for its own editor: pick pieces from the list, place them,
+  drag, turn (Q / E), raise, copy, undo, test ride from anywhere and set your start. R takes you
+  back to the start.
+- **Dirt jumper** (Garage > Bike > Bike): a 26" hardtail with a 100 mm fork, short and quick,
+  next to the downhill bike. The fork turns and slides like the real one. Frame paint works on it,
+  and other riders see the bike you picked. (It still handles like the downhill bike: lighter,
+  quicker handling is coming.)
+
 ## Build 202612140626
 
 - Real hands: the rider's gloves are now a real hand (five jointed fingers, knuckles, palm)
