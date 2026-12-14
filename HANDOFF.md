@@ -10,6 +10,15 @@ online multiplayer server, a Trail Workshop map editor, community maps, a Garage
 look, and a replay editor that exports photos and videos. The user has the original inspiration
 game's developer's permission to copy it 1:1. The V10 model's brand logos were replaced with "SANTAS SHOES" on 2026-12-13 for trademark reasons (tools/rebrand_v10.*); keep the model's CC-BY credit in CREDITS.md.
 
+## Deploy 2026-12-14 02:28 UTC (Windows session): build 202612140228 is on production
+
+- It is live for Windows, Linux, Mac and web; the checks above passed. It ships Real life graphics, 3D grass, Ultra
+  speed-ups and replay keyframes on the timeline (see CHANGELOG.md). Not pushed to GitHub.
+- The Windows PC now has the Linux and macOS 4.7.2 export templates, so `deploy_linux.py` and `deploy_mac.py`
+  work here. Set `GODOT=<console exe>` and `VPS_DETAILS=C:/Users/dev/shuttlebumsremake/vpsdetails.txt`.
+- The downloads roughly doubled in size (Windows zip 104 MB, Linux 95 MB, Mac 104 MB) because of
+  `assets/realworld/`. The web build excludes that folder (21.5 MB pck).
+
 ## Latest (2026-12-13, Linux laptop session): read this before anything else
 Production is on **build 202612132031** for Windows, Linux, Mac and web. Everything is committed and pushed
 on `vps-beta`: run `git pull` on the other computer before working. Player-facing contents are in CHANGELOG.md

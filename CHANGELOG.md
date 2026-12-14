@@ -5,6 +5,14 @@
 
 
 
+## Build 202612140228
+
+- **Real life graphics style** (desktop: Graphics > Style): photo-scanned ground textures, photographed skies turned to match the game's sun, sky light and haze like real air (aerial perspective, valley mist), AgX film colour with a light vignette and grain, and real grass blades out to 40 m round you on Green Hills and Ridgelands (20 m on Low). **Graphics > Grass** turns the blades off. The web version doesn't have Real life (its assets aren't in the web build).
+- **Ultra** is sharper and faster (about 11 ms a frame on a GTX 1080 Ti at 1080p, was 13.4), and shade is no longer near-black (SDFGI reads sky light).
+- **Replay keyframes on the timeline:** a KEY track shows every camera keyframe; drag to retime, right-click for Type, how it gets there (Smooth / Linear / Instant cut), Go to it, Update to this view, Delete. In free cam, right-clicking a keyframe puts you where it was filmed from.
+- **Replay on a controller:** Start plays, D-pad scrubs, bumpers fly the free cam up / down or step cameras, X adds a keyframe. VX1000 look, VX fisheye lens and VX filmer camera.
+- Downloads are bigger (Windows ~100 MB, Linux ~95 MB, Mac ~105 MB) for the Real life textures and skies.
+
 ## Build 202612131826
 
 - **Other riders in replays:** riders near you (within 150 m, up to 4) are recorded with you, so the replay editor, saved clips and rendered videos show them too: film duo clips. No name tags in the shot. (Their painted / uploaded kit artwork isn't saved with a clip; outfit and paint are.)
