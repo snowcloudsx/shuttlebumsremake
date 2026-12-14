@@ -34,6 +34,8 @@ uniform float realism = 0.0;       // Graphics style: 1 = Realistic (surface bum
 // Graphics style Real life: photo-scanned ground (Poly Haven, CC0; Graphics.REAL_TEX). The map's
 // own colours still steer them a little, so each map keeps its look
 uniform float photo = 0.0;
+uniform float grass_field = 0.0;   // RealGrass is on (1): darken the ground under its blades
+uniform float grass_radius = 20.0;
 uniform sampler2D ph_grass_a : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D ph_grass_b : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D ph_dirt : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -202,6 +204,11 @@ void fragment() {
 			vec3 big = texture(ph_grass_b, wp / 23.0).rgb;
 			float bl = dot(big, vec3(0.3, 0.55, 0.15)) / max(dot(pavg(ph_grass_b), vec3(0.3, 0.55, 0.15)), 0.02);
 			grass *= mix(1.0, clamp(bl, 0.6, 1.4), 0.45 * photo);
+			// under the grass blades round the camera (RealGrass): the shaded ground between
+			// them, darker and deeper green, fading out with the blades
+			float gd = length(wp - CAMERA_POSITION_WORLD.xz);
+			float under = (1.0 - smoothstep(grass_radius * 0.3, grass_radius, gd)) * grass_field;
+			grass = mix(grass, grass * vec3(0.55, 0.62, 0.5), under * photo);
 		}
 	}
 	if (ground_kind == 1) {

@@ -100,6 +100,7 @@ static func apply(root: Node, settings: Dictionary, cam: Camera3D, terrain: Node
 		for m in _style_mats:
 			_push_style(m)
 	_real_camera(root)
+	_real_grass(root, terrain)
 	# anti-aliasing
 	var aa := clampi(int(settings["gfx_aa"]), 0, AA.size() - 1)
 	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X, Viewport.MSAA_8X][aa] if aa <= 3 \
@@ -162,6 +163,19 @@ static var realism := 0.0
 static var real_life := false
 static var _real_tex := {}
 static var _cam_layer: CanvasLayer
+static var _grass: RealGrass
+
+
+## Real life: grass blades round the camera, on the grassy maps (not badlands clay or forest floor).
+static func _real_grass(root: Node, terrain: Node3D) -> void:
+	var want := real_life and terrain is Terrain \
+		and (terrain as Terrain).style in [Terrain.Style.GREEN_HILLS, Terrain.Style.RIDGELANDS]
+	if _grass and is_instance_valid(_grass) and (not want or _grass.terrain != terrain):
+		_grass.queue_free()
+		_grass = null
+	if want and (_grass == null or not is_instance_valid(_grass)):
+		_grass = RealGrass.create(terrain as Terrain)
+		root.add_child(_grass)
 
 
 ## Real life: the camera pass (grain, vignette, fringing) over the 3D view, under the HUD.
@@ -214,6 +228,8 @@ static func _push_style(m: Material) -> void:
 			shm.set_shader_parameter("bump_tex", bump_texture())
 		if shm.shader and shm.shader.resource_path.ends_with("terrain_ground.gdshader"):
 			shm.set_shader_parameter("photo", 1.0 if real_life else 0.0)
+			shm.set_shader_parameter("grass_field", 1.0 if real_life else 0.0)
+			shm.set_shader_parameter("grass_radius", RealGrass.RADIUS)
 			if real_life:
 				var tx := real_textures()
 				for k: String in tx:
