@@ -180,7 +180,9 @@ var analog_whips := false
 ## air control schemes (simple: the steer spin then only comes from steering the other way).
 var steer_turndowns := false
 const TURNDOWN_ROLL := 85.0      # deg laid over in a turndown
-const TURNDOWN_YAW := 80.0       # deg the front swings down (about the bike's own up axis, so laid flat it points down)
+const TURNDOWN_DROP := 65.0      # deg the front drops toward the ground once laid over
+var _td_basis := Basis.IDENTITY   # the turndown pose wanted this step (world)
+var _td_k := 0.0                 # how much of it (0 = no turndown this step)
 ## Settings > Riding (each off / 100% = the handling as it was before them):
 ## Lip-loaded whips: a whip started on the lip (the last ~0.25 s on the ground) throws the bike
 ## into it at takeoff and keeps full authority in the air; started in the air, a whip has about
@@ -1005,9 +1007,22 @@ func _air_control(st: PhysicsDirectBodyState3D, fwd: Vector3, right: Vector3, up
 		var lvl_td := Vector3.UP - fwd * fwd.y
 		var roll_td := absf(lvl_td.normalized().signed_angle_to(up, fwd)) if lvl_td.length_squared() > 0.01 else 0.0
 		var drop := smoothstep(deg_to_rad(35.0), deg_to_rad(75.0), roll_td)     # the turn-down follows the lay-over
-		wanted_roll = lerpf(wanted_roll, signf(in_whip) * deg_to_rad(TURNDOWN_ROLL), td)
-		# (the same way a whip swings the nose: laid over, that's down toward the ground)
-		wanted_yaw = lerpf(wanted_yaw, -signf(in_whip) * deg_to_rad(lerpf(25.0, TURNDOWN_YAW, drop)), td)
+		# The pose itself, not roll / heading targets: laid flat, the front dropping barely changes
+		# the heading the yaw control measures, so it kept turning and flipped the rider round
+		# (user). Target: along the flight path, rolled over, then the nose turned toward the ground
+		# about the bike's own up axis.
+		var path_h := Vector3(lv.x, 0.0, lv.z)
+		if path_h.length_squared() < 1.0:
+			path_h = Vector3(fwd.x, 0.0, fwd.z)
+		if path_h.length_squared() > 0.0001:
+			path_h = path_h.normalized()
+			var t_up := Vector3.UP.rotated(path_h, signf(in_whip) * deg_to_rad(TURNDOWN_ROLL))     # the way a whip lays it
+			var down_a := deg_to_rad(TURNDOWN_DROP) * drop
+			var t_fwd := path_h.rotated(t_up, down_a)
+			if t_fwd.y > 0.0:
+				t_fwd = path_h.rotated(t_up, -down_a)          # whichever way points the front down
+			_td_basis = Basis(t_fwd.cross(t_up).normalized(), t_up, -t_fwd)
+			_td_k = td
 		if not beta_whip:
 			spin_mix *= 1.0 - td
 	wanted_roll *= auth
@@ -1054,6 +1069,17 @@ func _air_control(st: PhysicsDirectBodyState3D, fwd: Vector3, right: Vector3, up
 	yaw_goal = lerpf(yaw_goal, -spin_input * AIR_SPIN_RATE, spin_mix)
 
 	var goal := Vector3(pitch_goal, yaw_goal, roll_goal).limit_length(4.7)
+	if _td_k > 0.0:
+		# turndown: turn straight toward the target pose (rotation from now to it, in bike axes)
+		var q := (_td_basis * global_basis.inverse()).orthonormalized().get_rotation_quaternion()
+		var ang := q.get_angle()
+		var ax := q.get_axis() if ang > 0.001 else Vector3.ZERO
+		if ang > PI:
+			ang -= TAU
+		var w := ax * ang * 6.0 * whip_strength
+		var td_goal := Vector3(w.dot(right), w.dot(up), w.dot(fwd)).limit_length(4.5)
+		goal = goal.lerp(td_goal, _td_k)
+		_td_k = 0.0
 	var t_pitch := clampf((goal.x - av.dot(right)) * 155.0, -235.0, 235.0)
 	var yaw_torque := 192.0 if settle_beta else 150.0
 	var t_yaw := clampf((goal.y - av.dot(up)) * (132.0 if settle_beta else 105.0), -yaw_torque, yaw_torque)

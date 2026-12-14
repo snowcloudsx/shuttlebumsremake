@@ -1366,6 +1366,12 @@ func _scenarios() -> Array:
 			return {"throttle": pedal.call(t, 5.5), "whip": 1.0 if t > 5.5 and t < 7.0 else 0.0}},
 		{"name": "pop_preload", "set": {"side_weight": true}, "dur": 6.0, "crash": null, "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 3.4), "pop": t > 3.2 and t < 3.6, "whip": 1.0 if t > 2.8 and t < 3.6 else 0.0}},
+		{"name": "td_beta_hold", "set": {"steer_turndowns": true, "beta_whip": true}, "dur": 6.0, "crash": null, "f": func(t: float) -> Dictionary:
+			var on := t > 4.05
+			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "whip": 1.0 if on else 0.0, "steer": 1.0 if on else 0.0}},
+		{"name": "td_beta_left", "set": {"steer_turndowns": true, "beta_whip": true}, "dur": 6.0, "crash": null, "f": func(t: float) -> Dictionary:
+			var on := t > 4.05 and t < 4.6
+			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "whip": -1.0 if on else 0.0, "steer": -1.0 if on else 0.0}},
 		{"name": "td_simple_whip", "dur": 6.0, "crash": null, "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "whip": 1.0 if t > 4.05 and t < 4.6 else 0.0}},
 		{"name": "td_beta", "set": {"steer_turndowns": true, "beta_whip": true}, "dur": 6.0, "crash": null, "shots": [4.6], "f": func(t: float) -> Dictionary:
