@@ -861,6 +861,13 @@ static func mat(key: String) -> Material:
 			model.free()
 		_mats[key] = bm
 		return bm
+	if key == "glove":
+		# panels, knuckle pad, finger ribs, grip dots, suede palm (Garage colour: albedo_color)
+		var gm := ShaderMaterial.new()
+		gm.shader = preload("res://scripts/garage_glove.gdshader")
+		gm.set_shader_parameter("albedo_color", GLOVE)
+		_mats[key] = gm
+		return gm
 	if key == "beanie":
 		var knit := ShaderMaterial.new()
 		knit.shader = preload("res://scripts/garage_beanie.gdshader")
@@ -877,7 +884,11 @@ static func mat(key: String) -> Material:
 	match key:
 		"shirt": m.albedo_color = SHIRT; m.roughness = 0.95
 		"pants": m.albedo_color = PANTS; m.roughness = 0.9
-		"skin": m.albedo_color = SKIN; m.roughness = 0.6
+		"skin":
+			# a little light through the skin (desktop renderer; plastic-looking without it)
+			m.albedo_color = SKIN; m.roughness = 0.55
+			m.subsurf_scatter_enabled = true; m.subsurf_scatter_strength = 0.35
+			m.rim_enabled = true; m.rim = 0.15; m.rim_tint = 0.6
 		"glove": m.albedo_color = GLOVE; m.roughness = 0.7
 		"cuff": m.albedo_color = CUFF; m.roughness = 0.8
 		"helmet": m.albedo_color = HELMET; m.roughness = 0.3; m.metallic_specular = 0.7
@@ -1122,7 +1133,8 @@ static func _glove(st: SurfaceTool, st_cuff: SurfaceTool, s: float) -> void:
 		[g.y + 0.032, 0.044, 0.022, cx, -0.002], [g.y + 0.018, 0.038, 0.017, cx, 0.003]], 16, wh)
 	# fingers: index (inside) to little finger, each curling round the bar from the knuckle on top,
 	# over the front and back underneath
-	for f: Array in [[0.026, 0.0100, 1.0], [0.008, 0.0103, 1.0], [-0.010, 0.0098, 0.96], [-0.027, 0.0088, 0.9]]:
+	# (radii ~12% slimmer than before: the fingers read as four, not a mitten; user)
+	for f: Array in [[0.026, 0.0088, 1.0], [0.008, 0.0091, 1.0], [-0.010, 0.0086, 0.96], [-0.027, 0.0078, 0.9]]:
 		var along: float = f[0]
 		var frr: float = f[1]
 		var pts := PackedVector3Array([at.call(along, 15.0, 0.030)])
