@@ -21,6 +21,8 @@ const ROWS := [
 	["steer_right", "Steer right", "steer_right", "steer_right", ""],
 	["lean_forward", "Lean forward", "lean_forward", "lean_forward", "Body forward over the bars (pitch forward in the air)."],
 	["lean_back", "Lean back", "lean_back", "lean_back", "Body back (pitch back in the air)."],
+	["weight_forward", "Weight forward", "", "weight_forward", "Settings > Riding > Weight shift: on the ground, weight over the front (keyboard: Lean forward)."],
+	["weight_back", "Weight back", "", "weight_back", "Settings > Riding > Weight shift: on the ground, weight over the back (keyboard: Lean back)."],
 	["whip_left", "Whip left", "whip_left", "whip_stick_left", "With front / rear air controls on, this is the rear whip."],
 	["whip_right", "Whip right", "whip_right", "whip_stick_right", "With front / rear air controls on, this is the rear whip."],
 	["whip_q", "Q whip left", "whip_q", "whip_q", "Works with Settings > Controls > Options > Q / E whips on."],

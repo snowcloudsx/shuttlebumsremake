@@ -81,6 +81,20 @@ func build() -> void:
 		_box(Vector3(6, sh, 8), sxf)
 		step_boxes.append(AABB(sxf.origin - Vector3(3, sh * 0.5, 4), Vector3(6, sh, 8)))
 	spawns["steps"] = _t(Vector3(30, Y, 135))
+	# rollers (pumping): 12 humps, each 3 m up at 10 deg then 3 m down, along -Z at x = 70
+	var rz := 120.0
+	var ra := deg_to_rad(10.0)
+	var rl := 3.0
+	var rh := rl * sin(ra)
+	for k in 12:
+		for up_side: bool in [true, false]:
+			var z0 := rz - (k * 2 + (0 if up_side else 1)) * rl * cos(ra)
+			var y_mid := Y + rh * 0.5
+			var tilt := ra if up_side else -ra          # going -Z: up, then down (-ra: -Z end low)
+			var bb := Basis(Vector3.RIGHT, tilt)
+			var c := Vector3(70, y_mid, z0 - rl * cos(ra) * 0.5)
+			_box(Vector3(8, 1.0, rl + 0.06), Transform3D(bb, c - bb.y * 0.5))
+	spawns["rollers"] = _t(Vector3(70, Y, 140))
 	# steep bowl: a ring of 68 deg wall segments (berm-wall carving, video4)
 	var bc := Vector3(-140, Y, 150)
 	var bank := deg_to_rad(68.0)

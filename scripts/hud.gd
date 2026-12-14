@@ -28,7 +28,8 @@ var settings := {
 	"qe_whips": true, "air_controls": true, "legacy_turning": false, "susp_preset": 1, "left_stick_lean": false, "steer_turndowns": false, "analog_whips": false, "build_whips": false, "invert_rear_stick": true, "music_app": false, "np_card": true, "xp_popups": true, "share_stats": true, "ghost": true, "online": true, "show_riders": true,
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true,
 	"pocket_pause": false, "misc_unlocked": false, "school_menu": false, "school_offered": false,
-	"ride_tweaks": 0,
+	"ride_tweaks": 0, "lip_whips": false, "air_assist": 1.0, "landing_assist": 1.0, "pump_pop": false,
+	"weight_shift": false,
 }
 
 ## Riding > Bike > Tweaks: whole riding + controller setups in one pick. Each sets every key in
@@ -36,7 +37,8 @@ var settings := {
 ## "Custom". The pick isn't trusted from the save: it's worked out from the settings themselves.
 const TWEAK_KEYS := ["steer_sens", "whip_strength", "pop_strength", "air_controls", "legacy_turning",
 	"susp_preset", "invert_lean", "qe_whips", "analog_whips", "build_whips", "left_stick_lean",
-	"steer_turndowns", "invert_rear_stick", "vibration"]
+	"steer_turndowns", "invert_rear_stick", "vibration", "lip_whips", "air_assist", "landing_assist",
+	"pump_pop", "weight_shift"]
 const TWEAKS := [
 	{"name": "Default", "desc": "The game as it comes.", "set": {}},
 	{"name": "Cobbo's tweaks", "desc": "Controller: simple air controls, analog whips, lean on the left stick, steer turndowns, vibration.",
@@ -1466,6 +1468,17 @@ func _build_settings() -> void:
 	_option(p, "Suspension", "susp_preset", Bike.SUSP_PRESETS.map(func(sp: Dictionary) -> String: return sp["name"]),
 		func(_i: int) -> void: pass,
 		"Firm: the default. Original: the softer setup from before December 12. Stiff: the least sag. Garage tuning still adjusts each.")
+	_toggle(p, "Weight shift", "weight_shift",
+		"On the ground, move your weight forward / back: left stick up / down on a controller, {key:lean_forward|Up} / {key:lean_back|Down} on keys. "
+		+ "Forward loads the front tyre: the rear steps out in hard turns and berms (shlarps), and a pop lifts the rear. Back lightens the front and makes manuals easier.")
+	_toggle(p, "Pump & pop", "pump_pop",
+		"Hold pop on the backside of a roller to pump speed out of it. Compress into a lip before you pop for more height. Lean back / forward as you leave the ground to set the nose.")
+	_toggle(p, "Lip-loaded whips", "lip_whips",
+		"Start a whip on the lip and it's thrown out bigger, with full control in the air. Started in the air, a whip only lays over about half as far.")
+	_slider(p, "Air assist", "air_assist", 0.0, 1.0, 0.05, false, _percent,
+		"How much the bike sets itself straight in the air when you let go. Lower: it keeps turning the way you threw it, and you bring it back yourself.")
+	_slider(p, "Landing assist", "landing_assist", 0.0, 1.0, 0.05, false, _percent,
+		"How much crooked landings are straightened for you. Lower: land crossed up and it wobbles or washes out, case a landing and you lose speed.")
 
 	p = _tab(pages, gi, "Camera", "What you see while riding")
 	_view_option = _option(p, "View", "cam_mode", ChaseCam.MODE_NAMES, func(_i: int) -> void: pass,

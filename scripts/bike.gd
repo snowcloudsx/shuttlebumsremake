@@ -179,6 +179,36 @@ var analog_whips := false
 ## nose down with the lay-over (a turndown) instead of making the whip deeper. Needs the
 ## front / rear air controls.
 var steer_turndowns := false
+## Settings > Riding (each off / 100% = the handling as it was before them):
+## Lip-loaded whips: a whip started on the lip (the last ~0.25 s on the ground) throws the bike
+## into it at takeoff and keeps full authority in the air; started in the air, a whip has about
+## half the lay-over.
+var lip_whips := false
+## Air assist 0..1: how much the bike rights itself in the air once you let go (nose back toward
+## the flight path, whips and spins swinging back). Lower: it keeps the rotation you gave it.
+var air_assist := 1.0
+## Landing assist 0..1: how much a crooked landing is snapped straight, and how wide that window
+## is. Lower: crossed-up landings wobble and wash out, and casing a landing costs speed.
+var landing_assist := 1.0
+## Pump & pop: holding pop (pressing into the ground) on a downslope pumps speed (and costs a
+## little going up), compressing the suspension into a lip makes a bigger pop, and leaning back /
+## forward as the wheels leave sets the nose.
+var pump_pop := false
+## Weight shift: on the ground the rider moves their weight fore / aft (moving the real centre
+## of mass up to WEIGHT_COM): forward loads the front tyre (the rear steps out in hard turns, a
+## pop lifts the rear), back loads the rear (front light, easier manuals). Input: in_weight
+## (controller left stick up / down) plus the lean keys / stick.
+var weight_shift := false
+const WEIGHT_COM := 0.16          # m the centre of mass moves at full weight forward / back
+var in_weight := 0.0              # +1 = forward
+var weight := 0.0                 # smoothed weight shift on the ground, +1 = forward (read by the HUD)
+var last_landing_clean := false   # the last landing was square to the ground (for a feedback pulse)
+var _lip_whip := Vector2.ZERO     # (front, rear) whip held on the lip, fading
+var _air_lip := Vector2.ZERO      # what was held on the lip at this jump's takeoff
+var _was_airborne := false
+var _susp_peak := 0.0             # recent deepest suspension compression (m), fading
+var _com_set := RIDER_COM
+var _slide_lay := 0.0             # how much of the slide lays the bike further over (not a weight-only slide)
 
 # ---- inputs (written by Main every frame)
 var in_throttle := 0.0
@@ -425,9 +455,16 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 	# turn on its own just brakes (with keys both are always full on, so brake + steer alone
 	# would throw every braked corner into a slide)
 	var body_in := maxf(in_whip * signf(steer_cmd), in_rear_whip * signf(steer_cmd))
+	# (Weight shift: weight forward over the front is the other way to throw the rear out. That
+	# slide steps the rear out without laying the bike down further: the weight is on the front
+	# tyre, not thrown over it)
+	var by_weight := weight_shift and weight > 0.5 and body_in <= 0.5
+	if weight_shift:
+		body_in = maxf(body_in, weight)
 	var want_slide := ctrl and since_ground < 0.1 and absf(steer_cmd) > 0.6 and body_in > 0.5 and spd > SLIDE_MIN_SPEED
 	slide = move_toward(slide, 1.0 if want_slide else 0.0, dt * (4.0 if want_slide else SLIDE_RETURN))
-	lean_cap = lerpf(lean_cap, minf(lean_cap + deg_to_rad(SLIDE_EXTRA), deg_to_rad(SLIDE_LEAN)), slide)
+	_slide_lay = move_toward(_slide_lay, 0.0 if by_weight else slide, dt * 4.0)
+	lean_cap = lerpf(lean_cap, minf(lean_cap + deg_to_rad(SLIDE_EXTRA), deg_to_rad(SLIDE_LEAN)), minf(slide, _slide_lay))
 	var max_lean := lean_cap * f_spd
 	# coming back up out of a shlarp the rider lifts the bike slowly (user: slower return)
 	var lean_in_rate := 2.0 if legacy_turning else LEAN_IN_RATE
@@ -507,6 +544,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		_land_k = clampf(_land_assist / LAND_ASSIST_TIME, 0.0, 1.0)
 		_land_k = _land_k * _land_k * (3.0 - 2.0 * _land_k)
 	var landing_contact := landing_start or _landing_window > 0.0
+	_susp_peak = maxf(_susp_peak - dt * 0.6, 0.0)     # remembers the last ~0.15 s of compression
 	_land_soak = maxf(_land_soak - dt, 0.0)
 	var soak := 1.0 + (LAND_SOAK_REB - 1.0) * smoothstep(0.0, LAND_SOAK_TIME * 0.5, _land_soak) if ctrl else 1.0
 	var landing_load := 0.0
@@ -579,6 +617,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			continue
 		nsum += ground_n if ground_n != Vector3.ZERO else n
 		var x := x_best
+		_susp_peak = maxf(_susp_peak, x)
 		var d := RAY_LEN - x
 		_hub_y[wi] = SUSP_UP + R - d
 		var vc := lv + av.cross(p - com)
@@ -657,7 +696,8 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			_land_assist = LAND_ASSIST_TIME      # first contact after the air
 			_land_k = 1.0
 		var crossed := absf(Vector2(lv.x, lv.z).angle_to(Vector2(fwd.x, fwd.z))) if Vector2(lv.x, lv.z).length() > 2.0 else 0.0
-		var assist := _land_k * (1.0 - smoothstep(deg_to_rad(40.0), deg_to_rad(60.0), crossed))
+		var assist := _land_k * landing_assist * (1.0 - smoothstep(deg_to_rad(lerpf(12.0, 40.0, landing_assist)),
+			deg_to_rad(lerpf(30.0, 60.0, landing_assist)), crossed))
 		var fv := Vector2(f_lat * lerpf(1.0, LAND_SCRUB, assist), f_long)
 		var fmax := MU * fs * w_grip
 		var cg := lerpf(_corner_grip(), 1.0, sl)
@@ -715,10 +755,21 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			if absf(ang) < deg_to_rad(60.0):
 				var rate := av.dot(avg_normal)
 				st.apply_torque(avg_normal * clampf(ang * LAND_YAW_GAIN - rate * LAND_YAW_DAMP,
-					-LAND_YAW_MAX, LAND_YAW_MAX) * _land_k)
+					-LAND_YAW_MAX, LAND_YAW_MAX) * _land_k * landing_assist)
 	if ctrl and n_ground > 0 and since_ground > 0.25:
 		_land_soak = LAND_SOAK_TIME             # down from real air: the legs soak up the rebound
 	if landing_start and n_ground > 0 and _landing_window <= 0.0 and landing_load > 0.8:
+		# square to the ground and going its way: a clean landing (feedback pulse)
+		var lv_n := lv.normalized() if lv.length() > 0.5 else fwd
+		last_landing_clean = up.dot(avg_normal) > 0.94 and absf(fwd.dot(avg_normal)) < 0.2 and absf(yaw_off) < deg_to_rad(12.0)
+		if landing_assist < 0.999:
+			# cased it: came down onto flat or rising ground (not a down-slope landing): the impact
+			# eats speed, more the harder it was
+			var down_slope := smoothstep(0.05, 0.3, avg_normal.dot(Vector3(lv_n.x, 0.0, lv_n.z)))
+			var cased := (1.0 - down_slope) * smoothstep(3.5, 9.0, landing_normal_speed)
+			var hv_l := Vector3(lv.x, 0.0, lv.z)
+			if cased > 0.0 and hv_l.length() > 1.0:
+				st.apply_central_impulse(-hv_l.normalized() * mass * minf(hv_l.length() * 0.22, 3.0) * cased * (1.0 - landing_assist))
 		_landing_window = 0.065
 		_landing_load = 0.0
 		_landing_normal_speed = 0.0
@@ -753,6 +804,28 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		yaw_off = -bf.normalized().signed_angle_to(hv.normalized(), Vector3.UP)
 
 	if ctrl:
+		# what's held on the lip (Lip-loaded whips): follows the input up at once, fades in ~0.25 s
+		if not airborne:
+			var wv := Vector2(in_whip, in_rear_whip)
+			for c in 2:
+				if absf(wv[c]) >= absf(_lip_whip[c]) or signf(wv[c]) != signf(_lip_whip[c]):
+					_lip_whip[c] = wv[c]
+				else:
+					_lip_whip[c] = move_toward(_lip_whip[c], 0.0, dt * 4.0)
+		elif not _was_airborne:
+			# takeoff
+			_air_lip = _lip_whip if lip_whips else Vector2.ZERO
+			if lip_whips and _air_lip.length() > 0.1:
+				# thrown into the whip off the lip: the same way the air controls lay it over
+				var roll_dir := _air_lip.x + _air_lip.y * (55.0 / 68.0)
+				var yaw_dir := -_air_lip.x + _air_lip.y * 1.2
+				st.apply_torque_impulse((fwd * clampf(roll_dir, -1.0, 1.0) * 9.0 + up * clampf(yaw_dir, -1.0, 1.0) * 5.0) * whip_strength)
+			if pump_pop:
+				# body english at takeoff: lean back lifts the nose, forward keeps it down
+				st.apply_torque_impulse(right * clampf(in_pitch - in_weight, -1.0, 1.0) * 7.0)
+		_was_airborne = airborne
+		var w_cmd := clampf(in_weight - in_pitch, -1.0, 1.0) if weight_shift and not airborne else 0.0
+		weight = move_toward(weight, w_cmd, dt * 5.0)
 		if not airborne:
 			_whip_pitch_lock = INF
 			# rider body english: hold the target lean
@@ -811,15 +884,26 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			if in_pop:
 				load_t = minf(load_t + dt, 0.4)
 				st.apply_central_force(-avg_normal * 650.0)
+				if pump_pop and n_ground > 0 and fwd_speed > 1.0:
+					# pumping: pressing into a down-slope drives the bike forward (into a rise
+					# costs a little)
+					var slope := clampf(avg_normal.dot(fwd), -0.5, 0.5)
+					st.apply_central_force(fwd * 650.0 * slope * (1.3 if slope > 0.0 else 0.45))
 		else:
 			_air_control(st, fwd, right, up, lv, av)
 		# pop on release
 		if _pop_was and not in_pop:
 			if since_ground < 0.15 and load_t > 0.04:
 				var k := clampf(load_t / 0.3, 0.4, 1.0) * pop_strength
+				if pump_pop:
+					# compressed into the lip: the suspension gives it back
+					k *= 1.0 + 0.3 * smoothstep(0.04, 0.14, _susp_peak)
 				var pdir := (avg_normal + Vector3.UP).normalized()
-				st.apply_central_impulse(pdir * mass * 4.6 * k)
-				st.apply_torque_impulse(right * 12.0 * k)
+				# Weight shift: weight forward pops the rear up (nose stays down), back lifts the nose
+				var fw := smoothstep(0.3, 0.9, weight) if weight_shift else 0.0
+				var bw := smoothstep(0.3, 0.9, -weight) if weight_shift else 0.0
+				st.apply_central_impulse(pdir * mass * 4.6 * k * lerpf(1.0, 0.4, fw))
+				st.apply_torque_impulse(right * (12.0 + 6.0 * bw - 36.0 * fw) * k)
 			load_t = 0.0
 		if not in_pop:
 			load_t = 0.0
@@ -852,6 +936,12 @@ func _air_control(st: PhysicsDirectBodyState3D, fwd: Vector3, right: Vector3, up
 	var spin_input := signf(in_steer) * smoothstep(0.2, 1.0, absf(in_steer))
 	var settle_beta := beta_whip and maxf(absf(in_steer), maxf(absf(in_whip), absf(in_rear_whip))) < 0.10
 	var wanted_roll := in_whip * deg_to_rad(68.0)
+	# Lip-loaded whips: a whip the same way as the one held on the lip keeps full authority
+	var auth := 1.0
+	if lip_whips:
+		var same := maxf(_air_lip.x * signf(in_whip) if absf(in_whip) > 0.1 else 0.0,
+			_air_lip.y * signf(in_rear_whip) if absf(in_rear_whip) > 0.1 else 0.0)
+		auth = lerpf(0.5, 1.0, clampf(same, 0.0, 1.0))
 	if BodyPoses.use_whips_in_air and not _pose_target.is_empty() and not _pose_state.begins_with("fp_"):
 		# the pose's lay-over sets how far the whip lays the bike down (39° -> the classic 68°)
 		var lay := clampf(float(_pose_target.get("lay_over", 0.0)) * WHIP_ROLL_PER_LAY, 0.0, 85.0)
@@ -872,10 +962,12 @@ func _air_control(st: PhysicsDirectBodyState3D, fwd: Vector3, right: Vector3, up
 			var td := smoothstep(0.35, 0.9, absf(in_steer))
 			wanted_yaw = lerpf(wanted_yaw, signf(in_whip) * deg_to_rad(50.0), td)
 			wanted_roll = lerpf(wanted_roll, signf(in_whip) * deg_to_rad(60.0), td)
+	wanted_roll *= auth
+	wanted_yaw *= auth
 	var pitch := asin(clampf(fwd.y, -1.0, 1.0))
 	var path := asin(clampf(lv.normalized().y, -1.0, 1.0)) if lv.length() > 2.0 else 0.0
 	var upright := smoothstep(-0.05, 0.35, up.y)
-	var hold_pitch := clampf((path * 0.7 - pitch) * 4.5, -1.9, 1.9) * upright
+	var hold_pitch := clampf((path * 0.7 - pitch) * 4.5, -1.9, 1.9) * upright * air_assist
 	# whip swinging back (input let go, bike still rolled / yawed off): keep the nose exactly where
 	# it was when the whip was let go: no lift from the swing, no pull toward the flight path (user)
 	var whip_in := maxf(absf(in_whip), absf(in_rear_whip))
@@ -918,13 +1010,22 @@ func _air_control(st: PhysicsDirectBodyState3D, fwd: Vector3, right: Vector3, up
 	var yaw_torque := 192.0 if settle_beta else 150.0
 	var t_yaw := clampf((goal.y - av.dot(up)) * (132.0 if settle_beta else 105.0), -yaw_torque, yaw_torque)
 	var t_roll := clampf((goal.z - av.dot(fwd)) * 180.0, -365.0, 365.0)
+	# Air assist: with nothing held on an axis, how hard the bike is brought back / held still
+	# (lower: it carries on turning the way you threw it)
+	if air_assist < 0.999:
+		var idle_k := lerpf(0.3, 1.0, air_assist)     # (0%: the rider's body still damps it a little)
+		if absf(pitch_command) < 0.1:
+			t_pitch *= idle_k
+		if whip_in < 0.1 and absf(in_steer) < 0.15:
+			t_roll *= idle_k
+			t_yaw *= idle_k
 	if _whip_pitch_lock != INF:
 		t_pitch = 0.0
 		var flat_fwd := Vector3(fwd.x, 0.0, fwd.z)
 		if flat_fwd.length_squared() > 0.04:
 			var nose_axis := fwd.cross(Vector3.UP).normalized()     # + = nose up (world)
 			var want := clampf((_whip_pitch_lock - pitch) * 7.0, -2.5, 0.0)
-			st.apply_torque(nose_axis * clampf((want - av.dot(nose_axis)) * 520.0, -800.0, 800.0))
+			st.apply_torque(nose_axis * clampf((want - av.dot(nose_axis)) * 520.0, -800.0, 800.0) * lerpf(0.3, 1.0, air_assist))
 	st.apply_torque(right * t_pitch + up * t_yaw + fwd * t_roll)
 
 
@@ -1002,6 +1103,14 @@ func reset_to(xf: Transform3D, initial_velocity := Vector3.ZERO) -> void:
 # ------------------------------------------------------------------ rider body
 
 func _physics_process(delta: float) -> void:
+	# Weight shift: the rider's weight fore / aft moves the centre of mass (only re-set on change)
+	if not is_crashed and not freeze:
+		var want_com := RIDER_COM + Vector3(0.0, 0.0, -weight * WEIGHT_COM)
+		if want_com.distance_squared_to(_com_set) > 1e-6:
+			center_of_mass = want_com
+			_com_set = want_com
+	else:
+		_com_set = Vector3.INF          # crashed: the riderless bike's own centre (set on reset)
 	_ip_steer = steer
 	_ip_hub = _hub_y.duplicate()
 	if not use_rider_body or freeze or is_crashed or rider == null:
@@ -1095,7 +1204,8 @@ var _reach_ray := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.DOWN,
 
 
 func _update_pose_target(delta: float) -> void:
-	var stick := Vector2(in_whip, -in_pitch).limit_length(1.0)
+	var pitch_in := in_pitch - (weight if weight_shift and since_ground < 0.08 else 0.0)
+	var stick := Vector2(in_whip, -pitch_in).limit_length(1.0)
 	var state := _body_pose_state()
 	# first-person views keep the old pose-free body (the view looked wrong with poses on)
 	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
