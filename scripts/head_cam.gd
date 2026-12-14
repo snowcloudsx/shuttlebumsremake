@@ -73,6 +73,17 @@ func update(delta: float, eye: Vector3, bike_basis: Basis, vel: Vector3, terrain
 	_last_eye = eye
 	var vh := Vector3(vel.x, 0, vel.z)
 	var speed := vh.length()
+	# laid on its side (whips, turndowns) vs turning end over end (flips): in a flip the bars stay
+	# level and square to the travel; laid over they stand up or swing round. Laid over, the
+	# heading above points off to the side (turndowns: the nose drops about the bike's up axis),
+	# so the travel stands in for it.
+	var side_dir := Vector3(-fwd_h.z, 0.0, fwd_h.x)
+	if speed > 1.5:
+		var vn := vh / speed
+		side_dir = Vector3(-vn.z, 0.0, vn.x)
+	var sideways := smoothstep(0.35, 0.75, 1.0 - absf(b.x.dot(side_dir)))
+	if sideways > 0.0 and speed > 1.5:
+		fwd_h = fwd_h.slerp(vh / speed, sideways) if fwd_h.dot(vh / speed) > -0.95 else vh / speed
 	# travel direction, falling back to where the bike points when slow or rolling backwards
 	var travel := fwd_h
 	if speed > 1.5 and vh.normalized().dot(fwd_h) > -0.3:
@@ -112,6 +123,9 @@ func update(delta: float, eye: Vector3, bike_basis: Basis, vel: Vector3, terrain
 		look_pitch = atan2(gy - eye.y, maxf(Vector2(ahead.x - eye.x, ahead.z - eye.z).length(), 0.5))
 	# Pitch: look_pitch is where the eyes look (the lip on a jump face, the landing in the air).
 	var bike_pitch := clampf(asin(clampf(bike_fwd.y, -1.0, 1.0)), deg_to_rad(-35.0), deg_to_rad(35.0))
+	# laid on its side, the nose pointing down is the lay-over, not the bike pitching: the head
+	# keeps looking at the landing (user: turndowns made first person look straight down)
+	bike_pitch *= 1.0 - sideways
 	if not _ready:
 		_bike_pitch = bike_pitch
 	_bike_pitch = lerpf(_bike_pitch, bike_pitch, 1.0 - exp(-12.0 * delta))
@@ -143,13 +157,14 @@ func update(delta: float, eye: Vector3, bike_basis: Basis, vel: Vector3, terrain
 	var ground_y := _ground(terrain, eye, eye.y - 1.65)
 	var in_air := eye.y - ground_y > 2.0
 	var over := 1.0 - b.y.y                     # 0 level, 1 on its nose / tail, 2 upside down
-	var flip_want := smoothstep(0.35, 0.7, over) if in_air else 0.0
+	# a flip turns over end to end with the bars level; laid on its side it's a whip / turndown
+	var flip_want := smoothstep(0.35, 0.7, over) * (1.0 - sideways) if in_air else 0.0
 	_flip = lerpf(_flip, flip_want, 1.0 - exp(-(10.0 if flip_want > _flip else 4.0) * delta))
 	# the level view, counted in the same whole turns as the flip (so easing back after a
 	# full rotation carries on forward rather than unwinding the turn)
 	look_pitch += roundf(_bp_u / TAU) * TAU
 	# fully with the bike near upside down, where the turn count above rolls over
-	var w := maxf(_flip, smoothstep(1.4, 1.8, over) if in_air else 0.0)
+	var w := maxf(_flip, smoothstep(1.4, 1.8, over) * (1.0 - sideways) if in_air else 0.0)
 	look_pitch = lerpf(look_pitch, _bp_u - deg_to_rad(38.0), w)
 	if _flip < 0.02 and absf(_bp_u) > PI:
 		# flip done and settled: take the whole turns back out (same view, smaller numbers)
