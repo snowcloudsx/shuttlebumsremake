@@ -185,6 +185,24 @@ void fragment() {
 		float gl = dot(grass, vec3(0.3, 0.55, 0.15));
 		vec3 calm = mix(vec3(gl), grass, 0.8) * vec3(0.92, 1.0, 0.85);
 		grass = mix(grass, photo_tint(g, ga, calm, 0.75), photo);
+		if (ground_kind == 0) {
+			// a hillside isn't one lawn: big patches of lusher and drier grass (~80 m and ~25 m)
+			float m1 = fbm(wp * 0.012 + vec2(17.0, 3.0));
+			float m2 = fbm(wp * 0.04 + vec2(2.0, 29.0));
+			float dryness = smoothstep(0.35, 0.75, m1 * 0.65 + m2 * 0.35) * 0.7;
+			float gl2 = dot(grass, vec3(0.3, 0.55, 0.15));
+			vec3 lush = grass * vec3(0.74, 0.9, 0.62);
+			vec3 dried = mix(grass, vec3(gl2) * vec3(1.1, 1.02, 0.76), 0.35);
+			grass = mix(grass, mix(lush, dried, dryness), photo);
+			// steep faces: the turf thins and earth shows through
+			float steep = (1.0 - smoothstep(0.62, 0.86, world_n.y)) * (0.45 + 0.55 * m2);
+			vec3 earth = photo_tint(ptex(ph_loam, wp, 2.2, mixer), pavg(ph_loam), vec3(0.30, 0.25, 0.19), 0.5);
+			grass = mix(grass, earth, steep * 0.6 * photo);
+			// the grass photo once more at a large scale: texture that still reads from far away
+			vec3 big = texture(ph_grass_b, wp / 23.0).rgb;
+			float bl = dot(big, vec3(0.3, 0.55, 0.15)) / max(dot(pavg(ph_grass_b), vec3(0.3, 0.55, 0.15)), 0.02);
+			grass *= mix(1.0, clamp(bl, 0.6, 1.4), 0.45 * photo);
+		}
 	}
 	if (ground_kind == 1) {
 		// badlands clay: thin strata lines, rain streaks down the steep faces, cracked mud on flats
@@ -222,7 +240,8 @@ void fragment() {
 		float loam_in = 0.20 + (n_big - 0.5) * 0.16 + (rnoise(wp * 2.3, 0.9) - 0.5) * 0.10;
 		vec3 loam = mix(loam_color, dirt_dark, v * 0.3 + 0.25 * rnoise(wp * 1.7, 1.3));
 		if (photo > 0.0) {
-			loam = mix(loam, photo_tint(ptex(ph_loam, wp, 2.0, mixer), pavg(ph_loam), loam, 0.5), photo);
+			vec3 pl = photo_tint(ptex(ph_loam, wp, 2.0, mixer), pavg(ph_loam), loam, 0.2);
+			loam = mix(loam, mix(vec3(dot(pl, vec3(0.3, 0.55, 0.15))), pl, 0.75) * 0.9, photo);   // dark soil, not orange
 		}
 		// grass ends at a crisp, tufty line (not a smear across the 2.5 m dirt ramp)
 		float g_edge = dd - (loam_in + (n_mid - 0.5) * 0.07 * fade_mid);
@@ -231,7 +250,9 @@ void fragment() {
 		// kicked-out loose dirt on the verge, thinning away from the tread
 		float speck = smoothstep(0.6, 0.82, rnoise(wp * 6.5 + vec2(3.1, 8.4), 0.7));
 		speck *= smoothstep(0.06, e, dd) * fade_mid;
-		verge = mix(verge, mix(dirt_dark, dirt_color, 0.35), speck * 0.75);
+		vec3 crumbs = mix(dirt_dark, dirt_color, 0.35);
+		crumbs = mix(crumbs, mix(vec3(dot(crumbs, vec3(0.3, 0.55, 0.15))), crumbs, 0.6) * 0.85, photo);
+		verge = mix(verge, crumbs, speck * mix(0.75, 0.5, photo));
 		// tread: base, compacted darker patches, smoother riding line, grain, pebbles
 		vec3 tread = mix(dirt_color, dirt_dark, clamp(0.2 + v * 0.7 + (1.0 - dd) * 0.35, 0.0, 1.0));
 		float packed = smoothstep(0.5, 0.78, fbm(wp * 0.33 + vec2(41.0, 7.0)));
@@ -245,7 +266,9 @@ void fragment() {
 		float lip = smoothstep(e, e + 0.12, dd) * (1.0 - smoothstep(e + 0.12, e + 0.3, dd));
 		tread *= 1.0 - 0.10 * lip;                          // worn, slightly darker edge
 		if (photo > 0.0) {
-			tread = mix(tread, photo_tint(ptex(ph_dirt, wp, 1.8, mixer), pavg(ph_dirt), tread, 0.3), photo);
+			vec3 pd = photo_tint(ptex(ph_dirt, wp, 1.8, mixer), pavg(ph_dirt), tread, 0.3);
+			pd = mix(vec3(dot(pd, vec3(0.3, 0.55, 0.15))), pd, 0.72) * vec3(1.0, 0.97, 0.93);   // dusty, not paint
+			tread = mix(tread, pd, photo);
 		}
 		// grass clumps creeping into the tread near the edge
 		float tuft = smoothstep(0.64, 0.76, rnoise(wp * 4.6 + vec2(11.0, 3.0), 1.1));

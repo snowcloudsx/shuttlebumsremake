@@ -37,6 +37,22 @@ const STYLE_REAL := 2
 const REAL_TEX := {"ph_grass_a": "leafy_grass", "ph_grass_b": "grass_ground", "ph_dirt": "red_dirt_mud_01",
 	"ph_loam": "forest_ground_06"}
 const REAL_DIR := "res://assets/realworld/"
+## Photographed skies (Poly Haven, CC0): file, where its sun is (u, v in the panorama) and the
+## sky's average luminance without the sun (measured once from the files)
+const REAL_SKIES := [
+	{"file": "sky_kloofendal_43d_clear_puresky.hdr", "u": 0.6006, "v": 0.2598, "lum": 0.459},
+	{"file": "sky_kloofendal_48d_partly_cloudy_puresky.hdr", "u": 0.5947, "v": 0.2324, "lum": 0.411},
+	{"file": "sky_kloofendal_overcast_puresky.hdr", "u": 0.5986, "v": 0.3691, "lum": 1.187},
+	{"file": "sky_qwantani_sunset_puresky.hdr", "u": 0.6006, "v": 0.4668, "lum": 0.999},
+]
+static var _real_skies: Array = []
+
+
+static func real_skies() -> Array:
+	if _real_skies.is_empty():
+		for k: Dictionary in REAL_SKIES:
+			_real_skies.append(load(REAL_DIR + String(k.file)))
+	return _real_skies
 ## Ultra lighting (desktop Forward+ only): global illumination, light shafts and haze in the air,
 ## soft contact-hardening sun shadows, stronger ambient occlusion and a soft bloom on the sky.
 const LIGHTING := ["Standard", "Ultra"]
@@ -83,6 +99,7 @@ static func apply(root: Node, settings: Dictionary, cam: Camera3D, terrain: Node
 		_style_mats = _style_mats.filter(func(x: Material) -> bool: return is_instance_valid(x))
 		for m in _style_mats:
 			_push_style(m)
+	_real_camera(root)
 	# anti-aliasing
 	var aa := clampi(int(settings["gfx_aa"]), 0, AA.size() - 1)
 	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X, Viewport.MSAA_8X][aa] if aa <= 3 \
@@ -144,6 +161,26 @@ static func apply(root: Node, settings: Dictionary, cam: Camera3D, terrain: Node
 static var realism := 0.0
 static var real_life := false
 static var _real_tex := {}
+static var _cam_layer: CanvasLayer
+
+
+## Real life: the camera pass (grain, vignette, fringing) over the 3D view, under the HUD.
+static func _real_camera(root: Node) -> void:
+	if _cam_layer == null or not is_instance_valid(_cam_layer):
+		if not real_life:
+			return
+		_cam_layer = CanvasLayer.new()
+		_cam_layer.name = "RealCamera"
+		_cam_layer.layer = -1                       # above the 3D picture, under every HUD layer
+		var rect := ColorRect.new()
+		rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+		rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var m := ShaderMaterial.new()
+		m.shader = preload("res://scripts/real_camera.gdshader")
+		rect.material = m
+		_cam_layer.add_child(rect)
+		root.add_child(_cam_layer)
+	_cam_layer.visible = real_life
 
 
 ## The photo textures (loaded the first time Real life is used).
@@ -281,8 +318,8 @@ static func _apply_style(env: Environment, web: bool, shadow_level := 3) -> void
 		env.tonemap_white = 16.0
 		env.adjustment_enabled = true
 		env.adjustment_brightness = 1.0
-		env.adjustment_contrast = 1.04
-		env.adjustment_saturation = 1.1
+		env.adjustment_contrast = 1.1
+		env.adjustment_saturation = 1.12
 	elif real:
 		# filmic curve: highlights roll off instead of clipping, so the bright dirt and sky
 		# keep their detail; exposure makes up for the curve's darker midtones
@@ -329,7 +366,7 @@ static func _apply_style(env: Environment, web: bool, shadow_level := 3) -> void
 ## Ultra lighting is on (Weather keeps the haze's colour and thickness in step with the sky).
 static var ultra := false
 const ULTRA_HAZE := 0.0022                  # volumetric fog density on a clear day
-const REAL_EXPOSURE := 1.25                 # Real life: AgX is darker in the mid-tones than Filmic
+const REAL_EXPOSURE := 1.05                 # Real life: AgX is darker in the mid-tones than Filmic
 const ULTRA_AMBIENT := 0.8                  # the GI adds bounce light in the shade: the flat ambient fill backs off a little
 
 

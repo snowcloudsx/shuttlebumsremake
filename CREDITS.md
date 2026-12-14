@@ -64,3 +64,11 @@
   [Red Dirt Mud 01](https://polyhaven.com/a/red_dirt_mud_01) and
   [Forest Ground 06](https://polyhaven.com/a/forest_ground_06) (`assets/realworld/`, colour at 2k,
   normal maps at 1k; desktop builds only).
+
+- **Skies** for the Real life graphics style: HDRI panoramas from [Poly Haven](https://polyhaven.com/),
+  [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain):
+  [Kloofendal 43d Clear (Pure Sky)](https://polyhaven.com/a/kloofendal_43d_clear_puresky),
+  [Kloofendal 48d Partly Cloudy (Pure Sky)](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky),
+  [Kloofendal Overcast (Pure Sky)](https://polyhaven.com/a/kloofendal_overcast_puresky) and
+  [Qwantani Sunset (Pure Sky)](https://polyhaven.com/a/qwantani_sunset_puresky)
+  (`assets/realworld/sky_*.hdr`, 2k; desktop builds only).

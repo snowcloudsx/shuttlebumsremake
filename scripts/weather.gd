@@ -159,6 +159,36 @@ func setup(environment: Environment, light: DirectionalLight3D) -> void:
 	_update(0.0)
 
 
+## Real life: a photographed sky in daylight. Weights for each by cloud, rain and time; the two
+## strongest are blended; brightness matched to the sky the time of day and weather call for
+## (so dusk and storms still darken it). Night stays the drawn sky (stars, moon).
+func _photo_sky(elev: float, dusk: float, clouds: float, rain: float, gloom: float, top: Color, horizon: Color) -> void:
+	var amt := smoothstep(-6.0, 2.0, elev) if Graphics.real_life else 0.0
+	_sky_mat.set_shader_parameter("hdri_amt", amt)
+	if amt <= 0.0:
+		return
+	var over := smoothstep(0.5, 0.85, maxf(clouds, maxf(rain * 1.3, gloom)))
+	var partly := smoothstep(0.12, 0.45, clouds) * (1.0 - over)
+	var clear := 1.0 - over - partly
+	var w := [clear * (1.0 - dusk), partly * (1.0 - dusk), over, (clear + partly) * dusk]
+	var order := [0, 1, 2, 3]
+	order.sort_custom(func(a: int, b: int) -> bool: return w[a] > w[b])
+	var ia: int = order[0]
+	var ib: int = order[1]
+	var skies := Graphics.real_skies()
+	# (the drawn sky's colours are sRGB; the photos are linear light)
+	var want := top.srgb_to_linear().lerp(horizon.srgb_to_linear(), 0.55).get_luminance()
+	var info := func(i: int) -> Vector4:
+		var k: Dictionary = Graphics.REAL_SKIES[i]
+		var gain := want / maxf(float(k.lum), 0.01)
+		return Vector4(float(k.u), float(k.v), gain, float(k.lum))
+	_sky_mat.set_shader_parameter("hdri_a", skies[ia])
+	_sky_mat.set_shader_parameter("hdri_b", skies[ib])
+	_sky_mat.set_shader_parameter("hdri_info_a", info.call(ia))
+	_sky_mat.set_shader_parameter("hdri_info_b", info.call(ib))
+	_sky_mat.set_shader_parameter("hdri_mix", float(w[ib]) / maxf(float(w[ia]) + float(w[ib]), 0.001))
+
+
 ## Real life: the air between you and the hills.
 ##  - the shade is lit by the sky (blue from above, darker under overhangs), not one flat colour
 ##  - haze builds slowly with distance and takes the colour of the sky behind it (aerial
@@ -343,7 +373,8 @@ func _update(delta: float) -> void:
 		top = top.lerp(Color(0.13, 0.30, 0.68) * lerpf(0.05, 1.0, day), 0.75 * clear)
 		horizon = horizon.lerp(Color(0.70, 0.80, 0.92) * lerpf(0.06, 1.0, day), 0.5 * clear)
 		if not is_moon:
-			sun.light_energy *= 1.45
+			# ... and behind a thick cloud deck there's hardly any direct sun: soft light, faint shadows
+			sun.light_energy *= 1.45 * lerpf(1.0, 0.2, smoothstep(0.45, 0.9, maxf(clouds, rain)))
 	var fog_col := horizon.lerp(grey, 0.3 * fog)
 
 	# --- wind: slow gusts; clouds drift with it
@@ -376,6 +407,7 @@ func _update(delta: float) -> void:
 	_sky_mat.set_shader_parameter("haze", fog)
 	_sky_mat.set_shader_parameter("flash", _flash * 0.5)
 	_sky_mat.set_shader_parameter("real", 1.0 if Graphics.real_life else 0.0)
+	_photo_sky(elev, dusk, clouds, rain, gloom, top, horizon)
 
 	# --- ambient and fog
 	env.ambient_light_color = top.lerp(horizon, 0.6)
