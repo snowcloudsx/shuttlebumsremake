@@ -5,6 +5,10 @@
 
 
 
+## Build 202612140307
+
+- **Tweaks** (Settings > Riding > Bike): whole riding + controller setups in one pick: Default, Cobbo's tweaks (simple air controls, analog whips, lean on left stick, steer turndowns, vibration), Snow's tweaks (front / rear air controls, Q / E whips, hold-to-build whips), Flow, Send it, Beginner, Controller pro. Changing any of those settings by hand shows Custom.
+
 ## Build 202612140228
 
 - **Real life graphics style** (desktop: Graphics > Style): photo-scanned ground textures, photographed skies turned to match the game's sun, sky light and haze like real air (aerial perspective, valley mist), AgX film colour with a light vignette and grain, and real grass blades out to 40 m round you on Green Hills and Ridgelands (20 m on Low). **Graphics > Grass** turns the blades off. The web version doesn't have Real life (its assets aren't in the web build).
