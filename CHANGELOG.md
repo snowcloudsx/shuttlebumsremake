@@ -5,6 +5,14 @@
 
 
 
+## Build 202612140429
+
+- **Grip assist** (Settings > Riding > Bike, on): stops you washing out in corners on wet ground, puddles and snow. The lean you can ask for is capped at what the tyres can hold right now (less while pedalling or braking hard). Dry riding is unchanged. Turn it off to wash out like real life.
+- **Combos & run score** (Settings > Riding > HUD, off by default): tricks ridden away clean chain into a combo (points × the number of tricks). The combo stays open 2.5 s after each trick (the clock stops in the air and on one wheel). The same trick again pays half, then a third. A crash loses the combo and ends the run. Best run saved per map. XP is unchanged.
+- **New riding settings** (Settings > Riding > Bike): **Weight shift** (left stick up / down on the ground: weight forward to load the front through berms, back to lift the front), **Pump & pop** (pump the backsides of rollers for speed), **Lip-loaded whips** (whips thrown at the lip go bigger, late ones less), **Air assist** and **Landing assist** sliders (lower = more like real life).
+- **Tweaks > Sim**: the most realistic setup (lip-loaded whips, low air / landing assist, pump & pop, weight shift, no grip assist, softer suspension).
+- **Real life graphics** (desktop): photographed rock on the rocks and boulders, real pine bark on tree trunks, a fabric weave on the rider's clothes (denim on jeans), more shape on far-off hills, and terraced lines on steep grass slopes. Same speed as before.
+
 ## Build 202612140307
 
 - **Tweaks** (Settings > Riding > Bike): whole riding + controller setups in one pick: Default, Cobbo's tweaks (simple air controls, analog whips, lean on left stick, steer turndowns, vibration), Snow's tweaks (front / rear air controls, Q / E whips, hold-to-build whips), Flow, Send it, Beginner, Controller pro. Changing any of those settings by hand shows Custom.

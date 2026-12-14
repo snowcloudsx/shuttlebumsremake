@@ -10,6 +10,14 @@ online multiplayer server, a Trail Workshop map editor, community maps, a Garage
 look, and a replay editor that exports photos and videos. The user has the original inspiration
 game's developer's permission to copy it 1:1. The V10 model's brand logos were replaced with "SANTAS SHOES" on 2026-12-13 for trademark reasons (tools/rebrand_v10.*); keep the model's CC-BY credit in CREDITS.md.
 
+## Deploy 2026-12-14 04:29 UTC (Windows session): build 202612140429 is on production
+- Live for Windows, Linux, Mac and web; site pages 200, version.json + exe_sha256, zip / tar contents and Mac
+  testzip checked. Contents in CHANGELOG.md (Grip assist, Combos & run score, riding settings, Sim tweak,
+  Real life round 2). Not pushed to GitHub.
+- Built from a clean worktree of commit 63adc69 so another session's unfinished **Urban spot** (uncommitted in
+  the vps-beta worktree: urban_spot.gd, urban_editor.gd, urban_shots.gd + hooks in main.gd / hud.gd /
+  main_menu.gd) did **not** ship.
+
 ## Deploy 2026-12-14 03:07 UTC (Windows session): build 202612140307 is on production (+ Tweaks; 0228 earlier)
 
 - It is live for Windows, Linux, Mac and web; the checks above passed. It ships Real life graphics, 3D grass, Ultra
