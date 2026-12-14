@@ -412,12 +412,12 @@ static func apply_rider_to(look: Dictionary, mat: Callable, with_art: bool, othe
 		var sm := mat.call(pair[0]) as StandardMaterial3D
 		if sm:
 			sm.albedo_color = col(look, pair[1])
+		elif mat.call(pair[0]) is ShaderMaterial:      # gloves (garage_glove.gdshader)
+			(mat.call(pair[0]) as ShaderMaterial).set_shader_parameter("albedo_color", col(look, pair[1]))
 	var band := mat.call("gband") as ShaderMaterial
 	if band:
 		band.set_shader_parameter("albedo_color", col(look, "goggle"))
 
-		elif mat.call(pair[0]) is ShaderMaterial:      # gloves (garage_glove.gdshader)
-			(mat.call(pair[0]) as ShaderMaterial).set_shader_parameter("albedo_color", col(look, pair[1]))
 
 static func apply_bike(bike: Node, look: Dictionary) -> void:
 	if bike and bike.has_method("apply_paint"):
