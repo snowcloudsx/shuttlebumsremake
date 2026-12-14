@@ -86,6 +86,7 @@ const NUMBERS := {
 	"point_lift": ["Point lift", -3.0, 14.0, 0.2, "%.1f m"],
 	"point_bank": ["Point bank", -65.0, 65.0, 1.0, "%.0f°"],
 	"run_in": ["Run-in speed", 0.0, 90.0, 1.0, "%.0f km/h"],
+	"run_len": ["Run-in length", 0.0, 60.0, 1.0, "%.0f m"],
 	"gate_width": ["Gate width", 6.0, 40.0, 1.0, "%.0f m"],
 	"block_h": ["Block height", 0.05, 1.0, 0.05, "%.2f m"],
 	"block_smooth": ["Extra rounding", 0.0, 4.0, 0.5, "%.1f m"],
@@ -115,7 +116,7 @@ const EDGE_NAMES := ["soft", "medium", "hard"]
 const ROW_ORDER := ["lip_drag", "block_mode", "block_brush", "block_h", "block_smooth", "radius", "strength", "mode", "edge", "surface", "kicker", "width", "depth",
 	"smoothing", "max_grade", "berm", "roller_h", "roller_gap", "polish", "wall", "fence", "fr_h", "fr_depth", "fr_top", "fr_side", "drop_landing", "rise", "lip_angle", "hip_angle", "hip_gap", "top", "cut", "lift", "bank",
 	"gap", "wood_style", "supports", "blend_ends", "prop_type", "scale", "rotation",
-	"point_lift", "point_bank", "run_in", "gate", "gate_width", "show_profile", "show_grade", "contours"]
+	"point_lift", "point_bank", "run_len", "run_in", "gate", "gate_width", "show_profile", "show_grade", "contours"]
 
 class Profile extends Control:
 	var analysis: Dictionary = {}
@@ -889,6 +890,8 @@ func _value_text(key: String) -> String:
 		if key == "block_smooth" and float(v) <= 0.0:
 			return "off"
 		if key == "max_grade" and float(v) <= 0.0:
+			return "off"
+		if key == "run_len" and float(v) <= 0.0:
 			return "off"
 		return NUMBERS[key][4] % v
 	if PICKS.has(key):

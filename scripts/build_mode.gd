@@ -99,6 +99,7 @@ var _field := {
 	"berm": 0.8, "rise": 2.5, "top": 0.75, "cut": 2.0, "lift": 0.8, "bank": 0.0,
 	"gap": 1.8, "scale": 1.0, "rotation": 0.0, "surface": 1, "kicker": 0,
 	"wood_style": 0, "prop_type": 0, "supports": true, "blend_ends": true, "run_in": 28.0,
+	"run_len": 0.0,                   # Run-in length: a straight packed run-in built into each feature (0 = none)
 	"show_profile": true, "show_grade": true, "lip_angle": 32.0, "wall": 2.0,
 	"roller_h": 0.0, "roller_gap": 7.0, "contours": true, "lip_drag": true,
 	"gate": 0, "gate_width": 16.0,
@@ -531,10 +532,10 @@ func tool_help() -> String:
 func visible_fields() -> Array:
 	match tool:
 		Terrain.Tool.PATH: return ["width", "depth", "smoothing", "max_grade", "berm", "roller_h", "roller_gap", "polish", "surface"]
-		Terrain.Tool.LIP: return ["lip_drag", "width", "rise", "lip_angle", "top", "surface", "kicker"]
-		Terrain.Tool.JUMP: return ["width", "rise", "lip_angle", "top", "polish", "surface"]
-		Terrain.Tool.BERM: return ["wall", "fence", "polish", "surface"] if bool(_field["bowl"]) else ["width", "wall", "polish", "surface"]
-		Terrain.Tool.WOOD: return ["width", "lift", "bank", "gap", "wood_style", "supports", "blend_ends", "point_lift", "point_bank"]
+		Terrain.Tool.LIP: return ["lip_drag", "width", "rise", "lip_angle", "top", "run_len", "surface", "kicker"]
+		Terrain.Tool.JUMP: return ["width", "rise", "lip_angle", "top", "run_len", "polish", "surface"]
+		Terrain.Tool.BERM: return ["wall", "fence", "run_len", "polish", "surface"] if bool(_field["bowl"]) else ["width", "wall", "run_len", "polish", "surface"]
+		Terrain.Tool.WOOD: return ["width", "lift", "bank", "gap", "wood_style", "supports", "blend_ends", "run_len", "point_lift", "point_bank"]
 		Terrain.Tool.OBJECT: return ["prop_type", "scale", "rotation"]
 		Terrain.Tool.SPAWN: return []
 		Terrain.Tool.DELETE: return []
@@ -542,11 +543,11 @@ func visible_fields() -> Array:
 		Terrain.Tool.BLOCKS: return ["block_mode", "block_brush", "block_h", "block_smooth", "surface"]
 		Terrain.Tool.FREERIDE:
 			match fr_shape():
-				Shapes.Shape.SPINE: return ["fr_h", "fr_top", "fr_side", "surface"]
-				Shapes.Shape.CHUTE: return ["fr_depth", "width", "fr_side", "surface"]
-				Shapes.Shape.DROP: return ["fr_h", "width", "fr_side", "drop_landing", "surface"]
-				Shapes.Shape.BENCH: return ["width", "fr_side", "surface"]
-				Shapes.Shape.HIP: return ["width", "rise", "lip_angle", "hip_angle", "hip_gap", "surface"]
+				Shapes.Shape.SPINE: return ["fr_h", "fr_top", "fr_side", "run_len", "surface"]
+				Shapes.Shape.CHUTE: return ["fr_depth", "width", "fr_side", "run_len", "surface"]
+				Shapes.Shape.DROP: return ["fr_h", "width", "fr_side", "drop_landing", "run_len", "surface"]
+				Shapes.Shape.BENCH: return ["width", "fr_side", "run_len", "surface"]
+				Shapes.Shape.HIP: return ["width", "rise", "lip_angle", "hip_angle", "hip_gap", "run_len", "surface"]
 		Terrain.Tool.PAINT: return ["radius", "strength", "edge", "surface", "contours"]
 	return ["radius", "strength", "edge", "contours"]
 
@@ -1062,7 +1063,56 @@ func _kicker_anchors() -> PackedVector3Array:
 func _draft_start() -> Dictionary:
 	var direction := (_flat(points[1]) - _flat(points[0])).normalized()
 	var approach := 7.0 if _draft_tool in [Terrain.Tool.LIP, Terrain.Tool.JUMP] or _is_hip() else 2.0
+	var entry := _run_in_entry()
+	if float(_field["run_len"]) > 0.0 and not entry.is_empty():
+		# the test (F6) starts at the far end of the run-in
+		var e: Vector3 = entry["point"]
+		var d: Vector3 = entry["dir"]
+		return {"point": e - d * (float(_field["run_len"]) + 1.0), "heading": d}
 	return {"point": points[0] - direction * approach, "heading": direction}
+
+
+## Where a feature is ridden into, and the way in: {point, dir} (empty if there is no draft).
+## Wooden features with blended ends start where the ramp down from the deck meets the ground.
+func _run_in_entry() -> Dictionary:
+	if points.size() < 2:
+		return {}
+	var a := points[0]
+	var dir := (_flat(points[1]) - _flat(a)).normalized()
+	if dir.length_squared() < 0.5:
+		return {}
+	if tool == Terrain.Tool.WOOD and bool(_field["blend_ends"]):
+		var rise := a.y - terrain.get_height(a.x, a.z)
+		if rise >= 0.15:
+			a -= dir * clampf(rise * 4.5, 3.5, 27.0)          # (_build_deck_approach's length)
+	a.y = terrain.get_height(a.x, a.z)
+	return {"point": a, "dir": dir}
+
+
+## Run-in length: a straight, packed run-in of that many metres leading into the feature, the
+## ground along it evened out and eased into the terrain at its far end.
+func _build_run_in() -> void:
+	var length := float(_field["run_len"])
+	var entry := _run_in_entry()
+	if length < 1.0 or entry.is_empty():
+		return
+	var e: Vector3 = entry["point"]
+	var d: Vector3 = entry["dir"]
+	var path := PackedVector3Array()
+	var n := ceili(length)
+	for i in n + 1:
+		var p := e - d * (length * (1.0 - float(i) / n))
+		p.y = terrain.get_height(p.x, p.z)
+		path.append(p)
+	path = _even_heights(path, 4.0)
+	# meet the feature's entry at its own height
+	for i in path.size():
+		var t := smoothstep(maxf(length - 4.0, 0.0), length, length * float(i) / n)
+		path[i].y = lerpf(path[i].y, e.y, t)
+	var width := float(_field["width"]) + 1.0
+	terrain.build_corridor(path, width, _surface(), 0.0)
+	if bool(_field["polish"]):
+		terrain.polish_line(path, width, 1.0, _jump_points())
 
 
 func commit_draft() -> void:
@@ -1075,6 +1125,9 @@ func commit_draft() -> void:
 		return
 	_finish_edit()
 	_begin_edit()
+	# the run-in first: the feature is then built onto the end of it
+	if tool in [Terrain.Tool.JUMP, Terrain.Tool.LIP, Terrain.Tool.BERM, Terrain.Tool.WOOD, Terrain.Tool.FREERIDE]:
+		_build_run_in()
 	var line := _make_sketch()
 	var kicker := tool == Terrain.Tool.LIP and int(_field["kicker"]) == 1
 	var dirt := tool == Terrain.Tool.JUMP or (tool == Terrain.Tool.LIP and not kicker) or _is_hip()
