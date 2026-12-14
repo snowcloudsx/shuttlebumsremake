@@ -57,3 +57,10 @@
   [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain). Source in
   `assets/rider/` (`rider.mhm`, `rider.fbx`, eye and eyebrow textures), baked into the rider's
   rest pose and proportions by `tools/bake_rider_body.gd` (`assets/rider/rider_body.res`).
+
+- **Ground textures** for the Real life graphics style, from [Poly Haven](https://polyhaven.com/),
+  [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain):
+  [Leafy Grass](https://polyhaven.com/a/leafy_grass), [Grass Ground](https://polyhaven.com/a/grass_ground),
+  [Red Dirt Mud 01](https://polyhaven.com/a/red_dirt_mud_01) and
+  [Forest Ground 06](https://polyhaven.com/a/forest_ground_06) (`assets/realworld/`, colour at 2k,
+  normal maps at 1k; desktop builds only).

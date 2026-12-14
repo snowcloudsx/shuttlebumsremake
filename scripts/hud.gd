@@ -2044,7 +2044,7 @@ func _build_graphics(parent: Control) -> void:
 	var web := OS.has_feature("web")
 	# Realistic: filmic light and colour, surface detail (+ ambient occlusion, finer shadows on desktop)
 	_option(parent, "Style", "gfx_style", Graphics.STYLES, func(_i: int) -> void: pass,
-		"Realistic: filmic light and colour, more surface detail.")
+		"Realistic: filmic light and colour, more surface detail.\nReal life: photo-scanned ground, sky light and haze like real air, a film camera's colour (desktop).")
 	var presets: Array = Graphics.PRESETS.duplicate()
 	presets.append("Custom")
 	_option(parent, "Quality", "gfx_preset", presets, func(i: int) -> void:

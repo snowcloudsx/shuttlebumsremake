@@ -52,6 +52,9 @@ func build() -> void:
 	_mat.vertex_color_is_srgb = true
 	_mat.roughness = 0.95
 	_mat.cull_mode = BaseMaterial3D.CULL_DISABLED     # thin fronds are seen from both sides
+	# thin leaves let light through: with the sun behind them they glow instead of going black
+	_mat.backlight_enabled = true
+	_mat.backlight = Color(0.32, 0.36, 0.12)
 	WeatherGround.register(_mat)
 	if terrain.style == Terrain.Style.BADLANDS:
 		return                   # bare clay: MapScenery puts the odd juniper out there instead
@@ -190,20 +193,33 @@ func _shape(it: Dictionary) -> Array:
 	return [size * 0.8, size * 0.5, "fern" if it["fern"] else "bush"]
 
 
+## A grass clump: many thin blades from one crown, each bending out under its own weight, dark
+## and green at the base, paler toward the tip, the odd dead straw-coloured one among them.
 static func tuft(g: TrailRocks.Geo, rng: RandomNumberGenerator, base: Vector3, size: float) -> void:
-	var tint := Color(0.47, 0.57, 0.16).lerp(Color(0.70, 0.67, 0.30), rng.randf() * rng.randf())
-	for b in rng.randi_range(18, 28):
+	var dry := rng.randf() * rng.randf()
+	var tint := Color(0.33, 0.45, 0.15).lerp(Color(0.58, 0.55, 0.30), dry)
+	var straw := Color(0.66, 0.60, 0.40)
+	for b in rng.randi_range(34, 48):
 		var a := rng.randf() * TAU
 		var out := Vector3(cos(a), 0.0, sin(a))
-		var side := Vector3(-out.z, 0.0, out.x) * size * rng.randf_range(0.02, 0.035)
-		var root := base + out * rng.randf_range(0.0, 0.14) * size - Vector3.UP * 0.05
-		var tip := root + Vector3.UP * size * rng.randf_range(0.45, 0.9) + out * size * rng.randf_range(0.08, 0.32)
-		var nrm := (Vector3.UP + out * 0.5).normalized()
-		var c0 := tint.darkened(0.22)
-		var c1 := tint.lightened(rng.randf_range(0.0, 0.2))
-		c0.a = 1.0
-		c1.a = 1.0
-		g.tri(root - side, tip, root + side, nrm, nrm, nrm, c0, c1, c0)
+		var side := Vector3(-out.z, 0.0, out.x) * size * rng.randf_range(0.007, 0.014)
+		var root := base + out * rng.randf_range(0.0, 0.12) * size - Vector3.UP * 0.05
+		var h := size * rng.randf_range(0.4, 0.95)
+		var lean := rng.randf_range(0.12, 0.55)
+		# two segments: straight-ish up, then arching out (taller blades bend more)
+		var mid := root + Vector3.UP * h * 0.55 + out * h * lean * 0.25
+		var tip := root + Vector3.UP * h * (1.0 - lean * 0.35) + out * h * lean
+		var nrm := (Vector3.UP + out * 0.6).normalized()
+		var dead := rng.randf() < 0.12
+		var c_tip := (straw if dead else tint.lightened(rng.randf_range(0.05, 0.2)).lerp(straw, 0.2))
+		var c_mid := (straw.darkened(0.15) if dead else tint)
+		var c_root := tint.darkened(0.45)
+		c_tip.a = 1.0
+		c_mid.a = 1.0
+		c_root.a = 1.0
+		g.tri(root - side, mid - side * 0.7, root + side, nrm, nrm, nrm, c_root, c_mid, c_root)
+		g.tri(root + side, mid - side * 0.7, mid + side * 0.7, nrm, nrm, nrm, c_root, c_mid, c_mid)
+		g.tri(mid - side * 0.7, tip, mid + side * 0.7, nrm, nrm, nrm, c_mid, c_tip, c_mid)
 
 
 ## A fern: 6-9 arching fronds from one crown, each a tapering strip that rises then droops.

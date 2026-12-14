@@ -30,7 +30,13 @@ const SHADOW_DIST := [0.0, 35.0, 70.0, 120.0]
 const SHADOW_ATLAS := [1024, 1024, 2048, 4096]
 const FPS := ["Unlimited", "30", "60", "120", "144"]
 const FPS_VAL := [0, 30, 60, 120, 144]
-const STYLES := ["Classic", "Realistic"]
+const STYLES := ["Classic", "Realistic", "Real life"]
+const STYLE_REAL := 2
+## Real life: photo-scanned ground (Poly Haven, CC0), sky and haze that behave like real air,
+## a film-like tone curve (AgX). Desktop (Forward+) only; elsewhere it falls back to Realistic.
+const REAL_TEX := {"ph_grass_a": "leafy_grass", "ph_grass_b": "grass_ground", "ph_dirt": "red_dirt_mud_01",
+	"ph_loam": "forest_ground_06"}
+const REAL_DIR := "res://assets/realworld/"
 ## Ultra lighting (desktop Forward+ only): global illumination, light shafts and haze in the air,
 ## soft contact-hardening sun shadows, stronger ambient occlusion and a soft bloom on the sky.
 const LIGHTING := ["Standard", "Ultra"]
@@ -67,9 +73,13 @@ static func use_preset(settings: Dictionary, index: int) -> void:
 static func apply(root: Node, settings: Dictionary, cam: Camera3D, terrain: Node3D, extra_cull: Array[Node],
 		web: bool) -> void:
 	var vp := root.get_viewport()
-	var r := 1.0 if int(settings.get("gfx_style", 0)) == 1 else 0.0
-	if r != realism:
+	var style := int(settings.get("gfx_style", 0))
+	var r := 1.0 if style >= 1 else 0.0
+	var rl := style == STYLE_REAL and not web and RenderingServer.get_current_rendering_method() == "forward_plus" \
+		and ResourceLoader.exists(REAL_DIR + "leafy_grass_diff.jpg")
+	if r != realism or rl != real_life:
 		realism = r
+		real_life = rl
 		_style_mats = _style_mats.filter(func(x: Material) -> bool: return is_instance_valid(x))
 		for m in _style_mats:
 			_push_style(m)
@@ -132,6 +142,17 @@ static func apply(root: Node, settings: Dictionary, cam: Camera3D, terrain: Node
 
 ## 0 = Classic, 1 = Realistic; read by materials built later (style_material keeps them in step).
 static var realism := 0.0
+static var real_life := false
+static var _real_tex := {}
+
+
+## The photo textures (loaded the first time Real life is used).
+static func real_textures() -> Dictionary:
+	if _real_tex.is_empty():
+		for k: String in REAL_TEX:
+			_real_tex[k] = load(REAL_DIR + REAL_TEX[k] + "_diff.jpg")
+			_real_tex[k + "_n"] = load(REAL_DIR + REAL_TEX[k] + "_nor.jpg")
+	return _real_tex
 static var _style_mats: Array[Material] = []
 static var _rock_normal: NoiseTexture2D
 static var _rock_albedo: NoiseTexture2D
@@ -150,9 +171,16 @@ static func style_material(m: Material) -> void:
 
 static func _push_style(m: Material) -> void:
 	if m is ShaderMaterial:
-		(m as ShaderMaterial).set_shader_parameter("realism", realism)
+		var shm := m as ShaderMaterial
+		shm.set_shader_parameter("realism", realism)
 		if realism > 0.5:
-			(m as ShaderMaterial).set_shader_parameter("bump_tex", bump_texture())
+			shm.set_shader_parameter("bump_tex", bump_texture())
+		if shm.shader and shm.shader.resource_path.ends_with("terrain_ground.gdshader"):
+			shm.set_shader_parameter("photo", 1.0 if real_life else 0.0)
+			if real_life:
+				var tx := real_textures()
+				for k: String in tx:
+					shm.set_shader_parameter(k, tx[k])
 	elif m is StandardMaterial3D:
 		var sm := m as StandardMaterial3D
 		var on := realism > 0.5
@@ -245,7 +273,17 @@ static func _noise_tex(normal: bool) -> NoiseTexture2D:
 static func _apply_style(env: Environment, web: bool, shadow_level := 3) -> void:
 	var real := realism > 0.5
 	var fwd := not web and RenderingServer.get_current_rendering_method() == "forward_plus"
-	if real:
+	if real_life:
+		# AgX: the curve film and camera sensors have. Bright things desaturate toward white the
+		# way they do in a photo (Filmic and Linear keep them a saturated "game" colour)
+		env.tonemap_mode = Environment.TONE_MAPPER_AGX
+		env.tonemap_exposure = REAL_EXPOSURE
+		env.tonemap_white = 16.0
+		env.adjustment_enabled = true
+		env.adjustment_brightness = 1.0
+		env.adjustment_contrast = 1.04
+		env.adjustment_saturation = 1.1
+	elif real:
 		# filmic curve: highlights roll off instead of clipping, so the bright dirt and sky
 		# keep their detail; exposure makes up for the curve's darker midtones
 		env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
@@ -268,6 +306,18 @@ static func _apply_style(env: Environment, web: bool, shadow_level := 3) -> void
 	# screen-space bounce light (little to see for its cost)
 	env.ssil_enabled = false
 	env.glow_enabled = false
+	if real_life:
+		# a lens: the sun and bright sky bleed a little light around them
+		env.glow_enabled = true
+		env.glow_normalized = true
+		env.glow_intensity = 0.3
+		env.glow_strength = 1.0
+		env.glow_bloom = 0.0                 # (any bloom lifts the whole picture into a milky veil)
+		env.glow_hdr_threshold = 1.6
+		env.glow_hdr_scale = 2.0
+		env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
+		for i in 7:
+			env.set_glow_level(i, 1.0 if i in [2, 3, 4, 5] else 0.0)
 	if env.ssao_enabled:
 		env.ssao_radius = 1.4
 		env.ssao_intensity = 1.6
@@ -279,6 +329,7 @@ static func _apply_style(env: Environment, web: bool, shadow_level := 3) -> void
 ## Ultra lighting is on (Weather keeps the haze's colour and thickness in step with the sky).
 static var ultra := false
 const ULTRA_HAZE := 0.0022                  # volumetric fog density on a clear day
+const REAL_EXPOSURE := 1.25                 # Real life: AgX is darker in the mid-tones than Filmic
 const ULTRA_AMBIENT := 0.8                  # the GI adds bounce light in the shade: the flat ambient fill backs off a little
 
 
@@ -291,7 +342,8 @@ static func _apply_ultra(env: Environment, view: float) -> void:
 		env.sdfgi_cascades = 4
 		env.sdfgi_min_cell_size = 0.25
 		env.sdfgi_use_occlusion = true
-		env.sdfgi_read_sky_light = false       # the sky light comes from Weather's ambient colour (the sky itself is a grey-violet that tinted everything teal)
+		# the sky lights the shade (without it, slopes facing away from a low sun went black)
+		env.sdfgi_read_sky_light = true
 		env.sdfgi_bounce_feedback = 0.45
 		env.sdfgi_energy = 0.9
 		env.sdfgi_normal_bias = 1.1
@@ -317,7 +369,7 @@ static func _apply_ultra(env: Environment, view: float) -> void:
 		RenderingServer.environment_set_volumetric_fog_volume_size(160, 96)
 	# a soft bloom on the bright sky and the sun only (the threshold keeps the sunlit needle tips,
 	# which pulsed as halos with the old glow, out of it)
-	if ultra:
+	if ultra and not real_life:
 		env.glow_enabled = true
 		env.glow_normalized = true
 		env.glow_intensity = 0.5
@@ -329,7 +381,7 @@ static func _apply_ultra(env: Environment, view: float) -> void:
 		for i in 7:
 			env.set_glow_level(i, 1.0 if i in [3, 4, 5] else 0.0)
 	# the bounce light and haze soften colour: give a little back
-	if ultra and env.adjustment_enabled:
+	if ultra and env.adjustment_enabled and not real_life:
 		env.adjustment_saturation += 0.1
 		env.adjustment_contrast += 0.03
 	# reflections: the puddles and wet mud mirror the sky, trees and rider (Weather turns them on

@@ -159,6 +159,31 @@ func setup(environment: Environment, light: DirectionalLight3D) -> void:
 	_update(0.0)
 
 
+## Real life: the air between you and the hills.
+##  - the shade is lit by the sky (blue from above, darker under overhangs), not one flat colour
+##  - haze builds slowly with distance and takes the colour of the sky behind it (aerial
+##    perspective): far hills go pale and blue, toward the sun they glow
+##  - mist lies in the low ground below you: thick on early mornings, after rain and in fog
+func _real_air(day: float, fog: float, rain: float, gloom: float, hour: float) -> void:
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_sky_contribution = 1.0
+	# Ultra's bounce light must see the sky too, or slopes facing away from a low sun go black
+	if not env.sdfgi_read_sky_light:          # (only on change: setting it restarts the GI)
+		env.sdfgi_read_sky_light = true
+	env.ambient_light_energy = lerpf(0.35, 1.0, day) * lerpf(1.0, 1.25, gloom) + _flash * 1.5
+	if Graphics.ultra:
+		env.ambient_light_energy *= Graphics.ULTRA_AMBIENT
+	env.fog_aerial_perspective = 0.85
+	env.fog_depth_begin = lerpf(8.0, 3.0, fog)
+	env.fog_depth_curve = lerpf(2.1, 1.2, fog)            # thin nearby, thickening toward the hills
+	var morning := smoothstep(4.5, 6.5, hour) * (1.0 - smoothstep(8.0, 10.5, hour))
+	var evening := smoothstep(18.5, 20.5, hour) * 0.5
+	var mist := clampf(morning * 0.8 + evening + fog * 0.6 + rain * 0.35 + gloom * 0.15, 0.0, 1.0)
+	var cam := get_viewport().get_camera_3d()
+	env.fog_height = (cam.global_position.y if cam else 0.0) - lerpf(14.0, 4.0, mist)
+	env.fog_height_density = 0.06 * mist
+
+
 ## Bike-mounted lamp for night riding (a child of the bike, so it follows every move).
 func attach_flashlight(bike: Node3D) -> void:
 	_flashlight = SpotLight3D.new()
@@ -311,6 +336,14 @@ func _update(delta: float) -> void:
 		warm = warm.lerp(Color(1.0, 0.74, 0.48), 0.6 * day)
 		sun.light_color = warm if not is_moon else sun.light_color
 		sun.light_energy *= 1.1
+	if Graphics.real_life:
+		# real air: a clear sky is deep blue overhead and pale near the horizon, whatever the
+		# map's mood (the mood keeps its sun colour); and a real sun is much brighter than the sky
+		var clear := day * (1.0 - gloom)
+		top = top.lerp(Color(0.13, 0.30, 0.68) * lerpf(0.05, 1.0, day), 0.75 * clear)
+		horizon = horizon.lerp(Color(0.70, 0.80, 0.92) * lerpf(0.06, 1.0, day), 0.5 * clear)
+		if not is_moon:
+			sun.light_energy *= 1.45
 	var fog_col := horizon.lerp(grey, 0.3 * fog)
 
 	# --- wind: slow gusts; clouds drift with it
@@ -342,6 +375,7 @@ func _update(delta: float) -> void:
 	_sky_mat.set_shader_parameter("stars", 1.0 - smoothstep(-10.0, -2.0, elev))
 	_sky_mat.set_shader_parameter("haze", fog)
 	_sky_mat.set_shader_parameter("flash", _flash * 0.5)
+	_sky_mat.set_shader_parameter("real", 1.0 if Graphics.real_life else 0.0)
 
 	# --- ambient and fog
 	env.ambient_light_color = top.lerp(horizon, 0.6)
@@ -354,10 +388,19 @@ func _update(delta: float) -> void:
 	if Graphics.ultra and env.volumetric_fog_enabled:
 		# Ultra's haze takes the sky's colour; thicker in fog and rain, thinner at night (no sun to light it)
 		env.volumetric_fog_albedo = fog_col
-		env.volumetric_fog_density = Graphics.ULTRA_HAZE * (1.0 + fog * 6.0 + rain * 1.5) * lerpf(0.5, 1.0, day)
+		env.volumetric_fog_density = Graphics.ULTRA_HAZE * (1.0 + fog * 6.0 + rain * 1.5) * lerpf(0.5, 1.0, day) \
+			* (0.45 if Graphics.real_life else 1.0)    # Real life has its own distance haze
 	env.fog_depth_begin = lerpf(_fog_begin, 3.0, fog)
 	env.fog_depth_end = lerpf(_fog_end, 70.0, pow(fog, 0.6))
 	env.fog_sky_affect = fog * 0.5
+	if Graphics.real_life:
+		_real_air(day, fog, rain, gloom, time)
+	elif env.ambient_light_source != Environment.AMBIENT_SOURCE_COLOR:
+		env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		env.fog_aerial_perspective = 0.0
+		env.fog_height_density = 0.0
+		env.fog_depth_begin = _fog_begin
+		env.fog_depth_curve = 1.6
 	if map_mood == 1:
 		env.fog_depth_begin = minf(env.fog_depth_begin, 70.0)
 		env.fog_depth_end = minf(env.fog_depth_end, 620.0)

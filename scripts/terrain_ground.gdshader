@@ -31,6 +31,17 @@ uniform float contour_step = 0.5;
 // map ground: 0 grass (Green Hills / Ridgelands), 1 badlands clay, 2 forest floor
 uniform int ground_kind = 0;
 uniform float realism = 0.0;       // Graphics style: 1 = Realistic (surface bumps, grass breakup)
+// Graphics style Real life: photo-scanned ground (Poly Haven, CC0; Graphics.REAL_TEX). The map's
+// own colours still steer them a little, so each map keeps its look
+uniform float photo = 0.0;
+uniform sampler2D ph_grass_a : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D ph_grass_b : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D ph_dirt : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D ph_loam : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D ph_grass_a_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D ph_grass_b_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D ph_dirt_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D ph_loam_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D noise_table : filter_linear, repeat_enable;     // Graphics.noise_table()
 uniform sampler2D bump_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;   // sharp at low angles (trail ahead)   // Graphics.bump_texture()
 // WeatherGround: how wet the ground is, how far the puddles have filled, settled snow, rain now
@@ -89,6 +100,26 @@ float pebbles(vec2 p, float cells, float amount) {
 	return (1.0 - smoothstep(r * 0.6, r, d)) * step(1.0 - amount, hash12(c + 5.9));
 }
 
+// a photo texture tiled every `s` metres, with a second, larger and turned copy blended in by a
+// slow noise so the repeat never lines up
+vec3 ptex(sampler2D t, vec2 p, float s, float mixer) {
+	vec3 a = texture(t, p / s).rgb;
+	vec2 q = mat2(vec2(0.454, 0.891), vec2(-0.891, 0.454)) * p / (s * 2.3) + vec2(0.31, 0.77);
+	vec3 b = texture(t, q).rgb;
+	return mix(a, b, smoothstep(0.3, 0.7, mixer) * 0.65);
+}
+
+// its average colour (the smallest mip)
+vec3 pavg(sampler2D t) {
+	return textureLod(t, vec2(0.5), 12.0).rgb;
+}
+
+// photo detail in the map's colour: `keep` of the map's own palette, the rest the photo's colour
+vec3 photo_tint(vec3 tex, vec3 avg, vec3 palette, float keep) {
+	vec3 tinted = tex * palette / max(avg, vec3(0.02));
+	return mix(tex, tinted, keep);
+}
+
 void vertex() {
 	vec4 w = MODEL_MATRIX * vec4(VERTEX, 1.0);
 	world_y = w.y;
@@ -136,6 +167,25 @@ void fragment() {
 		grass = mix(grass, g2, realism);
 	}
 	float flat_g = smoothstep(0.75, 0.95, world_n.y);
+	float mixer = fbm(wp * 0.06 + vec2(5.0, 9.0));
+	float gmix = smoothstep(0.5, 0.8, fbm(wp * 0.035 + vec2(3.0, 1.0))) * 0.7;   // mostly the green one
+	float tread_k = 0.0;                                  // 0 grass .. 1 ridden dirt (for the normals)
+	if (photo > 0.0 && ground_kind != 1) {
+		vec3 g;
+		vec3 ga;
+		if (ground_kind == 2) {
+			g = ptex(ph_loam, wp, 2.2, mixer);
+			ga = pavg(ph_loam);
+		} else {
+			g = mix(ptex(ph_grass_a, wp, 2.4, mixer), ptex(ph_grass_b, wp, 3.2, mixer), gmix);
+			ga = mix(pavg(ph_grass_a), pavg(ph_grass_b), gmix);
+		}
+		// the photo's detail, in a living green: the map's colour, a little calmer than the
+		// cartoon palette (the photos alone read as dry, leaf-littered ground)
+		float gl = dot(grass, vec3(0.3, 0.55, 0.15));
+		vec3 calm = mix(vec3(gl), grass, 0.8) * vec3(0.92, 1.0, 0.85);
+		grass = mix(grass, photo_tint(g, ga, calm, 0.75), photo);
+	}
 	if (ground_kind == 1) {
 		// badlands clay: thin strata lines, rain streaks down the steep faces, cracked mud on flats
 		float strata = rnoise(vec2(world_y * 2.6, fbm(wp * 0.05) * 3.0), 0.0);
@@ -171,6 +221,9 @@ void fragment() {
 		// loam band: shares the wander so it hugs the ragged edge, breaks into patches outward
 		float loam_in = 0.20 + (n_big - 0.5) * 0.16 + (rnoise(wp * 2.3, 0.9) - 0.5) * 0.10;
 		vec3 loam = mix(loam_color, dirt_dark, v * 0.3 + 0.25 * rnoise(wp * 1.7, 1.3));
+		if (photo > 0.0) {
+			loam = mix(loam, photo_tint(ptex(ph_loam, wp, 2.0, mixer), pavg(ph_loam), loam, 0.5), photo);
+		}
 		// grass ends at a crisp, tufty line (not a smear across the 2.5 m dirt ramp)
 		float g_edge = dd - (loam_in + (n_mid - 0.5) * 0.07 * fade_mid);
 		float g_aa = max(fwidth(g_edge), 0.004) * 1.4;
@@ -187,10 +240,13 @@ void fragment() {
 		float grain = mix(0.5, rnoise(wp * 13.0, 2.9), fade_fine);
 		tread *= mix(0.93 + 0.14 * grain, 0.96 + 0.06 * grain, line);
 		tread = mix(tread, tread * 0.93, line * 0.5);
-		float peb = pebbles(wp, 9.0, 0.22) * fade_fine * (1.0 - line * 0.7);
+		float peb = pebbles(wp, 9.0, 0.22) * fade_fine * (1.0 - line * 0.7) * (1.0 - photo);   // the photo has its own stones
 		tread = mix(tread, mix(vec3(0.80, 0.76, 0.69), tread * 0.7, step(0.5, hash12(floor(wp * 9.0) + 2.2))), peb * 0.6);
 		float lip = smoothstep(e, e + 0.12, dd) * (1.0 - smoothstep(e + 0.12, e + 0.3, dd));
 		tread *= 1.0 - 0.10 * lip;                          // worn, slightly darker edge
+		if (photo > 0.0) {
+			tread = mix(tread, photo_tint(ptex(ph_dirt, wp, 1.8, mixer), pavg(ph_dirt), tread, 0.3), photo);
+		}
 		// grass clumps creeping into the tread near the edge
 		float tuft = smoothstep(0.64, 0.76, rnoise(wp * 4.6 + vec2(11.0, 3.0), 1.1));
 		tuft *= 1.0 - smoothstep(e, e + 0.2, dd);
@@ -198,6 +254,7 @@ void fragment() {
 		float aa = max(fwidth(t), 0.004) * 1.2;            // about a pixel of anti-aliasing
 		float tread_w = smoothstep(-aa, aa, t) * (1.0 - tuft * 0.9 * fade_mid);
 		col = mix(verge, tread, tread_w);
+		tread_k = tread_w;
 		if (sd > 0.001) {
 			// ragged sand edge: wanders with its own noise, ~1 m and ~20 cm
 			// only a little wander: partly painted sand (stamped jumps blend their paint) must
@@ -340,7 +397,17 @@ void fragment() {
 	// scale, so the repeat never shows); the fine one only on the ridden dirt and up close
 	// (water lies flat: the bumps fade out under a puddle, its ripples take over)
 	float water = 1.0 - smoothstep(0.03, 0.4, rough);
-	if (realism > 0.0 && fade_mid > 0.0) {
+	if (photo > 0.0) {
+		// the photos' own relief: blades, clods, stones (the scale each colour was read at)
+		vec2 ng = ground_kind == 2 ? texture(ph_loam_n, wp / 2.2).xy
+			: mix(texture(ph_grass_a_n, wp / 2.4).xy, texture(ph_grass_b_n, wp / 3.2).xy, gmix);
+		vec2 nd = texture(ph_dirt_n, wp / 1.8).xy;
+		vec2 slope = (mix(ng, nd, tread_k) * 2.0 - 1.0) * vec2(1.0, -1.0) * 1.1 * (1.0 - water) + ripple;
+		vec2 b1 = texture(bump_tex, wp * 0.11).xy * 2.0 - 1.0;     // and the big lumps
+		slope += b1 * 0.8 * (1.0 - water);
+		vec3 n = normalize(world_n + vec3(slope.x, 0.0, slope.y));
+		NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+	} else if (realism > 0.0 && fade_mid > 0.0) {
 		vec2 b1 = texture(bump_tex, wp * 0.11).xy * 2.0 - 1.0;
 		vec2 b2 = texture(bump_tex, wp * 0.43 + vec2(0.37, 0.71)).xy * 2.0 - 1.0;
 		vec2 slope = (b1 * 1.2 + b2 * mix(0.5, 1.1, dd) * fade_fine) * (1.0 - water) + ripple;

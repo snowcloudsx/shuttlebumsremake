@@ -15,6 +15,9 @@ uniform vec2 cloud_offset = vec2(0.0);
 uniform float stars = 0.0;
 uniform float haze = 0.0;
 uniform float flash = 0.0;
+// Graphics style Real life: a brighter, whiter band along the horizon (the long path through the
+// air), the sun a blinding disc in a wide halo (the bloom spreads it), not a painted dot
+uniform float real = 0.0;
 
 float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -44,7 +47,8 @@ void sky() {
 	float h = d.y;
 	vec3 col;
 	if (h >= 0.0) {
-		col = mix(horizon_color, top_color, pow(clamp(h, 0.0, 1.0), 0.45));
+		col = mix(horizon_color, top_color, pow(clamp(h, 0.0, 1.0), mix(0.45, 0.6, real)));
+
 	} else {
 		col = mix(horizon_color, ground_color, clamp(-h * 6.0, 0.0, 1.0));
 	}
@@ -55,6 +59,13 @@ void sky() {
 		float disk = 1.0 - smoothstep(sun_size * 0.75, sun_size, sa);
 		float glow = exp(-sa * 7.0) * 0.45 + exp(-sa * 1.8) * 0.12;
 		col += sun_color * (disk * 3.0 + glow) * sun_visible * clear_sky;
+		// forward scattering off haze and dust: a bright, wide aureole around the sun
+		// (not in the sky-light cubemap: the sun already lights everything directly, and counted
+		// again as sky light it filled every shadow in)
+		if (!AT_CUBEMAP_PASS) {
+			col += sun_color * real * (disk * 40.0 + exp(-sa * 14.0) * 1.1 + exp(-sa * 3.0) * 0.18) * sun_visible
+				* mix(clear_sky, 0.45, 0.35);
+		}
 	}
 	if (stars > 0.001 && h > 0.0) {
 		vec2 sp = d.xz / (h + 0.35) * 140.0;
@@ -76,6 +87,7 @@ void sky() {
 		col = mix(col, cc, c);
 	}
 	col = mix(col, horizon_color, haze * pow(1.0 - clamp(abs(h), 0.0, 1.0), 2.0));
+	col += horizon_color * real * 0.2 * exp(-abs(h) * 9.0);      // the same either side: no seam
 	col += vec3(0.75, 0.8, 1.0) * flash;
 	COLOR = col;
 }
