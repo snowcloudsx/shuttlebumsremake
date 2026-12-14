@@ -56,7 +56,9 @@
   [MakeHuman](http://www.makehumancommunity.org/) 1.3; exported models are
   [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain). Source in
   `assets/rider/` (`rider.mhm`, `rider.fbx`, eye and eyebrow textures), baked into the rider's
-  rest pose and proportions by `tools/bake_rider_body.gd` (`assets/rider/rider_body.res`).
+  rest pose and proportions by `tools/bake_rider_body.gd` (`assets/rider/rider_body.res`). The
+  gloved hands are the same model's hands, curled round the grip by `tools/bake_rider_hands.gd`
+  (`assets/rider/rider_hands.res`).
 
 - **Ground textures** for the Real life graphics style, from [Poly Haven](https://polyhaven.com/),
   [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain):

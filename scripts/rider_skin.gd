@@ -57,6 +57,9 @@ const HAIR := Color(0.16, 0.11, 0.08)
 ## Rider body from MakeHuman (CC0), baked into this rest pose by tools/bake_rider_body.gd:
 ## surfaces skin (head, neck, arms), shin, eye, brow. COLOR.r picks the weight function.
 const BODY_PATH := "res://assets/rider/rider_body.res"
+## Real hands (MakeHuman, gripping the bar) for the gloves: tools/bake_rider_hands.gd
+const HANDS_PATH := "res://assets/rider/rider_hands.res"
+static var _hands_cache: Array = []
 static var _body_cache := {}
 
 ## Full-face helmet model (CC-BY, see CREDITS.md). When present it replaces the built
@@ -166,6 +169,30 @@ static func _add_body(am: ArrayMesh, surf: int, key: String) -> void:
 		_body_cache[surf] = arr
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	am.surface_set_material(am.get_surface_count() - 1, mat(key))
+
+
+static func has_hands_model() -> bool:
+	return ResourceLoader.exists(HANDS_PATH)
+
+
+## The baked MakeHuman gloves; the cuff above the wrist follows the forearm.
+static func _add_hands(am: ArrayMesh) -> void:
+	if _hands_cache.is_empty():
+		var arr := (load(HANDS_PATH) as ArrayMesh).surface_get_arrays(0)
+		var pos: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var bones := PackedInt32Array()
+		var ws := PackedFloat32Array()
+		for p in pos:
+			var o := 0 if p.x < 0.0 else 3
+			var t := smoothstep(WR_Y + 0.05, WR_Y + 0.015, p.y)
+			var w := _wt([[B.FA_L + o, 1.0 - t], [B.HAND_L + o, t]])
+			bones.append_array(w[0])
+			ws.append_array(w[1])
+		arr[Mesh.ARRAY_BONES] = bones
+		arr[Mesh.ARRAY_WEIGHTS] = ws
+		_hands_cache = arr
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _hands_cache)
+	am.surface_set_material(am.get_surface_count() - 1, mat("glove"))
 
 
 static func has_helmet_model() -> bool:
@@ -1880,8 +1907,12 @@ static func build_mesh() -> ArrayMesh:
 			[-0.10, 0.040, 0.008, 0.0, -0.057], [-0.08, 0.050, 0.010, 0.0, -0.058],
 			[0.14, 0.052, 0.010, 0.0, -0.058], [0.195, 0.034, 0.008, 0.0, -0.053],
 		], 16, wf, xf)
-		_glove(st, st_cuff, s)
-	_commit(am, st, "glove")
+		if not has_hands_model():
+			_glove(st, st_cuff, s)
+	if has_hands_model():
+		_add_hands(am)
+	else:
+		_commit(am, st, "glove")
 	_commit(am, st_sole, "sole")
 	_commit(am, st_shoe, "shoe")
 
