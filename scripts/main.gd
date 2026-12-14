@@ -26,6 +26,7 @@ var _music_fade := 0.0       # 0 = silent .. 1 = full volume
 var music_hold := false      # paused with the pause menu player's play / pause
 var progress: Progress          # rider XP, levels and race medals (unlock Garage kits)
 var school: TrickSchool         # Pause > Trick school
+var combo: ComboScore           # Settings > Riding > HUD > Combos & run score
 var media: MediaControl      # Settings > Sound > Use my music app (Spotify etc. on this computer)
 var build: BuildMode
 var ride_audio: RideAudio
@@ -576,6 +577,12 @@ func _setup_env() -> void:
 	progress.name = "Progress"
 	progress.main = self
 	add_child(progress)
+	combo = ComboScore.new()
+	combo.name = "ComboScore"
+	combo.main = self
+	# (combo.enabled comes from the settings, in _apply_settings)
+	add_child(combo)
+	progress.trick_landed.connect(combo.on_trick)
 	school = TrickSchool.new()
 	school.main = self
 	add_child(school)
@@ -915,6 +922,9 @@ func _apply_settings() -> void:
 	bike.landing_assist = 1.0 if _auto else float(s.get("landing_assist", 1.0))
 	bike.pump_pop = bool(s.get("pump_pop", false)) and not _auto
 	bike.weight_shift = bool(s.get("weight_shift", false)) and not _auto
+	bike.grip_assist = bool(s.get("grip_assist", true)) and not _auto
+	if combo:
+		combo.enabled = bool(s.get("combo_scoring", false)) and not _auto
 	if media:
 		media.set_enabled(bool(s.get("music_app", false)) and not _auto)
 	if not _auto:
@@ -1358,6 +1368,16 @@ func _scenarios() -> Array:
 			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "whip": 1.0 if t > 4.05 and t < 4.4 else 0.0}},
 		{"name": "bowl_weight", "spawn": "bowl", "speed": 16.0, "lean": 68.0, "set": {"weight_shift": true}, "dur": 5.0, "crash": null, "f": func(t: float) -> Dictionary:
 			return {"throttle": 1.0, "steer": 0.85, "weight": 1.0 if t > 1.0 and t < 3.0 else 0.0}},
+		{"name": "carve_snow", "weather": {"wet": 1.0, "snow": 1.0}, "dur": 10.0, "crash": null, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 10.0), "steer": (1.0 if fmod(t, 3.0) < 1.5 else -1.0) if t > 3.0 else 0.0}},
+		{"name": "carve_wet_pedal", "weather": {"wet": 1.0}, "dur": 10.0, "crash": null, "f": func(t: float) -> Dictionary:
+			return {"throttle": 1.0 if t > 0.2 else 0.0, "steer": (1.0 if fmod(t, 3.0) < 1.5 else -1.0) if t > 3.0 else 0.0}},
+		{"name": "carve_snow_grip", "weather": {"wet": 1.0, "snow": 1.0}, "set": {"grip_assist": true}, "dur": 10.0, "crash": null, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 10.0), "steer": (1.0 if fmod(t, 3.0) < 1.5 else -1.0) if t > 3.0 else 0.0}},
+		{"name": "carve_wet_pedal_grip", "weather": {"wet": 1.0}, "set": {"grip_assist": true}, "dur": 10.0, "crash": null, "f": func(t: float) -> Dictionary:
+			return {"throttle": 1.0 if t > 0.2 else 0.0, "steer": (1.0 if fmod(t, 3.0) < 1.5 else -1.0) if t > 3.0 else 0.0}},
+		{"name": "carve_grip", "set": {"grip_assist": true}, "dur": 10.0, "crash": null, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 10.0), "steer": (1.0 if fmod(t, 3.0) < 1.5 else -1.0) if t > 3.0 else 0.0}},
 		{"name": "drop7_land0", "spawn": "drop_7_flat", "set": {"landing_assist": 0.0}, "dur": 14.0, "crash": null, "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 14.0)}},
 		{"name": "bowl_carve", "spawn": "bowl", "speed": 16.0, "lean": 68.0, "dur": 5.0, "crash": false, "shots": [2.0], "f": func(_t: float) -> Dictionary:
@@ -1439,10 +1459,15 @@ func _next_scenario() -> void:
 		_test_pad = test_world.spawns[_sc[_sc_i].get("spawn", "flat")]
 	reset_bike()
 	# Settings > Riding extras: off unless the scenario turns them on
-	var extras := {"weight_shift": false, "pump_pop": false, "lip_whips": false, "air_assist": 1.0, "landing_assist": 1.0}
+	var extras := {"weight_shift": false, "pump_pop": false, "lip_whips": false, "air_assist": 1.0, "landing_assist": 1.0,
+		"grip_assist": false}
 	extras.merge(_sc[_sc_i].get("set", {}), true)
 	for k: String in extras:
 		bike.set(k, extras[k])
+	var wx: Dictionary = _sc[_sc_i].get("weather", {})
+	weather._wet = float(wx.get("wet", 0.0))          # (weather.gd writes WeatherGround from these)
+	weather._snow_cover = float(wx.get("snow", 0.0))
+	weather._water = float(wx.get("puddles", 0.0))
 	if _use_pad and _sc[_sc_i].has("speed"):
 		bike.reset_to(_test_pad, -_test_pad.basis.z * float(_sc[_sc_i]["speed"]))
 		bike.lean_target = float(_sc[_sc_i].get("lean", 0.0)) * PI / 180.0

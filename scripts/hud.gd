@@ -29,7 +29,7 @@ var settings := {
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true,
 	"pocket_pause": false, "misc_unlocked": false, "school_menu": false, "school_offered": false,
 	"ride_tweaks": 0, "lip_whips": false, "air_assist": 1.0, "landing_assist": 1.0, "pump_pop": false,
-	"weight_shift": false,
+	"weight_shift": false, "grip_assist": true, "combo_scoring": false,
 }
 
 ## Riding > Bike > Tweaks: whole riding + controller setups in one pick. Each sets every key in
@@ -38,7 +38,7 @@ var settings := {
 const TWEAK_KEYS := ["steer_sens", "whip_strength", "pop_strength", "air_controls", "legacy_turning",
 	"susp_preset", "invert_lean", "qe_whips", "analog_whips", "build_whips", "left_stick_lean",
 	"steer_turndowns", "invert_rear_stick", "vibration", "lip_whips", "air_assist", "landing_assist",
-	"pump_pop", "weight_shift"]
+	"pump_pop", "weight_shift", "grip_assist"]
 const TWEAKS := [
 	{"name": "Default", "desc": "The game as it comes.", "set": {}},
 	{"name": "Cobbo's tweaks", "desc": "Controller: simple air controls, analog whips, lean on the left stick, steer turndowns, vibration.",
@@ -51,6 +51,9 @@ const TWEAKS := [
 		"set": {"whip_strength": 1.35, "pop_strength": 1.25, "susp_preset": 2, "steer_turndowns": true, "analog_whips": true}},
 	{"name": "Beginner", "desc": "Forgiving: gentler steering and whips, simple air controls, keyboard whips that build up as you hold.",
 		"set": {"steer_sens": 0.85, "whip_strength": 0.8, "pop_strength": 0.9, "air_controls": false, "legacy_turning": true, "build_whips": true}},
+	{"name": "Sim", "desc": "As real as it gets: you set up whips on the lip and bring them back yourself, crooked landings and cases punish you, tyres wash out past their grip, pump the rollers, move your weight.",
+		"set": {"air_controls": true, "analog_whips": true, "build_whips": true, "lip_whips": true, "air_assist": 0.25,
+			"landing_assist": 0.2, "pump_pop": true, "weight_shift": true, "grip_assist": false, "susp_preset": 0}},
 	{"name": "Controller pro", "desc": "Every controller option on: lean on the left stick, analog whips, steer turndowns, quicker steering.",
 		"set": {"steer_sens": 1.1, "left_stick_lean": true, "analog_whips": true, "steer_turndowns": true, "vibration": true}},
 ]
@@ -1477,6 +1480,8 @@ func _build_settings() -> void:
 		"Start a whip on the lip and it's thrown out bigger, with full control in the air. Started in the air, a whip only lays over about half as far.")
 	_slider(p, "Air assist", "air_assist", 0.0, 1.0, 0.05, false, _percent,
 		"How much the bike sets itself straight in the air when you let go. Lower: it keeps turning the way you threw it, and you bring it back yourself.")
+	_toggle(p, "Grip assist", "grip_assist",
+		"Never lean further than the tyres can hold right now: wet ground, snow, puddles, and the grip pedalling or braking is using. Dry and coasting it changes nothing. Off: lean past the grip and you wash out.")
 	_slider(p, "Landing assist", "landing_assist", 0.0, 1.0, 0.05, false, _percent,
 		"How much crooked landings are straightened for you. Lower: land crossed up and it wobbles or washes out, case a landing and you lose speed.")
 
@@ -1497,6 +1502,8 @@ func _build_settings() -> void:
 	_toggle(p, "Control hints", "show_controls", "The key hints at the start of a run.")
 	_toggle(p, "Input display", "show_inputs", "The steering and body dials and the F / R suspension bars at the bottom of the screen.")
 	_toggle(p, "Ghost in timed runs", "ghost")
+	_toggle(p, "Combos & run score", "combo_scoring",
+		"Chain tricks into one line for a multiplier: each trick ridden away clean joins the combo, which stays open a couple of seconds after each one. The same trick again pays less. Crash and the combo is lost and the run ends. Best run kept for each map. XP is unchanged.")
 	_toggle(p, "Telemetry", "show_telemetry", "Speed, lean and steering numbers. {key:telemetry|T} or {pad:telemetry|R3}.")
 
 

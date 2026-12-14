@@ -432,7 +432,7 @@ func _track_manual(bike: Node3D, delta: float) -> void:
 	var gain := roundi(dist * float(MANUAL_XP.get(word, 2.0)))
 	_card_land("%s %d M" % [word, roundi(dist)], "CLEAN", GREEN, "%.1f S" % t, gain, 2 if word == "NOSE MANUAL" else 1)
 	add_xp(gain, "manual")
-	trick_landed.emit({"name": "%s %d M" % [word, roundi(dist)], "tricks": 1, "air": 0.0})
+	trick_landed.emit({"name": "%s %d M" % [word, roundi(dist)], "tricks": 1, "air": 0.0, "xp": gain})
 
 
 func _man_word() -> String:
@@ -543,7 +543,7 @@ func _pay_landing() -> void:
 		var status := "CLEAN" if mult <= 1.0 else "CLEAN ×%s" % str(snappedf(mult, 0.5)).trim_suffix(".0")
 		_card_land(sc.name, status, GREEN, "%d M" % roundi(sc.dist), gain, int(sc.tier))
 	add_xp(gain, "tricks")
-	trick_landed.emit({"name": sc.name, "tricks": int(sc.tricks), "air": float(sc.get("air", 0.0))})
+	trick_landed.emit({"name": sc.name, "tricks": int(sc.tricks), "air": float(sc.get("air", 0.0)), "xp": gain})
 
 
 func _bail() -> void:

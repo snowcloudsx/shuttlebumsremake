@@ -199,6 +199,11 @@ var pump_pop := false
 ## pop lifts the rear), back loads the rear (front light, easier manuals). Input: in_weight
 ## (controller left stick up / down) plus the lean keys / stick.
 var weight_shift := false
+## Grip assist (Settings > Riding, the fix for sliding out): the lean you can ask for is capped at
+## what the tyres hold right now (wet, snow, puddles, and the grip pedalling or braking is using),
+## with a margin. Dry and coasting it changes nothing (the usual cap is lower). Off: lean past it
+## and the tyres wash out.
+var grip_assist := false
 const WEIGHT_COM := 0.16          # m the centre of mass moves at full weight forward / back
 var in_weight := 0.0              # +1 = forward
 var weight := 0.0                 # smoothed weight shift on the ground, +1 = forward (read by the HUD)
@@ -465,6 +470,14 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 	slide = move_toward(slide, 1.0 if want_slide else 0.0, dt * (4.0 if want_slide else SLIDE_RETURN))
 	_slide_lay = move_toward(_slide_lay, 0.0 if by_weight else slide, dt * 4.0)
 	lean_cap = lerpf(lean_cap, minf(lean_cap + deg_to_rad(SLIDE_EXTRA), deg_to_rad(SLIDE_LEAN)), minf(slide, _slide_lay))
+	if grip_assist and slide < 0.05:
+		# what the tyres hold sideways now: weather under them, less what pedalling / braking uses
+		var mu_side := MU * WeatherGround.grip() * _corner_grip()
+		if WeatherGround.active() and since_ground < 0.25:
+			mu_side = MU * minf(WeatherGround.grip_at(contact_position[0]), WeatherGround.grip_at(contact_position[1])) * _corner_grip()
+		var used := clampf(maxf(in_brake * 0.75, in_throttle * 0.35), 0.0, 0.9)
+		mu_side *= sqrt(1.0 - used * used) * 0.85              # (0.85: margin for bumps)
+		lean_cap = minf(lean_cap, atan(mu_side + tan(clampf(maxf(bank, 0.0), 0.0, deg_to_rad(LEAN_MAX)))))
 	var max_lean := lean_cap * f_spd
 	# coming back up out of a shlarp the rider lifts the bike slowly (user: slower return)
 	var lean_in_rate := 2.0 if legacy_turning else LEAN_IN_RATE
