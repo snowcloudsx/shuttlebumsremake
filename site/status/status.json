@@ -93,9 +93,13 @@
   {
    "t": 1797394772,
    "text": "Released the Classic air setting on Windows."
+  },
+  {
+   "t": 1797422058,
+   "text": "Released new Forest and Badlands trails on every platform."
   }
  ],
- "updated": 1797394772,
+ "updated": 1797422058,
  "working": false,
- "now": "New Windows update is live."
+ "now": "New update is live on every platform."
 }

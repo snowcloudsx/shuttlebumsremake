@@ -13,7 +13,7 @@ In the game already, waiting for the community server update (sharing, account s
   downloads once from the game server (about 55 MB, with progress; press it again to stop), then
   it's yours. Models, textures, terrain, colliders and a start inside the park.
 
-Ready for the next build (not deployed):
+## December 16, morning (every platform)
 
 - **New Badlands**: pale cracked clay with rust-coloured stains, dark bushy junipers, a low desert sun and
   long fluted ranges past a flat basin.
