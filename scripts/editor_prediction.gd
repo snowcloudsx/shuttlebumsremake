@@ -13,7 +13,7 @@ const FLAT_GRADE := 0.08
 ## Normal landing speed (m/s) the bike survives: about where the 0.18 m of suspension stops
 ## absorbing it (the physics tests bottom out twice near 10 m/s). Above it the editor
 ## predicts a crash.
-const CRASH_IMPACT := 11.0 * Bike.FALL_SPEED
+const CRASH_IMPACT := 11.0         # x Bike.fall_speed()
 
 var _terrain: Terrain
 var _line: PackedVector3Array
@@ -107,7 +107,7 @@ func _coast(display_line: PackedVector3Array, speed: float) -> Dictionary:
 					break
 				station = maxf(station + GROUND_STEP, route.x)
 				flight["to_flat"] = _distance_to_flat(station)
-				if float(flight["impact"]) > CRASH_IMPACT:
+				if float(flight["impact"]) > CRASH_IMPACT * Bike.fall_speed():
 					flight["crash"] = "crash: hit the ground"
 				var tangent := _surface_point(minf(station + 0.7, _route_end)) - _surface_point(maxf(station - 0.7, 0.0))
 				var velocity: Vector3 = flight["velocity"]

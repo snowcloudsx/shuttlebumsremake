@@ -202,9 +202,9 @@ const K_LAT := 3200.0
 const MU := 1.05
 const LEAN_FLAT := 44.0         # deg, ground lean cap on flat ground (grip limit with margin; was 36 before CORNER_GRIP)
 const LEAN_MAX := 85.0          # deg, ground lean cap on the steepest berm walls (bank adds to LEAN_FLAT;
-                                # video4 wall: bike laid ~80 deg, flush with the wall)
+								# video4 wall: bike laid ~80 deg, flush with the wall)
 const SLIDE_EXTRA := 28.0       # deg past the grip cap a shlarp lays the bike (flat: 64, steep berm: 85;
-                                # Download(14) flat-turn skid laid ~75-80 deg and saved)
+								# Download(14) flat-turn skid laid ~75-80 deg and saved)
 const SLIDE_LEAN := 85.0        # deg, most a shlarp lays it over (world)
 const SLIDE_MIN_SPEED := 6.0    # m/s
 const SLIDE_RETURN := 1.1       # /s: how fast the slide fades once you let go (~0.9 s)
@@ -279,7 +279,7 @@ const NOSE_LIFT_RATE := 1.1         # rad/s tail-up rate asked for low down
 const NOSE_TOP_RATE := 0.3          # near the balance point (front axle under the combined mass)
 const NOSE_TQ := 700.0              # most it drives the tail up with
 const NOSE_SAVE_TQ := 110.0         # most the rider can hold a tail that's going over (less than a manual:
-                                    # arms locked out over the bars have little to give)
+									# arms locked out over the bars have little to give)
 const NOSE_OVER := 28.0             # deg past the nose balance point: over the bars
 const NOSE_ALIGN := 260.0           # N·m: bars keeping a nose manual pointed down its line
 const NOSE_YAW_DAMP := 60.0         # N·m per rad/s
@@ -452,6 +452,19 @@ const WEIGHT_COM := 0.16          # m the centre of mass moves at full weight fo
 var in_weight := 0.0              # +1 = forward
 var weight := 0.0                 # smoothed weight shift on the ground, +1 = forward (read by the HUD)
 var last_landing_clean := false   # the last landing was square to the ground (for a feedback pulse)
+## Settings > Riding > Classic air (user: the air physics of 2026-12-13, which felt better): plain
+## gravity all the way down, flips and 360s that stop when you let go (nothing is "set" or planned:
+## no _flip_step, no _spin_plan), and Preload leaves whips, flips and 360s alone. main.gd also puts
+## LB / RB back on the rear whip (no steer_spins) and turns body_throw off.
+var classic_air := false:
+	set(on):
+		if on != classic_air:
+			_flip_clear()
+			spinning = false
+			_spin_shape = 0.0
+		classic_air = on
+		classic_fall = on
+static var classic_fall := false  # the same for flight previews and jump speeds (there's one rider)
 var _lip_whip := Vector2.ZERO     # (front, rear) whip held on the lip, fading
 var _air_lip := Vector2.ZERO      # what was held on the lip at this jump's takeoff
 var _was_airborne := false
@@ -750,7 +763,20 @@ func _build_shapes() -> void:
 
 ## Downward acceleration in the air at this vertical speed (also flight previews / planners).
 static func air_gravity(vy: float) -> float:
+	if classic_fall:
+		return GRAVITY
 	return GRAVITY * lerpf(FALL_GRAVITY, 1.0, smoothstep(FALL_FULL, FALL_FROM, vy))
+
+
+
+## How much harder the same drop lands than with plain gravity (the crash limits go up with it).
+static func fall_speed() -> float:
+	return 1.0 if classic_fall else FALL_SPEED
+
+
+## Preload throws whips, flips and 360s off the lip.
+func _air_preload() -> bool:
+	return preload_tricks and not classic_air
 
 
 ## Take-off speed (m/s) that carries d metres to a landing dh higher, off a lip at `angle`
@@ -811,7 +837,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 	else:
 		_lip_check = 0
 		_lip_near = false
-	if preload_tricks and not body_throw and since_ground < 0.1:
+	if _air_preload() and not body_throw and since_ground < 0.1:
 		# winding up for a 360: the bike keeps going up the lip instead of turning off it
 		steer_cmd *= 1.0 - 0.75 * absf(_spin_wind) * _wind_gate(lv)
 	# Ground lean cap (day2 berm videos: 40-55 deg carves in berms, held clean): what the tyres
@@ -1071,7 +1097,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			var peak_normal := maxf(_landing_normal_speed if _landing_window > 0.0 else 0.0, landing_normal_speed)
 			landing_load = maxf(landing_load, peak_normal * 0.85 + 1.0)
 			# (was 10.4 / 14.0 m/s: big flat landings threw you off too readily)
-			harsh_bottom_out = harsh_bottom_out or (peak_normal > lerpf(15.0, 18.0, matched_landing) * FALL_SPEED * susp_capacity[wi]
+			harsh_bottom_out = harsh_bottom_out or (peak_normal > lerpf(15.0, 18.0, matched_landing) * fall_speed() * susp_capacity[wi]
 				and (matched_landing < 0.35 or absf(fwd.dot(n)) > 0.45))
 		_bottomed[wi] = bo
 		fs = maxf(fs, 0.0)
@@ -1252,7 +1278,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 					_lip_whip[c] = wv[c]
 				else:
 					_lip_whip[c] = move_toward(_lip_whip[c], 0.0, dt * 4.0)
-			if preload_tricks and not body_throw and (in_pop or in_tuck) and absf(in_pitch) > 0.5:
+			if _air_preload() and not body_throw and (in_pop or in_tuck) and absf(in_pitch) > 0.5:
 				if in_pitch * _flip_wind < 0.0:
 					_flip_wind = 0.0
 				_flip_wind = move_toward(_flip_wind, signf(in_pitch), dt / SPIN_WIND_TIME)
@@ -1261,7 +1287,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 				_flip_wind_t += dt
 				if _flip_wind_t > 0.2:
 					_flip_wind = move_toward(_flip_wind, 0.0, dt * 5.0)
-			var ask := _spin_ask() if preload_tricks and not body_throw else 0.0
+			var ask := _spin_ask() if _air_preload() and not body_throw else 0.0
 			if absf(ask) > 0.35 and (in_pop or in_tuck):
 				if ask * _spin_wind < 0.0:
 					_spin_wind = 0.0
@@ -1276,17 +1302,17 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			# takeoff
 			flip_count = 0
 			_flip_clear()
-			if preload_tricks and absf(_flip_wind) > 0.6 and in_pitch * _flip_wind > 0.2 and lv.y > FLIP_LIP:
+			if _air_preload() and absf(_flip_wind) > 0.6 and in_pitch * _flip_wind > 0.2 and lv.y > FLIP_LIP:
 				# still held as the wheels leave a lip: the flip is set (if there's air for it)
 				var need := TAU * 0.9 / (AIR_FLIP_RATE * h_air[0] * FLIP_LOADED)
 				if landing_assist < 0.25 or _time_to_ground(get_world_3d().direct_space_state, lv) > need:
 					_flip_set(signf(_flip_wind), FLIP_LOADED, lv)
 					st.apply_torque_impulse(st.inverse_inertia_tensor.inverse() * (right * _flip_wind * FLIP_KICK))
 			_flip_wind = 0.0
-			_air_lip = _lip_whip if preload_tricks else Vector2.ZERO
+			_air_lip = _lip_whip if _air_preload() else Vector2.ZERO
 			var ask := _spin_ask()
 			# (only if the spin is still held: let go before the lip and nothing is thrown)
-			_air_wind = _spin_wind if preload_tricks and ask * _spin_wind > 0.0 else 0.0
+			_air_wind = _spin_wind if _air_preload() and ask * _spin_wind > 0.0 else 0.0
 			_spin_wind = 0.0
 			_spin_wind_t = 1.0
 			if absf(ask) > 0.35:
@@ -1845,6 +1871,8 @@ func _throw_clear() -> void:
 ## Flips. One is set once it has turned FLIP_SET with the lean held, or at takeoff when it was wound
 ## up on the lip (Preload). From there it goes round until the bike is back on its flight path.
 func _flip_step(dt: float, fwd: Vector3, right: Vector3, lv: Vector3, av: Vector3) -> void:
+	if classic_air:
+		return
 	if in_pitch > -0.05:
 		_lean_wait = false
 	var ask := _air_pitch_raw()
@@ -1931,6 +1959,8 @@ func _wind_gate(lv: Vector3) -> float:
 ## A 360 from the first push to straight again. ask: the spin asked for (-1..1, + = left). Returns
 ## the turn rate wanted about the bike's up axis. While `spinning` is off the old yaw control runs.
 func _spin_plan(st: PhysicsDirectBodyState3D, ask: float, up: Vector3, lv: Vector3, av: Vector3) -> float:
+	if classic_air:
+		return 0.0                    # (steering asks for AIR_SPIN_RATE directly)
 	var dt := st.step
 	if body_throw and ask * _thr_spin <= 0.0:
 		ask = 0.0                     # not thrown off the lip (or not that way)
@@ -2029,7 +2059,7 @@ func _air_control(st: PhysicsDirectBodyState3D, fwd: Vector3, right: Vector3, up
 	var wanted_roll := in_whip * deg_to_rad(68.0)
 	# Preload: a whip the same way as the one held on the lip keeps full authority
 	var auth := 1.0
-	if preload_tricks:
+	if _air_preload():
 		var same := maxf(_air_lip.x * signf(in_whip) if absf(in_whip) > 0.1 else 0.0,
 			_air_lip.y * signf(in_rear_whip) if absf(in_rear_whip) > 0.1 else 0.0)
 		auth = lerpf(0.5, 1.0, clampf(same, 0.0, 1.0))
@@ -2122,7 +2152,7 @@ func _air_control(st: PhysicsDirectBodyState3D, fwd: Vector3, right: Vector3, up
 			var way := signf(pitch_command)
 			var most := maxf((pitch - path) * way / deg_to_rad(50.0), pitch * way / deg_to_rad(65.0))
 			pitch_goal = clampf(pitch_goal, -2.0, 2.0) * (1.0 - smoothstep(0.6, 1.0, most))
-	elif preload_tricks:
+	elif _air_preload():
 		pitch_goal = clampf(pitch_goal, -AIR_FLIP_RATE * h_air[0] * FLIP_COLD, AIR_FLIP_RATE * h_air[0] * FLIP_COLD)
 
 	# Fade angle-based assistance through a flip. The projected vertical is
@@ -2556,7 +2586,7 @@ static func _pose_offset(p: Dictionary, body_rel: Basis) -> Vector3:
 ## Which pose context the rider is in: ground, preload, landing, air, air_land, tuck.
 func _body_pose_state() -> String:
 	var airborne := since_ground > 0.08
-	if not airborne and preload_tricks and grounded[0] and not grounded[1] and fwd_speed > 4.0 			and absf(in_whip) > 0.2:
+	if not airborne and _air_preload() and grounded[0] and not grounded[1] and fwd_speed > 4.0 			and absf(in_whip) > 0.2:
 		airborne = true     # Preload: whip positions begin as the front wheel leaves
 	if airborne:
 		if in_pop or in_tuck:

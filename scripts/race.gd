@@ -305,7 +305,7 @@ static func map_identity(t: Terrain) -> Dictionary:
 			var n := str(cf.get_value("map", "name", ""))
 			return {"key": "map-%d@v%d" % [id, int(cf.get_value("map", "version", 1))],
 				"name": n if n != "" else "Community map", "id": id}
-	var green := t._modified.is_empty() and not t._loaded_dense and t.editor_data.is_empty()
+	var green := t.stock or (t._modified.is_empty() and not t._loaded_dense and t.editor_data.is_empty())
 	return {"key": "sig-" + now.left(16), "name": t.map_title() if green else "Custom map", "id": 0}
 
 

@@ -39,8 +39,14 @@ const REAL_TEX := {"ph_grass_a": "leafy_grass", "ph_grass_b": "grass_ground", "p
 const REAL_DIR := "res://assets/realworld/"
 ## Round 2 (Poly Haven, CC0, 1k): rocks, tree bark, and the rider's cloth weave (normal maps only)
 const REAL_MORE := {"rock": "rock_boulder_dry_diff", "rock_n": "rock_boulder_dry_nor", "bark": "pine_bark_diff",
-	"bark_n": "pine_bark_nor", "jersey_n": "cotton_jersey_nor", "denim_n": "denim_fabric_nor"}
+	"bark_n": "pine_bark_nor", "jersey_n": "cotton_jersey_nor", "denim_n": "denim_fabric_nor",
+	"sand": "forrest_sand_01_diff", "sand_n": "forrest_sand_01_nor", "litter": "forest_ground_06_diff", "litter_n": "forest_ground_06_nor"}
 static var _real_more := {}
+
+
+## The photo textures are left out of the browser build.
+static func has_photos() -> bool:
+	return ResourceLoader.exists(REAL_DIR + "pine_bark_diff.jpg")
 
 
 static func real_more(k: String) -> Texture2D:
@@ -110,6 +116,8 @@ static func apply(root: Node, settings: Dictionary, cam: Camera3D, terrain: Node
 		_style_mats = _style_mats.filter(func(x: Material) -> bool: return is_instance_valid(x))
 		for m in _style_mats:
 			_push_style(m)
+	var basic := RenderingServer.get_current_rendering_method() == "gl_compatibility"      # (old graphics cards)
+	forest_detail = 0 if web or basic or not has_photos() else clampi(int(settings.get("gfx_lod", 2)), 0, 3)
 	_real_camera(root)
 	grass_on = bool(settings.get("gfx_grass", true))
 	_real_grass(root, terrain, RealGrass.NEAR_RADIUS if int(settings.get("gfx_preset", 2)) == 0 else RealGrass.RADIUS)
@@ -172,6 +180,9 @@ static func apply(root: Node, settings: Dictionary, cam: Camera3D, terrain: Node
 
 ## 0 = Classic, 1 = Realistic; read by materials built later (style_material keeps them in step).
 static var realism := 0.0
+## Forest map: how far out the detailed pines and ground plants go (ForestPlants), from "Level of
+## detail". 0 = the simple low-poly trees (Low preset and the browser).
+static var forest_detail := 2
 static var real_life := false
 static var _real_tex := {}
 static var _cam_layer: CanvasLayer
@@ -249,6 +260,12 @@ static func _push_style(m: Material) -> void:
 			shm.set_shader_parameter("bump_tex", bump_texture())
 		if shm.shader and shm.shader.resource_path.ends_with("terrain_ground.gdshader"):
 			shm.set_shader_parameter("photo", 1.0 if real_life else 0.0)
+			# the Forest's sand and needle floor are photographed in Realistic too
+			var wood: bool = realism > 0.5 and RenderingServer.get_current_rendering_method() != "gl_compatibility" and has_photos() and shm.get_shader_parameter("ground_kind") == 2
+			shm.set_shader_parameter("forest_floor", 1.0 if wood else 0.0)
+			if wood:
+				for k: String in ["sand", "sand_n", "litter", "litter_n"]:
+					shm.set_shader_parameter("ff_" + k, real_more(k))
 			shm.set_shader_parameter("grass_field", 1.0 if real_life and grass_on else 0.0)
 			shm.set_shader_parameter("grass_radius", _grass_radius)
 			if real_life:

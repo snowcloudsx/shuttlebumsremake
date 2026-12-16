@@ -30,7 +30,7 @@ func _ready() -> void:
 
 
 func build() -> void:
-	if terrain == null or terrain._trail.size() < 4:
+	if terrain == null or terrain._trail.size() < 4 or terrain.editor_data.has("bare"):     # (bare: a natural line, no posts)
 		return
 	_rng.seed = SEED
 	_st.begin(Mesh.PRIMITIVE_TRIANGLES)

@@ -210,7 +210,7 @@ func how_text(id: String) -> String:
 	var qe := bool(_s("qe_whips", true)) or pad
 	var td := bool(_s("steer_turndowns", false))
 	var b := func(action: String) -> String: return KEY % Keybinds.fill("{%s}" % action)
-	var no_rear := pad and not bool(_s("button_whips", false))      # no rear whip on this controller setup
+	var no_rear := pad and not bool(_s("button_whips", false)) and not bool(_s("classic_air", false))      # no rear whip on this controller setup
 	# which control lays the bike which way. Front whip: Q / E (controller: the right stick).
 	# Rear whip: the side keys (controller: the bumpers, swapped by Invert stick rear whip).
 	var fr: String = b.call("whip_e")

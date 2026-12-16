@@ -30,7 +30,7 @@ var settings := {
 	"qe_whips": true, "air_controls": true, "legacy_turning": false, "susp_preset": 1, "left_stick_lean": false, "steer_turndowns": false, "analog_whips": false, "build_whips": false, "invert_rear_stick": true, "music_app": false, "np_card": true, "xp_popups": true, "share_stats": true, "ghost": true, "online": true, "show_riders": true,
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true,
 	"pocket_pause": false, "misc_unlocked": false, "school_menu": false, "school_offered": false,
-	"ride_tweaks": 0, "preload_tricks": false, "body_throw": false, "air_assist": 1.0, "landing_assist": 1.0,
+	"ride_tweaks": 0, "preload_tricks": false, "classic_air": false, "body_throw": false, "air_assist": 1.0, "landing_assist": 1.0,
 	"weight_shift": false, "grip_assist": true, "combo_scoring": false, "side_weight": false,
 	"button_whips": false, "trick_1": 1, "trick_2": 2, "trick_3": 4, "trick_4": 6,
 }
@@ -40,7 +40,7 @@ var settings := {
 ## "Custom". The pick isn't trusted from the save: it's worked out from the settings themselves.
 const TWEAK_KEYS := ["steer_sens", "whip_strength", "pop_strength", "air_controls", "legacy_turning",
 	"susp_preset", "invert_lean", "qe_whips", "analog_whips", "build_whips", "left_stick_lean",
-	"steer_turndowns", "invert_rear_stick", "vibration", "preload_tricks", "body_throw", "air_assist", "landing_assist",
+	"steer_turndowns", "invert_rear_stick", "vibration", "preload_tricks", "classic_air", "body_throw", "air_assist", "landing_assist",
 	"weight_shift", "grip_assist", "side_weight", "button_whips"]
 const TWEAKS := [
 	{"name": "Default", "desc": "The game as it comes.", "set": {}},
@@ -1477,6 +1477,8 @@ func _build_settings() -> void:
 		+ "\n".join(TWEAKS.map(func(t: Dictionary) -> String: return t["name"] + ": " + t["desc"])))
 	_slider(p, "Steering speed", "steer_sens", 0.4, 1.6, 0.05, false, _times)
 	_slider(p, "Whip strength", "whip_strength", 0.4, 1.6, 0.05, false, _times)
+	_toggle(p, "Classic air", "classic_air",
+		"The air from December 13, on every jump: the old gravity, with more hang time and softer landings, and flips and 360s that go only as far as you hold them. On a controller the bumpers whip the back end again, so move any trick buttons you have there. Preload leaves whips, flips and 360s alone, and Throw flips & 360s with your body is off.")
 	_slider(p, "Jump (pop) strength", "pop_strength", 0.5, 1.6, 0.05, false, _times)
 	_toggle(p, "Separate front / rear air control", "air_controls",
 		"In the air, steering moves the front end and the rear whip moves the back end, so you can table, turn down and cross the bike up. Pedal and brake tip it forward and back. Off: one stick whips, steering spins.")
@@ -1562,9 +1564,11 @@ func _build_settings() -> void:
 	_slider(p, "Ride", "ride_volume", 0.0, 1.0, 0.05, false, _percent, "Tyres, freehub, suspension and wind.")
 	_slider(p, "Ambience", "amb_volume", 0.0, 1.0, 0.05, false, _percent, "Birds, trees and weather.")
 	_slider(p, "Music", "music_volume", 0.0, 1.0, 0.05, false, _percent, "Plays in the menus.")
-	_spotify_row(p)
+	if not StoreBuild.steam():
+		_spotify_row(p)
 	_toggle(p, "Trick & XP popups", "xp_popups", "The trick card at the right edge: the trick you're doing, then CLEAN or BAILED, metres and XP. Off: only the level-up sticker, silent.")
-	_toggle(p, "Now playing on screen", "np_card", "What's playing on Spotify or your music app, small in the top-left corner while you ride.")
+	if not StoreBuild.steam():
+		_toggle(p, "Now playing on screen", "np_card", "What's playing on Spotify or your music app, small in the top-left corner while you ride.")
 	if MediaControl.supported():
 		_toggle(p, "Use my music app", "music_app",
 			("Control Spotify or Apple Music" if OS.get_name() == "macOS" else "Control Spotify (or any music app on this computer)") + ": {key:music_prev|F7} / {key:music_play_pause|F8} / {key:music_next|F9} for previous, play / pause and next, and the pause menu's player. The game's own music stays off.")
@@ -1576,7 +1580,7 @@ func _build_settings() -> void:
 	_toggle(p, "Share anonymous stats", "share_stats",
 		"Helps make Loam better: how long you play, what you spend the time on (riding, the Workshop, replays, the Garage), "
 		+ "which maps, keyboard or controller, and which options you use. No name, account, chat or IP address, just a random number for this install.")
-	if OS.has_feature("pc") and not OS.has_feature("web"):
+	if OS.has_feature("pc") and not OS.has_feature("web") and not StoreBuild.steam():
 		_toggle(p, "Auto-update", "auto_update", "New versions download in the background.")
 
 	p = _tab(pages, gi, "Workshop", "Trail editor camera and test park")
@@ -1586,6 +1590,11 @@ func _build_settings() -> void:
 	_toggle(p, "Invert look up / down", "ed_invert")
 	_toggle(p, "Start in fly mode", "ed_start_fly")
 	_build_park(p)
+
+	gi = _group(list, "ABOUT")
+	_words(_tab(pages, gi, "Credits", "Who made what"), Credits.CREDITS)
+	_words(_tab(pages, gi, "Privacy", "What the game keeps and sends"), Credits.PRIVACY)
+	_words(_tab(pages, gi, "Licences", "The engine and the parts it's built from"), Credits.licences())
 
 	gi = _group(list, "MISC")
 	p = _tab(pages, gi, "Misc", "Odds and ends")
@@ -1953,6 +1962,35 @@ func _setting_row(parent: Control, text: String, hint: String, ctrl: Control, fo
 		if not focus.has_focus():
 			focus.grab_focus())
 	return row
+
+
+## Settings > About: a heading and a paragraph per row. Rows take the focus, so a controller scrolls.
+func _words(parent: Control, rows: Array) -> void:
+	parent.add_theme_constant_override("separation", 12)
+	for r: Array in rows:
+		var row := PanelContainer.new()
+		row.focus_mode = Control.FOCUS_ALL
+		row.mouse_filter = Control.MOUSE_FILTER_PASS
+		row.add_theme_stylebox_override("panel", _bar_box(false))
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override("separation", 2)
+		v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(v)
+		for i in 2:
+			if str(r[i]) == "":
+				continue
+			var l := UiStyle.label(str(r[i]), 20 if i == 0 else 16, UiStyle.TEXT)
+			if i == 0:
+				l.add_theme_font_override("font", UiStyle.bold_font())
+			l.add_theme_color_override("font_color", Color(UiStyle.TEXT, 0.9 if i == 0 else 0.72))
+			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			v.add_child(l)
+		row.focus_entered.connect(func() -> void:
+			row.add_theme_stylebox_override("panel", _bar_box(true, 0.05))
+			_set_hint.text = "")
+		row.focus_exited.connect(func() -> void: row.add_theme_stylebox_override("panel", _bar_box(false)))
+		parent.add_child(row)
 
 
 ## Value text on the right of a row (drop-down lists, on / off, numbers).
@@ -2361,9 +2399,14 @@ func _refresh_graphics() -> void:
 		_gfx_scale.value_changed.emit(_gfx_scale.value)
 
 
+## The bumpers whip the back end: the setting, or Classic air.
+func button_whips_on() -> bool:
+	return bool(settings["button_whips"]) or bool(settings["classic_air"])
+
+
 func _apply_visibility() -> void:
 	if _invert_rear_row:
-		_invert_rear_row.visible = bool(settings["air_controls"]) and bool(settings["button_whips"])
+		_invert_rear_row.visible = bool(settings["air_controls"]) and button_whips_on()
 	if _controls:
 		_build_hints()
 		var touch := DisplayServer.is_touchscreen_available() or OS.get_cmdline_user_args().has("--touch")
@@ -2392,7 +2435,7 @@ func _build_hints() -> void:
 		list[0][1] = "Pedal / rear brake"
 		list.insert(1, [k.call("brake_front"), "Front brake"])
 	var lean: String = two.call("lean_forward", "lean_back")
-	var no_rear := pad and not bool(settings["button_whips"])
+	var no_rear := pad and not button_whips_on()
 	var whip: String = two.call("whip_left", "whip_right") if not no_rear else ""
 	var qe: String = two.call("whip_q", "whip_e") if bool(settings["qe_whips"]) or no_rear else ""
 	# one entry per control: inputs that share a stick are named together
@@ -2461,6 +2504,8 @@ func _load() -> void:
 	if not cf.has_section_key("settings", "preload_tricks"):
 		# was two settings (Lip-loaded whips, Pump & pop): on if either was
 		settings["preload_tricks"] = bool(cf.get_value("settings", "lip_whips", false)) or bool(cf.get_value("settings", "pump_pop", false))
+	if bool(cf.get_value("settings", "classic_whips", false)) and not cf.has_section_key("settings", "classic_air"):
+		settings["classic_air"] = true      # (Classic whips, one build long, grew into this)
 	# saved on Ultra before Lighting existed: Ultra now includes it
 	if int(settings.get("gfx_preset", 0)) == 3 and not cf.has_section_key("settings", "gfx_light"):
 		settings["gfx_light"] = 1

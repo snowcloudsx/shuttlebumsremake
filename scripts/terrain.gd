@@ -43,7 +43,7 @@ const DIRT := Color(0.66, 0.50, 0.38)
 const DIRT_DARK := Color(0.50, 0.37, 0.25)
 const LOAM := Color(0.27, 0.23, 0.18)       # dark grey-brown loam round the trail (day2video3 #9)
 
-enum Tool { RAISE, LOWER, SMOOTH, FLATTEN, TRAIL, ERASE, ROUGHEN, PAINT, CLEAR, RESTORE, PATH, LIP, JUMP, OBJECT, WOOD, SPAWN, BERM, GATE, BLOCKS, FREERIDE, DELETE }
+enum Tool { RAISE, LOWER, SMOOTH, FLATTEN, TRAIL, ERASE, ROUGHEN, PAINT, CLEAR, RESTORE, PATH, LIP, JUMP, OBJECT, WOOD, SPAWN, BERM, GATE, BLOCKS, FREERIDE, DELETE, PLANTS, LINE }
 ## How far Clear sinks untouched ground. The map's own scenery (trees, shrubs, rocks, ferns) hides
 ## wherever the ground moved more than 3 cm from the generated height, so this clears it: undo,
 ## saving, co-editing and Restore (which brings it back) all come for free. 5 cm is not felt riding.
@@ -63,10 +63,10 @@ const RIDGE_GEN2_FLAG := 32
 ## Green Hills before 2026-12-12. Main sets it back to Green Hills for autotests.
 static var default_style: int = Style.RIDGELANDS
 # Badlands palette: pale clay in bands, grey and tan strata, orange dust stains
-const B_CREAM := Color(0.87, 0.83, 0.74)
-const B_GREY := Color(0.60, 0.59, 0.57)
-const B_TAN := Color(0.82, 0.68, 0.52)
-const B_STAIN := Color(0.80, 0.56, 0.34)
+const B_CREAM := Color(0.80, 0.72, 0.58)
+const B_GREY := Color(0.57, 0.53, 0.46)
+const B_TAN := Color(0.76, 0.59, 0.42)
+const B_STAIN := Color(0.72, 0.46, 0.25)
 # Forest floor: needles, moss, heather, dry grass, rock, lake shore
 const F_NEEDLES := Color(0.31, 0.26, 0.18)
 const F_MOSS := Color(0.22, 0.32, 0.12)
@@ -80,6 +80,12 @@ const R_GRASS_DARK := Color(0.19, 0.31, 0.07)
 const R_DIRT := Color(0.80, 0.53, 0.28)
 const R_DIRT_DARK := Color(0.64, 0.40, 0.19)
 const R_LOAM := Color(0.70, 0.47, 0.26)        # no dark band: grass runs right up to the dirt
+## The jump line an untouched Forest map starts with: an ordinary Workshop save (tools/forest_line.gd
+## builds it), so everything in it can be edited. Maps that already have edits never get it.
+const FOREST_START := "res://assets/maps/forest_line.bin"
+const BADLANDS_START := "res://assets/maps/badlands_line.bin"     # (tools/badlands_line.gd, after Download(16))
+const START_LINES := {Style.FOREST: FOREST_START, Style.BADLANDS: BADLANDS_START}
+var stock := false                # still the map as it came (ground only, or with FOREST_START)
 const MAP_STASH := "user://maps/%s.bin"
 
 ## Trail control points (x, z), run through a Catmull-Rom spline.
@@ -198,7 +204,13 @@ func generate(sd: int) -> void:
 	_modified.clear()
 	_sparse_save = true
 	_loaded_dense = false
-	if _load_edits(green_heights, green_dirt):
+	stock = false
+	var edited := _load_edits(green_heights, green_dirt)
+	if not _loaded_dense and _modified.is_empty() and editor_data.is_empty() and not has_roller_line:
+		stock = true
+		if START_LINES.has(style):
+			edited = _load_start(green_heights, green_dirt)
+	if edited:
 		print("terrain: loaded saved trail edits")
 	elif not planned:
 		_carve_rollers()
@@ -217,8 +229,11 @@ func generate(sd: int) -> void:
 		dirt = live_dirt
 	if _loaded_dense:
 		_index_saved_changes()
+	_fine_sig = 0
+	sync_fine()
 	_build_mesh()
 	_build_collision()
+	_dirty.clear()
 
 
 # ---------------------------------------------------------------- generation
@@ -1005,6 +1020,19 @@ func get_height(x: float, z: float) -> float:
 	var j := int(fz)
 	var tx := fx - i
 	var tz := fz - j
+	if not _fine.is_empty() and _fine.has(j * N + i):
+		var c := j * N + i
+		var p := mini(int(tx * 4.0), 3)
+		var q := mini(int(tz * 4.0), 3)
+		var ux := tx * 4.0 - p
+		var uz := tz * 4.0 - q
+		var b := _fine_point(c, p + 1, q)
+		var d := _fine_point(c, p, q + 1)
+		if ux + uz <= 1.0:
+			var a := _fine_point(c, p, q)
+			return a + (b - a) * ux + (d - a) * uz
+		var e := _fine_point(c, p + 1, q + 1)
+		return e + (d - e) * (1.0 - ux) + (b - e) * (1.0 - uz)
 	var h10 := heights[j * N + i + 1]
 	var h01 := heights[(j + 1) * N + i]
 	# same triangle split as the render mesh and the Jolt heightmap: diagonal (i+1, j)-(i, j+1),
@@ -1014,6 +1042,219 @@ func get_height(x: float, z: float) -> float:
 		return h00 + (h10 - h00) * tx + (h01 - h00) * tz
 	var h11 := heights[(j + 1) * N + i + 1]
 	return h11 + (h01 - h11) * (1.0 - tx) + (h10 - h11) * (1.0 - tz)
+
+
+# ---------------------------------------------------------------- fine detail round built jumps
+
+## The ground is a 1 m grid, which rounds off narrow lips and steep shoulders. Jumps remember
+## their shape (editor_data "jumps"), so for records marked "fine" the exact shape between the
+## grid points is worked out again from the record (TerrainJumps.fine_detail) and that ground is
+## drawn and collided at 25 cm. Nothing extra is saved or sent: older builds just see the 1 m
+## version. Where a brush reshapes the ground afterwards, the detail there wears off
+## (editor_data "worn"), so Smooth and Flatten do what they say.
+const WORN := "worn"
+const FINE_BLOCK := 16                 # metres: collision is rebuilt in blocks this big
+const FINE_SINK := 1.5                 # the 1 m collision ducks this far under the fine one
+var keep_fine := false                 # set while something moves the ground without reshaping it
+var _fine := {}                        # cell -> 25 heights over the 1 m triangles
+var _fine_ring := {}                   # those cells and their neighbours: drawn and collided fine
+var _fine_sink := PackedInt32Array()   # grid points wholly under the fine ground
+var _fine_recs := {}                   # record hash -> its fine_detail()
+var _fine_sig := 0
+var _fine_geo := {}                    # cell -> [key, verts, normals]
+var _fine_blocks := {}                 # Vector2i -> CollisionShape3D
+var _fine_block_cells := {}            # Vector2i -> cells
+var _fine_block_dirty := {}
+
+
+func has_fine() -> bool:
+	return not _fine_ring.is_empty()
+
+
+## Brings the fine ground in step with the jump records. Cheap when nothing changed.
+func sync_fine() -> void:
+	var recs: Array = []
+	for r: Variant in editor_data.get("jumps", []):
+		if r is Dictionary and r.get("fine", false) and r.has("point") and r.has("forward"):
+			recs.append(r)
+	var worn: Dictionary = editor_data.get(WORN, {})
+	var sig := 0 if recs.is_empty() else hash([recs, worn])
+	if sig == _fine_sig:
+		return
+	_fine_sig = sig
+	var keep := {}
+	var now := {}
+	for r: Dictionary in recs:
+		var key := r.hash()
+		var d: Dictionary = _fine_recs[key] if _fine_recs.has(key) else TerrainJumps.fine_detail(r)
+		keep[key] = d
+		for c: int in d:
+			if not now.has(c):
+				now[c] = d[c]
+			else:
+				var a: PackedFloat32Array = (now[c] as PackedFloat32Array).duplicate()
+				var b: PackedFloat32Array = d[c]
+				for k in 25:
+					a[k] += b[k]
+				now[c] = a
+	_fine_recs = keep
+	if not worn.is_empty():
+		for c: int in now:
+			var w00 := 0.0 if worn.has(c) else 1.0
+			var w10 := 0.0 if worn.has(c + 1) else 1.0
+			var w01 := 0.0 if worn.has(c + N) else 1.0
+			var w11 := 0.0 if worn.has(c + N + 1) else 1.0
+			if w00 + w10 + w01 + w11 > 3.5:
+				continue
+			var a: PackedFloat32Array = (now[c] as PackedFloat32Array).duplicate()
+			for k in 25:
+				a[k] *= lerpf(lerpf(w00, w10, (k % 5) * 0.25), lerpf(w01, w11, (k % 5) * 0.25), (k / 5) * 0.25)
+			now[c] = a
+	var ring := {}
+	for c: int in now:
+		for q in [-N - 1, -N, -N + 1, -1, 0, 1, N - 1, N, N + 1]:
+			ring[c + q] = true
+	# redraw and re-collide what changed
+	for set: Dictionary in [_fine_ring, ring]:
+		for c: int in set:
+			if _fine.get(c) != now.get(c) or _fine_ring.has(c) != ring.has(c):
+				_fine_geo.erase(c)
+				_dirty[Vector2i((c % N) / _chunk_size, (c / N) / _chunk_size)] = true
+				_fine_block_dirty[_fine_block(c)] = true
+				# the normals next door lean on this cell
+				for q in [-N, -1, 1, N]:
+					if _fine_ring.has(c + q) or ring.has(c + q):
+						_fine_geo.erase(c + q)
+	_fine = now
+	_fine_ring = ring
+	_fine_block_cells.clear()
+	var corners := {}
+	for c: int in ring:
+		var b := _fine_block(c)
+		if not _fine_block_cells.has(b):
+			_fine_block_cells[b] = PackedInt32Array()
+		_fine_block_cells[b].append(c)
+		for q in [0, 1, N, N + 1]:
+			corners[c + q] = int(corners.get(c + q, 0)) + 1
+	_fine_sink = PackedInt32Array()
+	for v: int in corners:
+		if corners[v] == 4:
+			_fine_sink.append(v)
+	edit_serial += 1
+	_collision_dirty = true
+
+
+static func _fine_block(c: int) -> Vector2i:
+	return Vector2i((c % N) / FINE_BLOCK, (c / N) / FINE_BLOCK)
+
+
+## A brush or a build changed grid point `index`: the fine ground on it follows.
+func _touch_fine(index: int, moved: bool) -> void:
+	var on := false
+	for q in [-N - 1, -N, -1, 0]:
+		var c: int = index + q
+		if _fine_ring.has(c):
+			_fine_block_dirty[_fine_block(c)] = true
+			on = on or _fine.has(c)
+	if on and moved and not keep_fine and not _remote:
+		var worn: Dictionary = editor_data.get(WORN, {})
+		if not worn.has(index):
+			worn[index] = true
+			editor_data[WORN] = worn
+
+
+## Height of the ground at sub-point (p, q) of a fine cell, p and q 0..4.
+func _fine_point(c: int, p: int, q: int) -> float:
+	var h10 := heights[c + 1]
+	var h01 := heights[c + N]
+	var h := 0.0
+	if p + q <= 4:
+		var h00 := heights[c]
+		h = h00 + (h10 - h00) * p * 0.25 + (h01 - h00) * q * 0.25
+	else:
+		var h11 := heights[c + N + 1]
+		h = h11 + (h01 - h11) * (1.0 - p * 0.25) + (h10 - h11) * (1.0 - q * 0.25)
+	var d: Variant = _fine.get(c)
+	return h + (d as PackedFloat32Array)[q * 5 + p] if d != null else h
+
+
+## [key, 25 positions, 25 normals] of a fine cell, kept until the ground round it changes.
+func _fine_cell(c: int) -> Array:
+	var key := hash([heights[c - N], heights[c - N + 1], heights[c - 1], heights[c], heights[c + 1], heights[c + 2],
+		heights[c + N - 1], heights[c + N], heights[c + N + 1], heights[c + N + 2], heights[c + 2 * N], heights[c + 2 * N + 1]])
+	var was: Variant = _fine_geo.get(c)
+	if was != null and was[0] == key:
+		return was
+	var i := c % N
+	var j := c / N
+	# 7 x 7 heights: the cell and one step round it
+	var g := PackedFloat32Array()
+	g.resize(49)
+	for q in range(-1, 6):
+		for p in range(-1, 6):
+			var cc := c
+			var pp := p
+			var qq := q
+			if p < 0:
+				cc -= 1
+				pp = 3
+			elif p > 4:
+				cc += 1
+				pp = 1
+			if q < 0:
+				cc -= N
+				qq = 3
+			elif q > 4:
+				cc += N
+				qq = 1
+			g[(q + 1) * 7 + p + 1] = _fine_point(cc, pp, qq)
+	var v := PackedVector3Array()
+	var n := PackedVector3Array()
+	v.resize(25)
+	n.resize(25)
+	for q in 5:
+		for p in 5:
+			var k := (q + 1) * 7 + p + 1
+			v[q * 5 + p] = Vector3(i + p * 0.25 - HALF, g[k], j + q * 0.25 - HALF)
+			n[q * 5 + p] = Vector3(g[k - 1] - g[k + 1], 0.5, g[k - 7] - g[k + 7]).normalized()
+	var out := [key, v, n]
+	_fine_geo[c] = out
+	return out
+
+
+func _build_fine_collision() -> void:
+	for b: Vector2i in _fine_block_dirty:
+		var cs: CollisionShape3D = _fine_blocks.get(b)
+		if not _fine_block_cells.has(b):
+			if cs:
+				cs.queue_free()
+				_fine_blocks.erase(b)
+			continue
+		var faces := PackedVector3Array()
+		for c: int in _fine_block_cells[b]:
+			var v: PackedVector3Array = _fine_cell(c)[1]
+			for k: int in FINE_TRIS:
+				faces.append(v[k])
+		var shape := ConcavePolygonShape3D.new()
+		shape.set_faces(faces)
+		if cs == null:
+			cs = CollisionShape3D.new()
+			add_child(cs)
+			_fine_blocks[b] = cs
+		cs.shape = shape
+	_fine_block_dirty.clear()
+
+
+static var FINE_TRIS := _fine_tris()
+
+
+static func _fine_tris() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for q in 4:
+		for p in 4:
+			var a := q * 5 + p
+			out.append_array([a, a + 1, a + 5, a + 1, a + 6, a + 5])
+	return out
 
 
 ## March a ray against the live (possibly edited) heightfield. Returns null on a miss.
@@ -1085,6 +1326,13 @@ static func _ridge_height(s: float) -> float:
 
 
 func spawn_transform() -> Transform3D:
+	var home: Variant = editor_data.get("home")      # (FOREST_START: the top of the jump line)
+	if home is Dictionary and home.has("point"):
+		return BuildMode.start_xf(self, home)
+	return singletrack_spawn()
+
+
+func singletrack_spawn() -> Transform3D:
 	if style != Style.GREEN_HILLS and _trail.size() > 30:
 		var a := _trail[6]
 		var d := _trail[30] - a
@@ -1161,6 +1409,7 @@ func apply_brush(center: Vector3, radius: float, strength: float, tool: int, dt:
 	# a hard rim on a 1 m grid carves stair-steps; keep at least a short soft shoulder
 	# (a rim narrower than ~2.5 m can't be resolved and turns into a cliff)
 	var soft := clampf(maxf(maxf(0.3, edge), 2.5 / maxf(radius, 0.1)), 0.0, 1.0)
+	keep_fine = tool in [Tool.RAISE, Tool.LOWER, Tool.PAINT, Tool.ERASE]      # lifts or colours, shape kept
 	for j in range(j0, j1 + 1):
 		var z := float(j) - HALF
 		for i in range(i0, i1 + 1):
@@ -1219,6 +1468,7 @@ func apply_brush(center: Vector3, radius: float, strength: float, tool: int, dt:
 						var rough := _n_small.get_noise_2d(x * 1.6, z * 1.6) * 1.4
 						h = lerpf(h, avg + rough * 0.46, clampf(w * dt * strength, 0.0, 1.0))
 			_set_vertex(idx, Vector2(h, d))
+	keep_fine = false
 
 
 var _dry := false
@@ -1402,9 +1652,11 @@ func end_edit() -> Dictionary:
 
 
 func restore_patch(patch: Dictionary, redo: bool) -> void:
+	keep_fine = true          # "worn" goes back with the rest of the edit's data
 	for index: int in patch:
 		var change: Vector4 = patch[index]
 		_set_vertex(index, Vector2(change.z, change.w) if redo else Vector2(change.x, change.y))
+	keep_fine = false
 
 
 ## Public: set one grid vertex (index = j * N + i) to a height and dirt amount. Goes through the
@@ -1453,6 +1705,8 @@ func _set_vertex(index: int, value: Vector2) -> void:
 		else:
 			_track_modified(index, Vector2(heights[index], dirt[index]))
 	_collision_dirty = _collision_dirty or not is_equal_approx(before.x, value.x)
+	if not _fine_ring.is_empty():
+		_touch_fine(index, absf(before.x - value.x) > 0.001)
 	var row := index / N
 	var col := index % N
 	for cj in range(maxi(row - 1, 0) / _chunk_size, mini(row + 1, N - 2) / _chunk_size + 1):
@@ -1823,6 +2077,7 @@ func has_dirty() -> bool:
 
 
 func rebuild_dirty(limit := 0) -> void:
+	sync_fine()
 	var keys := _dirty.keys()
 	var count := mini(limit, keys.size()) if limit > 0 else keys.size()
 	for i in count:
@@ -1833,13 +2088,27 @@ func rebuild_dirty(limit := 0) -> void:
 
 
 func commit_collision() -> void:
+	sync_fine()
 	if _collision_dirty:
-		_shape.map_data = heights
+		_shape.map_data = _coarse_collision()
+		_build_fine_collision()
 		_collision_dirty = false
 
 
-func save_edits() -> bool:
-	var pending := SAVE_PATH + ".tmp"
+## The 1 m heights for the physics, ducked under the ground that has its own finer collision.
+func _coarse_collision() -> PackedFloat32Array:
+	if _fine_sink.is_empty():
+		return heights
+	var out := heights.duplicate()
+	for v in _fine_sink:
+		out[v] -= FINE_SINK
+	return out
+
+
+func save_edits(to := SAVE_PATH) -> bool:
+	if to == SAVE_PATH:
+		stock = false
+	var pending := to + ".tmp"
 	var f := FileAccess.open_compressed(pending, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
 	if f == null:
 		push_warning("could not save terrain edits")
@@ -1865,7 +2134,7 @@ func save_edits() -> bool:
 		f.store_buffer(dirt.to_byte_array())
 	f.store_var(editor_data)
 	f.close()
-	return DirAccess.rename_absolute(pending, SAVE_PATH) == OK
+	return DirAccess.rename_absolute(pending, to) == OK
 
 
 func _load_edits(green_heights: PackedFloat32Array, green_dirt: PackedFloat32Array) -> bool:
@@ -1932,6 +2201,15 @@ func _load_sparse(f: FileAccess, flags: int, green_heights: PackedFloat32Array,
 		dirt[index] = value.y
 	_modified = changes
 	return true
+
+
+func _load_start(green_heights: PackedFloat32Array, green_dirt: PackedFloat32Array) -> bool:
+	if OS.get_cmdline_user_args().has("--build-start") or not FileAccess.file_exists(START_LINES[style]):
+		return false
+	var f := FileAccess.open_compressed(START_LINES[style], FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
+	if f == null or f.get_32() != SAVE_VERSION or f.get_32() != N:
+		return false
+	return _load_sparse(f, f.get_8(), green_heights, green_dirt)
 
 
 ## Edits saved on the old (taller, narrower) Ridgelands hold absolute heights. Rebuild the old
@@ -2083,17 +2361,54 @@ func _chunk_mesh(ci: int, cj: int) -> ArrayMesh:
 			cols[vi] = _vertex_color(idx, nrm)
 			uvs[vi] = Vector2(dirt[idx], _coln[idx])
 			vi += 1
+	var index := _grid
+	var lods := _lods
+	var fine := _fine_in_chunk(ci, cj)
+	if not fine.is_empty():
+		# built jumps in this chunk: their cells are drawn at 25 cm instead (and the chunk keeps
+		# its full grid at any distance)
+		lods = {}
+		index = PackedInt32Array()
+		for j in _chunk_size:
+			for i in _chunk_size:
+				if _fine_ring.has((cj + j) * N + ci + i):
+					continue
+				var s := j * side + i
+				index.append_array([s, s + 1, s + side, s + 1, s + side + 1, s + side])
+		for c in fine:
+			var geo := _fine_cell(c)
+			var first := verts.size()
+			verts.append_array(geo[1])
+			norms.append_array(geo[2])
+			var s := (c / N - cj) * side + c % N - ci
+			for q in 5:
+				for p in 5:
+					cols.append(cols[s].lerp(cols[s + 1], p * 0.25).lerp(cols[s + side].lerp(cols[s + side + 1], p * 0.25), q * 0.25))
+					uvs.append(uvs[s].lerp(uvs[s + 1], p * 0.25).lerp(uvs[s + side].lerp(uvs[s + side + 1], p * 0.25), q * 0.25))
+			for k: int in FINE_TRIS:
+				index.append(first + k)
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = verts
 	arr[Mesh.ARRAY_NORMAL] = norms
 	arr[Mesh.ARRAY_COLOR] = cols
 	arr[Mesh.ARRAY_TEX_UV] = uvs
-	arr[Mesh.ARRAY_INDEX] = _grid
+	arr[Mesh.ARRAY_INDEX] = index
 	var am := ArrayMesh.new()
-	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], _lods)
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], lods)
 	am.surface_set_material(0, _mat)
 	return am
+
+
+func _fine_in_chunk(ci: int, cj: int) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	if _fine_ring.is_empty():
+		return out
+	for bj in range(cj / FINE_BLOCK, (cj + _chunk_size) / FINE_BLOCK):
+		for bi in range(ci / FINE_BLOCK, (ci + _chunk_size) / FINE_BLOCK):
+			if _fine_block_cells.has(Vector2i(bi, bj)):
+				out.append_array(_fine_block_cells[Vector2i(bi, bj)])
+	return out
 
 
 func _build_mesh() -> void:
@@ -2116,10 +2431,11 @@ func _build_mesh() -> void:
 		_mat.set_shader_parameter("dirt_dark", Color(0.56, 0.44, 0.33))
 		_mat.set_shader_parameter("loam_color", Color(0.74, 0.66, 0.55))
 	elif style == Style.FOREST:
-		_mat.set_shader_parameter("dirt_color", Color(0.45, 0.35, 0.25))
-		_mat.set_shader_parameter("dirt_dark", Color(0.32, 0.24, 0.17))
-		_mat.set_shader_parameter("loam_color", Color(0.22, 0.17, 0.12))
+		_mat.set_shader_parameter("dirt_color", Color(0.60, 0.54, 0.46))
+		_mat.set_shader_parameter("dirt_dark", Color(0.45, 0.39, 0.32))
+		_mat.set_shader_parameter("loam_color", Color(0.36, 0.30, 0.23))
 	_mat.set_shader_parameter("ground_kind", [0, 0, 1, 2][style])
+	Graphics.style_material(_mat)          # again: the forest floor's photos depend on the kind
 	for cj in range(0, N - 1, _chunk_size):
 		for ci in range(0, N - 1, _chunk_size):
 			var mi := MeshInstance3D.new()
@@ -2163,7 +2479,8 @@ func _build_collision() -> void:
 	_shape = HeightMapShape3D.new()
 	_shape.map_width = N
 	_shape.map_depth = N
-	_shape.map_data = heights
+	_shape.map_data = _coarse_collision()
+	_build_fine_collision()
 	_collision_dirty = false
 	var cs := CollisionShape3D.new()
 	cs.shape = _shape

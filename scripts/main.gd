@@ -59,7 +59,7 @@ var features: Node3D
 
 func _ready() -> void:
 	var render_job := _arg_after("--render-replay")    # a desktop replay video render (RideReplay)
-	if render_job == "" and Updater.boot(get_tree()):
+	if render_job == "" and not StoreBuild.steam() and Updater.boot(get_tree()):
 		process_mode = Node.PROCESS_MODE_DISABLED     # restarting into a downloaded update
 		return
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -131,6 +131,7 @@ func _ready() -> void:
 	await _load_step("Lighting the forest", 0.64)
 	canopy = CanopyLight.create(terrain, weather, trail_ground)   # dappled light under trees (day2video4)
 	canopy.scenery = scenery
+	add_child(ForestCover.create(terrain))                        # plants on the ground (day2video3)
 	add_child(canopy)
 	_mark("canopy")
 	await _load_step("Building the bike", 0.68)
@@ -275,7 +276,7 @@ func _ready() -> void:
 			hud.leave_main_menu()
 			_start_ride(false))
 	build.exited.connect(_on_build_exited)
-	if render_job == "":
+	if render_job == "" and not StoreBuild.steam():        # (Steam updates the game itself)
 		add_child(Updater.new())              # desktop auto-update (Settings > Auto-update)
 		if not _auto:
 			add_child(RemoteNotice.new())
@@ -990,7 +991,8 @@ func _apply_settings() -> void:
 	bike.analog_whips = _analog_whips_set
 	bike.steer_turndowns = bool(s.get("steer_turndowns", false)) and not _auto
 	bike.preload_tricks = bool(s.get("preload_tricks", false)) and not _auto
-	bike.body_throw = bool(s.get("body_throw", false)) and not _auto
+	bike.classic_air = bool(s.get("classic_air", false)) and not _auto
+	bike.body_throw = bool(s.get("body_throw", false)) and not _auto and not bike.classic_air
 	bike.air_assist = 1.0 if _auto else float(s.get("air_assist", 1.0))
 	bike.landing_assist = 1.0 if _auto else float(s.get("landing_assist", 1.0))
 	bike.weight_shift = bool(s.get("weight_shift", false)) and not _auto
@@ -1003,7 +1005,7 @@ func _apply_settings() -> void:
 	if not _auto:
 		Keybinds.apply()            # Settings > Controls
 		_trick_split = bike.brake_split
-		Keybinds.yield_tricks(bool(s.get("button_whips", false)), bike.brake_split)
+		Keybinds.yield_tricks(hud.button_whips_on(), bike.brake_split)
 		for i in Tricks.BUTTONS:
 			bike.trick_slots[i] = int(s.get("trick_%d" % (i + 1), Tricks.DEFAULT_BUTTONS[i]))
 	_lean_stick(bool(s.get("left_stick_lean", false)) and not _auto)
@@ -1101,7 +1103,7 @@ func _physics_process(delta: float) -> void:
 		if bike.brake_split != _trick_split:
 			_apply_settings()        # the Garage gave the front brake its own button (or took it back)
 		# a controller without button whips has no rear whip: the 360 is steering alone
-		bike.steer_spins = Pad.using_pad and not bool(hud.settings.get("button_whips", false))
+		bike.steer_spins = Pad.using_pad and not hud.button_whips_on()
 		bike.in_trick = _trick_button()
 		bike.in_pop = Input.is_action_pressed("pop")
 		bike.in_tuck = Input.is_action_pressed("tuck")
@@ -1705,6 +1707,14 @@ func _scenarios() -> Array:
 			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "whip": 1.0 if t > 3.8 and t < 4.4 else 0.0}},
 		{"name": "late_whip_lipmode", "set": {"preload_tricks": true}, "dur": 7.0, "crash": null, "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "whip": 1.0 if t > 4.25 and t < 4.6 else 0.0}},
+		# Classic air (setting): the air of Dec 13. The old hang time, a late whip full size with Preload on,
+		# and a flip / 360 that stops when it's let go
+		{"name": "air_classic_whip", "set": {"classic_air": true}, "dur": 7.0, "crash": false, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "whip": 1.0 if t > 4.05 and t < 4.4 else 0.0}},
+		{"name": "air_classic_preload", "set": {"classic_air": true, "preload_tricks": true}, "dur": 7.0, "crash": null, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "whip": 1.0 if t > 4.25 and t < 4.6 else 0.0}},
+		{"name": "air_classic_pop", "set": {"classic_air": true}, "dur": 7.0, "crash": false, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0}},
 		{"name": "late_whip", "dur": 7.0, "crash": null, "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "whip": 1.0 if t > 4.25 and t < 4.6 else 0.0}},
 		{"name": "whip_assist0", "set": {"air_assist": 0.0}, "dur": 7.0, "crash": null, "f": func(t: float) -> Dictionary:
@@ -1904,7 +1914,7 @@ func _next_scenario() -> void:
 		bike.call("set_model", int(_sc[_sc_i].get("model", 0)))     # downhill unless the ride says
 	reset_bike()
 	# Settings > Riding extras: off unless the scenario turns them on
-	var extras := {"weight_shift": false, "preload_tricks": false, "body_throw": false, "air_assist": 1.0, "landing_assist": 1.0,
+	var extras := {"weight_shift": false, "preload_tricks": false, "classic_air": false, "body_throw": false, "air_assist": 1.0, "landing_assist": 1.0,
 		"grip_assist": false, "side_weight": false, "steer_turndowns": false, "beta_whip": false,
 		"steer_spins": false, "brake_split": false, "brake_bias": Bike.BRAKE_BIAS, "brake_power": 1.0, "brake_front_power": 1.0, "brake_rear_power": 1.0}
 	extras.merge(_sc[_sc_i].get("set", {}), true)
@@ -2239,6 +2249,10 @@ func _tour(delta: float) -> void:
 	var shots := [0.6, 2.5, 5.0, 8.0]
 	if OS.get_cmdline_user_args().has("--replay-tour"):
 		_replay_tour(t, delta)
+		return
+	if OS.get_cmdline_user_args().has("--build-start"):     # (the trails Forest and Badlands start with)
+		if t > 1.0:
+			(load("res://tools/%s_line.gd" % ("badlands" if terrain.style == Terrain.Style.BADLANDS else "forest")) as GDScript).call("run", self)
 		return
 	if OS.get_cmdline_user_args().has("--loading-shots"):
 		preload("res://scripts/loading_shots_tour.gd").step(self, t, delta)

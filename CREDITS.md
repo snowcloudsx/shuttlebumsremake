@@ -2,20 +2,22 @@
 
 ## 3D models
 
-- **"Santa Cruz V10 DH bicycle"**: from Sketchfab, licensed under
-  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-  Author: _TODO: author name and Sketchfab link_.
+- **"Santa Cruz V10 Downhill Mountain Bicycle"** by [Arsen Ismailov](https://sketchfab.com/fdgasd7), from
+  [Sketchfab](https://sketchfab.com/3d-models/santa-cruz-v10-downhill-mountain-bicycle-65e16e9785de4a019e35f599e47c9ee6),
+  licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). (Uploaded January 2024. Later
+  uploads with the same 599,468 faces, such as Res1n's "Santa Cruz V10 DH bicycle", look like copies of it.)
   Changes: rescaled to the game's bike geometry, split into moving parts (frame, swingarm,
   wheels, fork, bars, cranks, pedals), meshes simplified from ~597k to ~61k triangles, and
   textures downsized and re-encoded as JPEG (`assets/v10/v10.glb`). The brand markings
   (Santa Cruz, VPP, V10) were painted out and replaced with "SANTAS SHOES" in IBM Plex Sans
-  (`tools/rebrand_v10.gd` / `.py`, 2026-12-13).
+  (`tools/rebrand_v10.gd` / `.py`, 2026-12-13). The part makers' logos (fork, shock, tyres, brakes,
+  stem, saddle, pedals, grips, chainguide) were painted out on 2026-12-16 (`tools/unbrand_textures.gd`).
 
 - **"Motocross Helmet (Final)"** by [Sharpsterman](https://sketchfab.com/Sharpsterman), from
   [Sketchfab](https://sketchfab.com/3d-models/motocross-helmet-final-b8487c414e6641eda2bb4c952d3772f7),
   licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
   Changes: 4096 px textures downsized to 1024 px (colour map re-encoded as JPEG) and repacked
-  as `assets/helmet/helmet.glb`; scaled and fitted to the rider's head.
+  as `assets/helmet/helmet.glb`; sponsor stickers painted out; scaled and fitted to the rider's head.
 
 - **"Ski Goggles"** by [BlurryRender](https://sketchfab.com/arjunmano10), from
   [Sketchfab](https://sketchfab.com/3d-models/ski-goggles-29bf30fb9c4d43548106c095505054a2),
@@ -70,6 +72,9 @@
   [Cotton Jersey](https://polyhaven.com/a/cotton_jersey) and [Denim Fabric](https://polyhaven.com/a/denim_fabric)
   (1k; the fabrics as normal maps only).
 
+- **Forest map plants and sand**: the leaf cards in `assets/forest/foliage.png` are cut from the
+  [Poly Haven](https://polyhaven.com/) scans pine_tree_01, fern_02, shrub_03, shrub_04 and
+  grass_medium_01 (`tools/forest_atlas.py`), and the ground is forrest_sand_01. All CC0.
 - **Skies** for the Real life graphics style: HDRI panoramas from [Poly Haven](https://polyhaven.com/),
   [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain):
   [Kloofendal 43d Clear (Pure Sky)](https://polyhaven.com/a/kloofendal_43d_clear_puresky),

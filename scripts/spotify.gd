@@ -59,7 +59,8 @@ var _req_me: HTTPRequest
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	_client_id = str(ProjectSettings.get_setting("loam/spotify_client_id", "")).strip_edges()
+	if not StoreBuild.steam():
+		_client_id = str(ProjectSettings.get_setting("loam/spotify_client_id", "")).strip_edges()
 	_req_poll = _request(_on_poll)
 	_req_cmd = _request(_on_cmd)
 	_req_token = _request(_on_token)

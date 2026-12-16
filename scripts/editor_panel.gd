@@ -46,16 +46,18 @@ const ITEMS := [
 	["", "Hip", T.FREERIDE],
 	["", "Bench", T.FREERIDE],
 	["", "Delete objects", T.DELETE],
+	["", "Jump line", T.LINE],
+	["", "Plants", T.PLANTS],
 ]
 ## Freeride item captions -> FreerideShapes.Shape (ITEMS share the FREERIDE tool).
 const FREERIDE_ITEMS := {"Spine": 0, "Chute": 1, "Drop": 2, "Bench": 3, "Hip": 4}
 ## The tool list in groups (ITEMS indices): what each tool is for reads at a glance.
 const GROUPS := [
 	["GROUND", [0, 1, 2, 6, 9, 10]],
-	["TRAILS & JUMPS", [3, 4, 5, 21, 13, 14, 15, 12]],
+	["TRAILS & JUMPS", [3, 28, 4, 5, 21, 13, 14, 15, 12]],
 	["FREERIDE", [22, 23, 24, 25, 26]],
 	["PAINT", [7, 8, 16]],
-	["OBJECTS & RIDING", [11, 27, 17, 18, 19, 20]],
+	["OBJECTS & RIDING", [11, 29, 27, 17, 18, 19, 20]],
 ]
 const ITEM_KEYS := {KEY_1: 0, KEY_2: 1, KEY_3: 2, KEY_4: 3, KEY_5: 4, KEY_6: 5, KEY_7: 6,
 	KEY_8: 7, KEY_9: 8, KEY_0: 9, KEY_R: 10, KEY_I: 11, KEY_N: 12}
@@ -94,6 +96,9 @@ const NUMBERS := {
 	"fr_top": ["Top width", 0.5, 6.0, 0.25, "%.2f m"],
 	"fr_side": ["Side steepness", 25.0, 80.0, 1.0, "%.0f°"],
 	"fr_depth": ["Depth", 0.5, 10.0, 0.25, "%.2f m"],
+	"side": ["Side steepness", 25.0, 65.0, 1.0, "%.0f°"],
+	"line_jumps": ["Jumps", 1.0, 10.0, 1.0, "%.0f"],
+	"line_gap": ["Gap", 2.0, 16.0, 0.5, "%.1f m"],
 	"hip_angle": ["Turn", -90.0, 90.0, 5.0, "%.0f°"],
 	"hip_gap": ["Gap", 2.0, 20.0, 0.5, "%.1f m"],
 }
@@ -101,7 +106,8 @@ const PICKS := {
 	"surface": ["Surface", ["packed sand", "packed dirt", "loose dirt", "grass", "keep"]],
 	"kicker": ["Material", ["dirt", "wood"]],
 	"wood_style": ["Style", ["deck", "ladder", "wall ride"]],
-	"prop_type": ["Object", ["boulder", "pine", "log", "marker"]],
+	"prop_type": ["Object", ["boulder", "pine", "log", "marker", "picnic table", "rope line", "white post", "fallen trunk", "limestone rocks", "tall pine", "juniper"]],
+	"plant": ["Grow", ["mixed", "bushes", "little pines", "grass", "none"]],
 	"gate": ["Gate", ["start", "checkpoint", "finish"]],
 	"block_brush": ["Brush", ["1×1", "2×2", "3×3"]],
 	"block_mode": ["Mode", ["stack", "level"]],
@@ -109,12 +115,12 @@ const PICKS := {
 const CHECKS := {
 	"supports": "Supports", "blend_ends": "Blend ends",
 	"show_profile": "Profile", "show_grade": "Grade colours", "contours": "Contours", "lip_drag": "Draw by dragging", "fence": "Wall + fence", "drop_landing": "Landing ramp",
-	"polish": "Polish",
+	"polish": "Polish", "dress": "Ropes + props",
 }
 const EDGES := [0.9, 0.55, 0.2]
 const EDGE_NAMES := ["soft", "medium", "hard"]
-const ROW_ORDER := ["lip_drag", "block_mode", "block_brush", "block_h", "block_smooth", "radius", "strength", "mode", "edge", "surface", "kicker", "width", "depth",
-	"smoothing", "max_grade", "berm", "roller_h", "roller_gap", "polish", "wall", "fence", "fr_h", "fr_depth", "fr_top", "fr_side", "drop_landing", "rise", "lip_angle", "hip_angle", "hip_gap", "top", "cut", "lift", "bank",
+const ROW_ORDER := ["lip_drag", "plant", "line_jumps", "block_mode", "block_brush", "block_h", "block_smooth", "radius", "strength", "mode", "edge", "surface", "kicker", "width", "depth",
+	"smoothing", "max_grade", "berm", "roller_h", "roller_gap", "polish", "dress", "wall", "fence", "fr_h", "fr_depth", "fr_top", "fr_side", "drop_landing", "rise", "lip_angle", "line_gap", "side", "hip_angle", "hip_gap", "top", "cut", "lift", "bank",
 	"gap", "wood_style", "supports", "blend_ends", "prop_type", "scale", "rotation",
 	"point_lift", "point_bank", "run_len", "run_in", "gate", "gate_width", "show_profile", "show_grade", "contours"]
 
@@ -517,6 +523,10 @@ func select_item(index: int) -> void:
 	# jumps, landings and berms come out as pale packed sand like a dirt-jump park (day2video3)
 	if caption in ["Shape lips", "Kicker", "Gap jump", "Berm", "Blocks"]:
 		editor.set_field("surface", 0)
+	if caption == "Jump line" and _canonical(editor.tool) != T.LINE:
+		# steep, narrow lips in pale sand (day2video3)
+		for f: Array in [["surface", 0], ["width", 2.0], ["rise", 2.2], ["lip_angle", 50.0], ["side", 52.0], ["wall", 1.8]]:
+			editor.set_field(f[0], f[1])
 	if FREERIDE_ITEMS.has(caption):
 		editor.set_field("fr_shape", FREERIDE_ITEMS[caption])
 		editor.set_field("surface", 1 if caption in ["Bench", "Hip", "Drop"] else 4)

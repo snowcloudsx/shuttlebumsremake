@@ -30,6 +30,8 @@ const PART := "user://update/download.part"
 const FAILED_JSON := "user://update/failed.json"
 const APPLY_BAT := "user://update/apply.bat"
 const CHECK_EVERY := 600.0
+const CHECK_TIMEOUT := 60.0       # s for the small version.json
+const STALL := 60.0               # s without a single new byte before a download is given up
 
 var _http: HTTPRequest
 var _busy := false
@@ -163,6 +165,10 @@ static func _forget_ready() -> void:
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
 
 
+var _got := 0                     # bytes of the download so far, and s since the last new one
+var _still := 0.0
+
+
 func _ready() -> void:
 	layer = 30
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -171,7 +177,6 @@ func _ready() -> void:
 		return
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIR))
 	_http = HTTPRequest.new()
-	_http.timeout = 60.0
 	add_child(_http)
 	_http.request_completed.connect(_on_done)
 	_build_banner()
@@ -181,6 +186,15 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if _busy and not _want.is_empty():
+		# the game itself downloading: as long as it takes, unless nothing comes any more
+		var got := _http.get_downloaded_bytes()
+		_still = 0.0 if got != _got else _still + delta
+		_got = got
+		if _still > STALL:
+			_http.cancel_request()
+			_busy = false
+			_want = {}
 	_t -= delta
 	if _t > 0.0 or _busy:
 		return
@@ -202,6 +216,7 @@ func _check() -> void:
 	_busy = true
 	_want = {}
 	_http.download_file = ""
+	_http.timeout = CHECK_TIMEOUT
 	if _http.request(base + "version.json?t=%d" % Time.get_unix_time_from_system()) != OK:
 		_busy = false
 
@@ -232,6 +247,10 @@ func _on_done(result: int, code: int, _headers: PackedStringArray, body: PackedB
 			"sha256": str(m.get("exe_sha256" if kind == "exe" else "sha256", ""))}
 		_busy = true
 		_http.download_file = ProjectSettings.globalize_path(PART)
+		# (a timeout is for the whole request: 60 s cut off everyone below ~28 Mbit/s, every time)
+		_http.timeout = 0.0
+		_got = 0
+		_still = 0.0
 		if _http.request(_base() + file) != OK:
 			_busy = false
 			_want = {}

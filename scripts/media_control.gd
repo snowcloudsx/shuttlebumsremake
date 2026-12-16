@@ -39,7 +39,7 @@ var _toast_tween: Tween
 
 ## Whether this build can reach the system's media controls at all.
 static func supported() -> bool:
-	return OS.get_name() in ["Linux", "FreeBSD", "Windows", "macOS"] and not OS.has_feature("web")
+	return OS.get_name() in ["Linux", "FreeBSD", "Windows", "macOS"] and not OS.has_feature("web") and not StoreBuild.steam()
 
 
 func _exit_tree() -> void:

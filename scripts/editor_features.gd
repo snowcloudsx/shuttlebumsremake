@@ -2,7 +2,7 @@ extends Node3D
 ## Persistent rideable structures and scenery authored by the in-game editor.
 
 const Lines := preload("res://scripts/editor_lines.gd")
-const PROP_NAMES := ["Boulder", "Pine", "Log", "Trail marker"]
+const PROP_NAMES := ["Boulder", "Pine", "Log", "Trail marker", "Picnic table", "Rope line", "White post", "Fallen trunk", "Limestone rocks", "Tall pine", "Juniper"]
 const WOOD_STYLES := ["Deck", "Ladder", "Wall ride"]
 var terrain: Terrain
 var _objects: Node3D
@@ -11,10 +11,19 @@ var _wood := U.mat(Color("#ab7950"))
 var _support := U.mat(Color("#5b422d"))
 var _stone := U.mat(Color("#747870"))
 var _green := U.mat(Color("#315d49"))
+var _pale := U.mat(Color("#c9ac7c"))
+var _rope := U.mat(Color("#3a3128"))
+var _white := U.mat(Color("#e6e2d8"))
+var _bleached := StandardMaterial3D.new()
 var _flag := U.mat(Color("#51dbc1"))
 
 
 func _ready() -> void:
+	_bleached.vertex_color_use_as_albedo = true
+	_bleached.vertex_color_is_srgb = true
+	_bleached.roughness = 0.9
+	Graphics.style_material(_bleached)
+	WeatherGround.register(_bleached)
 	WeatherGround.register(_stone)        # placed boulders get wet and take snow too
 	_objects = Node3D.new()
 	_markers = Node3D.new()
@@ -156,6 +165,156 @@ func _prop(item: Dictionary) -> void:
 			_collision(body, shape, mesh.position)
 		3:
 			_marker(body, Vector3.ZERO)
+		4:
+			# picnic table: top, two benches, splayed legs
+			for part: Array in [[Vector3(0.8, 0.05, 1.8), Vector3(0, 0.74, 0)], [Vector3(0.28, 0.04, 1.8), Vector3(0.62, 0.44, 0)],
+					[Vector3(0.28, 0.04, 1.8), Vector3(-0.62, 0.44, 0)], [Vector3(1.4, 0.07, 0.07), Vector3(0, 0.39, 0.62)],
+					[Vector3(1.4, 0.07, 0.07), Vector3(0, 0.39, -0.62)]]:
+				var m := U.box((part[0] as Vector3) * size, _pale)
+				m.position = (part[1] as Vector3) * size
+				body.add_child(m)
+			for sx: float in [-1.0, 1.0]:
+				for sz: float in [-0.66, 0.66]:
+					_beam(body, Vector3(0.55 * sx, 0.0, sz) * size, Vector3(0.25 * sx, 0.73, sz) * size, 0.07 * size, _pale)
+			var box := BoxShape3D.new()
+			box.size = Vector3(1.45, 0.76, 1.8) * size
+			_collision(body, box, Vector3.UP * 0.38 * size)
+		5:
+			# 10 m of thin rope on knee-high stakes, along the way it faces, up and down with the ground
+			var prev := Vector3.INF
+			var to_local := body.transform.affine_inverse()
+			for k in 5:
+				var w := body.transform * Vector3(0, 0, (k - 2) * 2.5 * size)
+				w.y = terrain.get_height(w.x, w.z)
+				var foot := to_local * w
+				_beam(body, foot - Vector3.UP * 0.15, foot + Vector3.UP * 0.75, 0.045, _support)
+				var top := foot + Vector3.UP * 0.68
+				if prev != Vector3.INF:
+					for q in 4:
+						var a := prev.lerp(top, q / 4.0) - Vector3.UP * 0.5 * (q / 4.0) * (1.0 - q / 4.0)
+						var b := prev.lerp(top, (q + 1) / 4.0) - Vector3.UP * 0.5 * ((q + 1) / 4.0) * (1.0 - (q + 1) / 4.0)
+						_beam(body, a, b, 0.018, _rope)
+				prev = top
+		6:
+			_beam(body, Vector3.DOWN * 0.2, Vector3.UP * 1.1 * size, 0.1 * size, _white)
+			var post := CylinderShape3D.new()
+			post.radius = 0.06 * size
+			post.height = 1.1 * size
+			_collision(body, post, Vector3.UP * 0.55 * size)
+		7:
+			_fallen(body, item["point"], size)
+		8:
+			_limestone(body, item["point"], size)
+		9:
+			var pine := MeshInstance3D.new()
+			var at: Vector3 = item["point"]
+			var tall := 15.0 * size
+			var pick := absi(hash(Vector2i(roundi(at.x * 10.0), roundi(at.z * 10.0))))
+			if Graphics.has_photos():
+				pine.mesh = ForestPlants.pine(pick)
+				pine.scale = Vector3.ONE * tall / ForestPlants.TALL
+			else:                         # browser: no bark photo, so the low-poly pine
+				var rng := RandomNumberGenerator.new()
+				rng.seed = pick
+				var g := TrailRocks.Geo.new()
+				g.collide = false
+				Trees.pine(g, g, rng, Vector3.ZERO, tall)
+				pine.mesh = g.mesh(Trees.material())
+			body.add_child(pine)
+			var stem := CylinderShape3D.new()
+			stem.radius = tall * ForestPlants.TRUNK
+			stem.height = 6.0
+			_collision(body, stem, Vector3.UP * 2.9)
+		10:
+			var bush := MeshInstance3D.new()
+			var at: Vector3 = item["point"]
+			var pick := absi(hash(Vector2i(roundi(at.x * 10.0), roundi(at.z * 10.0))))
+			if Graphics.has_photos():
+				bush.mesh = ForestPlants.juniper(pick)
+				bush.scale = Vector3.ONE * 1.8 * size
+			else:
+				var rng := RandomNumberGenerator.new()
+				rng.seed = pick
+				var g := TrailRocks.Geo.new()
+				for k in 4:
+					TrailGround._blob(g, rng, Vector3(rng.randf_range(-0.4, 0.4), rng.randf_range(0.3, 0.9), rng.randf_range(-0.4, 0.4)) * size,
+						size * rng.randf_range(0.4, 0.7), size * rng.randf_range(0.6, 0.9), Color(0.16, 0.22, 0.13) * rng.randf_range(0.85, 1.15))
+				bush.mesh = g.mesh(Trees.material())
+			body.add_child(bush)
+
+
+## A bleached trunk lying on the ground, bark gone, a few broken branches left on it.
+func _fallen(body: StaticBody3D, at: Vector3, size: float) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector2i(roundi(at.x * 10.0), roundi(at.z * 10.0)))
+	var inv := body.transform.affine_inverse()
+	var length := 5.5 * size
+	var ends: Array[Vector3] = []
+	for s: float in [-0.5, 0.5]:
+		var w := body.transform * Vector3(0, 0, s * length)
+		w.y = terrain.get_height(w.x, w.z) + 0.12 * size
+		ends.append(inv * w)
+	var g := TrailRocks.Geo.new()
+	var c := Color(0.66, 0.60, 0.52, 0.0)
+	Trees._trunk(g, ends[0], ends[1], 0.17 * size, 0.09 * size, 8, c, c.lightened(0.08), 0.0, 0.0)
+	for k in rng.randi_range(4, 7):
+		var o := ends[0].lerp(ends[1], rng.randf_range(0.35, 0.97))
+		var d := Vector3(rng.randf_range(-1, 1), rng.randf_range(0.15, 1.0), rng.randf_range(0.1, 0.9)).normalized()
+		Trees._trunk(g, o, o + d * rng.randf_range(0.4, 1.3) * size, 0.035 * size, 0.01, 5, c, c.lightened(0.1), 0.0, 0.0)
+	var mi := MeshInstance3D.new()
+	mi.mesh = g.mesh(_bleached)
+	body.add_child(mi)
+	var shape := ConcavePolygonShape3D.new()
+	shape.set_faces(g.faces)
+	_collision(body, shape, Vector3.ZERO)
+
+
+## A jagged outcrop of pale limestone you can ride over, longer the way it faces: one broken-up
+## sheet of flat faces that sinks into the ground at its edge.
+func _limestone(body: StaticBody3D, at: Vector3, size: float) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector2i(roundi(at.x * 10.0), roundi(at.z * 10.0)))
+	var nz := FastNoiseLite.new()
+	nz.seed = rng.randi() % 100000
+	nz.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	nz.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	nz.fractal_octaves = 2
+	nz.frequency = 0.22
+	var wide := 2.3 * size
+	var long := 4.1 * size
+	const NX := 13
+	const NZ := 21
+	var inv := body.transform.affine_inverse()
+	var grid := PackedVector3Array()
+	for j in NZ:
+		for i in NX:
+			var u := (i / float(NX - 1)) * 2.0 - 1.0
+			var v := (j / float(NZ - 1)) * 2.0 - 1.0
+			var edge := (i == 0 or j == 0 or i == NX - 1 or j == NZ - 1)
+			var w := body.transform * Vector3((u + (0.0 if edge else rng.randf_range(-0.05, 0.05))) * wide, 0.0, (v + (0.0 if edge else rng.randf_range(-0.03, 0.03))) * long)
+			var d := sqrt(u * u + v * v) + 0.18 * nz.get_noise_2d(w.x * 1.7 + 50.0, w.z * 1.7)
+			var rise := 1.0 - smoothstep(0.35, 1.0, d)
+			var up := (0.55 + 0.6 * (nz.get_noise_2d(w.x, w.z) * 0.5 + 0.5) + rng.randf_range(-0.09, 0.09)) * size * rise
+			w.y = terrain.get_height(w.x, w.z) + (up if rise > 0.02 else 0.0) - 0.22 * (1.0 - rise)
+			grid.append(inv * w)
+	var g := TrailRocks.Geo.new()
+	for j in NZ - 1:
+		for i in NX - 1:
+			var a := grid[j * NX + i]
+			var b := grid[j * NX + i + 1]
+			var c := grid[(j + 1) * NX + i + 1]
+			var d := grid[(j + 1) * NX + i]
+			for tri: Array in ([[a, b, c], [a, c, d]] if rng.randf() < 0.5 else [[a, b, d], [b, c, d]]):
+				var n: Vector3 = (tri[1] - tri[0]).cross(tri[2] - tri[0]).normalized()
+				var tone := Color(0.60, 0.62, 0.65).lerp(Color(0.86, 0.87, 0.88), clampf(absf(n.y) * 1.1 - 0.15 + rng.randf_range(-0.14, 0.14), 0.0, 1.0))
+				g.flat(tri[0], tri[1], tri[2], Vector3.UP, tone, tone, tone)
+	var mi := MeshInstance3D.new()
+	mi.mesh = g.mesh(_bleached)
+	body.add_child(mi)
+	var shape := ConcavePolygonShape3D.new()
+	shape.set_faces(g.faces)
+	_collision(body, shape, Vector3.ZERO)
+	body.set_meta("surface", "rock")
 
 
 func _wood_path(item: Dictionary) -> void:

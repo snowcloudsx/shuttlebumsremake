@@ -3,9 +3,11 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://bvhn8u0msid4d"
-path="res://.godot/imported/v10_frame_M_Badge_BaseColor.jpg-f89fbf98b2090fea67ae89c15d9aa2bf.ctex"
+path.s3tc="res://.godot/imported/v10_frame_M_Badge_BaseColor.jpg-f89fbf98b2090fea67ae89c15d9aa2bf.s3tc.ctex"
+path.etc2="res://.godot/imported/v10_frame_M_Badge_BaseColor.jpg-f89fbf98b2090fea67ae89c15d9aa2bf.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 generator_parameters={
 "md5": "b17263bef127f2f5e8c0850d9d8b677d"
@@ -14,11 +16,11 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/v10/v10_frame_M_Badge_BaseColor.jpg"
-dest_files=["res://.godot/imported/v10_frame_M_Badge_BaseColor.jpg-f89fbf98b2090fea67ae89c15d9aa2bf.ctex"]
+dest_files=["res://.godot/imported/v10_frame_M_Badge_BaseColor.jpg-f89fbf98b2090fea67ae89c15d9aa2bf.s3tc.ctex", "res://.godot/imported/v10_frame_M_Badge_BaseColor.jpg-f89fbf98b2090fea67ae89c15d9aa2bf.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +42,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

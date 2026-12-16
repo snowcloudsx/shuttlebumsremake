@@ -42,6 +42,12 @@ var _poll_i := 0
 var _poll_t := 0.0
 var _seen_serial := -1
 var _pass_left := 0
+## Realistic / Real life Forest: instanced pines with bare trunks (ForestPlants) instead of the
+## low-poly ones, with more of them between; ForestCover grows the ground plants.
+var _rich := false
+const RICH_NEAR := [0.0, 50.0, 75.0, 105.0]      # detailed pines out to here, by Graphics.forest_detail
+var _rich_detail := 0
+const COVER := ["fern", "heather", "bush"]
 var _watch := SceneryPick.Watch.new()         # pieces deleted in the Workshop
 
 
@@ -71,6 +77,8 @@ func build() -> void:
 	_shrub_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	WeatherGround.register(_shrub_mat)
 	_build_ring()
+	_rich = ForestPlants.on()             # (only Forest and Badlands get this far)
+	_rich_detail = Graphics.forest_detail
 	if terrain.style == Terrain.Style.FOREST:
 		_build_water()
 		_scatter_forest()
@@ -89,7 +97,7 @@ func tree_points() -> Array:
 	var out: Array = []
 	for key: Vector2i in _keys:
 		for it: Dictionary in _chunks[key]["items"]:
-			if (it["kind"] == "pine" or it["kind"] == "spruce") and not _watch.ids.has(it["id"]):
+			if it["kind"] in TREES and (_rich or it["kind"] != "xpine") and not _watch.ids.has(it["id"]):
 				var p: Vector2 = it["p"]
 				out.append(Vector3(p.x, p.y, float(it["h"]) * 0.22))
 	return out
@@ -169,6 +177,7 @@ func _scatter_forest() -> void:
 			var kind := "spruce" if tall < 0.35 else "pine"
 			_add(p, idx, hs, {"kind": kind, "h": lerpf(9.0, 19.0, tall * tall) * lerpf(0.6, 1.0, shore), "seed": seed})
 		y += step
+	_scatter_more(dirt, hs, clearing)
 	# ground cover between the trees: shrubs, ferns, heather
 	var sstep := SHRUB_STEP * (1.6 if _web else 1.0)
 	y = -Terrain.HALF + 3.0
@@ -191,6 +200,31 @@ func _scatter_forest() -> void:
 		y += sstep
 
 
+## Slimmer pines between the others, so it's a wood you look through rather than a few big trees.
+## Their own list (the first ones keep their places and ids): only drawn with the ForestPlants
+## trees, and never on or beside a trail somebody has painted or built.
+func _scatter_more(dirt: PackedFloat32Array, hs: PackedFloat32Array, clearing: FastNoiseLite) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = SEED + 40
+	var step := 5.2
+	var y := -Terrain.HALF + 5.0
+	while y < Terrain.HALF - 5.0:
+		var x := -Terrain.HALF + 5.0
+		while x < Terrain.HALF - 5.0:
+			var p := Vector2(x, y) + Vector2(rng.randf_range(-0.45, 0.45), rng.randf_range(-0.45, 0.45)) * step
+			var roll := rng.randf()
+			var tall := rng.randf()
+			var seed := rng.randi()
+			x += step
+			if roll > smoothstep(-0.35, 0.3, clearing.get_noise_2d(p.x, p.y)) * 0.8:
+				continue
+			var idx := _spot(p, 3.0, dirt, hs)
+			if idx < 0 or _slope(idx, hs) > 0.9 or hs[idx] < terrain.water_level + 1.5:
+				continue
+			_add(p, idx, hs, {"kind": "xpine", "h": lerpf(7.0, 15.0, tall), "seed": seed})
+		y += step
+
+
 func _scatter_junipers() -> void:
 	var o := _orig()
 	var dirt: PackedFloat32Array = o[0]
@@ -200,7 +234,7 @@ func _scatter_junipers() -> void:
 	var patch := FastNoiseLite.new()
 	patch.seed = SEED + 6
 	patch.frequency = 0.02
-	var step := 9.0
+	var step := 7.0
 	var y := -Terrain.HALF + 4.0
 	while y < Terrain.HALF - 4.0:
 		var x := -Terrain.HALF + 4.0
@@ -233,13 +267,27 @@ func _build_chunk(key: Vector2i) -> void:
 	cones.collide = false
 	var shrubs := TrailRocks.Geo.new()
 	shrubs.collide = false
+	var trees := {}
 	for n in items.size():
 		var it: Dictionary = items[n]
 		var ok := _ok(it)
 		valid[n] = 1 if ok else 0
 		if ok:
-			_emit(trunks, foliage, cones, shrubs, it)
+			if _rich and it["kind"] in TREES:
+				_rich_tree(trees, it)
+				trunks.faces.append_array(ForestPlants.trunk_faces(Vector3((it["p"] as Vector2).x, terrain.get_height(it["p"].x, it["p"].y), it["p"].y), it["h"]))
+			elif _rich and it["kind"] == "juniper":
+				var p: Vector2 = it["p"]
+				var seed := int(it["seed"])
+				var v := JUNIPER_KEY + seed % ForestPlants.VARIANTS
+				if not trees.has(v):
+					trees[v] = [[] as Array[Transform3D], PackedColorArray()]
+				trees[v][0].append(ForestPlants.juniper_transform(Vector3(p.x, terrain.get_height(p.x, p.y), p.y), it["size"], seed))
+				trees[v][1].append(ForestPlants.tree_tint(seed))
+			elif not (_rich and it["kind"] in COVER) and it["kind"] != "xpine":
+				_emit(trunks, foliage, cones, shrubs, it)
 	c["valid"] = valid
+	_show_rich(c, trees)
 	var scale := WEB_SCALE if _web else 1.0
 	if not c.has("near"):
 		c["near"] = _node(NEAR * scale, 0.0, true)
@@ -269,8 +317,59 @@ func _build_chunk(key: Vector2i) -> void:
 		cs.disabled = false
 
 
+const JUNIPER_KEY := 100          # _rich_tree groups from here on are junipers
+const TREES := ["pine", "spruce", "xpine"]
+
+
+func _rich_tree(trees: Dictionary, it: Dictionary) -> void:
+	var p: Vector2 = it["p"]
+	var base := Vector3(p.x, terrain.get_height(p.x, p.y), p.y)
+	var seed := int(it["seed"])
+	var v := seed % ForestPlants.VARIANTS
+	if not trees.has(v):
+		trees[v] = [[] as Array[Transform3D], PackedColorArray()]
+	trees[v][0].append(ForestPlants.tree_transform(base, it["h"], seed))
+	trees[v][1].append(ForestPlants.tree_tint(seed))
+
+
+func _show_rich(c: Dictionary, trees: Dictionary) -> void:
+	for mi: Node in c.get("rich", []):
+		mi.queue_free()
+	var nodes := []
+	var all: Array[Transform3D] = []
+	var tints := PackedColorArray()
+	for v: int in trees:
+		if v >= JUNIPER_KEY:
+			nodes.append(_rich_node(ForestPlants.multimesh(ForestPlants.juniper(v - JUNIPER_KEY), trees[v][0], trees[v][1], PackedColorArray()), 0.0, FAR, true))
+			continue
+		all.append_array(trees[v][0])
+		tints.append_array(trees[v][1])
+		nodes.append(_rich_node(ForestPlants.multimesh(ForestPlants.pine(v), trees[v][0], trees[v][1], PackedColorArray()), 0.0, RICH_NEAR[_rich_detail], true))
+	if not all.is_empty():
+		nodes.append(_rich_node(ForestPlants.multimesh(ForestPlants.far_pine(), all, tints, PackedColorArray()), RICH_NEAR[_rich_detail], FAR, true))
+	c["rich"] = nodes
+
+
+func _rich_node(mm: MultiMesh, begin: float, end: float, shadows: bool) -> MultiMeshInstance3D:
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	mi.visibility_range_begin = begin
+	mi.visibility_range_end = end
+	if not shadows:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	return mi
+
+
 ## Shown: not deleted, and its ground not edited.
 func _ok(it: Dictionary) -> bool:
+	if it["kind"] == "xpine":
+		if not _rich:
+			return false
+		var idx := int(it["idx"])
+		for q in [0, 3, -3, 3 * Terrain.N, -3 * Terrain.N, 2 * Terrain.N + 2, 2 * Terrain.N - 2, -2 * Terrain.N + 2, -2 * Terrain.N - 2]:
+			if terrain.dirt[idx + q] > 0.05 or absf(terrain.heights[idx + q] - terrain._original_heights[idx + q]) > 0.2:
+				return false
 	return absf(terrain.heights[int(it["idx"])] - float(it["h0"])) <= TOL and not _watch.ids.has(it["id"])
 
 
@@ -281,7 +380,7 @@ func _emit(trunks: TrailRocks.Geo, foliage: TrailRocks.Geo, cones: TrailRocks.Ge
 	var p: Vector2 = it["p"]
 	var base := Vector3(p.x, terrain.get_height(p.x, p.y), p.y)
 	match it["kind"]:
-		"pine", "spruce":
+		"pine", "spruce", "xpine":
 			var h: float = it["h"]
 			Trees.pine(trunks, foliage, rng, base, h, Trees.Kind.SPRUCE if it["kind"] == "spruce" else Trees.Kind.PINE)
 			if cones != null:
@@ -311,13 +410,20 @@ func pick(from: Vector3, dir: Vector3, reach: float, out: Array) -> void:
 func item_geo(it: Dictionary) -> TrailRocks.Geo:
 	var g := TrailRocks.Geo.new()
 	g.collide = false
+	if _rich and it["kind"] in TREES:
+		var p: Vector2 = it["p"]
+		var seed := int(it["seed"])
+		return ForestPlants.geo(ForestPlants.pine(seed % ForestPlants.VARIANTS),
+			ForestPlants.tree_transform(Vector3(p.x, terrain.get_height(p.x, p.y), p.y), it["h"], seed), Color.WHITE)
 	_emit(g, g, null, g, it)
 	return g
 
 
 func _shape(it: Dictionary) -> Array:
 	match it["kind"]:
-		"pine", "spruce":
+		"pine", "spruce", "xpine":
+			if _rich:
+				return SceneryPick.tree_shape(it, ForestPlants.tree_height(it["h"]), false, "pine")
 			return SceneryPick.tree_shape(it, float(it["h"]), it["kind"] == "spruce", it["kind"])
 		"juniper":
 			return [float(it["size"]) * 1.4, float(it["size"]) * 0.6, "juniper"]
@@ -425,7 +531,14 @@ func _ring_height(x: float, z: float) -> float:
 		for mesa: Vector4 in [Vector4(-1050, -700, 260, 115), Vector4(1150, 500, 320, 95), Vector4(-300, 1250, 300, 125),
 				Vector4(900, -1150, 240, 100)]:
 			var d := Vector2(x - mesa.x, z - mesa.y).length()
-			h = maxf(h, mesa.w * (1.0 - smoothstep(mesa.z * 0.75, mesa.z, d)))
+			h = maxf(h, mesa.w * (1.0 - smoothstep(mesa.z * 0.75, mesa.z, d))) if terrain.style != Terrain.Style.BADLANDS else h
+		if terrain.style == Terrain.Style.BADLANDS:
+			# a wide flat basin, then long fluted ranges behind it
+			var far := Vector2(x, z).length()
+			h = lerpf(h, 1.0 + h * 0.06, smoothstep(330.0, 520.0, far))
+			var ridge := 1.0 - absf(terrain._n_col.get_noise_2d(x * 0.045 + 70.0, z * 0.045 - 20.0)) * 2.0
+			var gully := 1.0 - absf(terrain._n_col.get_noise_2d(x * 0.25, z * 0.25)) * 2.0
+			h += smoothstep(800.0, 1250.0, far) * (45.0 + 95.0 * maxf(ridge, 0.0)) * (0.7 + 0.3 * gully)
 	return h
 
 
@@ -461,7 +574,7 @@ func _build_ring() -> void:
 	var norms := PackedVector3Array()
 	var cols := PackedColorArray()
 	var uvs := PackedVector2Array()            # Ridgelands: the ground material's (dirt 0, colour noise)
-	var ground := terrain.style == Terrain.Style.RIDGELANDS
+	var ground := terrain.style in [Terrain.Style.RIDGELANDS, Terrain.Style.BADLANDS]
 	var idx := PackedInt32Array()
 	var vid := PackedInt32Array()
 	vid.resize(n * n)
@@ -523,6 +636,11 @@ func _build_ring() -> void:
 func _process(delta: float) -> void:
 	if _keys.is_empty():
 		return
+	if terrain.style in [Terrain.Style.FOREST, Terrain.Style.BADLANDS] and (_rich != ForestPlants.on() or (_rich and _rich_detail != Graphics.forest_detail)):
+		_rich = ForestPlants.on()         # the graphics style or detail was switched
+		_rich_detail = Graphics.forest_detail
+		for key: Vector2i in _keys:
+			_build_chunk(key)
 	if _watch.changed(terrain):          # a piece deleted or brought back: show it at once
 		for key: Vector2i in _keys:
 			if _stale(_chunks[key]):

@@ -325,8 +325,9 @@ func _update(delta: float) -> void:
 
 	# --- sun and moon from the clock
 	var a := (time - 6.0) / 12.0 * PI
-	var elev := 62.0 * sin(a)
-	var az := (time - 12.0) / 6.0 * 80.0 + 20.0
+	var clay := map_mood == 2                 # Badlands: a low side sun that models the clay
+	var elev := (42.0 if clay else 62.0) * sin(a)
+	var az := (time - 12.0) / 6.0 * 80.0 + (110.0 if clay else 185.0 if map_mood == 3 else 20.0)     # Forest: from behind as you ride the jump line
 	var day := smoothstep(-6.0, 8.0, elev)
 	var dusk := (1.0 - smoothstep(2.0, 22.0, absf(elev))) * smoothstep(-8.0, 0.0, elev)
 	var is_moon := elev < -2.0
@@ -361,9 +362,9 @@ func _update(delta: float) -> void:
 	elif map_mood == 2:
 		top = top.lerp(Color(0.30, 0.50, 0.80), 0.8 * day)
 		horizon = horizon.lerp(Color(0.88, 0.85, 0.80), 0.75 * day)
-		warm = warm.lerp(Color(1.0, 0.91, 0.76), 0.5 * day)
+		warm = warm.lerp(Color(1.0, 0.90, 0.76), 0.6 * day)
 		sun.light_color = warm if not is_moon else sun.light_color
-		sun.light_energy *= 1.3
+		sun.light_energy *= 1.25
 	elif map_mood == 3:
 		top = top.lerp(Color(0.28, 0.37, 0.56), 0.7 * day)
 		horizon = horizon.lerp(Color(0.96, 0.78, 0.58), 0.6 * day)
@@ -437,6 +438,8 @@ func _update(delta: float) -> void:
 		env.fog_height_density = 0.0
 		env.fog_depth_begin = _fog_begin
 		env.fog_depth_curve = 1.6
+	if map_mood == 2:
+		env.ambient_light_energy *= lerpf(1.0, 0.36, day * (1.0 - gloom))      # hard desert shadows
 	if map_mood == 1:
 		env.fog_depth_begin = minf(env.fog_depth_begin, 70.0)
 		env.fog_depth_end = minf(env.fog_depth_end, 620.0)

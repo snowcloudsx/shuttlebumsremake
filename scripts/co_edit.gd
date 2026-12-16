@@ -455,6 +455,7 @@ func _apply(_slot: int, type: String, value: Variant) -> void:
 					terrain.editor_data.erase(k)
 					_sent_data.erase(k)
 		_save_t = 2.0
+		terrain.sync_fine()               # a collaborator's jump: its fine shape is worked out here
 		if is_instance_valid(build):
 			build.remote_data_changed(feats)
 

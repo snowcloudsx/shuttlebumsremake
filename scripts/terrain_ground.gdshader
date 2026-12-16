@@ -56,6 +56,12 @@ global uniform sampler2D weather_wave_tex : filter_linear, repeat_enable;    // 
 global uniform sampler2D weather_pack_tex : filter_linear, repeat_enable;    // 128 x 128, 0.25 m cells, wrapped
 global uniform vec2 weather_field_at;
 global uniform vec2 weather_pack_origin;
+// The Forest map in Realistic / Real life: pale sandy soil with pine needles over it (day2video3)
+uniform float forest_floor = 0.0;
+uniform sampler2D ff_sand : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D ff_sand_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D ff_litter : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D ff_litter_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 varying float world_y;
 varying vec2 world_xz;
 varying vec3 world_n;
@@ -122,6 +128,46 @@ vec3 photo_tint(vec3 tex, vec3 avg, vec3 palette, float keep) {
 	return mix(tex, tinted, keep);
 }
 
+// Forest floor and the sand ridden into it. `bump` comes back as the ground's relief (x, z).
+vec3 forest_ground(vec3 tint, float dirt, float v, vec2 wp, float fade_mid, float fade_fine, out vec2 bump) {
+	float big = fbm(wp * 0.055 + vec2(5.0, 9.0));
+	float mid = fbm(wp * 0.33 + vec2(31.0, 4.0));
+	float small = rnoise(wp * 2.1 + vec2(3.0, 8.0), 1.1);
+	vec3 sand = ptex(ff_sand, wp, 2.6, big);
+	vec3 sand_avg = pavg(ff_sand);
+	vec3 lit = ptex(ff_litter, wp, 2.2, big);
+	vec3 lit_avg = pavg(ff_litter);
+	// the floor: red-brown needle litter, thin enough in patches for the pale soil to show, and
+	// moss / low green where the map's own colour says so
+	vec3 litter = lit / max(lit_avg, vec3(0.02)) * vec3(0.112, 0.079, 0.052);
+	vec3 soil = sand / max(sand_avg, vec3(0.02)) * vec3(0.205, 0.180, 0.138);
+	// the photos are taken off their own colour cast a little: greyer, not orange
+	soil = mix(vec3(dot(soil, vec3(0.3, 0.55, 0.15))), soil, 0.85);
+	litter = mix(vec3(dot(litter, vec3(0.3, 0.55, 0.15))), litter, 0.8);
+	float green = clamp((tint.g - tint.r) * 9.0, 0.0, 1.0);
+	float moss = green * smoothstep(0.35, 0.7, mid * 0.6 + small * 0.4);
+	litter = mix(litter, lit / max(lit_avg, vec3(0.02)) * vec3(0.085, 0.098, 0.034), moss * 0.75);
+	// soil shows on slopes, round the trail and in patches
+	float steep = smoothstep(0.93, 0.74, world_n.y);
+	float bare = smoothstep(0.36, 0.78, big * 0.4 + mid * 0.34 + small * 0.26 + steep * 0.22 + smoothstep(0.0, 0.5, dirt) * 0.22);
+	// low green growing over the soil, more of it away from the trail
+	float weeds = smoothstep(0.5, 0.72, fbm(wp * 0.9 + vec2(2.0, 77.0)) * 0.6 + mid * 0.4) * (1.0 - smoothstep(0.0, 0.25, dirt));
+	vec3 floor_c = mix(litter, soil, bare * 0.85);
+	floor_c = mix(floor_c, floor_c * vec3(0.72, 0.95, 0.42), weeds * 0.65);
+	// the ridden sand: packed smooth, paler, the photo's twigs and clods ironed out of the line
+	vec3 pale = vec3(0.375, 0.332, 0.265) * (0.86 + 0.16 * mid + 0.12 * (1.0 - v));
+	float ride = smoothstep(0.55, 1.0, dirt);
+	vec3 tread = mix(sand / max(sand_avg, vec3(0.02)), vec3(1.0), 0.35 + 0.4 * ride) * pale;
+	tread *= 1.0 - 0.16 * smoothstep(0.5, 0.75, fbm(wp * 0.45 + vec2(9.0, 31.0)));
+	// no line round it: sand thins out over a couple of metres through needles and weeds
+	float e = dirt + (mid - 0.5) * 0.35 + (small - 0.5) * 0.28 * fade_mid + (rnoise(wp * 7.0, 0.4) - 0.5) * 0.14 * fade_fine;
+	float w = smoothstep(0.24, 0.62, e) * smoothstep(0.02, 0.12, dirt);
+	vec2 bs = texture(ff_sand_n, wp / 2.6).xy * 2.0 - 1.0;
+	vec2 bl = texture(ff_litter_n, wp / 2.2).xy * 2.0 - 1.0;
+	bump = mix(mix(bl, bs, bare), bs * (1.0 - 0.55 * ride), w) * vec2(1.0, -1.0);
+	return mix(floor_c, tread, w);
+}
+
 void vertex() {
 	vec4 w = MODEL_MATRIX * vec4(VERTEX, 1.0);
 	world_y = w.y;
@@ -144,6 +190,53 @@ float cracks(vec2 p) {
 		}
 	}
 	return sqrt(d2) - sqrt(d1);
+}
+
+// Badlands (Download(16)): pale clay with warm rust stains at the foot of the slopes, grey crusts,
+// dried-mud plates and loose stones. The ridden line is only a little smoother and duller.
+vec3 clay_ground(vec3 base, float dd, vec2 wp, float away, float fade_mid, float fade_fine) {
+	float flat_g = smoothstep(0.62, 0.9, world_n.y);
+	float n1 = fbm(wp * 0.028 + vec2(13.0, 5.0));
+	float n2 = fbm(wp * 0.13 + vec2(3.0, 37.0));
+	float n3 = fbm(wp * 0.55 + vec2(21.0, 2.0));
+	float lum = dot(base, vec3(0.3, 0.55, 0.15));
+	vec3 c = mix(vec3(0.66, 0.60, 0.48), vec3(0.42, 0.40, 0.35), smoothstep(0.4, 0.6, n1 * 0.6 + n2 * 0.4));
+	c = mix(c, c * (base / max(lum, 0.05)), 0.25) * (0.6 + 0.55 * lum);      // the rock bands of the map
+	float rust = smoothstep(0.47, 0.62, n2 * 0.65 + n3 * 0.2 + fbm(wp * 0.045 + vec2(51.0, 8.0)) * 0.25);
+	rust *= mix(0.45, 1.0, 1.0 - smoothstep(40.0, 160.0, away));
+	c = mix(c, vec3(0.50, 0.27, 0.11), rust * mix(0.4, 0.85, flat_g));
+	// brown gravelly skins
+	float grav = smoothstep(0.5, 0.64, fbm(wp * 0.21 + vec2(7.0, 71.0))) * (1.0 - rust * 0.5);
+	c = mix(c, vec3(0.27, 0.22, 0.165), grav * 0.75);
+	// steep faces: darker, streaked straight down by the rain
+	vec2 hn = world_n.xz;
+	float hl = length(hn);
+	vec2 dn = hl > 0.05 ? hn / hl : vec2(1.0, 0.0);
+	float across = dot(wp, vec2(-dn.y, dn.x));
+	float streak = fbm(vec2(across * 1.1, world_y * 0.1));
+	float fine_s = fbm(vec2(across * 4.5, world_y * 0.25 + 9.0));
+	c *= mix(1.0, 0.62 + 0.5 * streak + 0.22 * fine_s, (1.0 - flat_g) * mix(0.5, 1.0, fade_mid));
+	c = mix(c, vec3(0.60, 0.36, 0.18), (1.0 - flat_g) * smoothstep(0.58, 0.74, streak) * 0.45);
+	// dried mud: plates of two sizes, where the clay is bare
+	vec2 warp = vec2(fbm(wp * 0.9), fbm(wp * 0.9 + 7.3)) * 1.2;
+	float where = (1.0 - grav * 0.75) * smoothstep(0.34, 0.5, fbm(wp * 0.09 + vec2(3.0, 11.0))) * smoothstep(0.5, 0.8, world_n.y);
+	float big = cracks(wp * 1.5 + warp);
+	float small = cracks(wp * 5.2 + warp * 2.0);
+	float crack = max((1.0 - smoothstep(0.0, 0.045, big)) * fade_mid, (1.0 - smoothstep(0.0, 0.11, small)) * fade_fine * 0.8);
+	c *= 1.0 - 0.5 * crack * where;
+	c *= 1.0 + 0.07 * smoothstep(0.1, 0.4, small) * where * fade_fine;
+	// grit, and pale and dark stones lying on it
+	float g1 = mix(0.5, rnoise(wp * 15.0, 1.4), fade_fine);
+	c *= 0.86 + 0.28 * g1;
+	float st = pebbles(wp, 7.0, 0.2) * fade_fine * (0.35 + 0.65 * grav);
+	c = mix(c, mix(vec3(0.82, 0.79, 0.73), vec3(0.28, 0.24, 0.2), step(0.62, hash12(floor(wp * 7.0) + 4.1))), st * 0.8);
+	float chip = pebbles(wp + vec2(5.3, 1.1), 2.6, 0.1) * fade_mid * grav;
+	c = mix(c, vec3(0.80, 0.78, 0.74), chip * 0.7);
+	// where it is ridden: swept smooth, a shade darker
+	c *= 0.86;
+	float line = smoothstep(0.35, 0.95, dd);
+	c = mix(c, mix(c, vec3(0.60, 0.52, 0.41), 0.4) * 0.95, line * 0.55);
+	return c;
 }
 
 void fragment() {
@@ -318,6 +411,15 @@ void fragment() {
 			col = mix(under, sand * (1.0 - 0.07 * rim), sand_w);
 		}
 	}
+	vec2 ff_bump = vec2(0.0);
+	if (forest_floor > 0.0 && ground_kind == 2) {
+		col = forest_ground(COLOR.rgb, dd, v, wp, fade_mid, fade_fine, ff_bump);
+	}
+	if (ground_kind == 1) {
+		vec3 clay = clay_ground(COLOR.rgb, dd, wp, length(wp - CAMERA_POSITION_WORLD.xz), fade_mid, fade_fine);
+		col = mix(clay, col, smoothstep(0.02, 0.5, sd));        // (packed sand from the Workshop stays sand)
+		tread_k = 0.0;
+	}
 	// ---- weather on the ground: wet, puddles, settled snow
 	float rough = 1.0;
 	float spec = 0.1;
@@ -412,9 +514,9 @@ void fragment() {
 			float l1 = fbm(wp * 1.7 + sway + vec2(tt * 0.12, tt * 0.05));
 			float l2 = rnoise(wp * 4.8 - sway * 1.6 + vec2(-tt * 0.2, tt * 0.17), 0.8);
 			float leaves = l1 * 0.65 + l2 * 0.35;
-			float fleck_aa = max(fwidth(leaves), 0.01);
+			float fleck_aa = max(fwidth(leaves), mix(0.01, 0.16, forest_floor));      // soft-edged high up in tall pines
 			float fleck = smoothstep(0.58 - fleck_aa, 0.58 + fleck_aa, leaves);   // sunlit gap in the leaves
-			col *= mix(1.0, mix(0.78, 1.02, fleck), shade);
+			col *= mix(1.0, mix(mix(0.78, 0.6, forest_floor), 1.02, fleck), shade);
 		}
 	}
 	if (contour_alpha > 0.0) {
@@ -435,7 +537,12 @@ void fragment() {
 	// scale, so the repeat never shows); the fine one only on the ridden dirt and up close
 	// (water lies flat: the bumps fade out under a puddle, its ripples take over)
 	float water = 1.0 - smoothstep(0.03, 0.4, rough);
-	if (photo > 0.0) {
+	if (forest_floor > 0.0 && ground_kind == 2) {
+		vec2 b1 = texture(bump_tex, wp * 0.11).xy * 2.0 - 1.0;
+		vec2 slope = (ff_bump * 0.9 + b1 * 0.35 * (1.0 - 0.6 * dd)) * (1.0 - water) + ripple;
+		vec3 n = normalize(world_n + vec3(slope.x, 0.0, slope.y));
+		NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+	} else if (photo > 0.0) {
 		// the photos' own relief: blades, clods, stones (the scale each colour was read at)
 		vec2 ng = ground_kind == 2 ? texture(ph_loam_n, wp / 2.2).xy
 			: mix(texture(ph_grass_a_n, wp / 2.4).xy, texture(ph_grass_b_n, wp / 3.2).xy, gmix);

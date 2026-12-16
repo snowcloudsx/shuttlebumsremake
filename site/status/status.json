@@ -81,9 +81,21 @@
   {
    "t": 1797387906,
    "text": "Added a snow depth slider, click-to-go keyframes, and fixed key hints saying unbound."
+  },
+  {
+   "t": 1797389108,
+   "text": "Released set flips, body throws, real suspension, the snow slider and replay upgrades on every platform."
+  },
+  {
+   "t": 1797391734,
+   "text": "Released the Classic whips setting and fixed updates on slower connections."
+  },
+  {
+   "t": 1797394772,
+   "text": "Released the Classic air setting on Windows."
   }
  ],
- "updated": 1797387906,
+ "updated": 1797394772,
  "working": false,
- "now": "Snow depth slider and easier replay keyframes. Finished and tested, not released yet."
+ "now": "New Windows update is live."
 }

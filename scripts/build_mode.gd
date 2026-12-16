@@ -12,8 +12,8 @@ const WorkshopPanel := preload("res://scripts/editor_panel.gd")
 const Features := preload("res://scripts/editor_features.gd")
 const TOOL_NAMES := ["Raise", "Lower", "Smooth", "Flatten", "Grade brush", "Erase paint",
 	"Roughen", "Paint", "Clear area", "Restore", "Draw trail", "Shape lip", "Build gap",
-	"Place object", "Timber deck", "Save start", "Berm", "Race gate", "Blocks", "Freeride", "Delete"]
-const TOOL_CATEGORIES := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 1, 2, 1, 1, 2]
+	"Place object", "Timber deck", "Save start", "Berm", "Race gate", "Blocks", "Freeride", "Delete", "Plants", "Jump line"]
+const TOOL_CATEGORIES := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 1, 2, 1, 1, 2, 2, 1]
 const Shapes := preload("res://scripts/freeride_shapes.gd")
 const BlockSculpt := preload("res://scripts/block_sculpt.gd")
 
@@ -110,6 +110,9 @@ var _field := {
 	# Freeride tool (freeride_shapes.gd): spine / chute / drop / bench / hip
 	"fr_shape": 0, "fr_h": 3.0, "fr_top": 1.2, "fr_side": 50.0, "fr_depth": 2.0,
 	"hip_angle": 35.0, "hip_gap": 6.0, "drop_landing": true,
+	"side": 50.0,                     # how steep a built jump's shoulders are
+	# Jump line tool: a whole line of dirt jumps along a drawn route; Plants brush
+	"line_jumps": 3.0, "line_gap": 6.0, "dress": true, "plant": 0,
 }
 var blocks: BlockSculpt
 var _block_target := {}
@@ -475,7 +478,7 @@ func category() -> int:
 
 
 func is_drafting() -> bool:
-	return tool in [Terrain.Tool.PATH, Terrain.Tool.LIP, Terrain.Tool.JUMP, Terrain.Tool.WOOD, Terrain.Tool.BERM, Terrain.Tool.FREERIDE]
+	return tool in [Terrain.Tool.PATH, Terrain.Tool.LIP, Terrain.Tool.JUMP, Terrain.Tool.WOOD, Terrain.Tool.BERM, Terrain.Tool.FREERIDE, Terrain.Tool.LINE]
 
 
 func fr_shape() -> int:
@@ -510,6 +513,8 @@ func _fr_help() -> String:
 func tool_help() -> String:
 	match tool:
 		Terrain.Tool.PATH: return "Place waypoints with LMB or RT. Drag to adjust a point, then build the route."
+		Terrain.Tool.LINE: return "Click along the way you want to ride, bends too, then Build. It packs a sand trail, spaces the jumps out on the straights and puts a berm in every bend. " + _line_note()
+		Terrain.Tool.PLANTS: return "Brush plants onto the ground on any map. Pick None to clear a patch. Shift or LT puts the map's own plants back."
 		Terrain.Tool.LIP: return "Click where you ride in from, then where the lip goes. Set height and lip angle; the transition is sized for you."
 		Terrain.Tool.JUMP: return "Click the run-in, the lip, then the landing knuckle. Check the predicted flight (orange) before building."
 		Terrain.Tool.BERM:
@@ -532,8 +537,8 @@ func tool_help() -> String:
 func visible_fields() -> Array:
 	match tool:
 		Terrain.Tool.PATH: return ["width", "depth", "smoothing", "max_grade", "berm", "roller_h", "roller_gap", "polish", "surface"]
-		Terrain.Tool.LIP: return ["lip_drag", "width", "rise", "lip_angle", "top", "run_len", "surface", "kicker"]
-		Terrain.Tool.JUMP: return ["width", "rise", "lip_angle", "top", "run_len", "polish", "surface"]
+		Terrain.Tool.LIP: return ["lip_drag", "width", "rise", "lip_angle", "top", "side", "run_len", "surface", "kicker"]
+		Terrain.Tool.JUMP: return ["width", "rise", "lip_angle", "top", "side", "run_len", "polish", "surface"]
 		Terrain.Tool.BERM: return ["wall", "fence", "run_len", "polish", "surface"] if bool(_field["bowl"]) else ["width", "wall", "run_len", "polish", "surface"]
 		Terrain.Tool.WOOD: return ["width", "lift", "bank", "gap", "wood_style", "supports", "blend_ends", "run_len", "point_lift", "point_bank"]
 		Terrain.Tool.OBJECT: return ["prop_type", "scale", "rotation"]
@@ -547,7 +552,9 @@ func visible_fields() -> Array:
 				Shapes.Shape.CHUTE: return ["fr_depth", "width", "fr_side", "run_len", "surface"]
 				Shapes.Shape.DROP: return ["fr_h", "width", "fr_side", "drop_landing", "run_len", "surface"]
 				Shapes.Shape.BENCH: return ["width", "fr_side", "run_len", "surface"]
-				Shapes.Shape.HIP: return ["width", "rise", "lip_angle", "hip_angle", "hip_gap", "run_len", "surface"]
+				Shapes.Shape.HIP: return ["width", "rise", "lip_angle", "side", "hip_angle", "hip_gap", "run_len", "surface"]
+		Terrain.Tool.LINE: return ["line_jumps", "rise", "lip_angle", "line_gap", "width", "side", "wall", "dress", "polish", "surface"]
+		Terrain.Tool.PLANTS: return ["plant", "radius"]
 		Terrain.Tool.PAINT: return ["radius", "strength", "edge", "surface", "contours"]
 	return ["radius", "strength", "edge", "contours"]
 
@@ -560,6 +567,7 @@ func field_value(key: String) -> Variant:
 			"lip_angle": return rec["asked"]
 			"top": return rec.get("deck", 0.0)
 			"width": return rec["width"]
+			"side": return TerrainJumps.side_slope(rec)
 	match key:
 		"radius": return radius
 		"strength": return strength
@@ -574,7 +582,7 @@ func field_value(key: String) -> Variant:
 
 
 func set_field(key: String, value: Variant) -> void:
-	if selected_jump >= 0 and key in ["rise", "lip_angle", "top", "width"]:
+	if selected_jump >= 0 and key in ["rise", "lip_angle", "top", "width", "side"]:
 		_edit_jump(key, value)
 		return
 	match key:
@@ -754,6 +762,7 @@ func _restore_history(edit: Dictionary, redo: bool) -> void:
 				terrain.editor_data.erase(key)
 	if changed:
 		features.rebuild()
+	terrain.sync_fine()
 	_load_draft()
 	_dirty_preview = true
 	_save_t = 0.75
@@ -845,6 +854,8 @@ func _make_sketch() -> PackedVector3Array:
 			if _draft_tool == Terrain.Tool.LIP and int(_field["kicker"]) == 1 and points.size() >= 2:
 				return Lines.spline(_kicker_anchors())
 			return _dirt_line()
+		Terrain.Tool.LINE:
+			return Lines.trail(terrain, points, 0.0, 6, 0.0)
 		Terrain.Tool.BERM:
 			return _berm_line()
 		Terrain.Tool.WOOD:
@@ -889,6 +900,17 @@ func _rollers(line: PackedVector3Array) -> PackedVector3Array:
 
 ## Dirt kicker (and, for a gap, its landing) the current draft would build.
 func _dirt_items() -> Array:
+	return _raw_dirt_items().map(_fine)
+
+
+## Marks a jump to be built: exact shape at 25 cm, shoulders as steep as asked.
+func _fine(item: Dictionary) -> Dictionary:
+	item["fine"] = true
+	item["side"] = float(_field["side"])
+	return item
+
+
+func _raw_dirt_items() -> Array:
 	if points.size() < 2:
 		return []
 	var forward := (_flat(points[1]) - _flat(points[0])).normalized()
@@ -897,19 +919,19 @@ func _dirt_items() -> Array:
 		# kicker turned half the hip angle, landing set off along it and facing the full turn
 		var turn := deg_to_rad(-float(_field["hip_angle"]))      # + = right
 		var kick := forward.rotated(Vector3.UP, turn * 0.5)
-		var lip := TerrainJumps.snap_point(points[1])
-		var knuckle := TerrainJumps.snap_point(lip + kick * float(_field["hip_gap"]))
+		var lip := TerrainJumps.snap_point(points[1], true)
+		var knuckle := TerrainJumps.snap_point(lip + kick * float(_field["hip_gap"]), true)
 		knuckle.y = terrain.get_height(knuckle.x, knuckle.z)
 		return [{"kind": "dirt", "role": "kicker", "point": lip, "forward": kick,
 			"height": float(_field["rise"]), "angle": angle, "width": float(_field["width"]), "deck": 0.0},
 			{"kind": "dirt", "role": "landing", "point": knuckle, "forward": forward.rotated(Vector3.UP, turn),
 			"height": float(_field["rise"]) * 0.85, "angle": minf(angle + 4.0, 50.0),
 			"width": float(_field["width"]) + 0.8, "deck": 1.5}]
-	var items := [{"kind": "dirt", "role": "kicker", "point": TerrainJumps.snap_point(points[1]), "forward": forward,
+	var items := [{"kind": "dirt", "role": "kicker", "point": TerrainJumps.snap_point(points[1], true), "forward": forward,
 		"height": float(_field["rise"]), "angle": angle, "width": float(_field["width"]), "deck": float(_field["top"])}]
 	if _draft_tool == Terrain.Tool.JUMP and points.size() >= 3:
 		var land_dir := (_flat(points[2]) - _flat(points[1])).normalized()
-		items.append({"kind": "dirt", "role": "landing", "point": TerrainJumps.snap_point(points[2]), "forward": land_dir,
+		items.append({"kind": "dirt", "role": "landing", "point": TerrainJumps.snap_point(points[2], true), "forward": land_dir,
 			"height": float(_field["rise"]) * 0.85, "angle": minf(angle + 4.0, 50.0),
 			"width": float(_field["width"]) + 0.8, "deck": 1.5})
 	return items
@@ -967,7 +989,7 @@ func _update_ghost() -> void:
 	if _ghost == null:
 		_ghost = Node3D.new()
 		add_child(_ghost)
-	if active and _draft_tool in [Terrain.Tool.PATH, Terrain.Tool.BERM] and tool == _draft_tool:
+	if active and _draft_tool in [Terrain.Tool.PATH, Terrain.Tool.BERM, Terrain.Tool.LINE] and tool == _draft_tool:
 		_ground_ghost()
 		return
 	_ghost_key = ""
@@ -1185,7 +1207,14 @@ func commit_draft() -> void:
 		terrain.editor_data["objects"] = objects
 		features.rebuild()
 	else:
+		_line_recs = []
 		_build_line_ground(line, true)
+		if tool == Terrain.Tool.LINE:
+			var recs: Array = terrain.editor_data.get("jumps", [])
+			recs.append_array(_line_recs)
+			terrain.editor_data["jumps"] = recs
+			if bool(_field["dress"]):
+				_dress_line()
 	last_start = _draft_start()
 	terrain.editor_data["last_start"] = last_start
 	terrain.editor_data["last_line"] = line
@@ -1202,6 +1231,9 @@ func commit_draft() -> void:
 ## so the preview is exactly what Build makes). Returns the bank wall's deck line (fence).
 func _build_line_ground(line: PackedVector3Array, polish: bool) -> PackedVector3Array:
 	var fence := PackedVector3Array()
+	if tool == Terrain.Tool.LINE:
+		_build_jump_line(line, polish)
+		return fence
 	var reach := float(_field["width"])
 	if tool == Terrain.Tool.BERM and bool(_field["bowl"]):
 		fence = BankWall.build(terrain, line, float(_field["wall"]), _surface())
@@ -1216,6 +1248,165 @@ func _build_line_ground(line: PackedVector3Array, polish: bool) -> PackedVector3
 		var tread := float(_field["width"]) if tool == Terrain.Tool.PATH else 0.0
 		terrain.polish_line(line, reach, 1.0, _jump_points(), tread)
 	return fence
+
+
+# ------------------------------------------------------------------ jump line
+
+var _line_recs: Array = []
+
+
+## Where everything in a jump line goes: {"jumps": [[lip, forward, landing]], "berms": [[from, to]]
+## (indices into the line), "asked"}. The bends (clicked points that turn more than 30 degrees) get
+## berms; the jumps share out the straights between them by the room each one has.
+func _line_plan(line: PackedVector3Array) -> Dictionary:
+	var out := {"jumps": [], "berms": [], "asked": int(_field["line_jumps"])}
+	if line.size() < 4:
+		return out
+	var s := PackedFloat32Array([0.0])
+	for k in range(1, line.size()):
+		s.append(s[k - 1] + _flat(line[k]).distance_to(_flat(line[k - 1])))
+	var total := s[-1]
+	var cuts: Array = []
+	for k in range(1, points.size() - 1):
+		var turn := rad_to_deg((_flat(points[k]) - _flat(points[k - 1])).angle_to(_flat(points[k + 1]) - _flat(points[k])))
+		if turn < 30.0:
+			continue
+		var at := s[_nearest_point(points[k], line)]
+		var half := clampf(turn / 90.0 * 8.0, 4.0, 13.0)
+		cuts.append(Vector2(maxf(at - half, 1.0), minf(at + half, total - 1.0)))
+	var runs: Array = []
+	var from := 5.0                     # a little run-in before the first lip
+	for c: Vector2 in cuts:
+		out["berms"].append([_index_at(s, c.x), _index_at(s, c.y)])
+		runs.append(Vector2(from, c.x))
+		from = c.y
+	runs.append(Vector2(from, total - 1.0))
+	var h := float(_field["rise"])
+	var ang := deg_to_rad(float(_field["lip_angle"]))
+	var up := h / maxf(1.0 - cos(ang), 0.05) * sin(ang)
+	var gap := float(_field["line_gap"])
+	var each := up + gap + h * 0.9 / tan(deg_to_rad(_land_angle())) + 5.0
+	var got := PackedInt32Array()
+	got.resize(runs.size())
+	for _n in int(out["asked"]):
+		var best := -1
+		var room := 0.0
+		for r in runs.size():
+			var left: float = runs[r].y - runs[r].x - each * (got[r] + 1)
+			if left >= 0.0 and (best < 0 or left > room):
+				best = r
+				room = left
+		if best < 0:
+			break
+		got[best] += 1
+	for r in runs.size():
+		for k in got[r]:
+			var space: float = (runs[r].y - runs[r].x) / got[r]
+			var lip: float = runs[r].x + space * k + (space - each) * 0.6 + up
+			var a := line[_index_at(s, lip - 2.0)]
+			var b := line[_index_at(s, lip + gap)]
+			var f := (_flat(b) - _flat(a)).normalized()
+			var p := line[_index_at(s, lip)]
+			out["jumps"].append([p, f, p + f * gap])
+	return out
+
+
+func _land_angle() -> float:
+	return clampf(float(_field["lip_angle"]) - 12.0, 24.0, 40.0)
+
+
+static func _index_at(s: PackedFloat32Array, at: float) -> int:
+	return clampi(s.bsearch(at), 0, s.size() - 1)
+
+
+func _line_note() -> String:
+	if points.size() < 2:
+		return ""
+	var plan := _line_plan(_make_sketch())
+	var n: int = plan["jumps"].size()
+	# climbing the face costs speed: what matters to a rider is how fast to come in
+	var lip_v := Bike.flight_speed(float(_field["line_gap"]), 0.0, deg_to_rad(float(_field["lip_angle"])))
+	var v := sqrt(lip_v * lip_v + 2.0 * 11.0 * float(_field["rise"])) * 3.6
+	if n < int(plan["asked"]):
+		return "Room for %d of %d jumps: make the route longer, or the gap or lip smaller. Ride in at ~%d km/h." % [n, plan["asked"], roundi(v)]
+	return "%d jump%s, %d berm%s. Ride into each at ~%d km/h." % [n, "" if n == 1 else "s", plan["berms"].size(), "" if plan["berms"].size() == 1 else "s", roundi(v)]
+
+
+func _build_jump_line(line: PackedVector3Array, polish: bool) -> void:
+	var width := float(_field["width"])
+	var plan := _line_plan(line)
+	var ground := line.duplicate()
+	if polish:
+		ground = _even_heights(ground, 6.0)
+	terrain.build_corridor(ground, width + 1.0, _surface(), 0.0)
+	if polish and bool(_field["polish"]):
+		terrain.polish_line(ground, width + 1.0, 1.0, _jump_points(), width + 1.0)
+	for b: Array in plan["berms"]:
+		var part := line.slice(b[0], int(b[1]) + 1)
+		if part.size() >= 4:
+			terrain.build_berm(part, width + 1.2, float(_field["wall"]), 1.0, _surface())
+	var h := float(_field["rise"])
+	for j: Array in plan["jumps"]:
+		var lip := TerrainJumps.snap_point(j[0], true)
+		var knuckle := TerrainJumps.snap_point(j[2], true)
+		for item: Dictionary in [
+				{"kind": "dirt", "role": "kicker", "point": lip, "forward": j[1], "height": h,
+					"angle": float(_field["lip_angle"]), "width": width, "deck": 0.35},
+				{"kind": "dirt", "role": "landing", "point": knuckle, "forward": j[1], "height": h * 0.9,
+					"angle": _land_angle(), "width": width + 0.8, "deck": 0.8}]:
+			item["point"].y = terrain.get_height(item["point"].x, item["point"].z)
+			_line_recs.append(TerrainJumps.stamp(terrain, _fine(item), _surface()))
+
+
+## Rope on stakes beside the landings, a table, white posts and a fallen trunk, as at a dug park.
+func _dress_line() -> void:
+	var objects: Array = terrain.editor_data.get("objects", [])
+	var off := float(_field["width"]) * 0.5 + float(_field["rise"]) * 1.4 + 1.6
+	var side := 1.0
+	var n := 0
+	for rec: Dictionary in _line_recs:
+		if rec["role"] != "landing" or objects.size() > 140:
+			continue
+		var f: Vector3 = rec["forward"]
+		var r := Vector3(-f.z, 0, f.x) * side
+		var along := atan2(-f.x, -f.z)
+		var add := func(type: int, p: Vector3, yaw_: float, size: float) -> void:
+			p.y = terrain.get_height(p.x, p.z)
+			if p.y > terrain.water_level + 0.3 and terrain.trail_surface(p) < 0.15:
+				objects.append({"kind": "prop", "type": type, "point": p, "size": size, "yaw": yaw_})
+		var at: Vector3 = rec["point"]
+		add.call(5, at + r * off, along, 1.0)
+		match n % 3:
+			0: add.call(4, at - f * 2.0 - r * (off + 2.5), along + 0.5, 1.0)
+			1: add.call(7, at + f * 5.0 - r * (off + 3.0), along + 1.1, 1.0)
+			2: add.call(6, at - f * 3.0 - r * off, 0.0, 1.0)
+		side = -side
+		n += 1
+	terrain.editor_data["objects"] = objects
+	features.rebuild()
+
+
+## Plants brush: what grows in each 2 m square under it (ForestCover.KEY).
+func _paint_plants(hit: Vector3, reverse: bool) -> void:
+	var plots: Dictionary = terrain.editor_data.get(ForestCover.KEY, {})
+	var grow := int(_field["plant"]) + 1
+	var r := maxf(radius, 1.0)
+	var k := ceili(r / ForestCover.PLOT)
+	for j in range(-k, k + 1):
+		for i in range(-k, k + 1):
+			var at := hit + Vector3(i, 0, j) * ForestCover.PLOT
+			if absf(at.x) >= Terrain.HALF or absf(at.z) >= Terrain.HALF or Vector2(i, j).length() * ForestCover.PLOT > r:
+				continue
+			var plot := ForestCover.plot_at(at.x, at.z)
+			if reverse:
+				plots.erase(plot)
+			else:
+				plots[plot] = grow
+	if plots.is_empty():
+		terrain.editor_data.erase(ForestCover.KEY)
+	else:
+		terrain.editor_data[ForestCover.KEY] = plots
+	_save_t = maxf(_save_t, 0.75)
 
 
 ## Heights along a line averaged over +-radius metres (by distance along it): a run-in laid on
@@ -1258,7 +1449,7 @@ func _drop_landing() -> Dictionary:
 	var h := float(_field["fr_h"])
 	var knuckle := TerrainJumps.snap_point(points[1] + forward * (1.0 + h * 0.45))
 	knuckle.y = terrain.get_height(knuckle.x, knuckle.z)
-	return {"kind": "dirt", "role": "landing", "point": knuckle, "forward": forward,
+	return {"kind": "dirt", "role": "landing", "fine": true, "side": float(_field["side"]), "point": knuckle, "forward": forward,
 		"height": clampf(h * 0.5, 0.4, 4.0), "angle": 30.0, "width": float(_field["width"]) + 1.0, "deck": 0.0}
 
 
@@ -1749,6 +1940,9 @@ func _edit_jump(key: String, value: Variant) -> void:
 			TerrainJumps.relevel(rec)
 		"top": rec["deck"] = maxf(float(value), 0.0)
 		"width": rec["width"] = float(value)
+		"side":
+			rec["side"] = float(value)
+			rec["fine"] = true
 	_begin_edit()
 	_replace_jump(selected_jump, rec)
 	_finish_edit()
@@ -1760,8 +1954,9 @@ func _drag_jump(hit: Vector3) -> void:
 	var rec := _selected_rec().duplicate()
 	if rec.is_empty():
 		return
-	var to := TerrainJumps.snap_point(_jump_grab_point + _flat(hit - _grab_aim))
-	if _flat(to).distance_to(_flat(rec["point"])) < 0.5:
+	var fine: bool = rec.get("fine", false)
+	var to := TerrainJumps.snap_point(_jump_grab_point + _flat(hit - _grab_aim), fine)
+	if _flat(to).distance_to(_flat(rec["point"])) < (0.2 if fine else 0.5):
 		return
 	rec["point"] = to
 	_replace_jump(selected_jump, rec)
@@ -1811,7 +2006,7 @@ func _drag_lip(hit: Vector3) -> void:
 		return
 	var ang := deg_to_rad(clampf(float(_field["lip_angle"]), 8.0, 65.0))
 	var height := clampf(length * tan(ang * 0.5), 0.3, 8.0)
-	_lip_item = {"kind": "dirt", "role": "kicker", "point": TerrainJumps.snap_point(hit), "forward": run / length,
+	_lip_item = {"kind": "dirt", "role": "kicker", "fine": true, "side": float(_field["side"]), "point": TerrainJumps.snap_point(hit, true), "forward": run / length,
 		"height": height, "angle": float(_field["lip_angle"]), "width": float(_field["width"]), "deck": float(_field["top"])}
 	_message = "Lip %.1f m high at %.0f° (%.1f m transition). Release to shape it." % [height, _field["lip_angle"], length]
 	_update_ghost()
@@ -2179,6 +2374,9 @@ func _dragged_point(original: Vector3, hit: Vector3) -> Vector3:
 
 
 func _paint(hit: Vector3, reverse: bool, delta: float) -> void:
+	if tool == Terrain.Tool.PLANTS:
+		_paint_plants(hit, reverse)
+		return
 	var paint_tool := tool
 	if reverse:
 		match tool:
@@ -2313,7 +2511,10 @@ func _draw_cursor(visible_cursor: bool) -> void:
 		reach = lerpf(1.15, 1.5, clampf((reach - 0.4) / 0.6, 0.0, 1.0))
 	else:
 		reach += 0.5 * (1.0 - smoothstep(1.0, 2.6, reach))
-	var extent := reach if tool < Terrain.Tool.PATH else (float(_field["width"]) * 0.5 if is_drafting() else 1.2)
+	var brush := tool < Terrain.Tool.PATH or tool == Terrain.Tool.PLANTS
+	if tool == Terrain.Tool.PLANTS:
+		reach = maxf(radius, 1.0)
+	var extent := reach if brush else (float(_field["width"]) * 0.5 if is_drafting() else 1.2)
 	var ring_w := snappedf(_ring_width(center), 0.01)
 	if (not _was_painting and _cursor_point.distance_squared_to(center) < 0.0025
 			and is_equal_approx(extent, _cursor_radius) and _cursor_mode == tool and is_equal_approx(ring_w, _cursor_w)):
@@ -2324,7 +2525,7 @@ func _draw_cursor(visible_cursor: bool) -> void:
 	_cursor_mode = tool
 	_brush_im.clear_surfaces()
 	var color := Color("#8fffe0") if is_drafting() else Color("#ffd27a")
-	if tool < Terrain.Tool.PATH:
+	if brush:
 		_disc(center, extent, Color(color, 0.10))
 		_disc(center, maxf(_ring_width(center) * 1.6, 0.12), Color(color, 0.95))     # centre dot
 	_ring(center, extent, color)

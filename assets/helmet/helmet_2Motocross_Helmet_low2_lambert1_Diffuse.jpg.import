@@ -3,22 +3,24 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://cxx8jotrim84r"
-path="res://.godot/imported/helmet_2Motocross_Helmet_low2_lambert1_Diffuse.jpg-627d1157136e8c18ae65e3eca5259e70.ctex"
+path.s3tc="res://.godot/imported/helmet_2Motocross_Helmet_low2_lambert1_Diffuse.jpg-627d1157136e8c18ae65e3eca5259e70.s3tc.ctex"
+path.etc2="res://.godot/imported/helmet_2Motocross_Helmet_low2_lambert1_Diffuse.jpg-627d1157136e8c18ae65e3eca5259e70.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 generator_parameters={
-"md5": "99aa157147c103994da265efd158a880"
+"md5": "11ca5e426927e510d3903e33d42a1e3a"
 }
 
 [deps]
 
 source_file="res://assets/helmet/helmet_2Motocross_Helmet_low2_lambert1_Diffuse.jpg"
-dest_files=["res://.godot/imported/helmet_2Motocross_Helmet_low2_lambert1_Diffuse.jpg-627d1157136e8c18ae65e3eca5259e70.ctex"]
+dest_files=["res://.godot/imported/helmet_2Motocross_Helmet_low2_lambert1_Diffuse.jpg-627d1157136e8c18ae65e3eca5259e70.s3tc.ctex", "res://.godot/imported/helmet_2Motocross_Helmet_low2_lambert1_Diffuse.jpg-627d1157136e8c18ae65e3eca5259e70.etc2.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +42,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

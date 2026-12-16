@@ -12,6 +12,10 @@ extends RefCounted
 const STEP := 0.1                 # profile resolution along the jump (m)
 const BACK_SLOPE := 36.0          # degrees: back of a kicker / front of a landing (dirt at rest)
 const SIDE_SLOPE := 38.0          # degrees: the shoulders
+## Records with "fine" (every jump built since 2026-12-16) keep their exact shape between the 1 m
+## grid points too: Terrain draws and collides them at 25 cm (see Terrain.sync_fine). "side" is how
+## steep their shoulders are. Older records have neither and stay exactly as they were built.
+const FINE_SNAP := 0.25
 const LANDING_RUNOUT_R := 7.0     # radius of the concave bottom of a landing
 
 
@@ -24,8 +28,8 @@ static func profile(item: Dictionary) -> Array:
 	if item["role"] == "kicker":
 		# the wheel rides 1 m terrain facets: a deck under one cell lets the crest facet
 		# straddle the lip and shave the take-off angle (see snap_point / the chord below)
-		deck = maxf(deck, 1.0)
-	var back := tan(deg_to_rad(BACK_SLOPE))
+		deck = maxf(deck, 0.35 if item.get("fine", false) else 1.0)
+	var back := tan(deg_to_rad(clampf(side_slope(item), BACK_SLOPE, 50.0)))
 	var raw: PackedFloat32Array
 	var u0: float
 	var u1: float
@@ -36,7 +40,7 @@ static func profile(item: Dictionary) -> Array:
 		var lt := r * sin(ang)
 		u0 = -lt - 1.0
 		u1 = deck + h / back + 1.0
-		var chord := minf(1.2, lt * 0.5)
+		var chord := minf(0.4 if item.get("fine", false) else 1.2, lt * 0.5)
 		var arc := func(u: float) -> float:
 			var x := u + lt
 			return r - sqrt(maxf(r * r - x * x, 0.0))
@@ -68,7 +72,12 @@ static func profile(item: Dictionary) -> Array:
 				return h
 			return maxf(h - slope * u, 0.0))
 		smooth_r = 0.9           # knuckle and run-out are big, soft curves
-	return [u0, _blur(raw, smooth_r, item["role"] == "kicker")]
+	return [u0, _blur(raw, smooth_r, item["role"] == "kicker", 0.2 if item.get("fine", false) else 1.0)]
+
+
+## How steep the shoulders are (degrees).
+static func side_slope(item: Dictionary) -> float:
+	return clampf(float(item.get("side", SIDE_SLOPE)), 25.0, 65.0)
 
 
 static func _sample(u0: float, u1: float, f: Callable) -> PackedFloat32Array:
@@ -82,7 +91,7 @@ static func _sample(u0: float, u1: float, f: Callable) -> PackedFloat32Array:
 
 ## Gaussian blur of the profile (rounds lips, knuckles and run-outs). A kicker keeps its
 ## transition face exact: only the lip edge and the back get rounded, never the ramp itself.
-static func _blur(a: PackedFloat32Array, radius: float, keep_peak: bool) -> PackedFloat32Array:
+static func _blur(a: PackedFloat32Array, radius: float, keep_peak: bool, edge := 1.0) -> PackedFloat32Array:
 	var k := maxi(1, int(radius / STEP))
 	var w := PackedFloat32Array()
 	var ws := 0.0
@@ -104,7 +113,7 @@ static func _blur(a: PackedFloat32Array, radius: float, keep_peak: bool) -> Pack
 			if a[i] > a[peak]:
 				peak = i
 		# ...and so does the lip edge and the first deck cell (rounding it shaves the take-off)
-		for i in range(0, mini(peak + int(1.0 / STEP), a.size())):
+		for i in range(0, mini(peak + int(edge / STEP), a.size())):
 			out[i] = a[i]
 	return out
 
@@ -128,10 +137,11 @@ static func _frame(item: Dictionary) -> Array:
 	var side := Vector3(-f.z, 0, f.x)
 	var h: float = item["height"]
 	var core := float(item["width"]) * 0.5
-	var reach := core + 1.5 * h / tan(deg_to_rad(SIDE_SLOPE)) + 2.0
+	var side_tan := tan(deg_to_rad(side_slope(item)))
+	var reach := core + 1.5 * h / side_tan + 2.0
 	var u0: float = prof[0]
 	var u1: float = u0 + (prof[1] as PackedFloat32Array).size() * STEP
-	return [prof, p, f, side, core, reach, u0, u1]
+	return [prof, p, f, side, core, reach, u0, u1, side_tan, bool(item.get("fine", false))]
 
 
 ## Height added over the ground at (x, z) and the dirt weight there: [add, dirt_w].
@@ -148,10 +158,51 @@ static func _add_at(fr: Array, x: float, z: float) -> Vector2:
 	# width grows with the local height (tall lips get wide, natural sides). A smoothstep is 1.5x
 	# its average slope at the middle, so the run is 1.5x height / tan: the steepest point of the
 	# side is SIDE_SLOPE, not steeper.
-	var local_shoulder := 1.5 * ph / tan(deg_to_rad(SIDE_SLOPE)) + 1.0
+	var local_shoulder := 1.5 * ph / float(fr[8]) + (0.4 if fr[9] else 1.0)
 	var s := 1.0 - smoothstep(core, core + local_shoulder, l)
 	var dirt_w := 1.0 - smoothstep(core * 0.8, core + local_shoulder + 0.6, l) if ph > 0.01 else 0.0
+	if fr[9]:
+		# only the riding surface is dirt: plants grow right up the sides
+		dirt_w = 1.0 - smoothstep(core - 0.1, core + 0.9, l) if ph > 0.01 else 0.0
 	return Vector2(ph * s, dirt_w)
+
+
+## The detail a "fine" record adds between the 1 m grid points: cell index -> 25 heights (5 x 5,
+## 25 cm apart) over the flat triangles the grid alone would make. Zero on the grid points.
+static func fine_detail(rec: Dictionary) -> Dictionary:
+	var out := {}
+	var fr := _frame(rec)
+	var b := _bounds(fr)
+	var n := Terrain.N
+	var i0 := maxi(int(floor(b.position.x + Terrain.HALF)) - 1, 2)
+	var i1 := mini(int(ceil(b.end.x + Terrain.HALF)), n - 5)
+	var j0 := maxi(int(floor(b.position.y + Terrain.HALF)) - 1, 2)
+	var j1 := mini(int(ceil(b.end.y + Terrain.HALF)), n - 5)
+	for j in range(j0, j1 + 1):
+		for i in range(i0, i1 + 1):
+			var a := PackedFloat32Array()
+			a.resize(25)
+			var most := 0.0
+			for q in 5:
+				for p in 5:
+					var v := _add_at(fr, i + p * 0.25 - Terrain.HALF, j + q * 0.25 - Terrain.HALF).x
+					a[q * 5 + p] = v
+					most = maxf(most, v)
+			if most < 0.002:
+				continue
+			var h00 := a[0]
+			var h10 := a[4]
+			var h01 := a[20]
+			var h11 := a[24]
+			for q in 5:
+				for p in 5:
+					var tx := p * 0.25
+					var tz := q * 0.25
+					var flat := h00 + (h10 - h00) * tx + (h01 - h00) * tz if tx + tz <= 1.0 \
+						else h11 + (h01 - h11) * (1.0 - tx) + (h10 - h11) * (1.0 - tz)
+					a[q * 5 + p] -= flat
+			out[j * n + i] = a
+	return out
 
 
 static func _bounds(fr: Array) -> Rect2:
@@ -179,6 +230,7 @@ static func stamp(terrain: Terrain, item: Dictionary, surface: float) -> Diction
 ## Adds (sign 1) or takes away (sign -1) a stamped record's shape. Re-editing a built jump is
 ## apply(old, -1) then apply(new, 1): whatever was brushed on top of it stays.
 static func apply(terrain: Terrain, rec: Dictionary, sign: float, surface: float) -> void:
+	terrain.keep_fine = true          # this moves the shape itself: it wears no detail away
 	var fr := _frame(rec)
 	var b := _bounds(fr)
 	var n := Terrain.N
@@ -196,6 +248,7 @@ static func apply(terrain: Terrain, rec: Dictionary, sign: float, surface: float
 			if surface >= 0.0 and sign > 0.0:
 				paint = lerpf(paint, surface, clampf(a.y, 0.0, 1.0))
 			terrain.set_cell(idx, terrain.heights[idx] + a.x * sign, paint)
+	terrain.keep_fine = false
 
 
 ## Preview of a record as it stands (no re-measuring): used for the re-edit ghost.
@@ -211,7 +264,7 @@ static func preview_mesh(terrain: Terrain, item: Dictionary) -> ArrayMesh:
 
 static func _mesh(terrain: Terrain, fr: Array) -> ArrayMesh:
 	var b := _bounds(fr)
-	var cell := 0.5
+	var cell := 0.25 if fr[9] else 0.5
 	var nx := int(ceil(b.size.x / cell)) + 1
 	var nz := int(ceil(b.size.y / cell)) + 1
 	var st := SurfaceTool.new()
@@ -248,6 +301,7 @@ static func level_angle(terrain: Terrain, item: Dictionary) -> Dictionary:
 	if item["role"] == "kicker":
 		# ground slope over the run-in just before the lip (positive = downhill)
 		# measured where the last facet sits (the final metre or so before the lip)
+		# (on the bare grid: detail of a jump already standing there is not ground)
 		gt = (terrain.get_height(p.x - f.x * 1.5, p.z - f.z * 1.5) - terrain.get_height(p.x, p.z)) / 1.5
 	else:
 		# ground falling away below the landing already gives some of the slope
@@ -271,7 +325,9 @@ static func relevel(rec: Dictionary) -> Dictionary:
 
 ## The lip / knuckle on a terrain vertex (integer x, z: the grid is 1 m from -HALF), so the
 ## take-off edge is a mesh edge and the last facet carries the full lip angle.
-static func snap_point(p: Vector3) -> Vector3:
+static func snap_point(p: Vector3, fine := false) -> Vector3:
+	if fine:
+		return Vector3(snappedf(p.x, FINE_SNAP), p.y, snappedf(p.z, FINE_SNAP))
 	return Vector3(roundf(p.x), p.y, roundf(p.z))
 
 

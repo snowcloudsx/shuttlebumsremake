@@ -13,6 +13,46 @@ In the game already, waiting for the community server update (sharing, account s
   downloads once from the game server (about 55 MB, with progress; press it again to stop), then
   it's yours. Models, textures, terrain, colliders and a start inside the park.
 
+Ready for the next build (not deployed):
+
+- **New Badlands**: pale cracked clay with rust-coloured stains, dark bushy junipers, a low desert sun and
+  long fluted ranges past a flat basin.
+- **Badlands starts with a natural line**: along a high clay spine over two big natural lips, a bowl, a
+  narrow tongue and the shelves by the rock tower. The old trail is still there ("Old singletrack").
+- **Forest starts with a jump line** too: four big sand jumps along the ridge above the lake, with a clearing and
+  a hollow between them, weeds and little pines up their sides, and the sun behind you. If you've already edited either
+  map, yours stays as it is; Reset map brings the new trail in.
+- **New object**: juniper. Limestone rocks are now a jagged outcrop.
+
+## December 16 (Windows)
+
+- **Change map** is a list now: every map in one place, with the one you're on marked.
+- **New Forest** (Realistic and Real life, desktop): tall pines with bare trunks, weeds, bushes, ferns and
+  little pines on the ground, and pale sand trails that fade into the needles. Needs Level of detail above Low.
+- **Jump line** (Workshop > Trails & Jumps): click a route and it builds the whole line: packed sand, jumps
+  spaced on the straights, a berm in every bend, ropes and tables beside it. It says how fast to ride in.
+- **Sharper jumps**: new lips and landings keep their exact shape, with a Side steepness setting. Old jumps
+  stay as they were.
+- **Plants grow back** round what you build, and the **Plants** brush puts them on any map.
+- **New objects**: picnic table, rope line, white post, fallen trunk, limestone rocks, tall pine.
+- **Settings > About**: credits, privacy (what the game keeps and sends) and licences.
+- **/mute <name>** in chat hides a rider's messages; /unmute and /muted too. It's remembered.
+- The bike and helmet lost their real part-maker logos, and the bike is just called "Downhill".
+- **Steam build** (`tools/steam_build.py`, see STEAM.md): no self-updater, music app helper, Spotify or Custom maps.
+
+## December 15, last one (Windows)
+
+- **Classic air** (Settings > Riding, off by default) replaces Classic whips: the December 13 air on every
+  jump. More hang time and softer landings, and flips and 360s that go only as far as you hold them.
+  On a controller the bumpers whip the back end again. If you had Classic whips on, this is on.
+
+## December 15, late (Windows and web)
+
+- **Classic whips** (Settings > Riding, off by default): whips like they were on December 13. Once you start
+  a whip you hang in the air like before, and Preload leaves your whips alone. Jumps without a whip don't change.
+- Fixed updates never arriving on slower connections (Windows): the download was cut off after 60 seconds.
+  If you never see the update message, download the game once more from the website.
+
 ## December 15, night (Windows, web, Linux and Mac)
 
 - **Snow on the ground** (Settings > Visuals > Weather): set how deep the snow lies, right away, from 0% to 100%.

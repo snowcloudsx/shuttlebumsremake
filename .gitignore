@@ -20,4 +20,4 @@ build.zip
 core/
 
 # Other people's maps for tools/convert_mashbox_map.py (never committed)
-MAPS/
+/MAPS/

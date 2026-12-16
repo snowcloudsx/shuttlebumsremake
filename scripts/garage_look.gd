@@ -179,7 +179,7 @@ const RIDER_KEYS := ["name", "top_style", "top_pattern", "top_a", "top_b", "top_
 const BIKE_KEYS := ["frame_on", "frame", "accent_on", "accent", "decal_on", "decal", "fork_on", "fork", "finish", "hub", "bike_model"]
 ## Garage > Bike > Bike. The model and handling come from bike.gd (set_model), which reads
 ## look["bike_model"]; older clients ignore the key and show a V10.
-const BIKE_MODELS := ["Downhill (V10)", "Dirt jumper"]
+const BIKE_MODELS := ["Downhill", "Dirt jumper"]
 
 ## Artwork sent to other riders: WebP, small enough for one multiplayer message.
 const ART_NET_MAX := 60000          # base64 characters (the server takes 64 KB frames)

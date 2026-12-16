@@ -17,6 +17,8 @@ var _chip: PanelContainer
 var _chip_dot: TextureRect
 var _chip_text: Label
 var _feed: VBoxContainer
+const MUTED_FILE := "user://muted.cfg"
+var _muted := {}                    # lower case rider name -> as typed (/mute): their chat is hidden
 var _chat_edit: LineEdit
 var _input_box: PanelContainer
 var _list: PanelContainer
@@ -91,7 +93,13 @@ func _ready() -> void:
 	_list.add_child(_list_text)
 
 	net.changed.connect(_refresh)
-	net.chat_received.connect(_add_line)
+	var cf := ConfigFile.new()
+	if cf.load(MUTED_FILE) == OK:
+		for n: String in cf.get_value("chat", "muted", []):
+			_muted[n.to_lower()] = n
+	net.chat_received.connect(func(who: String, text: String) -> void:
+		if not _muted.has(who.to_lower()):
+			_add_line(who, text))
 	_refresh()
 
 
@@ -181,6 +189,7 @@ const HELP := [
 	"/train create · invite <name> · accept · decline · leave",
 	"/train start · stop · list · settings [gap <seconds>] · kick <name> · disband",
 	"/riders  who's here    /join <name>  ride in their room    /clear  empty the chat",
+	"/mute <name>  hide a rider's messages    /unmute <name>    /muted  who you've muted",
 ]
 
 
@@ -203,11 +212,37 @@ func command(line: String) -> void:
 			else:
 				add_note("Joining %s…" % arg)
 				net.join(arg)
+		"mute", "block":
+			if arg == "":
+				add_note("/mute <rider name>")
+			elif arg.to_lower() == Account.user_name.to_lower():
+				add_note("That's you")
+			else:
+				_set_muted(arg, true)
+				add_note("Muted %s. /unmute %s to undo" % [arg, arg])
+		"unmute", "unblock":
+			add_note("Unmuted %s" % arg if _muted.has(arg.to_lower()) else "%s isn't muted" % arg if arg != "" else "/unmute <rider name>")
+			_set_muted(arg, false)
+		"muted":
+			add_note("Muted: " + ", ".join(PackedStringArray(_muted.values())) if not _muted.is_empty() else "Nobody's muted")
 		"clear":
 			for c in _feed.get_children():
 				c.queue_free()
 		_:
 			add_note("No command /%s: /help lists them" % cmd)
+
+
+## Muted riders stay muted between sessions (user://muted.cfg).
+func _set_muted(who: String, on: bool) -> void:
+	if who == "":
+		return
+	if on:
+		_muted[who.to_lower()] = who
+	else:
+		_muted.erase(who.to_lower())
+	var cf := ConfigFile.new()
+	cf.set_value("chat", "muted", _muted.values())
+	cf.save(MUTED_FILE)
 
 
 func _train_command(words: PackedStringArray) -> void:
