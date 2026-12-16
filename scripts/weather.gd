@@ -32,6 +32,9 @@ const STORM_GREY := Color(0.50, 0.53, 0.57)
 ## or held: dry, damp, soaked, snowy.
 const GROUND := ["Follows the weather", "Dry", "Damp", "Soaked", "Snowy"]
 const GROUND_HOLD := [Vector2(-1, -1), Vector2(0, 0), Vector2(0.45, 0), Vector2(1, 0), Vector2(0.2, 1)]   # wet, snow
+## Snow on the ground (w_snow_lvl): 0 .. 1 holds it at that depth straight away, below 0 it follows
+## the weather / the Ground setting.
+const SNOW_AUTO := -0.05
 ## Changing weather: which presets each one drifts to (Clear .. Foggy, see PRESETS).
 const NEXT := [[1, 1, 6], [0, 2, 2, 6], [1, 3, 3, 5], [2, 2, 4], [3], [2, 2], [0, 1]]
 
@@ -39,7 +42,7 @@ const NEXT := [[1, 1, 6], [0, 2, 2, 6], [1, 3, 3, 5], [2, 2, 4], [3], [2, 2], [0
 static func defaults() -> Dictionary:
 	return {"w_preset": 0, "w_time": 14.0, "w_speed": 0.0, "w_clouds": 0.08, "w_rain": 0.0,
 		"w_snow": 0.0, "w_fog": 0.0, "w_wind": 0.15, "w_sky": 0, "w_sky_amt": 0.6, "w_lightning": false,
-		"w_ground": 0, "w_puddles": true, "w_settle": true, "w_mud": true, "w_grip": true, "w_changing": false}
+		"w_ground": 0, "w_snow_lvl": SNOW_AUTO, "w_puddles": true, "w_settle": true, "w_mud": true, "w_grip": true, "w_changing": false}
 
 
 ## Trains: the leader's weather (TrainRun), applied over your own settings and never saved.
@@ -258,6 +261,7 @@ func apply(settings: Dictionary) -> void:
 		for k: String in train_wx:
 			if k.begins_with("w_"):
 				src[k] = train_wx[k]
+		src["w_snow_lvl"] = SNOW_AUTO    # (its depth comes with the leader's ground: g_snow)
 		src["w_changing"] = false        # the leader's weather does the changing
 	for k: String in _s:
 		_s[k] = src.get(k, _s[k])
@@ -494,7 +498,10 @@ func _ground(delta: float, rain: float, snow: float, day: float) -> void:
 			var melt := delta * (lerpf(1.0, 2.0, day) / 600.0 + rain / 120.0)
 			_wet = minf(_wet + melt * 0.8, 1.0)
 			_snow_cover = maxf(_snow_cover - melt, 0.0)
-	var settle := bool(_s["w_settle"])
+	var level := float(_s["w_snow_lvl"])
+	if level >= 0.0:
+		_snow_cover = minf(level, 1.0)
+	var settle := bool(_s["w_settle"]) or level >= 0.0
 	WeatherGround.wet = _wet
 	WeatherGround.snow = _snow_cover if settle else 0.0
 	WeatherGround.snow_fall = snow if settle else 0.0

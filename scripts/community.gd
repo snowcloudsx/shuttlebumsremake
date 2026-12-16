@@ -89,6 +89,7 @@ func open(section := "maps") -> void:
 	(_tab_buttons["mine"] as Button).visible = not mp
 	(_tab_buttons["mine"] as Button).text = "My maps" if maps else "My posts"
 	_update_account_tab()
+	_set_tabs_for_account()
 	var first := "map" if maps else ("live" if mp else ("friends" if Account.signed_in() else "account"))
 	_show_tab(first)
 	(_tab_buttons[first] as Button).grab_focus()
@@ -419,6 +420,16 @@ func _fetch_code() -> void:
 
 func _apply_item(it: Dictionary) -> void:
 	var bytes := Marshalls.base64_to_raw(str(it.get("data", "")))
+	if it.get("kind") == "moveset":
+		var moves := Movesets.parse(bytes)
+		if moves.is_empty():
+			_set_status("That moveset could not be read.")
+			return
+		moves["name"] = str(it.get("name", "Moveset"))
+		moves["by"] = str(it.get("author", ""))
+		_set_status("Using “%s”. Change it in Garage > Moves." % moves["name"] if Movesets.add(moves)
+			else "You have %d movesets already: delete one in Garage > Moves first." % Movesets.MAX)
+		return
 	if it.get("kind") == "outfit":
 		var parsed: Variant = JSON.parse_string(bytes.get_string_from_utf8())
 		if parsed is not Dictionary:
@@ -918,86 +929,276 @@ func _live_row(title: String, line: String, _actions: Array, highlight: bool) ->
 
 # ================================================================== account
 
+var _create_mode := false
+var _server_open := false
+
+
+## Profile > Sign in / Account: a compact form (not stretched across the screen). Sign in and
+## Create account are two modes of one form; the server address hides under "Server".
 func _show_account() -> void:
 	_clear_list()
-	var server_row := HBoxContainer.new()
-	server_row.add_theme_constant_override("separation", 8)
-	server_row.add_child(UiStyle.label("Server", 13, UiStyle.DIM))
-	var server := LineEdit.new()
-	server.placeholder_text = "https://your-server.example.com"
-	server.text = Account.server
-	server.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	server.text_changed.connect(func(t: String) -> void: Account.set_server(t))
-	server_row.add_child(server)
-	if not Account.signed_in():
-		_list.add_child(UiStyle.section("Sign in"))
-		_list.add_child(_note("An account lets you share maps and outfits (and change or delete them later), post race times and add friends. Just a rider name and a password."))
-		var name_edit := LineEdit.new()
-		name_edit.placeholder_text = "Rider name (3-20 letters, numbers, _ or -)"
-		name_edit.max_length = 20
-		_list.add_child(name_edit)
-		var pw := LineEdit.new()
-		pw.placeholder_text = "Password (8+ characters)"
-		pw.secret = true
-		_list.add_child(pw)
-		var buttons := HBoxContainer.new()
-		buttons.add_theme_constant_override("separation", 8)
-		var go := func(create: bool) -> void:
-			_set_status("Creating your account…" if create else "Signing in…")
-			var err: String = await Account.sign_in(self, name_edit.text, pw.text, create)
-			if err != "":
-				_set_status(err)
-				return
-			_update_account_tab()
-			_show_account()
-			_set_status(("Welcome, %s!" if create else "Signed in as %s.") % Account.user_name)
-		var sign := _button("Sign in")
-		sign.custom_minimum_size.x = 160
-		sign.pressed.connect(func() -> void: go.call(false))
-		pw.text_submitted.connect(func(_t: String) -> void: go.call(false))
-		buttons.add_child(sign)
-		var create := _button("Create account")
-		create.custom_minimum_size.x = 160
-		create.pressed.connect(func() -> void: go.call(true))
-		buttons.add_child(create)
-		_list.add_child(buttons)
-		_list.add_child(UiStyle.section("Server"))
-		_list.add_child(server_row)
-		name_edit.grab_focus.call_deferred()
-		return
-	_list.add_child(UiStyle.section("Signed in"))
+	_set_status("")
+	var card := VBoxContainer.new()
+	card.custom_minimum_size.x = ACCOUNT_W
+	card.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	card.add_theme_constant_override("separation", 6)
+	_list.add_child(card)
+	if Account.signed_in():
+		_account_signed_in(card)
+	else:
+		_account_form(card)
+	_account_server(card)
+
+
+const ACCOUNT_W := 460.0
+
+
+func _field_label(text: String) -> Label:
+	var l := UiStyle.label(text, 15, UiStyle.TEXT)
+	return l
+
+
+func _spacer(h: float) -> Control:
+	var c := Control.new()
+	c.custom_minimum_size.y = h
+	return c
+
+
+func _primary(b: Button) -> Button:
+	b.custom_minimum_size.y = 44
+	b.add_theme_stylebox_override("normal", UiStyle.box(UiStyle.ROW_ON))
+	b.add_theme_font_override("font", UiStyle.bold_font())
+	b.add_theme_font_size_override("font_size", 18)
+	return b
+
+
+func _account_form(card: VBoxContainer) -> void:
+	# mode switch: Sign in | Create account
+	var modes := HBoxContainer.new()
+	modes.add_theme_constant_override("separation", 4)
+	for m: Array in [[false, "Sign in"], [true, "Create account"]]:
+		var b := _button(m[1])
+		b.toggle_mode = true
+		b.button_pressed = _create_mode == m[0]
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size.y = 38
+		var want: bool = m[0]
+		b.pressed.connect(func() -> void:
+			_create_mode = want
+			_show_account())
+		modes.add_child(b)
+	card.add_child(modes)
+	card.add_child(_spacer(4))
+	var intro := _note("Welcome back. Your rider name and password." if not _create_mode
+		else "Share maps and outfits, post race times and add friends. Just a rider name and a password.")
+	card.add_child(intro)
+	card.add_child(_spacer(6))
+	card.add_child(_field_label("Rider name"))
+	var name_edit := LineEdit.new()
+	name_edit.max_length = 20
+	name_edit.custom_minimum_size.y = 38
+	if _create_mode:
+		name_edit.placeholder_text = "3-20 letters, numbers, _ or -"
+	card.add_child(name_edit)
+	card.add_child(_spacer(4))
+	card.add_child(_field_label("Password"))
+	var pw_row := HBoxContainer.new()
+	pw_row.add_theme_constant_override("separation", 4)
+	var pw := LineEdit.new()
+	pw.secret = true
+	pw.custom_minimum_size.y = 38
+	pw.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if _create_mode:
+		pw.placeholder_text = "8 or more characters"
+	pw_row.add_child(pw)
+	var show := _button("Show")
+	show.toggle_mode = true
+	show.custom_minimum_size = Vector2(72, 38)
+	show.focus_mode = Control.FOCUS_NONE
+	pw_row.add_child(show)
+	card.add_child(pw_row)
+	var confirm := LineEdit.new()
+	confirm.secret = true
+	confirm.custom_minimum_size.y = 38
+	if _create_mode:
+		card.add_child(_spacer(4))
+		card.add_child(_field_label("Password again"))
+		card.add_child(confirm)
+	show.toggled.connect(func(on: bool) -> void:
+		pw.secret = not on
+		confirm.secret = not on
+		show.text = "Hide" if on else "Show")
+	var err := UiStyle.label("", 14, UiStyle.ORANGE)
+	err.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	err.visible = false
+	card.add_child(_spacer(6))
+	card.add_child(err)
+	var go_b := _primary(_button("Create account" if _create_mode else "Sign in"))
+	card.add_child(go_b)
+	var say := func(t: String) -> void:
+		err.text = t
+		err.visible = t != ""
+	var go := func() -> void:
+		var n := name_edit.text.strip_edges()
+		var check := RegEx.create_from_string("^[A-Za-z0-9_-]{3,20}$")
+		if check.search(n) == null:
+			say.call("Rider name: 3-20 letters, numbers, _ or -.")
+			name_edit.grab_focus()
+			return
+		if pw.text.length() < (8 if _create_mode else 1):
+			say.call("Password: 8 or more characters." if _create_mode else "Type your password.")
+			pw.grab_focus()
+			return
+		if _create_mode and confirm.text != pw.text:
+			say.call("The two passwords don't match.")
+			confirm.grab_focus()
+			return
+		say.call("")
+		go_b.disabled = true
+		go_b.text = "Creating your account…" if _create_mode else "Signing in…"
+		var e: String = await Account.sign_in(self, n, pw.text, _create_mode)
+		if not is_instance_valid(go_b):
+			return
+		if e != "":
+			go_b.disabled = false
+			go_b.text = "Create account" if _create_mode else "Sign in"
+			say.call(e)
+			return
+		var created := _create_mode
+		_create_mode = false
+		if AccountSync.instance:
+			AccountSync.instance.sync()      # this account's outfit, level and XP
+		_update_account_tab()
+		_set_tabs_for_account()
+		_show_account()
+		_set_status(("Welcome, %s!" if created else "Signed in as %s.") % Account.user_name)
+	go_b.pressed.connect(go)
+	name_edit.text_submitted.connect(func(_t: String) -> void: pw.grab_focus())
+	pw.text_submitted.connect(func(_t: String) -> void:
+		if _create_mode:
+			confirm.grab_focus()
+		else:
+			go.call())
+	confirm.text_submitted.connect(func(_t: String) -> void: go.call())
+	name_edit.grab_focus.call_deferred()
+
+
+func _account_signed_in(card: VBoxContainer) -> void:
 	var who := HBoxContainer.new()
-	var n := UiStyle.label(Account.user_name, 22, Color.WHITE)
-	n.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	who.add_child(n)
+	who.add_theme_constant_override("separation", 12)
+	var badge := PanelContainer.new()
+	var bs := StyleBoxFlat.new()
+	bs.bg_color = UiStyle.ORANGE
+	bs.set_corner_radius_all(24)
+	badge.add_theme_stylebox_override("panel", bs)
+	badge.custom_minimum_size = Vector2(48, 48)
+	var letter := UiStyle.heading(Account.user_name.left(1).to_upper(), 26, Color.WHITE)
+	letter.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	letter.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	badge.add_child(letter)
+	who.add_child(badge)
+	var names := VBoxContainer.new()
+	names.add_theme_constant_override("separation", -2)
+	names.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	names.add_child(UiStyle.label(Account.user_name, 22, Color.WHITE))
+	var lv := UiStyle.label("Rider level %d" % Progress.level(), 13, UiStyle.DIM)
+	names.add_child(lv)
+	who.add_child(names)
 	var out := _button("Sign out")
-	out.custom_minimum_size.x = 140
+	out.custom_minimum_size = Vector2(120, 38)
+	out.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	out.pressed.connect(func() -> void:
+		out.disabled = true
+		if AccountSync.instance:
+			await AccountSync.instance.sync()     # the last of your XP goes along
 		await Account.sign_out(self)
 		_update_account_tab()
+		_set_tabs_for_account()
 		_show_account()
 		_set_status("Signed out."))
 	who.add_child(out)
-	_list.add_child(who)
-	_list.add_child(UiStyle.section("Change password"))
+	card.add_child(who)
+	if AccountSync.instance:
+		var saved := UiStyle.label("", 14, UiStyle.DIM)
+		saved.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		card.add_child(saved)
+		var show_saved := func() -> void:
+			saved.text = AccountSync.instance.status if AccountSync.instance else ""
+			lv.text = "Rider level %d" % Progress.level()
+		show_saved.call()
+		AccountSync.instance.status_changed.connect(show_saved)
+		saved.tree_exiting.connect(func() -> void:
+			if AccountSync.instance and AccountSync.instance.status_changed.is_connected(show_saved):
+				AccountSync.instance.status_changed.disconnect(show_saved))
+	card.add_child(UiStyle.section("Change password"))
+	card.add_child(_field_label("Current password"))
 	var old := LineEdit.new()
-	old.placeholder_text = "Current password"
 	old.secret = true
-	_list.add_child(old)
+	old.custom_minimum_size.y = 38
+	card.add_child(old)
+	card.add_child(_field_label("New password"))
 	var new := LineEdit.new()
-	new.placeholder_text = "New password (8+ characters)"
 	new.secret = true
-	_list.add_child(new)
+	new.placeholder_text = "8 or more characters"
+	new.custom_minimum_size.y = 38
+	card.add_child(new)
+	var msg := UiStyle.label("", 14, UiStyle.ORANGE)
+	msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	msg.visible = false
+	card.add_child(msg)
 	var change := _button("Change password")
-	change.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	change.custom_minimum_size.y = 38
 	change.pressed.connect(func() -> void:
+		if new.text.length() < 8:
+			msg.text = "New password: 8 or more characters."
+			msg.visible = true
+			return
+		change.disabled = true
 		var r := await _request(HTTPClient.METHOD_POST, "/api/me/password", {"old": old.text, "new": new.text})
+		if not is_instance_valid(change):
+			return
+		change.disabled = false
 		old.text = ""
 		new.text = ""
-		_set_status("Password changed. Your other devices are signed out." if r[0] else str(r[2].get("error", "error"))))
-	_list.add_child(change)
-	_list.add_child(UiStyle.section("Server"))
-	_list.add_child(server_row)
+		msg.text = "Password changed. Your other devices are signed out." if r[0] else str(r[2].get("error", "error"))
+		msg.add_theme_color_override("font_color", UiStyle.MOSS if r[0] else UiStyle.ORANGE)
+		msg.visible = true)
+	card.add_child(change)
+
+
+## The server address: tucked away (players never need it), one click to show.
+func _account_server(card: VBoxContainer) -> void:
+	card.add_child(_spacer(18))
+	var host := Account.server.replace("https://", "").replace("http://", "").trim_suffix("/")
+	var toggle := _button(("Server: %s   (hide)" if _server_open else "Server: %s   (change)") % host)
+	toggle.flat = true
+	toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	toggle.add_theme_color_override("font_color", UiStyle.DIM)
+	toggle.add_theme_font_size_override("font_size", 13)
+	toggle.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	toggle.pressed.connect(func() -> void:
+		_server_open = not _server_open
+		_show_account())
+	card.add_child(toggle)
+	if _server_open:
+		var server := LineEdit.new()
+		server.placeholder_text = "https://your-server.example.com"
+		server.text = Account.server
+		server.custom_minimum_size.y = 34
+		server.text_changed.connect(func(t: String) -> void: Account.set_server(t))
+		card.add_child(server)
+		card.add_child(_note("Only change this if you run your own server."))
+
+
+## Signed out on the Profile page: Friends / My posts only say "sign in first", so show just
+## the sign-in form (and its tab).
+func _set_tabs_for_account() -> void:
+	if _section != "profile":
+		return
+	var on := Account.signed_in()
+	(_tab_buttons["friends"] as Button).visible = on
+	(_tab_buttons["mine"] as Button).visible = on
+	(_tab_buttons["account"] as Button).visible = true
 
 
 # ================================================================== UI

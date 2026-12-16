@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loam: status</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  html, body { margin: 0; background: #000; color: #fff; font-family: "Source Code Pro", ui-monospace, Consolas, monospace; }
+  main { max-width: 760px; margin: 0 auto; padding: 56px 24px 80px; }
+  h1 { font-size: 28px; font-weight: 700; margin: 0 0 8px; }
+  .when { font-size: 13px; color: #aaa; margin: 0 0 32px; }
+  #now { font-size: 18px; font-weight: 600; line-height: 1.5; margin: 0 0 44px; }
+  h2 { font-size: 18px; font-weight: 700; margin: 0 0 14px; padding-top: 8px; border-top: 1px solid #fff; }
+  ul { list-style: none; margin: 0 0 44px; padding: 0; }
+  li { display: flex; gap: 14px; line-height: 1.6; font-size: 14px; margin-bottom: 6px; }
+  li b { flex: 0 0 76px; font-weight: 400; color: #aaa; }
+  li.doing b, li.doing span { color: #fff; font-weight: 700; }
+  li.done span { color: #aaa; }
+  a { color: #fff; }
+  .foot { font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Loam status</h1>
+  <p class="when" id="when">Loading</p>
+  <p id="now" aria-live="polite"></p>
+  <h2>This update</h2>
+  <ul id="steps"></ul>
+  <h2>Latest</h2>
+  <ul id="log"></ul>
+  <p class="foot"><a href="/">Play in browser</a> &nbsp; <a href="/download/">Download</a></p>
+</main>
+<script>
+  const el = id => document.getElementById(id);
+  const WORD = { done: "Done", doing: "Now", todo: "Next" };
+  function ago(t) {
+    const m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60));
+    if (m < 1) return "just now";
+    if (m < 60) return m + " min ago";
+    const h = Math.round(m / 60);
+    return h < 48 ? h + " h ago" : Math.round(h / 24) + " days ago";
+  }
+  function row(list, label, text, cls) {
+    const li = document.createElement("li"), b = document.createElement("b"), s = document.createElement("span");
+    b.textContent = label; s.textContent = text; if (cls) li.className = cls;
+    li.append(b, s); list.append(li);
+  }
+  async function load() {
+    try {
+      const r = await fetch("status.json?t=" + Date.now(), { cache: "no-store" });
+      if (!r.ok) throw 0;
+      const d = await r.json();
+      el("when").textContent = "Updated " + ago(d.updated) + (d.working ? "" : ". Not working on anything right now.");
+      el("now").textContent = d.now || "";
+      el("steps").replaceChildren(); el("log").replaceChildren();
+      for (const s of d.steps || []) row(el("steps"), WORD[s.state] || "", s.text, s.state);
+      for (const l of (d.log || []).slice().reverse())
+        row(el("log"), new Date(l.t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), l.text);
+    } catch (e) { el("when").textContent = "Can't load the status right now. Trying again soon."; }
+  }
+  load(); setInterval(load, 20000);
+</script>
+</body>
+</html>

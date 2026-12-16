@@ -1781,7 +1781,7 @@ func _delete_jump() -> void:
 
 
 ## Gap jump draft: the take-off speed that lands on the knuckle, from the lip angle, the gap
-## and the height difference (projectile: v² = g·D² / (2·cos²θ·(D·tanθ − Δh))).
+## and the height difference (Bike.flight_speed: the bike's own gravity in the air).
 func _gap_speed_text() -> String:
 	var items := _dirt_items()
 	if items.size() < 2:
@@ -1793,10 +1793,10 @@ func _gap_speed_text() -> String:
 	var d := _flat(knuckle - lip).length()
 	var dh := knuckle_y - lip_y
 	var th := deg_to_rad(float(items[0]["angle"]))
-	var den := 2.0 * pow(cos(th), 2.0) * (d * tan(th) - dh)
-	if den <= 0.0:
+	var lip_v := Bike.flight_speed(d, dh, th)
+	if is_inf(lip_v):
 		return "Too steep a step up for this lip angle: lower the landing or steepen the lip."
-	var v := sqrt(9.81 * d * d / den) * 3.6
+	var v := lip_v * 3.6
 	var note := "  (flat-ground pedalling tops out near 30 km/h: you'll need a drop-in)" if v > 30.0 else ""
 	return "Needs ~%d km/h at the lip to reach the knuckle (%.1f m gap).%s" % [roundi(v), d, note]
 

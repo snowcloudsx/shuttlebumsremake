@@ -81,13 +81,16 @@ func update(delta: float, eye: Vector3, bike_basis: Basis, vel: Vector3, terrain
 	if speed > 1.5:
 		var vn := vh / speed
 		side_dir = Vector3(-vn.z, 0.0, vn.x)
-	var sideways := smoothstep(0.35, 0.75, 1.0 - absf(b.x.dot(side_dir)))
+	# (only when it IS tipped over: an upright bike across the travel is a 360, and taking that for
+	# laid over turned the view up to the sky half way round)
+	var sideways := smoothstep(0.35, 0.75, 1.0 - absf(b.x.dot(side_dir))) * smoothstep(0.2, 0.35, 1.0 - b.y.y)
 	if sideways > 0.0 and speed > 1.5:
 		fwd_h = fwd_h.slerp(vh / speed, sideways) if fwd_h.dot(vh / speed) > -0.95 else vh / speed
 	# travel direction, falling back to where the bike points when slow or rolling backwards
 	var travel := fwd_h
-	if speed > 1.5 and vh.normalized().dot(fwd_h) > -0.3:
-		travel = fwd_h.slerp(vh.normalized(), smoothstep(1.5, 4.0, speed))
+	var along := vh.normalized().dot(fwd_h) if speed > 1.5 else 0.0
+	if along > 0.3:                  # (further round than that is a 360: the head goes with the bike)
+		travel = fwd_h.slerp(vh.normalized(), smoothstep(1.5, 4.0, speed) * smoothstep(0.3, 0.7, along))
 	var h := atan2(-travel.x, -travel.z)
 	if not _ready:
 		_heading = h
@@ -118,7 +121,7 @@ func update(delta: float, eye: Vector3, bike_basis: Basis, vel: Vector3, terrain
 		var airborne := eye.y - ground_here > 2.3
 		if airborne:
 			# in the air the head finds the landing: where the fall meets the ground
-			var fall := eye.y + vel.y * t - 4.9 * t * t - 1.6
+			var fall := eye.y + vel.y * t - 0.5 * Bike.air_gravity(vel.y - 5.0 * t) * t * t - 1.6
 			gy = minf(gy, fall) if fall > gy else gy
 		look_pitch = atan2(gy - eye.y, maxf(Vector2(ahead.x - eye.x, ahead.z - eye.z).length(), 0.5))
 	# Pitch: look_pitch is where the eyes look (the lip on a jump face, the landing in the air).

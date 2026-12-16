@@ -203,6 +203,7 @@ class TimelineBar extends Control:
 	signal seek(t: float)
 	signal key_moved(index: int, t: float)     # a keyframe diamond dragged (index into RideReplay._keys)
 	signal key_drag_done
+	signal key_clicked(index: int)             # clicked, not dragged
 	signal key_menu(index: int, at: Vector2)
 	var total := 1.0
 	var playhead := 0.0
@@ -256,6 +257,8 @@ class TimelineBar extends Control:
 			elif _key_drag >= 0:
 				if _key_dragged:
 					key_drag_done.emit()
+				else:
+					key_clicked.emit(_key_drag)
 				_key_drag = -1
 				accept_event()
 				return
@@ -428,6 +431,10 @@ var _popup_pos := Vector2.ZERO             # where a popup opens when no button 
 var _pilot_hint: Label
 var _last_event := Vector2i(-1, -1)        # run, frame of the last audio / dust event played
 var _scrub := 0.0
+var _trig_scrub := false                   # ... by the triggers
+var _zoom_v := 0.0                         # controller zoom now, -1 out .. 1 in (eased)
+var _zoom_step := 0.0                      # s until a fixed lens steps again
+var _zoom_key := false                     # a keyframe is being zoomed (one undo for the whole pull)
 var _hide_ui := false
 var _recording := false                    # "Download video" is playing the clip into the recorder
 var _rec_tail := 0.0
@@ -435,10 +442,18 @@ var _rec_hide_was := false
 var _cam_continuous := false
 var _shots := ReplayShots.new()
 var _keys: Array = []                      # camera keyframes [{t, mode, pos, rot, fov}] sorted by t
-var _key_mode := ReplayShots.Key.TRACK
+var _key_mode := ReplayShots.Key.FIXED
 var _subject := Vector3.ZERO
 var _free_xf := Transform3D()
 var _free_fov := 60.0
+# flying on the Keyframes camera: off the keyframed path, from where it was, until it's saved in a
+# keyframe or the timeline moves on (_key_fly_start). Borrows the free cam's place meanwhile.
+var _key_fly := false
+var _peek_t := -1.0                        # looking through a keyframe here, whatever camera the cuts say
+var _key_fly_t := 0.0
+var _key_fly_keep := []                    # the free cam's own [place, zoom]
+var _bump_ms := 0                          # a bumper went down on the Keyframes camera (held: up / down)
+const BUMP_HOLD := 200                     # ms
 var _loop := false
 var _bars := false
 var _handheld := true
@@ -588,7 +603,7 @@ func record(delta: float, ragdoll: Ragdoll) -> void:
 	frame.speed = bike.speed
 	frame.crashed = bike.is_crashed
 	frame.steer = bike.in_steer
-	frame.steer_y = bike.in_brake - bike.in_throttle
+	frame.steer_y = bike.brake_level() - bike.in_throttle
 	frame.body = bike.in_whip
 	frame.body_y = bike.in_pitch
 	frame.susp = bike.suspension_travel()
@@ -809,6 +824,7 @@ func close() -> void:
 		_cancel_render()
 	_render_box.hide()
 	_set_pilot(false)
+	_key_fly_end()
 	_look_layer.hide()
 	_use_buffer(false)
 	active = false
@@ -1006,6 +1022,8 @@ func _in_slow(t: float) -> bool:
 ## from its first block on the timeline's camera track) starts it, and only cuts inside the clip
 ## change it; without one (or use_clip false) the cuts before t decide, else the base camera.
 func _camera_at(t: float, use_clip := true) -> int:
+	if use_clip and _peek_t >= 0.0 and not _playing and absf(t - _peek_t) < 0.001:
+		return CAM_KEYS
 	var clip_cam := -1
 	var a := -INF
 	if use_clip and _seg >= 0 and _seg < _seq.size():
@@ -1054,10 +1072,15 @@ func _process(delta: float) -> void:
 		_rec_tail -= delta
 		if _rec_tail <= 0.0:
 			_stop_video(false)
-	if _camera_at(_playhead) in [CAM_FREE, CAM_WALK] and not _menu.visible and not _saved.visible:
+	if _peek_t >= 0.0 and (_playing or absf(_playhead - _peek_t) > 0.001):
+		_peek_t = -1.0
+	_key_fly_check()
+	if _camera_at(_playhead) in [CAM_FREE, CAM_WALK, CAM_KEYS] and not _menu.visible and not _saved.visible \
+			and not _render_box.visible and not (_recording and _camera_at(_playhead) == CAM_KEYS):
 		_fly_free(delta)
 	elif _pilot:
 		_set_pilot(false)
+	_pad_zoom(delta)
 	if absf(_scrub) > 0.01:
 		_playing = false
 		_seek_prog(_prog() + _scrub * delta * 3.0, true)
@@ -1212,7 +1235,8 @@ func _place_camera(mode: int, crashed: bool, delta: float) -> void:
 		7:
 			shot = _shots.pan_follow(t, subject)
 		CAM_KEYS:
-			shot = _shots.keyframed(_keys, t, _shots.steady_subject(t))
+			shot = {"xf": _free_xf, "fov": _free_fov} if _key_fly \
+				else _shots.keyframed(_keys, t, _shots.steady_subject(t))
 		CAM_FREE:
 			shot = {"xf": _free_xf, "fov": _free_fov}
 		CAM_WALK:
@@ -1227,7 +1251,7 @@ func _place_camera(mode: int, crashed: bool, delta: float) -> void:
 	if shot.is_empty():
 		shot = _shots.chase(t, subject)
 	var xf: Transform3D = shot.xf
-	if (_handheld and mode in [1, 2, 5, 6, 7, CAM_KEYS, CAM_ORBIT, CAM_WALK]) or mode == CAM_VX:
+	if (_handheld and not (_key_fly and mode == CAM_KEYS) and mode in [1, 2, 5, 6, 7, CAM_KEYS, CAM_ORBIT, CAM_WALK]) or mode == CAM_VX:
 		xf.basis = xf.basis * _shake(t, 0.5 if mode == 5 else (1.6 if mode in [CAM_WALK, CAM_VX] else 1.0))
 	_camera.near = 0.05
 	_camera.global_transform = xf
@@ -1246,7 +1270,7 @@ func _shake(t: float, amount: float) -> Basis:
 ## Free / walk camera. Tab (or holding the right mouse button) takes control: the mouse looks,
 ## W A S D move, Q E down / up (free cam), Shift fast, Ctrl or Alt slow and precise, the wheel
 ## zooms. Moves ease in and out, so keyframed shots come out smooth. On a pad the left stick
-## moves and the right stick looks. Walk keeps you on your feet at eye height.
+## moves, the right stick looks and the triggers zoom (_pad_zoom). Walk keeps you on your feet at eye height.
 func _fly_free(delta: float) -> void:
 	var walk := _camera_at(_playhead) == CAM_WALK
 	var move := Vector3.ZERO
@@ -1260,10 +1284,19 @@ func _fly_free(delta: float) -> void:
 	for pad in Input.get_connected_joypads():
 		var l := Pad.stick(pad, JOY_AXIS_LEFT_X)
 		var r := Pad.stick(pad, JOY_AXIS_RIGHT_X)
+		if _camera_at(_playhead) == CAM_KEYS and (_bump_ms == 0 or Time.get_ticks_msec() - _bump_ms < BUMP_HOLD):
+			move += Vector3(l.x, 0.0, l.y)      # (a tapped bumper changes the camera)
+			look += r * 2.2 * delta
+			continue
 		var updown := float(Input.is_joy_button_pressed(pad, JOY_BUTTON_RIGHT_SHOULDER)) \
 			- float(Input.is_joy_button_pressed(pad, JOY_BUTTON_LEFT_SHOULDER))
 		move += Vector3(l.x, updown if not walk else 0.0, l.y)
 		look += r * 2.2 * delta
+	if _camera_at(_playhead) == CAM_KEYS and not _key_fly:
+		if not _pilot and move == Vector3.ZERO and look == Vector2.ZERO:
+			_free_vel = Vector3.ZERO
+			return
+		_key_fly_start()
 	var fine := Input.is_physical_key_pressed(KEY_CTRL) or Input.is_physical_key_pressed(KEY_ALT)
 	var fast := Input.is_physical_key_pressed(KEY_SHIFT)
 	var speed := (4.0 if walk else 9.0) * (2.5 if fast else 1.0) * (0.2 if fine else 1.0)
@@ -1289,6 +1322,111 @@ func _fly_free(delta: float) -> void:
 		_walk_phase += delta * stride * 2.2
 	if look != Vector2.ZERO:
 		_turn_free(look * (0.35 if fine else 1.0))
+
+
+## Off the keyframed path from here: the view becomes yours to move. F / X saves it in a keyframe.
+func _key_fly_start() -> void:
+	if _key_fly or _camera_at(_playhead) != CAM_KEYS:
+		return
+	if not _keys.is_empty():
+		_set_playing(false)
+	var xf := _camera.global_transform
+	var fov := _camera.fov
+	if not _keys.is_empty():
+		var shot := _shots.keyframed(_keys, _playhead, _shots.steady_subject(_playhead))
+		xf = shot.xf                       # (without the handheld shake, or the lens)
+		fov = shot.fov
+	_key_fly_keep = [_free_xf, _free_fov]
+	var e := xf.basis.get_euler()
+	_free_xf = Transform3D(Basis.from_euler(Vector3(e.x, e.y, 0.0)), xf.origin)
+	_free_fov = clampf(fov, 6.0, 100.0)
+	_free_vel = Vector3.ZERO
+	_key_fly = true
+	_key_fly_t = _playhead
+
+
+func _key_fly_end() -> void:
+	if not _key_fly:
+		return
+	_key_fly = false
+	_free_xf = _key_fly_keep[0]
+	_free_fov = _key_fly_keep[1]
+	_free_vel = Vector3.ZERO
+
+
+## Back on the keyframes once the video plays or moves (with none yet, the view stays yours).
+func _key_fly_check() -> void:
+	if not _key_fly:
+		return
+	var moved := _playing or absf(_playhead - _key_fly_t) > 0.001
+	if _camera_at(_playhead) != CAM_KEYS or (moved and not _keys.is_empty()):
+		if _playing and _pilot:
+			_set_pilot(false)
+		_key_fly_end()
+
+
+## The cameras the triggers zoom (on the others they move along the timeline).
+func _zoomable() -> bool:
+	return _camera_at(_playhead) in [CAM_FREE, CAM_WALK, CAM_KEYS]
+
+
+## Controller zoom: right trigger in, left trigger out, the further the faster. The free and walk
+## cameras zoom themselves (X then keeps it in a keyframe); on the Keyframes camera it's the
+## keyframe at the playhead that zooms (or the one close by: it goes to it first), or your view while
+## you're flying or there's no keyframe near.
+func _pad_zoom(delta: float) -> void:
+	var want := 0.0
+	if _zoomable() and not (_menu.visible or _saved.visible or _render_box.visible or _recording):
+		for pad in Input.get_connected_joypads():
+			want += Pad.steady("%d:rt" % pad, Vector2(Input.get_joy_axis(pad, JOY_AXIS_TRIGGER_RIGHT), 0.0)).x \
+				- Pad.steady("%d:lt" % pad, Vector2(Input.get_joy_axis(pad, JOY_AXIS_TRIGGER_LEFT), 0.0)).x
+	want = clampf(want, -1.0, 1.0)
+	_zoom_v = lerpf(_zoom_v, want, 1.0 - exp(-delta * 9.0))
+	_zoom_step = maxf(_zoom_step - delta, 0.0)
+	if want == 0.0 and absf(_zoom_v) < 0.01:
+		_zoom_v = 0.0
+		_zoom_step = 0.0
+		_zoom_key = false
+		return
+	if not _zoomable():
+		return
+	if _lens_is_focal():
+		# a fixed lens: the next one, again every so often while held
+		if want != 0.0 and _zoom_step <= 0.0:
+			_zoom_step = 0.35
+			_set_lens(clampi(_lens_i + (1 if want > 0.0 else -1), LENS_FOCAL_FIRST, LENS_FOCAL_LAST), true)
+		return
+	if _lens_i in [LENS_FISHEYE, LENS_VX]:
+		if want != 0.0:
+			_toast_show("The %s lens doesn't zoom · pick another in Lens & look" % LENSES[_lens_i])
+		return
+	var pull := exp(-_zoom_v * 1.2 * delta)
+	if _camera_at(_playhead) != CAM_KEYS or _key_fly:
+		_free_fov = clampf(_free_fov * pull, 6.0, 100.0)
+		return
+	if not _zoom_key:
+		if want == 0.0:
+			return
+		var near := -1
+		for i in _keys.size():
+			if absf(float(_keys[i].t) - _playhead) < (0.5 if near < 0 else absf(float(_keys[near].t) - _playhead)):
+				near = i
+		if near < 0:
+			_key_fly_start()                   # no keyframe here: the view zooms, to be saved as one
+			return
+		_set_playing(false)
+		if absf(float(_keys[near].t) - _playhead) > 0.001:
+			for q: float in _to_prog(float(_keys[near].t)):
+				_seek_prog(q, true)
+				break
+		_push_undo()
+		_zoom_key = true
+		_select("key", near)
+	if _sel_kind != "key" or _sel_i < 0 or _sel_i >= _keys.size():
+		_zoom_key = false
+		return
+	_keys[_sel_i].fov = clampf(float(_keys[_sel_i].fov) * pull, 6.0, 100.0)
+	_toast_show("Keyframe %d · zoom %d°" % [_sel_i + 1, roundi(float(_keys[_sel_i].fov))])
 
 
 func _turn_free(look: Vector2) -> void:
@@ -1527,6 +1665,7 @@ func _build_editor(col: VBoxContainer) -> void:
 	_timeline.cam_clicked.connect(_cam_block_clicked)
 	_timeline.key_moved.connect(_key_dragged)
 	_timeline.key_drag_done.connect(_key_drag_finished)
+	_timeline.key_clicked.connect(_go_to_key)
 	_timeline.key_menu.connect(_key_menu)
 	_inspector = HFlowContainer.new()
 	_inspector.add_theme_constant_override("h_separation", 5)
@@ -1822,7 +1961,7 @@ func _sync_inspector() -> void:
 			Callable(), "", _inspector)
 		ib.pressed.connect(func() -> void:
 			_popup_list(ReplayShots.INTO_NAMES, int(k.get("into", 0)), ib, func(m: int) -> void: _set_key_into(ki, m)))
-		_tool_button("Update to this view", "Moves this keyframe's camera to what the camera shows now (line it up with Fly cam first)",
+		_tool_button("Update to this view", "Moves this keyframe's camera to what the camera shows now (fly there first: Tab, or the sticks)",
 			func() -> void: _update_key(ki), "", _inspector)
 		_tool_button("‹ Key", "The keyframe before", func() -> void: _goto_key(-1), "", _inspector)
 		_tool_button("Key ›", "The keyframe after", func() -> void: _goto_key(1), "", _inspector)
@@ -2043,7 +2182,12 @@ func _update_titles(rect: Rect2) -> void:
 ## A keyframe from what the camera shows now. Track keys stay where they are and turn to follow
 ## the rider; follow keys ride along with them; fixed keys don't move at all.
 func _add_key() -> void:
-	var key := _shots.make_key(_playhead, _key_mode, _camera.global_transform, _camera.fov, _shots.steady_subject(_playhead))
+	var mode := _key_mode
+	if _key_fly:
+		for k: Dictionary in _keys:
+			if absf(k.t - _playhead) <= 0.05:
+				mode = int(k.mode)         # flown off a keyframe and saved back: it keeps its type
+	var key := _shots.make_key(_playhead, mode, _camera.global_transform, _camera.fov, _shots.steady_subject(_playhead))
 	_push_undo()
 	var replaced := _keys.any(func(k: Dictionary) -> bool: return absf(k.t - _playhead) <= 0.05)
 	for k: Dictionary in _keys:
@@ -2053,7 +2197,8 @@ func _add_key() -> void:
 	_keys.append(key)
 	_keys.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.t < b.t)
 	var hint := "" if _camera_i == CAM_KEYS else " · camera “Keyframes” plays the move"
-	_toast_show("Keyframe %d %s· %s%s" % [_keys.find(key) + 1, "updated " if replaced else "", ReplayShots.KEY_NAMES[_key_mode], hint])
+	_toast_show("Keyframe %d %s· %s%s" % [_keys.find(key) + 1, "updated " if replaced else "", ReplayShots.KEY_NAMES[mode], hint])
+	_key_fly_end()
 	_refresh_bar()
 
 
@@ -2100,8 +2245,6 @@ func _key_menu(i: int, at: Vector2) -> void:
 	if i < 0 or i >= _keys.size():
 		return
 	_select("key", i)
-	if _camera_i == CAM_FREE:
-		_fly_to_key(i)
 	_refresh_bar()
 	var pm := PopupMenu.new()
 	pm.add_theme_font_override("font", UiStyle.bold_font())
@@ -2124,10 +2267,7 @@ func _key_menu(i: int, at: Vector2) -> void:
 		elif id < 10:
 			_set_key_mode(i, id)
 		elif id == 10:
-			for q: float in _to_prog(float(_keys[i].t)):
-				_set_playing(false)
-				_seek_prog(q)
-				break
+			_go_to_key(i)
 		elif id == 11:
 			_update_key(i)
 		elif id == 12:
@@ -2168,6 +2308,7 @@ func _update_key(i: int) -> void:
 		nk["into"] = k.into
 	_keys[i] = nk
 	_select("key", i)
+	_key_fly_end()
 	_toast_show("Keyframe %d updated to this view" % (i + 1))
 	_refresh_bar()
 
@@ -2181,6 +2322,34 @@ func _set_key_into(i: int, v: int) -> void:
 	_select("key", i)
 	_toast_show("Keyframe %d · %s%s" % [i + 1, ReplayShots.INTO_NAMES[v],
 		" (cuts here from the keyframe before)" if v == ReplayShots.Into.INSTANT else ""])
+	_refresh_bar()
+
+
+## A keyframe clicked: to its moment, standing exactly where its camera is. On the Free cam you stand
+## there with the Free cam, else the Keyframes camera takes over (where cuts or the clip pick the
+## camera: only to look, until the timeline moves; the edit stays as it is).
+func _go_to_key(i: int) -> void:
+	if i < 0 or i >= _keys.size():
+		return
+	_key_fly_end()
+	_set_playing(false)
+	_select("key", i)
+	var at := _to_prog(float(_keys[i].t))
+	if at.is_empty():
+		_toast_show("Keyframe %d is in a part that's cut out" % (i + 1))
+		return
+	_peek_t = -1.0
+	_seek_prog(at[0])
+	if _camera_at(_playhead) == CAM_FREE:
+		_fly_to_key(i)
+	else:
+		if _camera_at(_playhead) != CAM_KEYS and (not _director or _cuts.is_empty()):
+			_set_camera(CAM_KEYS)
+		if _camera_at(_playhead) != CAM_KEYS:
+			_peek_t = _playhead
+		_toast_show("At keyframe %d · %s" % [i + 1, "fly to adjust, X saves it" if Input.get_connected_joypads().size() > 0
+			else "Tab to fly and adjust, F saves it"])
+	_apply_frame(0.0)
 	_refresh_bar()
 
 
@@ -2390,6 +2559,7 @@ func _undo_edit() -> void:
 	if _undo.is_empty():
 		_toast_show("Nothing to undo")
 		return
+	_key_fly_end()
 	var u: Dictionary = _undo.pop_back()
 	_cuts = u.cuts
 	_slow = u.slow
@@ -2608,7 +2778,7 @@ func _input(event: InputEvent) -> void:
 		return
 	# free / walk camera: Tab flies it (Tab or Esc gives the mouse back); holding the right mouse
 	# button does the same until it's let go. Tab on another camera starts a free cam from it.
-	var steerable := _camera_at(_playhead) in [CAM_FREE, CAM_WALK]
+	var steerable := _camera_at(_playhead) in [CAM_FREE, CAM_WALK, CAM_KEYS]
 	if _is(event, KEY_TAB, JOY_BUTTON_INVALID):
 		if _pilot:
 			_set_pilot(false)
@@ -2666,7 +2836,12 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventJoypadButton and event.button_index in [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER]:
-		if event.pressed and _camera_at(_playhead) != CAM_FREE:
+		var tapped: bool = not event.pressed and _bump_ms > 0 and Time.get_ticks_msec() - _bump_ms < BUMP_HOLD
+		if event.pressed and _camera_at(_playhead) == CAM_KEYS:
+			_bump_ms = Time.get_ticks_msec()        # held: up / down, tapped: the next camera
+		else:
+			_bump_ms = 0
+		if tapped or event.pressed and _camera_at(_playhead) not in [CAM_FREE, CAM_KEYS]:
 			_set_camera(wrapi(_camera_i + (1 if event.button_index == JOY_BUTTON_RIGHT_SHOULDER else -1), 0, CAMERAS.size()))
 		get_viewport().set_input_as_handled()      # on the free cam they're held to fly up / down (_fly_free)
 		return
@@ -2740,7 +2915,10 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventJoypadMotion and event.axis in [JOY_AXIS_TRIGGER_LEFT, JOY_AXIS_TRIGGER_RIGHT]:
 		var l: float = Input.get_joy_axis(event.device, JOY_AXIS_TRIGGER_LEFT)
 		var r: float = Input.get_joy_axis(event.device, JOY_AXIS_TRIGGER_RIGHT)
-		_scrub = (r - l) * 3.0 if absf(r - l) > 0.1 else 0.0
+		var turn := (r - l) * 3.0 if absf(r - l) > 0.1 and not _zoomable() else 0.0      # (else _pad_zoom)
+		if turn != 0.0 or _trig_scrub:
+			_scrub = turn
+		_trig_scrub = turn != 0.0
 	else:
 		handled = false
 	if handled:
@@ -2770,6 +2948,8 @@ func _set_playing(on: bool) -> void:
 
 
 func _set_camera(i: int) -> void:
+	_key_fly_end()
+	_peek_t = -1.0
 	if i in [CAM_FREE, CAM_WALK] and _camera_at(_playhead) not in [CAM_FREE, CAM_WALK]:
 		# the free / walk camera starts from whatever was on screen
 		_free_xf = _camera.global_transform
@@ -2784,7 +2964,7 @@ func _set_camera(i: int) -> void:
 	elif i == CAM_WALK:
 		_toast_show("Walk · Tab to walk (W A S D, Shift run, Ctrl slow, wheel zoom) · F keyframe")
 	elif i == CAM_KEYS and _keys.is_empty():
-		_toast_show("No keyframes yet · line up a shot (Free cam or any camera) and press F")
+		_toast_show("No keyframes yet · fly to a shot (Tab, or the sticks) and press %s" % ("X" if Input.get_connected_joypads().size() > 0 else "F"))
 	if i == CAM_VX and _camera_i != CAM_VX:
 		if _lens_i == 0:
 			_set_lens(LENS_VX)
@@ -2996,7 +3176,7 @@ func _open_menu(page := "main", focus := "") -> void:
 		_menu_box.add_child(foot)
 		add.call(foot, "Edit the map from here", _edit_here, "edit")
 		add.call(foot, "Exit replay", close, "exit")
-		var keys := _label("Space play  ·  ← → scrub  ·  J L jumps  ·  C camera  ·  Tab fly / walk the free cam  ·  X camera cut  ·  "
+		var keys := _label("Space play  ·  ← → scrub  ·  J L jumps  ·  C camera  ·  Tab fly / walk the camera (Free cam, Walk, Keyframes)  ·  X camera cut  ·  "
 			+ "T timeline editor  ·  E split clip  ·  [ ] mark in / out, Enter keeps that part  ·  R cut out a section  ·  Shift+T title  ·  "
 			+ "S slow-mo  ·  F keyframe (Shift+F type)  ·  Delete the selected clip / title, or the edit at the playhead  ·  Ctrl+Z undo  ·  "
 			+ "G look  ·  N lens  ·  , . frame  ·  ↑ ↓ speed  ·  O loop  ·  B bars  ·  P photo  ·  V video  ·  H hide UI", 12, DIM)
@@ -3209,9 +3389,10 @@ func _start_render(out: String) -> void:
 	cfg.set_value("view", "line", _show_line)
 	cfg.set_value("view", "director", _director)
 	cfg.set_value("view", "rate", _rate_i)
-	cfg.set_value("view", "camera", _camera_i)
-	cfg.set_value("view", "free_xf", _free_xf)
-	cfg.set_value("view", "free_fov", _free_fov)
+	var own_view := _key_fly and _keys.is_empty()      # flown on the Keyframes camera, no keys yet: films from there
+	cfg.set_value("view", "camera", CAM_FREE if own_view else _camera_i)
+	cfg.set_value("view", "free_xf", _key_fly_keep[0] if _key_fly and not own_view else _free_xf)
+	cfg.set_value("view", "free_fov", _key_fly_keep[1] if _key_fly and not own_view else _free_fov)
 	cfg.save(RENDER_DIR.path_join("job.cfg"))
 	var args := PackedStringArray()
 	if OS.has_feature("editor"):
@@ -3816,12 +3997,17 @@ func _update_ui() -> void:
 	_bar.queue_redraw()
 	_update_hints()
 	_sync_tools()
-	_pilot_hint.visible = cam in [CAM_FREE, CAM_WALK]
+	_pilot_hint.visible = cam in [CAM_FREE, CAM_WALK, CAM_KEYS]
 	if _pilot_hint.visible:
 		_pilot_hint.text = ("%s · W A S D %s · Shift fast · Ctrl precise · wheel %s · F keyframe · Tab done" % [
 			"WALKING" if cam == CAM_WALK else "FLYING", "walk" if cam == CAM_WALK else "move, Q E down / up",
 			"lens" if _lens_is_focal() else "zoom"]) if _pilot else "Tab (or hold right mouse) to %s the camera" % [
 			"walk" if cam == CAM_WALK else "fly"]
+		if cam == CAM_KEYS and not _pilot and Input.get_connected_joypads().size() > 0:
+			_pilot_hint.text = "Sticks (or Tab) fly the camera"
+		if _key_fly and not _pilot:
+			_pilot_hint.text = "Your view · %s saves it as a keyframe" % ("X" if Input.get_connected_joypads().size() > 0 else "F") \
+				+ (" · play or move along the timeline to go back" if not _keys.is_empty() else "")
 
 
 ## The thin timeline and the editor's tracks, in video time (clip after clip).
@@ -3965,8 +4151,10 @@ func _update_hints() -> void:
 	var list: Array
 	if pad:
 		var free := _camera_at(_playhead) == CAM_FREE
+		var keyed := _camera_at(_playhead) == CAM_KEYS
 		list = [["Start", "Pause" if _playing else "Play"], ["D-pad ← →", "Move along the timeline"], ["D-pad ↑ ↓", "Speed"],
-			["LB RB", "Camera down / up" if free else "Camera"], ["X", "Keyframe"], ["B", "Cut"], ["Y", "Slow-mo"], ["View", "Menu"]]
+			["LB RB", "Camera down / up" if free else ("Hold: down / up · tap: camera" if keyed else "Camera")],
+			["LT RT", "Zoom out / in" if _zoomable() else "Scrub"], ["X", "Keyframe"], ["B", "Cut"], ["Y", "Slow-mo"], ["View", "Menu"]]
 	else:
 		list = [["Click / drag", "the timeline to move"], ["← →", "Scrub (Shift faster)"], [", .", "Frame by frame"],
 			["H", "Hide UI"], ["Esc", "Menu · all keys"]]
@@ -4189,6 +4377,7 @@ func _build_overlay() -> void:
 		_seek_prog(t, true))
 	_bar.key_moved.connect(_key_dragged)
 	_bar.key_drag_done.connect(_key_drag_finished)
+	_bar.key_clicked.connect(_go_to_key)
 	_bar.key_menu.connect(_key_menu)
 	col.add_child(_bar)
 	_build_editor(col)
@@ -4436,7 +4625,7 @@ func _toggle_fly() -> void:
 	if _pilot:
 		_set_pilot(false)
 		return
-	if _camera_at(_playhead) not in [CAM_FREE, CAM_WALK]:
+	if _camera_at(_playhead) not in [CAM_FREE, CAM_WALK, CAM_KEYS]:
 		_set_camera(CAM_FREE)
 	_set_pilot(true)
 

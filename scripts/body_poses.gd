@@ -89,7 +89,6 @@ const STANCE_LOOK := {"elbow_out_l": 50.0, "elbow_out_r": 50.0, "knee_out_l": 15
 
 ## settings toggles ("WHIPS IN THE AIR")
 static var use_whips_in_air := true
-static var start_on_lip := false
 
 static var _values := {}     # pose id -> {param -> float}
 static var _loaded := false
@@ -207,13 +206,46 @@ static func blend(stick: Vector2, state: String) -> Dictionary:
 	return out
 
 
+## Everything changed from stock, as plain data (Movesets saves and shares it).
+static func export_values() -> Dictionary:
+	_ensure_loaded()
+	return _values.duplicate(true)
+
+
+static func import_values(v: Dictionary, whips := true) -> void:
+	_ensure_loaded()
+	_values = clean_values(v)
+	use_whips_in_air = whips
+	revision += 1
+	save()
+
+
+## Only poses and params that exist, inside their limits.
+static func clean_values(v: Variant) -> Dictionary:
+	var out := {}
+	if v is not Dictionary:
+		return out
+	for p: Array in POSES:
+		var src: Variant = v.get(p[0])
+		if src is not Dictionary:
+			continue
+		var one := {}
+		for k: String in PHYSICS.keys() + LOOK.keys():
+			var x: Variant = src.get(k)
+			if x is int or (x is float and is_finite(x)):
+				one[k] = clampf(float(x), param_info(k)[0], param_info(k)[1])
+		if not one.is_empty():
+			out[p[0]] = one
+	return out
+
+
 static func save() -> void:
+	Movesets.capture()
 	var cf := ConfigFile.new()
 	for id: String in _values:
 		for p: String in _values[id]:
 			cf.set_value(id, p, _values[id][p])
 	cf.set_value("settings", "use_whips_in_air", use_whips_in_air)
-	cf.set_value("settings", "start_on_lip", start_on_lip)
 	cf.save(SAVE_PATH)
 
 
@@ -232,4 +264,3 @@ static func _ensure_loaded() -> void:
 			if PHYSICS.has(p) or LOOK.has(p):
 				_values[id][p] = float(cf.get_value(id, p))
 	use_whips_in_air = bool(cf.get_value("settings", "use_whips_in_air", true))
-	start_on_lip = bool(cf.get_value("settings", "start_on_lip", false))

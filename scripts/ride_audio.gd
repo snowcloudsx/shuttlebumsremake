@@ -37,6 +37,7 @@ var _rotor: AudioStreamPlayer3D
 var _touchdown: AudioStreamPlayer3D
 var _bottom_out: AudioStreamPlayer3D
 var _crash: AudioStreamPlayer3D
+var _crash_streams := {}         # CrashAudio's sounds (made here at startup, not at the crash)
 var _wind: AudioStreamPlayer
 var _dirt: Array[AudioStreamPlayer3D] = []
 var _grass: Array[AudioStreamPlayer3D] = []
@@ -74,6 +75,8 @@ func _ready() -> void:
 	_touchdown.unit_size = 8.5
 	_bottom_out = _source(SoundBank.make("bottom_out", 0.37))
 	_crash = _source(SoundBank.make("crash", 0.83))
+	_crash_streams = {"thud": SoundBank.make("body_thud", 0.42), "clank": SoundBank.make("clank", 0.6),
+		"slide": SoundBank.make("body_slide", 2.2, true)}
 	_wind = AudioStreamPlayer.new()
 	_wind.stream = SoundBank.make("wind", 9.0, true)
 	_wind.volume_db = QUIET
@@ -142,7 +145,7 @@ func _read_bike(frame: Frame) -> void:
 	frame.hub_rate = maxf(bike.rear_wheel_rate(), 0.0)
 	frame.drive = bike.in_throttle if bike.grounded[0] and not bike.is_crashed else 0.0
 	frame.air = not (bike.grounded[0] or bike.grounded[1])
-	frame.brake = bike.in_brake if not bike.is_crashed else 0.0
+	frame.brake = bike.brake_level() if not bike.is_crashed else 0.0
 	frame.roll = bike.contact_speed
 	frame.slip = bike.contact_skid
 	frame.roughness = bike.contact_roughness
@@ -269,6 +272,16 @@ func play_events(frame: Frame, rate: float) -> void:
 			_play_hit(_bottom_out, contact, lerpf(0.16, 0.42, strength), playback_pitch)
 	if frame.crashed:
 		_play_hit(_crash, frame.crank, 0.80, playback_pitch)
+
+
+## The rest of a crash: the body tumbling and sliding, the bike clattering (main.gd, as the ragdoll
+## is made). It lives on the ragdoll, so it stops when the rider is reset.
+func crash_audio(ragdoll: Ragdoll) -> void:
+	if volume <= 0.0 or _crash_streams.is_empty():
+		return
+	var ca := CrashAudio.new()
+	ragdoll.add_child(ca)
+	ca.setup(ragdoll, bike, _crash_streams, volume)
 
 
 func _source(stream: AudioStreamWAV) -> AudioStreamPlayer3D:

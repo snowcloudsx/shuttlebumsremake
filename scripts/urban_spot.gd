@@ -55,7 +55,7 @@ const CATALOG := {
 	"barrier": ["Jersey barrier", "Street", {"len": [4.0, 2.0, 12.0, 0.5, "Length"]}],
 	"curb": ["Curb", "Street", {"len": [6.0, 1.0, 20.0, 0.5, "Length"], "h": [0.15, 0.08, 0.3, 0.01, "Height"]}],
 	"kicker": ["Kicker", "Wood", {"h": [0.6, 0.2, 2.0, 0.05, "Height"], "len": [1.4, 0.6, 4.0, 0.1, "Length"], "w": [1.6, 0.8, 6.0, 0.2, "Width"]}],
-	"quarter": ["Quarter pipe", "Wood", {"h": [1.6, 0.5, 3.5, 0.1, "Height"], "r": [2.0, 1.0, 4.0, 0.1, "Radius"], "w": [4.0, 1.2, 12.0, 0.4, "Width"], "deck": [1.2, 0.6, 3.0, 0.1, "Deck"]}],
+	"quarter": ["Quarter pipe", "Wood", {"h": [1.6, 0.5, 3.5, 0.1, "Height"], "rad": [2.0, 1.0, 4.0, 0.1, "Radius"], "w": [4.0, 1.2, 12.0, 0.4, "Width"], "deck": [1.2, 0.6, 3.0, 0.1, "Deck"]}],
 	"funbox": ["Fun box", "Wood", {"h": [0.6, 0.3, 1.5, 0.05, "Height"], "top": [2.4, 0.6, 8.0, 0.2, "Top"], "ramp": [1.6, 0.8, 4.0, 0.1, "Ramps"], "w": [2.4, 1.2, 8.0, 0.2, "Width"], "rail": [1, 0, 1, 1, "Rail on top"]}],
 	"wallride": ["Wallride", "Wood", {"h": [2.2, 1.0, 4.0, 0.1, "Height"], "w": [4.0, 1.5, 10.0, 0.5, "Width"], "angle": [75.0, 50.0, 90.0, 5.0, "Angle"]}],
 	"spine": ["Spine", "Wood", {"h": [1.0, 0.4, 2.5, 0.1, "Height"], "len": [1.6, 0.8, 4.0, 0.1, "Ramp length"], "w": [3.0, 1.2, 8.0, 0.2, "Width"]}],
@@ -69,6 +69,10 @@ const GROUPS := ["Street", "Wood", "Furniture", "Buildings"]
 var bike: Node3D
 var editor: UrbanEditor
 var pieces: Array = []
+## "" = the street spot; else a real city (urban_city.gd) under the pieces, saved separately.
+var city := ""
+var half := HALF
+var _city: UrbanCity
 var spawn := {"x": -4.5, "y": 1.02, "z": -26.0, "r": 180.0}
 var _nodes: Array = []                 # StaticBody3D per piece, parallel to pieces
 var _mats: Array = []                  # Material per S
@@ -95,7 +99,15 @@ func build() -> void:
 	var t0 := Time.get_ticks_msec()
 	name = "UrbanSpot"
 	_make_materials()
-	_floor()
+	if city != "" and UrbanCity.exists(city):
+		_city = UrbanCity.new()
+		add_child(_city)
+		_city.position = ORIGIN
+		_city.build(city, _mats[S.CONCRETE])
+		half = _city.half
+	else:
+		city = ""
+		_floor()
 	if not _load():
 		_default_layout()
 	for i in pieces.size():
@@ -228,7 +240,7 @@ func _kit(d: Dictionary) -> Kit:
 		"barrier": _barrier(k, p.call("len"))
 		"curb": _ledge(k, p.call("len"), p.call("h"), 0.3, false)
 		"kicker": _kicker(k, p.call("h"), p.call("len"), p.call("w"))
-		"quarter": _quarter(k, p.call("h"), p.call("r"), p.call("w"), p.call("deck"))
+		"quarter": _quarter(k, p.call("h"), p.call("rad"), p.call("w"), p.call("deck"))
 		"funbox": _funbox(k, p.call("h"), p.call("top"), p.call("ramp"), p.call("w"), int(p.call("rail")) == 1)
 		"wallride": _wallride(k, p.call("h"), p.call("w"), p.call("angle"))
 		"spine": _spine(k, p.call("h"), p.call("len"), p.call("w"))
@@ -564,6 +576,12 @@ func _p(key: String, x: float, z: float, r := 0.0, y := 0.0, params := {}) -> vo
 
 
 func _default_layout() -> void:
+	if _city:        # a real city: its generated spots (tools/osm_spots.py), all editable
+		spawn = {"x": _city.spawn.x, "y": 0.0, "z": _city.spawn.z, "r": _city.spawn_yaw}
+		for d: Variant in _city.start_pieces():
+			if d is Dictionary and CATALOG.has(str((d as Dictionary).get("t", ""))):
+				pieces.append((d as Dictionary).duplicate())
+		return
 	# the plaza: a raised square with a 6-stair + rails down its south side, a hubba on the east,
 	# ledges and planters on top
 	_p("plaza", 0, -24, 0, 0, {"w": 22.0, "d": 12.0, "h": 1.02})
@@ -590,8 +608,8 @@ func _default_layout() -> void:
 	_p("planter", 25, 30, 0, 0, {"w": 3.0, "d": 1.5})
 	_p("picnic", -28, 28, 20)
 	# wooden DIY corner (west): quarters facing each other, kicker, fun box with a rail, spine, wallride
-	_p("quarter", -45, -12, 0, 0, {"h": 1.8, "r": 2.2, "w": 6.0})
-	_p("quarter", -45, 14, 180, 0, {"h": 1.8, "r": 2.2, "w": 6.0})
+	_p("quarter", -45, -12, 0, 0, {"h": 1.8, "rad": 2.2, "w": 6.0})
+	_p("quarter", -45, 14, 180, 0, {"h": 1.8, "rad": 2.2, "w": 6.0})
 	_p("funbox", -45, 1, 0, 0, {"h": 0.6, "top": 3.0, "ramp": 1.8, "w": 2.4})
 	_p("kicker", -38, 6, 180, 0, {"h": 0.7})
 	_p("kicker", -38, -4, 0, 0, {"h": 0.7})
@@ -600,7 +618,7 @@ func _default_layout() -> void:
 	# east: a gap over a manual pad off a kicker, and a big quarter
 	_p("kicker", 50, 18, 90, 0, {"h": 0.9, "len": 1.8, "w": 2.0})
 	_p("manual_pad", 44, 18, 90, 0, {"len": 3.0, "d": 2.0, "h": 0.3})
-	_p("quarter", 62, -14, -90, 0, {"h": 2.6, "r": 3.0, "w": 6.0})
+	_p("quarter", 62, -14, -90, 0, {"h": 2.6, "rad": 3.0, "w": 6.0})
 	# buildings round the edge
 	var bx := [-80.0, -56.0, -32.0, -6.0, 20.0, 46.0, 74.0]
 	for i in bx.size():
@@ -616,16 +634,16 @@ func _default_layout() -> void:
 # ------------------------------------------------------------------ save / load
 
 func save() -> void:
-	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	var f := FileAccess.open(_save_path(), FileAccess.WRITE)
 	if f == null:
 		return
 	f.store_string(JSON.stringify({"version": SAVE_VERSION, "spawn": spawn, "pieces": pieces}))
 
 
 func _load() -> bool:
-	if not FileAccess.file_exists(SAVE_PATH):
+	if not FileAccess.file_exists(_save_path()):
 		return false
-	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(_save_path()))
 	if not (data is Dictionary) or not (data as Dictionary).has("pieces"):
 		return false
 	pieces = []
@@ -635,6 +653,10 @@ func _load() -> bool:
 	if (data as Dictionary).get("spawn") is Dictionary:
 		spawn = data["spawn"]
 	return true
+
+
+func _save_path() -> String:
+	return SAVE_PATH if city == "" else "user://urban_%s.json" % city
 
 
 # ------------------------------------------------------------------ hint + where the rider is
@@ -656,12 +678,13 @@ func _process(_delta: float) -> void:
 	if bike == null:
 		return
 	var p := bike.global_position
-	_active = absf(p.x - ORIGIN.x) < HALF + 40.0 and absf(p.z - ORIGIN.z) < HALF + 40.0 \
+	_active = absf(p.x - ORIGIN.x) < half + 40.0 and absf(p.z - ORIGIN.z) < half + 40.0 \
 		and p.y < ORIGIN.y + 60.0 and p.y > ORIGIN.y - 40.0
 	if _hint:
 		_hint.visible = _active and not get_tree().paused and not (editor and editor.active)
 		if _hint.visible:
-			_hint.text = "URBAN SPOT    B edit the spot    R back to the start"
+			_hint.text = ("URBAN SPOT" if _city == null else _city.title) + "    B edit the spot    R back to the start" \
+				+ ("" if _city == null else "\n" + UrbanCity.CREDIT)
 
 
 # ------------------------------------------------------------------ geometry kit

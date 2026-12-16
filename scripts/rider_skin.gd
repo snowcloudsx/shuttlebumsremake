@@ -693,6 +693,7 @@ var gaze_up := Vector3.UP
 const HEAD_ABOVE_GAZE := 7.0      # deg: the head points a little above where the eyes look
 
 
+var _toes := [0.0, 0.0]         # l, r: 0 = flat on the pedal, 1 = off it, toes pointed along the shin
 var _grips := {}                # "l" / "r" -> [grip, point along the bar] while riding (rider.gd)
 
 
@@ -702,8 +703,10 @@ func pose_rider(seg: Dictionary) -> void:
 	for sn: String in ["l", "r"]:
 		if seg.has("grip_" + sn):
 			_grips[sn] = seg["grip_" + sn]
+	_toes = [float(seg["toes_l"][2]) if seg.has("toes_l") else 0.0, float(seg["toes_r"][2]) if seg.has("toes_r") else 0.0]
 	_pose(ends, true)
 	_grips = {}
+	_toes = [0.0, 0.0]
 
 
 ## Ragdoll mode: follow the rigid bodies (each placed at its segment midpoint, +Y along it).
@@ -834,7 +837,9 @@ func _pose(ends: Callable, level_feet: bool) -> void:
 			var hy := to_grip.normalized() if to_grip.length() > 0.01 else fb.y
 			var bar: Vector3 = ((grip[1] as Vector3) - (grip[0] as Vector3)).normalized()
 			var hx := (bar - hy * bar.dot(hy)).normalized()
-			_set_bone(B.HAND_L + o, Basis(hx, hy, hx.cross(hy)), fa[1])
+			var hb := Basis(hx, hy, hx.cross(hy))
+			var off := clampf(float(grip[2]), 0.0, 1.0)
+			_set_bone(B.HAND_L + o, hb if off <= 0.0 else hb.orthonormalized().slerp(fb.orthonormalized(), off), fa[1])
 		var th: Array = ends.call("th_" + s)
 		var sh: Array = ends.call("sh_" + s)
 		var leg_x := _bend_axis("leg_" + s, th[0], th[1], sh[1], -spine.x)
@@ -842,7 +847,11 @@ func _pose(ends: Callable, level_feet: bool) -> void:
 		var sb := _limb_basis(sh[1] - sh[0], leg_x)
 		_set_bone(B.SH_L + o, sb, sh[0])
 		# feet: level with the bike while riding; rigid with the shin (90 deg ankle) when ragdolled
-		_set_bone(B.FOOT_L + o, Basis() if level_feet else sb * LEG_REST.inverse(), sh[1])
+		var foot_b := Basis() if level_feet else sb * LEG_REST.inverse()
+		var toes: float = _toes[0 if s == "l" else 1]
+		if level_feet and toes > 0.0:
+			foot_b = Basis().slerp((sb * LEG_REST.inverse()).orthonormalized() * Basis(Vector3.RIGHT, deg_to_rad(-48.0)), toes)
+		_set_bone(B.FOOT_L + o, foot_b, sh[1])
 
 
 ## Axis the joint bends about (normal of the limb plane), kept stable when the limb is straight.

@@ -45,6 +45,9 @@ var head_turn := 0.0
 var gaze := Vector3.ZERO
 var gaze_up := Vector3.UP
 var _pose_gaze := Vector3(INF, INF, INF)
+## A button trick going on (Tricks.pose): hands / feet off the bike, the body somewhere else. {} = none.
+var trick := {}
+var _was_trick := false
 
 var parts := {}          # name -> MeshInstance3D
 var seg := {}            # name -> [a, b, radius] in local space
@@ -97,15 +100,49 @@ func _add(n: String, mi: MeshInstance3D, m: Material) -> void:
 	add_child(mi)
 
 
-func _grip(side: float) -> Vector3:
+## turned: with a barspin's turn in it (where the grip really is); without, where it rests (what
+## the body keeps its distance from).
+func _grip(side: float, turned := false) -> Vector3:
 	var pivot: Vector3 = rig["steer_pivot"]
 	var g: Vector3 = rig["grip"] + Vector3(float(rig["grip_half"]) * side, 0, 0)
-	return frame_xf * (pivot + Basis((rig["steer_axis"] as Vector3).normalized(), -steer) * (g - pivot))
+	return frame_xf * (pivot + _bar_turn(turned) * (g - pivot))
+
+
+func _bar_turn(turned: bool) -> Basis:
+	var spun := float(trick["bars"]) if turned and not trick.is_empty() else 0.0
+	return Basis((rig["steer_axis"] as Vector3).normalized(), -steer + spun)
 
 
 func _pedal(side: float) -> Vector3:
 	var a := crank + (0.0 if side > 0.0 else PI)
-	return frame_xf * ((rig["bb"] as Vector3) + Vector3(0.13 * side, 0, 0) + Vector3(0, -sin(a), cos(a)) * float(rig["crank"]))
+	var p := (rig["bb"] as Vector3) + Vector3(0.13 * side, 0, 0) + Vector3(0, -sin(a), cos(a)) * float(rig["crank"])
+	if not trick.is_empty() and float(trick["frame"]) != 0.0:
+		var pivot: Vector3 = rig["steer_pivot"]       # tailwhip: the pedals go round with the frame
+		p = pivot + Basis((rig["steer_axis"] as Vector3).normalized(), float(trick["frame"])) * (p - pivot)
+	return frame_xf * p
+
+
+## How far a hand / foot is off the grip / pedal (0 on it .. 1 where the trick wants it).
+func _off(key: String, side: float) -> float:
+	if trick.is_empty():
+		return 0.0
+	var v: Vector2 = trick[key]
+	return v.x if side < 0.0 else v.y
+
+
+func _hand(side: float) -> Vector3:
+	var off := _off("hand_off", side)
+	return _grip(side, true) if off <= 0.0 else _grip(side, true).lerp(trick["hand_at"][0 if side < 0.0 else 1], off)
+
+
+func _foot(side: float) -> Vector3:
+	var on := _pedal(side) + Vector3(0, 0.05, 0)
+	var off := _off("foot_off", side)
+	return on if off <= 0.0 else on.lerp(trick["foot_at"][0 if side < 0.0 else 1], off)
+
+
+func _trick_w() -> float:
+	return 0.0 if trick.is_empty() else float(trick["w"])
 
 
 ## The riding ("attack") position of the pelvis in bike space, before limb reach.
@@ -130,6 +167,8 @@ func upper_basis() -> Basis:
 
 func _torso_dir(cb: Basis) -> Vector3:
 	var alpha := deg_to_rad(38.0 + 5.0 * crouch - 12.0 * lean_fb - 8.0 * air_extension)
+	if not trick.is_empty():
+		alpha = lerpf(alpha, float(trick["alpha"]), _trick_w())
 	return cb * Vector3(0, cos(alpha), -sin(alpha))
 
 
@@ -169,11 +208,11 @@ func reach_pelvis(pel: Vector3, cb: Basis) -> Vector3:
 		for side: float in [-1.0, 1.0]:
 			var shoulder := pel + tdir * (L_TORSO - 0.06) + side_v * 0.19 * side
 			var reach := _grip(side) - shoulder
-			pel += reach - reach.limit_length(L_UA + L_FA + GRIP_PALM - 0.02)
+			pel += reach - reach.limit_length(L_UA + L_FA + GRIP_PALM - 0.02 + 3.0 * _off("hand_off", side))
 		for side: float in [-1.0, 1.0]:
 			var hip := pel + Vector3(0.1 * side, 0, 0)
 			var reach := _pedal(side) + Vector3.UP * 0.05 - hip
-			pel += reach - reach.limit_length(L_TH + L_SH - 0.012)
+			pel += reach - reach.limit_length(L_TH + L_SH - 0.012 + 3.0 * _off("foot_off", side))
 	return pel
 
 
@@ -184,8 +223,9 @@ func update_pose() -> void:
 	var body := Transform3D(body_basis, body_offset) if body_on else Transform3D()
 	var look := Vector4(knee_out.x, knee_out.y, elbow_out.x, elbow_out.y)
 	const POSE_EPSILON_SQUARED := 0.00000012
-	if hips.distance_squared_to(_pose_hips) < POSE_EPSILON_SQUARED 			and shoulders.distance_squared_to(_pose_shoulders) < POSE_EPSILON_SQUARED 			and contact.distance_squared_to(_pose_contact) < POSE_EPSILON_SQUARED 			and body.is_equal_approx(_pose_body) and look.is_equal_approx(_pose_look) and is_equal_approx(head_turn, _pose_head):
+	if trick.is_empty() and not _was_trick and hips.distance_squared_to(_pose_hips) < POSE_EPSILON_SQUARED 			and shoulders.distance_squared_to(_pose_shoulders) < POSE_EPSILON_SQUARED 			and contact.distance_squared_to(_pose_contact) < POSE_EPSILON_SQUARED 			and body.is_equal_approx(_pose_body) and look.is_equal_approx(_pose_look) and is_equal_approx(head_turn, _pose_head):
 		return
+	_was_trick = not trick.is_empty()
 	_pose_hips = hips
 	_pose_shoulders = shoulders
 	_pose_contact = contact
@@ -195,6 +235,11 @@ func update_pose() -> void:
 	_pose_pending = true
 	var cb := upper_basis()
 	var pel := rest_pelvis() + (body_offset if body_on else Vector3.ZERO)
+	var tw := _trick_w()
+	if tw > 0.0:
+		cb = Basis(cb.orthonormalized().get_rotation_quaternion().slerp(
+			Quaternion.from_euler(Vector3(0.0, float(trick["yaw"]), float(trick["roll"]))), minf(tw, 1.0)))
+		pel = pel.lerp(trick["pel"], tw)
 	pel = clear_bike(reach_pelvis(pel, cb), cb)
 	var tdir := _torso_dir(cb)
 	var side_v := cb * Vector3.RIGHT
@@ -207,7 +252,7 @@ func update_pose() -> void:
 	for side: float in [-1.0, 1.0]:
 		var sn := "l" if side < 0.0 else "r"
 		var sh := neck - tdir * 0.06 + side_v * 0.19 * side
-		var grip := _grip(side)
+		var grip := _hand(side)
 		var wrist := grip - (grip - sh).normalized() * GRIP_PALM
 		var arm_pole := cb * Vector3(0.6 * side, -0.5, 0.5)
 		var e_out: float = elbow_out.x if side < 0.0 else elbow_out.y
@@ -216,15 +261,26 @@ func update_pose() -> void:
 		seg["ua_" + sn] = [sh, arm[0], 0.055]
 		seg["fa_" + sn] = [arm[0], arm[1], 0.05]
 		# the grip and the bar's direction there: RiderSkin aims the glove at it (fingers on the bar)
-		var bar := Basis((rig["steer_axis"] as Vector3).normalized(), -steer) * Vector3.RIGHT
-		seg["grip_" + sn] = [grip, grip + bar * 0.1, 0.0]
+		var bar := _bar_turn(true) * Vector3.RIGHT
+		# (third: how far the hand is off the bar: it opens out along the forearm)
+		var loose := _off("hand_off", side)
+		if not trick.is_empty() and int(trick["seat_hand"]) == int(side):
+			loose = 0.0
+		seg["grip_" + sn] = [grip, grip + bar * 0.1, loose]
 		U.place(parts["ua_" + sn], sh, arm[0])
 		U.place(parts["fa_" + sn], arm[0], arm[1])
 		parts["hand_" + sn].position = arm[1]
 		var hip := pel + Vector3(0.1 * side, 0, 0)
-		var foot := _pedal(side) + Vector3(0, 0.05, 0)
+		var foot := _foot(side)
 		var k_out: float = knee_out.x if side < 0.0 else knee_out.y
-		var leg_pole := _swing_pole(Vector3(0.12 * side, 0.4, -1.0), foot - hip, -side * (k_out - 8.0))
+		var pole := Vector3(0.12 * side, 0.4, -1.0)
+		var f_off := _off("foot_off", side)
+		if f_off > 0.0:
+			# off the pedals the knees bend toward the front of the body, whichever way it's lying
+			var front := side_v.cross(tdir) * -1.0
+			pole = pole.lerp(front + side_v * 0.12 * side, f_off)
+		seg["toes_" + sn] = [Vector3.ZERO, Vector3.ZERO, f_off * float(trick["toes"]) if f_off > 0.0 else 0.0]
+		var leg_pole := _swing_pole(pole, foot - hip, -side * (k_out - 8.0) * (1.0 - f_off * 0.6))
 		var leg := U.ik(hip, foot, L_TH, L_SH, leg_pole)
 		seg["th_" + sn] = [hip, leg[0], 0.075]
 		seg["sh_" + sn] = [leg[0], leg[1], 0.062]

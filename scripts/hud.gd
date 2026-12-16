@@ -11,7 +11,8 @@ signal community_requested(section: String)   # "maps" (Community Maps) or "prof
 signal ride_requested(rollers: bool)
 signal main_menu_requested
 signal park_requested(station: int)      # Settings > Physics test park (physics_park.gd)
-signal urban_requested                  # main menu > Urban spot (urban_spot.gd)
+signal custom_map_requested(folder: String)   # main menu > CUSTOM MAPS (custom_map.gd)
+signal urban_requested(city: String)    # main menu > Urban > the street spot ("") or a city (urban_spot.gd)
 signal leaderboard_requested            # race.gd
 signal race_requested(on: bool)         # race mode on / off (main.gd)
 signal look_changed                     # the Garage closed: outfit / paint may be new (Net)
@@ -29,8 +30,9 @@ var settings := {
 	"qe_whips": true, "air_controls": true, "legacy_turning": false, "susp_preset": 1, "left_stick_lean": false, "steer_turndowns": false, "analog_whips": false, "build_whips": false, "invert_rear_stick": true, "music_app": false, "np_card": true, "xp_popups": true, "share_stats": true, "ghost": true, "online": true, "show_riders": true,
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true,
 	"pocket_pause": false, "misc_unlocked": false, "school_menu": false, "school_offered": false,
-	"ride_tweaks": 0, "lip_whips": false, "air_assist": 1.0, "landing_assist": 1.0, "pump_pop": false,
+	"ride_tweaks": 0, "preload_tricks": false, "body_throw": false, "air_assist": 1.0, "landing_assist": 1.0,
 	"weight_shift": false, "grip_assist": true, "combo_scoring": false, "side_weight": false,
+	"button_whips": false, "trick_1": 1, "trick_2": 2, "trick_3": 4, "trick_4": 6,
 }
 
 ## Riding > Bike > Tweaks: whole riding + controller setups in one pick. Each sets every key in
@@ -38,25 +40,25 @@ var settings := {
 ## "Custom". The pick isn't trusted from the save: it's worked out from the settings themselves.
 const TWEAK_KEYS := ["steer_sens", "whip_strength", "pop_strength", "air_controls", "legacy_turning",
 	"susp_preset", "invert_lean", "qe_whips", "analog_whips", "build_whips", "left_stick_lean",
-	"steer_turndowns", "invert_rear_stick", "vibration", "lip_whips", "air_assist", "landing_assist",
-	"pump_pop", "weight_shift", "grip_assist", "side_weight"]
+	"steer_turndowns", "invert_rear_stick", "vibration", "preload_tricks", "body_throw", "air_assist", "landing_assist",
+	"weight_shift", "grip_assist", "side_weight", "button_whips"]
 const TWEAKS := [
 	{"name": "Default", "desc": "The game as it comes.", "set": {}},
-	{"name": "Cobbo's tweaks", "desc": "Controller: simple air controls, analog whips, lean on the left stick, steer turndowns, vibration.",
+	{"name": "Cobbo's tweaks", "desc": "Controller: one-stick air control, whips as far as you push, lean with the left stick, turndown by steering, vibration.",
 		"set": {"air_controls": false, "analog_whips": true, "left_stick_lean": true, "steer_turndowns": true, "vibration": true}},
-	{"name": "Snow's tweaks", "desc": "Keyboard: front / rear air controls, Q / E whips you hold to build.",
+	{"name": "Snow's tweaks", "desc": "Keyboard: separate front / rear air control, whips that build up as you hold.",
 		"set": {"air_controls": true, "qe_whips": true, "build_whips": true}},
 	{"name": "Flow", "desc": "Smooth and planted for cruising and carving: calmer steering, the softer Original suspension, steadier turning.",
 		"set": {"steer_sens": 0.85, "whip_strength": 0.9, "legacy_turning": true, "susp_preset": 0, "analog_whips": true}},
-	{"name": "Send it", "desc": "Big air and big whips: more pop, stronger whips, Stiff suspension, steer turndowns.",
+	{"name": "Send it", "desc": "Big air and big whips: more pop, stronger whips, Stiff suspension, turndown by steering.",
 		"set": {"whip_strength": 1.35, "pop_strength": 1.25, "susp_preset": 2, "steer_turndowns": true, "analog_whips": true}},
-	{"name": "Beginner", "desc": "Forgiving: gentler steering and whips, simple air controls, keyboard whips that build up as you hold.",
+	{"name": "Beginner", "desc": "Forgiving: gentler steering and whips, one-stick air control, keyboard whips that build up as you hold.",
 		"set": {"steer_sens": 0.85, "whip_strength": 0.8, "pop_strength": 0.9, "air_controls": false, "legacy_turning": true, "build_whips": true}},
-	{"name": "Sim", "desc": "As real as it gets: you set up whips on the lip and bring them back yourself, crooked landings and cases punish you, tyres wash out past their grip, pump the rollers, move your weight.",
-		"set": {"air_controls": true, "analog_whips": true, "build_whips": true, "lip_whips": true, "air_assist": 0.25,
-			"landing_assist": 0.2, "pump_pop": true, "weight_shift": true, "grip_assist": false, "side_weight": true, "susp_preset": 0}},
-	{"name": "Controller pro", "desc": "Every controller option on: lean on the left stick, analog whips, steer turndowns, quicker steering.",
-		"set": {"steer_sens": 1.1, "left_stick_lean": true, "analog_whips": true, "steer_turndowns": true, "vibration": true}},
+	{"name": "Sim", "desc": "As real as it gets: you set up whips and 360s on the lip and bring them back yourself, crooked landings and cases punish you, tyres wash out past their grip, pump the rollers, move your weight.",
+		"set": {"air_controls": true, "analog_whips": true, "build_whips": true, "preload_tricks": true, "air_assist": 0.25,
+			"landing_assist": 0.2, "weight_shift": true, "grip_assist": false, "side_weight": true, "susp_preset": 0}},
+	{"name": "Controller pro", "desc": "Every controller option on: lean with the left stick, whips as far as you push, turndown by steering, button whips, quicker steering.",
+		"set": {"steer_sens": 1.1, "button_whips": true, "left_stick_lean": true, "analog_whips": true, "steer_turndowns": true, "vibration": true}},
 ]
 var _tweak_defaults := {}      # TWEAK_KEYS -> default value (taken before the save is loaded)
 var _tweak_option: OptionButton
@@ -179,9 +181,7 @@ func _ready() -> void:
 		var k := InputEventKey.new()
 		k.physical_keycode = KEY_T
 		InputMap.action_add_event("telemetry", k)
-		var j := InputEventJoypadButton.new()
-		j.button_index = JOY_BUTTON_RIGHT_STICK
-		InputMap.action_add_event("telemetry", j)
+		# (its controller button, R3, went to Tuck: set one in Settings > Controls)
 	_crash = _label("", 20)
 	_crash.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_crash.set_anchors_preset(Control.PRESET_CENTER_TOP)
@@ -284,7 +284,7 @@ func _process(delta: float) -> void:
 		_gauges.front_label = "FRONT" if beta_air else "STEER"
 		_gauges.rear_label = "REAR" if beta_air else "BODY"
 		_gauges.show_state(bike.speed * 3.6, bike.in_steer, bike.in_rear_whip if beta_air else bike.in_whip,
-			travel.x, travel.y, bike.is_crashed, bike.in_brake - bike.in_throttle, bike.in_pitch)
+			travel.x, travel.y, bike.is_crashed, bike.brake_level() - bike.in_throttle, bike.in_pitch)
 		_speed_gauge.show_state(bike.speed * 3.6, 0.0, 0.0, 0.0, 0.0, bike.is_crashed)
 	if _controls.visible:
 		if not get_tree().paused:
@@ -408,10 +408,14 @@ func _build_main_menu() -> void:
 		_show_settings(true))
 	_main.quit_pressed.connect(func() -> void: get_tree().quit())
 	_main.garage_pressed.connect(_open_garage)
-	_main.urban_pressed.connect(func() -> void:
+	_main.custom_map_pressed.connect(func(folder: String) -> void:
 		WeatherFx.wash()
 		_leave_main_menu()
-		urban_requested.emit())
+		custom_map_requested.emit(folder))
+	_main.urban_pressed.connect(func(city: String) -> void:
+		WeatherFx.wash()
+		_leave_main_menu()
+		urban_requested.emit(city))
 
 
 func _open_garage() -> void:
@@ -422,18 +426,20 @@ func _open_garage() -> void:
 	add_child(_garage)
 	_garage.closed.connect(func() -> void:
 		look_changed.emit()
+		_build_hints()      # (separate brakes add a key)
+		AccountSync.poke()
 		_garage.queue_free()
 		_garage = null
 		_main.open(_rollers_available)
 		_main.focus_row("GARAGE"))
 	_garage.body_requested.connect(func() -> void:
-		# Garage > Rider > Body position: swap the garage for the pose editor
+		# Garage > Moves > Stance, whips and body positions: swap the garage for the pose editor
 		_garage.queue_free()
 		_garage = null
 		_open_body_editor())
 
 
-## Body position (Garage > Rider): the pose editor over the frozen rider.
+## Body position (Garage > Moves): the pose editor over the frozen rider.
 func _open_body_editor() -> void:
 	if _body_editor or bike == null:
 		return
@@ -443,7 +449,8 @@ func _open_body_editor() -> void:
 	_body_editor.closed.connect(func() -> void:
 		_body_editor.queue_free()
 		_body_editor = null
-		_open_garage())
+		_open_garage()
+		_garage._show_tab(Garage.MOVES))
 
 
 func show_landing(load: float) -> void:
@@ -1465,34 +1472,36 @@ func _build_settings() -> void:
 	var tw: Array = TWEAKS.map(func(t: Dictionary) -> String: return t["name"])
 	tw.append("Custom")
 	settings["ride_tweaks"] = _match_tweaks()
-	_tweak_option = _option(p, "Tweaks", "ride_tweaks", tw, _apply_tweaks,
+	_tweak_option = _option(p, "Riding preset", "ride_tweaks", tw, _apply_tweaks,
 		"Whole riding and controller setups in one pick (they change settings here and in Controls, Options).\n"
 		+ "\n".join(TWEAKS.map(func(t: Dictionary) -> String: return t["name"] + ": " + t["desc"])))
-	_slider(p, "Steering", "steer_sens", 0.4, 1.6, 0.05, false, _times)
+	_slider(p, "Steering speed", "steer_sens", 0.4, 1.6, 0.05, false, _times)
 	_slider(p, "Whip strength", "whip_strength", 0.4, 1.6, 0.05, false, _times)
-	_slider(p, "Pop strength", "pop_strength", 0.5, 1.6, 0.05, false, _times)
-	_toggle(p, "Front / rear air controls", "air_controls")
-	_toggle(p, "Legacy turning", "legacy_turning", "The steadier handling from before December 11.")
+	_slider(p, "Jump (pop) strength", "pop_strength", 0.5, 1.6, 0.05, false, _times)
+	_toggle(p, "Separate front / rear air control", "air_controls",
+		"In the air, steering moves the front end and the rear whip moves the back end, so you can table, turn down and cross the bike up. Pedal and brake tip it forward and back. Off: one stick whips, steering spins.")
+	_toggle(p, "Classic steering", "legacy_turning", "The steadier handling from before December 11.")
 	_option(p, "Suspension", "susp_preset", Bike.SUSP_PRESETS.map(func(sp: Dictionary) -> String: return sp["name"]),
 		func(_i: int) -> void: pass,
 		"Firm: the default. Original: the softer setup from before December 12. Stiff: the least sag. Garage tuning still adjusts each.")
-	_toggle(p, "Weight shift", "weight_shift",
+	_toggle(p, "Move weight front / back", "weight_shift",
 		"On the ground, move your weight forward / back: left stick up / down on a controller, {key:lean_forward|Up} / {key:lean_back|Down} on keys. "
 		+ "Forward loads the front tyre: the rear steps out in hard turns and berms (shlarps), and a pop lifts the rear. Back lightens the front and makes manuals easier.")
-	_toggle(p, "Side weight", "side_weight",
+	_toggle(p, "Move hips side to side", "side_weight",
 		"On the ground, move your hips side to side with the whip controls ({key:whip_q|Q} / {key:whip_e|E}, the arrows, or the right stick). "
 		+ "Hips out of a turn push the bike down under you: it lays over further and turns tighter on flat ground. With no steering, your hips alone lean it into a gentle carve. "
-		+ "Held into a pop, the bike leaves the ground already tipping into a whip. (Hips into the turn with full steer is still a shlarp.)")
-	_toggle(p, "Pump & pop", "pump_pop",
-		"Hold pop on the backside of a roller to pump speed out of it. Compress into a lip before you pop for more height. Lean back / forward as you leave the ground to set the nose.")
-	_toggle(p, "Lip-loaded whips", "lip_whips",
-		"Start a whip on the lip and it's thrown out bigger, with full control in the air. Started in the air, a whip only lays over about half as far.")
-	_slider(p, "Air assist", "air_assist", 0.0, 1.0, 0.05, false, _percent,
+		+ "(Hips into the turn with full steer is still a shlarp.)")
+	_toggle(p, "Preload tricks on the lip", "preload_tricks",
+		"Hold a whip going up the lip, or {pop|Space} with a 360, a flip or a trick button, to be thrown into it. Started in the air, whips are smaller and the rest are slower. Pops also load up on lips and pump rollers.")
+	_toggle(p, "Throw flips & 360s with your body", "body_throw",
+		"Flips and 360s only go if you throw them off the lip. Backflip: lean forward going up, then flick back as you leave. Front flip: the other way round. 360: steer away from the spin, then flick into it. "
+		+ "The faster the flick, the faster you go round. Takes over from Preload for flips and 360s; Preload still does whips, trick buttons and pops.")
+	_slider(p, "Straighten in the air", "air_assist", 0.0, 1.0, 0.05, false, _percent,
 		"How much the bike sets itself straight in the air when you let go. Lower: it keeps turning the way you threw it, and you bring it back yourself.")
-	_toggle(p, "Grip assist", "grip_assist",
+	_toggle(p, "Stop me washing out", "grip_assist",
 		"Never lean further than the tyres can hold right now: wet ground, snow, puddles, and the grip pedalling or braking is using. Dry and coasting it changes nothing. Off: lean past the grip and you wash out.")
-	_slider(p, "Landing assist", "landing_assist", 0.0, 1.0, 0.05, false, _percent,
-		"How much crooked landings are straightened for you. Lower: land crossed up and it wobbles or washes out, case a landing and you lose speed.")
+	_slider(p, "Help with landings", "landing_assist", 0.0, 1.0, 0.05, false, _percent,
+		"How much crooked landings are straightened for you, and held tricks brought back in time. Lower: land crossed up and it wobbles or washes out, case a landing and you lose speed.")
 
 	p = _tab(pages, gi, "Camera", "What you see while riding")
 	_view_option = _option(p, "View", "cam_mode", ChaseCam.MODE_NAMES, func(_i: int) -> void: pass,
@@ -1519,19 +1528,25 @@ func _build_settings() -> void:
 	gi = _group(list, "CONTROLS")
 	p = _tab(pages, gi, "Options", "How the inputs behave")
 	_toggle(p, "Invert lean", "invert_lean", "Push forward to lean back, pull back to lean forward.")
-	_toggle(p, "Q / E whips", "qe_whips", "Whip with {key:whip_q|Q} and {key:whip_e|E} ({pad:whip_q|R stick} left / right on a controller).")
-	_toggle(p, "Analog whips", "analog_whips",
+	_toggle(p, "Button whips", "button_whips",
+		"Controller: {pad:whip_left|LB} and {pad:whip_right|RB} swing the back end out, and steering against them spins a 360. Off: those two are trick buttons, and steering all the way spins the 360.")
+	_toggle(p, "Whip with Q / E or right stick", "qe_whips", "Whip with {key:whip_q|Q} and {key:whip_e|E} ({pad:whip_q|R stick} left / right on a controller). A controller without Button whips always has this.")
+	_toggle(p, "Whip as far as I push", "analog_whips",
 		"In the air, how far you push the right stick sets how far the bike lays over. Off: any push lays it all the way.")
-	_toggle(p, "Hold-to-build whips", "build_whips",
+	_toggle(p, "Hold keys longer to whip further", "build_whips",
 		"Keyboard: the longer you hold a whip key, the further the bike lays over. A tap is a small flick, a hold is a full whip, and it eases back when you let go. Controllers aren't affected.")
-	_toggle(p, "Lean on left stick", "left_stick_lean",
+	_toggle(p, "Lean with the left stick", "left_stick_lean",
 		"Controller: lean forward / back with the left stick's up / down instead of the right stick's. How far you push sets how far you lean.")
-	_toggle(p, "Steer turndowns", "steer_turndowns",
-		"In the air, whip and steer hard the same way to turn the bars down into a TURNDOWN (no bumpers needed). Off: steering the same way makes the whip deeper. Needs Front / rear air controls.")
-	var inv := _toggle(p, "Invert stick rear whip", "invert_rear_stick",
-		"Front / rear air controls: LB swings the bike left, the same way as pushing the right stick left. Off: LB moves the tail that way instead.")
+	_toggle(p, "Turndown by steering", "steer_turndowns",
+		"In the air, whip and steer hard the same way to turn the bars down into a TURNDOWN (no bumpers needed). Off: steering the same way makes the whip deeper. Needs Separate front / rear air control.")
+	var inv := _toggle(p, "Swap the whip buttons", "invert_rear_stick",
+		"Button whips: LB swings the bike left, the same way as pushing the right stick left. Off: LB moves the tail that way instead.")
 	_invert_rear_row = inv.get_parent().get_parent() as Control
 	_toggle(p, "Controller vibration", "vibration")
+	p = _tab(pages, gi, "Tricks", "Which trick is on which button")
+	for i in Tricks.BUTTONS:
+		_option(p, "Trick %d" % (i + 1), "trick_%d" % (i + 1), Tricks.names(), func(_i: int) -> void: pass,
+			"{key:trick_%d|%d} on the keyboard, {pad:trick_%d|a button} on a controller. Tap or hold it in the air. How tricks look is in Garage > Moves." % [i + 1, i + 1, i + 1])
 	p = _tab(pages, gi, "Keys & buttons", "Pick one, then press the new key or button")
 	_build_controls(p)
 
@@ -2244,7 +2259,7 @@ func _build_weather(parent: Control) -> void:
 		"How fast the clock runs: paused keeps the light where it is.").value_changed.connect(func(_v: float) -> void: _sync_cycle())
 	_slider(parent, "Clouds", "w_clouds", 0.0, 1.0, 0.05, false, _percent, "", true)
 	_slider(parent, "Rain", "w_rain", 0.0, 1.0, 0.05, false, _percent, "", true)
-	_slider(parent, "Snow", "w_snow", 0.0, 1.0, 0.05, false, _percent, "", true)
+	_slider(parent, "Snowfall", "w_snow", 0.0, 1.0, 0.05, false, _percent, "", true)
 	_slider(parent, "Fog", "w_fog", 0.0, 1.0, 0.05, false, _percent, "", true)
 	_slider(parent, "Wind", "w_wind", 0.0, 1.0, 0.05, false, _percent, "", true)
 	_w_lightning = _toggle(parent, "Lightning", "w_lightning", "Only while it rains.", _weather_custom)
@@ -2258,6 +2273,9 @@ func _build_weather(parent: Control) -> void:
 	_option(parent, "Ground", "w_ground", Weather.GROUND, func(_i: int) -> void: pass,
 		"Follows the weather: rain soaks it over a minute and it dries after, snow settles and melts. Or hold it dry, damp, soaked or snowy.")
 	_gfx_options.erase("w_ground")
+	_slider(parent, "Snow on the ground", "w_snow_lvl", Weather.SNOW_AUTO, 1.0, 0.05, false,
+		func(v: float) -> String: return "Auto" if v < -0.001 else "%d%%" % roundi(v * 100.0),
+		"How deep the snow lies, right away: 100% is the deepest, 0% keeps the ground clear. Auto (all the way left): it builds up while it snows and melts after.")
 	_toggle(parent, "Puddles", "w_puddles", "Water collects in flat spots on the trail when it's wet. Ride through for a splash.")
 	_toggle(parent, "Snow settles", "w_settle", "Snow builds up on the ground, trees and rocks while it snows, and melts after.")
 	_toggle(parent, "Mud on bike and rider", "w_mud", "Wet dirt and puddles splash the bike and your legs. It dries off slowly.")
@@ -2345,7 +2363,7 @@ func _refresh_graphics() -> void:
 
 func _apply_visibility() -> void:
 	if _invert_rear_row:
-		_invert_rear_row.visible = bool(settings["air_controls"])
+		_invert_rear_row.visible = bool(settings["air_controls"]) and bool(settings["button_whips"])
 	if _controls:
 		_build_hints()
 		var touch := DisplayServer.is_touchscreen_available() or OS.get_cmdline_user_args().has("--touch")
@@ -2369,21 +2387,33 @@ func _build_hints() -> void:
 	var k := func(id: String) -> String: return Keybinds.short(id, pad)
 	var two := func(a: String, b: String) -> String: return Keybinds.pair_name(a, b, pad)
 	var list: Array = [[two.call("throttle", "brake"), "Pedal / brake"], [two.call("steer_left", "steer_right"), "Steer"],
-		[k.call("pop"), "Pop"]]
+		[k.call("pop"), "Pop"], [k.call("tuck"), "Tuck"]]
+	if int(GarageLook.get_look().get("brake_mode", 0)) == 1:
+		list[0][1] = "Pedal / rear brake"
+		list.insert(1, [k.call("brake_front"), "Front brake"])
 	var lean: String = two.call("lean_forward", "lean_back")
-	var whip: String = two.call("whip_left", "whip_right")
-	var qe: String = two.call("whip_q", "whip_e") if bool(settings["qe_whips"]) else ""
+	var no_rear := pad and not bool(settings["button_whips"])
+	var whip: String = two.call("whip_left", "whip_right") if not no_rear else ""
+	var qe: String = two.call("whip_q", "whip_e") if bool(settings["qe_whips"]) or no_rear else ""
 	# one entry per control: inputs that share a stick are named together
 	if lean == whip:
 		list.append([lean, "Rear / pitch" if beta else "Lean / whip"])
 	elif lean == qe:
 		list.append([lean, "Lean / whip"])
-		list.append([whip, "Rear whip" if beta else "Whip"])
+		if whip != "":
+			list.append([whip, "Rear whip" if beta else "Whip"])
 		qe = ""
 	else:
-		list.append_array([[lean, "Lean"], [whip, "Rear whip" if beta else "Whip"]])
+		list.append([lean, "Lean"])
+		if whip != "":
+			list.append([whip, "Rear whip" if beta else "Whip"])
 	if qe != "":
 		list.append([qe, "Whip"])
+	for i in Tricks.BUTTONS:
+		var e := Keybinds.live("trick_%d" % (i + 1), pad)
+		var ti := int(settings["trick_%d" % (i + 1)])
+		if e != null and ti > 0:
+			list.append([Keybinds.short("trick_%d" % (i + 1), pad), Tricks.info(ti)["name"]])
 	if tracing:
 		list.append([k.call("keep_line"), "Keep line"])
 	list.append_array([[k.call("reset"), "Reset"], [k.call("camera_cycle"), "Camera"], [k.call("start_wheel"), "Starts"]])
@@ -2404,6 +2434,17 @@ func _build_hints() -> void:
 		_controls.add_child(gap)
 
 
+## Garage > Moves changed what a trick button does.
+func sync_tricks() -> void:
+	for i in Tricks.BUTTONS:
+		var k := "trick_%d" % (i + 1)
+		if _gfx_options.has(k):
+			(_gfx_options[k] as OptionButton).select(int(settings[k]))
+	if _controls:
+		_build_hints()
+	settings_changed.emit()
+
+
 func _save() -> void:
 	var cf := ConfigFile.new()
 	for k: String in settings:
@@ -2417,6 +2458,9 @@ func _load() -> void:
 		return
 	for k: String in settings:
 		settings[k] = cf.get_value("settings", k, settings[k])
+	if not cf.has_section_key("settings", "preload_tricks"):
+		# was two settings (Lip-loaded whips, Pump & pop): on if either was
+		settings["preload_tricks"] = bool(cf.get_value("settings", "lip_whips", false)) or bool(cf.get_value("settings", "pump_pop", false))
 	# saved on Ultra before Lighting existed: Ultra now includes it
 	if int(settings.get("gfx_preset", 0)) == 3 and not cf.has_section_key("settings", "gfx_light"):
 		settings["gfx_light"] = 1

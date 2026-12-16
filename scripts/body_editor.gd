@@ -243,10 +243,6 @@ func _build_ui() -> void:
 		func(on: bool) -> void:
 			BodyPoses.use_whips_in_air = on
 			BodyPoses.save()))
-	_toggles.append(_toggle_row(list, "Start on the lip", func() -> bool: return BodyPoses.start_on_lip,
-		func(on: bool) -> void:
-			BodyPoses.start_on_lip = on
-			BodyPoses.save()))
 	_joint_label = _arrow_row(list, "Joint", func(d: int) -> void: _select_joint(_joint_i + d))
 	_view_label = _arrow_row(list, "View", func(d: int) -> void: _select_view(_view_i + d))
 	_hint = _label("", 11, Color(1, 1, 1, 0.42))

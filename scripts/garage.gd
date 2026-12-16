@@ -4,19 +4,21 @@ extends Control
 ## rider and bike behind the panel, through a turntable camera you can drag.
 ## Tabs:
 ##   RIDER   stock kits, then one row per colour showing just the current colour (click it
-##           to open the palette), helmet / goggles, skin and hair, and Body position.
+##           to open the palette), helmet / goggles, skin and hair.
 ##   BIKE    stock paint, then frame / accents / decals / fork colours and finish.
 ##   DESIGN  draw your own gear on the shirt, trousers or helmet (GarageDesigner).
 ##   UPLOAD  put a photo on your gear, and share this outfit with the community.
 ##   OUTFITS community outfits: browse, search and wear them.
+##   MOVES   how the rider moves (Movesets): pick or make a moveset, the trick buttons, how tricks
+##           look (playing on the bike), the body positions, and sharing movesets.
 
 signal closed
-signal body_requested      # Rider > Body position (hud.gd swaps to the pose editor)
+signal body_requested      # Moves > Stance, whips and body positions (hud.gd swaps to the pose editor)
 
 const ORANGE := Color("#d4743c")       # clay (Loam palette, UiStyle)
 const PANEL_W := 500.0
-const TAB_NAMES := ["RIDER", "BIKE", "DESIGN", "UPLOAD", "OUTFITS"]
-enum { RIDER, BIKE, DESIGN, UPLOAD, OUTFITS }
+const TAB_NAMES := ["RIDER", "BIKE", "MOVES", "DESIGN", "UPLOAD", "OUTFITS"]
+enum { RIDER, BIKE, MOVES, DESIGN, UPLOAD, OUTFITS }
 
 var bike: Node3D
 var _look: Dictionary
@@ -332,6 +334,7 @@ func _build_ui() -> void:
 
 func _show_tab(i: int) -> void:
 	_tab = i
+	_play(_trick_shown if i == MOVES else 0)
 	for k in _tabs.size():
 		_tabs[k].button_pressed = k == i
 		_style(_tabs[k], k == i)
@@ -364,6 +367,7 @@ func _show_tab(i: int) -> void:
 		match i:
 			RIDER: _build_rider()
 			BIKE: _build_bike()
+			MOVES: _build_moves()
 			DESIGN: _build_design()
 			UPLOAD: _build_upload()
 			OUTFITS: _build_outfits()
@@ -376,7 +380,7 @@ func _show_tab(i: int) -> void:
 
 
 func _reset_tab() -> void:
-	if _tab == OUTFITS or _tab == UPLOAD:
+	if _tab in [OUTFITS, UPLOAD, MOVES]:
 		return
 	if _tab == DESIGN:
 		for layer: String in GarageLook.ART:
@@ -454,13 +458,318 @@ func _build_rider() -> void:
 	_colors("Hair", "hair", ["#2a1c14", "#5a3a22", "#9a6a3a", "#d8b26a", "#151515", "#8a8a8a", "#b8442a"], true)
 	_list = _tab_list
 	_section("RIDING STYLE")
-	var body := _button("Body position", func() -> void: body_requested.emit(), 15)
-	body.custom_minimum_size = Vector2(0, 40)
-	body.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	Icons.on_button(body, "chevron_right", 14)
-	body.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_list.add_child(body)
-	_list.add_child(_text("Whips, tables and how you stand on the bike.", 12, Color(1, 1, 1, 0.55)))
+	_link("Stance, whips and tricks", func() -> void: _show_tab(MOVES))
+
+
+func _link(text: String, cb: Callable) -> void:
+	var b := _button(text, cb, 15)
+	b.custom_minimum_size = Vector2(0, 40)
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	Icons.on_button(b, "chevron_right", 14)
+	b.icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_list.add_child(b)
+
+
+# ------------------------------------------------------------------ moves tab (Movesets, Tricks)
+
+var _trick_shown := 2              # Tricks.LIST index playing on the bike while the tab is open
+var _move_search := ""
+var _move_sort := "new"
+
+
+## Play a trick over and over on the bike (0 = stop).
+func _play(i: int) -> void:
+	if bike and bike.has_method("preview_trick"):
+		bike.call("preview_trick", i)
+
+
+func _build_moves() -> void:
+	Movesets.ensure_loaded()
+	_section("MOVESET")
+	_list.add_child(_wrap("How you ride: stance, whips, how loose you are and how tricks look. Make as many as you like and switch between them."))
+	_drop("Using", Movesets.sets.map(func(s: Dictionary) -> String:
+			return str(s["name"]) + (" (by %s)" % s["by"] if str(s["by"]) != "" else "")), Movesets.active,
+		func(i: int) -> void:
+			Movesets.use(i)
+			_show_tab(MOVES))
+	var row := HBoxContainer.new()
+	var l := _text("Name", 15, Color.WHITE)
+	l.custom_minimum_size = Vector2(150, 0)
+	row.add_child(l)
+	var name_edit := LineEdit.new()
+	name_edit.text = str(Movesets.current()["name"])
+	name_edit.max_length = 40
+	name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_edit.text_changed.connect(func(t: String) -> void: Movesets.rename(t))
+	row.add_child(name_edit)
+	_list.add_child(row)
+	_drop("Start a new one", ["Pick a style…", "Copy of this one"] + Movesets.STOCK.map(func(s: Array) -> String: return s[0]), 0,
+		func(i: int) -> void:
+			if i == 0:
+				return
+			var ok: bool = Movesets.add(Movesets.current().duplicate(true)) if i == 1 else Movesets.add_stock(i - 2)
+			_show_tab(MOVES)
+			if not ok:
+				_say("That's %d movesets: delete one first." % Movesets.MAX),
+		"\n".join(Movesets.STOCK.map(func(s: Array) -> String: return "%s: %s" % [s[0], s[1]])))
+	if Movesets.sets.size() > 1:
+		var del := _button("Delete this moveset", Callable(), 14)
+		del.pressed.connect(func() -> void:
+			if del.text != "Sure?":
+				del.text = "Sure?"
+				return
+			Movesets.remove_active()
+			_show_tab(MOVES))
+		_list.add_child(del)
+
+	_section("TRICK BUTTONS")
+	var hud := get_parent()
+	while hud and not hud.get("settings") is Dictionary:
+		hud = hud.get_parent()
+	if hud:
+		for i in Tricks.BUTTONS:
+			var key := "trick_%d" % (i + 1)
+			var on := Keybinds.live(key, Pad.using_pad)
+			var label := "Trick %d  (%s)" % [i + 1, Keybinds.name_of(on) if on else "no button"]
+			_drop(label, Tricks.names(), int(hud.settings[key]), func(k: int) -> void:
+				hud.settings[key] = k
+				hud.call("sync_tricks")
+				if k > 0:
+					_trick_shown = k
+					_play(k))
+		_list.add_child(_wrap("Buttons are yours, not the moveset's: using someone's moveset doesn't change them. Change the keys in Settings > Controls > Keys & buttons."))
+
+	_section("HOW TRICKS LOOK")
+	var id: String = Tricks.info(_trick_shown)["id"]
+	var names := Tricks.names()
+	names.remove_at(0)
+	_drop("Trick", names, _trick_shown - 1, func(i: int) -> void:
+		_trick_shown = i + 1
+		_show_tab_here())
+	_list.add_child(_wrap(Tricks.info(_trick_shown)["desc"]))
+	var look := Movesets.trick_look(id)
+	for k: String in Movesets.TRICK:
+		var d: Array = Movesets.TRICK[k]
+		if k == "stretch" and id == "crankflip":
+			continue
+		_slide(d[3], d[0], d[1], 1.0 if k == "tilt" else 0.01, float(look[k]), _percent_or_deg.bind(k == "tilt"), d[4],
+			func(v: float) -> void: Movesets.set_trick(id, k, v))
+
+	_section("HOW YOU MOVE")
+	for k: String in Movesets.STYLE:
+		var d: Array = Movesets.STYLE[k]
+		if k == "side":
+			_drop(d[3], ["Left", "Right"], 1 if Movesets.style_value(k) > 0.0 else 0,
+				func(i: int) -> void: Movesets.set_style("side", 1.0 if i == 1 else -1.0), d[4])
+			continue
+		_slide(d[3], d[0], d[1], 0.01, Movesets.style_value(k), _percent_or_deg.bind(false), d[4],
+			func(v: float) -> void: Movesets.set_style(k, v))
+	_link("Stance, whips and body positions", func() -> void: body_requested.emit())
+	_list.add_child(_wrap("18 positions: riding, carving, preloading, landing, whips, tables and more. What you change is saved in this moveset."))
+
+	_section("SHARE IT")
+	if Account.signed_in():
+		_list.add_child(_wrap("Everyone can find it below. You can update or delete it later."))
+		var share := _button("Share “%s” as %s" % [str(Movesets.current()["name"]).left(24), Account.user_name], _share_moveset, 16, true)
+		share.custom_minimum_size = Vector2(0, 42)
+		_list.add_child(share)
+	else:
+		_list.add_child(_wrap("Sign in to share movesets: use the profile button at the top right of the home screen."))
+	_status = _text("", 14, ORANGE)
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_list.add_child(_status)
+
+	_section("OTHER RIDERS' MOVESETS")
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 6)
+	var search := LineEdit.new()
+	search.placeholder_text = "Search movesets, riders or codes"
+	search.text = _move_search
+	search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(search)
+	var sort := OptionButton.new()
+	for e: String in ["Newest", "Most liked", "Most used"]:
+		sort.add_item(e)
+	sort.select(["new", "top", "downloads"].find(_move_sort))
+	top.add_child(sort)
+	_list.add_child(top)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	_list.add_child(box)
+	search.text_submitted.connect(func(t: String) -> void:
+		_move_search = t.strip_edges()
+		_load_movesets(box))
+	sort.item_selected.connect(func(i: int) -> void:
+		_move_sort = ["new", "top", "downloads"][i]
+		_load_movesets(box))
+	_load_movesets(box)
+
+
+## Rebuild the tab without losing the place in it.
+func _show_tab_here() -> void:
+	var at := _scroll.scroll_vertical
+	_show_tab(_tab)
+	for k in 3:
+		await get_tree().process_frame
+	if is_instance_valid(_scroll):
+		_scroll.scroll_vertical = at
+
+
+static func _percent_or_deg(v: float, deg: bool) -> String:
+	return "%+d°" % roundi(v) if deg else "%d%%" % roundi(v * 100.0)
+
+
+func _drop(label: String, items: Array, at: int, cb: Callable, help := "") -> void:
+	var row := HBoxContainer.new()
+	row.tooltip_text = help
+	var l := _text(label, 15, Color.WHITE)
+	l.custom_minimum_size = Vector2(150, 0)
+	row.add_child(l)
+	var ob := OptionButton.new()
+	for it: String in items:
+		ob.add_item(it)
+	ob.select(clampi(at, 0, items.size() - 1))
+	ob.fit_to_longest_item = false
+	ob.clip_text = true
+	ob.tooltip_text = help
+	ob.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ob.item_selected.connect(cb)
+	row.add_child(ob)
+	_list.add_child(row)
+
+
+func _slide(label: String, lo: float, hi: float, step: float, at: float, say: Callable, help: String, cb: Callable) -> void:
+	var row := HBoxContainer.new()
+	row.tooltip_text = help
+	var l := _text(label, 15, Color.WHITE)
+	l.custom_minimum_size = Vector2(150, 0)
+	row.add_child(l)
+	var s := HSlider.new()
+	s.min_value = lo
+	s.max_value = hi
+	s.step = step
+	s.value = at
+	s.tooltip_text = help
+	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(s)
+	var v := _text(say.call(at), 15, Color.WHITE)
+	v.custom_minimum_size = Vector2(64, 0)
+	v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	row.add_child(v)
+	var gap := Control.new()           # (clear of the scroll bar)
+	gap.custom_minimum_size.x = 8
+	row.add_child(gap)
+	s.value_changed.connect(func(x: float) -> void:
+		v.text = say.call(x)
+		cb.call(x))
+	_list.add_child(row)
+
+
+static func _moves_error(r: Array) -> String:
+	var e := str(r[2].get("error", "no connection"))
+	return "Sharing movesets isn't switched on yet. Yours are saved on this device." if e == "bad kind" else e
+
+
+func _share_moveset() -> void:
+	var name: String = Movesets.current()["name"]
+	_say("Uploading…")
+	var r := await Account.request(self, HTTPClient.METHOD_POST, "/api/items", {"kind": "moveset", "name": name,
+		"data": Marshalls.raw_to_base64(Movesets.export_active())})
+	if not r[0]:
+		_say(_moves_error(r))
+		return
+	DisplayServer.clipboard_set(str(r[2].code))
+	if _tab == MOVES:
+		await _show_tab_here()
+	_say("Shared “%s”! Code %s (copied)." % [name, r[2].code])
+
+
+func _load_movesets(box: VBoxContainer) -> void:
+	for c in box.get_children():
+		c.queue_free()
+	var note := _text("Loading…", 13, Color(1, 1, 1, 0.55))
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(note)
+	var want := _move_search + _move_sort
+	var q := "/api/items?kind=moveset&sort=%s&limit=40" % _move_sort
+	if _move_search != "":
+		q += "&q=" + _move_search.uri_encode()
+	var r := await Account.request(self, HTTPClient.METHOD_GET, q)
+	if not is_instance_valid(box) or not is_instance_valid(note) or want != _move_search + _move_sort:
+		return
+	if not r[0]:
+		note.text = _moves_error(r)
+		return
+	var items: Array = r[2].get("items", [])
+	note.text = "Nothing here yet. Share yours!" if items.is_empty() else ""
+	note.visible = items.is_empty()
+	for it: Dictionary in items:
+		box.add_child(_moveset_row(it))
+
+
+func _moveset_row(it: Dictionary) -> Control:
+	var row := PanelContainer.new()
+	row.add_theme_stylebox_override("panel", _box(Color(0.15, 0.115, 0.085, 0.8), false))
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 8)
+	row.add_child(h)
+	var col := VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_theme_constant_override("separation", -2)
+	h.add_child(col)
+	var n := _text(str(it.name), 15, Color.WHITE)
+	n.clip_text = true
+	col.add_child(n)
+	col.add_child(Icons.stats([["", "by %s" % it.author], ["heart", str(int(it.likes))], ["", str(it.code)]]))
+	var mine: bool = Account.signed_in() and bool(it.get("owned", false)) and str(it.author) == Account.user_name
+	if mine:
+		var upd := _button("Update", func() -> void:
+			_say("Updating “%s”…" % it.name)
+			var r := await Account.request(self, HTTPClient.METHOD_POST, "/api/items/%d/update" % int(it.id),
+				{"data": Marshalls.raw_to_base64(Movesets.export_active())})
+			_say("Updated “%s” with the moveset you're using." % it.name if r[0] else _moves_error(r)), 13)
+		upd.tooltip_text = "Replace it with the moveset you're using now"
+		h.add_child(upd)
+	else:
+		var like := _button("", func() -> void:
+			var r := await Account.request(self, HTTPClient.METHOD_POST, "/api/items/%d/like" % int(it.id), {})
+			_say("Liked “%s”." % it.name if r[0] else _moves_error(r)), 13)
+		Icons.on_button(like, "heart", 16)
+		like.tooltip_text = "Like"
+		h.add_child(like)
+	if mine or Account.is_admin:
+		var del := _button("Delete", Callable(), 13)
+		del.pressed.connect(func() -> void:
+			if del.text != "Sure?":
+				del.text = "Sure?"
+				return
+			var r := await Account.request(self, HTTPClient.METHOD_POST, "/api/items/%d/delete" % int(it.id), {})
+			_say("Deleted “%s”." % it.name if r[0] else _moves_error(r))
+			if r[0] and is_instance_valid(row):
+				row.queue_free())
+		h.add_child(del)
+	h.add_child(_button("Use", func() -> void: _use_moveset(it), 14, true))
+	return row
+
+
+func _use_moveset(it: Dictionary) -> void:
+	_say("Getting “%s”…" % it.name)
+	var r := await Account.request(self, HTTPClient.METHOD_GET, "/api/items/%d" % int(it.id))
+	if not r[0]:
+		_say(_moves_error(r))
+		return
+	var d := Movesets.parse(Marshalls.base64_to_raw(str(r[2].get("data", ""))))
+	if d.is_empty():
+		_say("That moveset could not be read.")
+		return
+	d["name"] = str(it.name)
+	d["by"] = str(it.author)
+	var ok := Movesets.add(d)
+	if _tab == MOVES:
+		_show_tab(MOVES)
+	_say("Using “%s” by %s. It's your copy now: change what you like." % [it.name, it.author] if ok
+		else "You have %d movesets already: delete one first." % Movesets.MAX)
 
 
 # ------------------------------------------------------------------ design tab
@@ -651,6 +960,15 @@ func _build_outfits() -> void:
 		_show_tab(OUTFITS))
 	top.add_child(sort)
 	_list.add_child(top)
+	if AccountSync.has_kept():
+		_list.add_child(_wrap("Signing in put on your account's outfit. The one this device had is still here."))
+		var again := _button("Wear this device's outfit", func() -> void:
+			if AccountSync.wear_kept():
+				_look = GarageLook.get_look()
+				_changed()
+				_say("Swapped. Press it again to go back."), 15)
+		again.custom_minimum_size = Vector2(0, 40)
+		_list.add_child(again)
 	_status = _text("Loading…", 14, ORANGE)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_list.add_child(_status)
@@ -785,7 +1103,8 @@ func _build_bike() -> void:
 	_section("PARTS")
 	var hubs: Array = FreehubSynth.PROFILES.map(func(p: Dictionary) -> String: return str(p.name))
 	_choice("Rear hub", "hub", hubs, false, false)
-	_list.add_child(_text("High engagement: the loud, high-pitched buzz. Recorded BMX freewheel: a real hub recording.", 13, Color(1, 1, 1, 0.55)))
+	_list.add_child(_wrap("High engagement: the loud, high-pitched buzz. Recorded BMX freewheel: a real hub recording."))
+	_build_brakes()
 	_build_suspension()
 
 
@@ -799,13 +1118,121 @@ const SUSP_ROWS := [
 	["bottom", "Bottom-out", 25, 400, "The end-stroke ramp: more saves heavy landings from bottoming out (and crashing)."],
 ]
 
+## Damper clicks and volume spacers, as on a real fork. Stored as % of stock like the rows above.
+const CLICKS := 24                 # from closed; stock is half way
+const SPACERS := 8                 # stock is 4
+
+
+static func _click_pct(c: float) -> float:
+	var t := (c - CLICKS * 0.5) / (CLICKS * 0.5)
+	return 100.0 * (pow(3.0, -t) if t < 0.0 else pow(0.25, t))
+
+
+static func _pct_click(pct: float) -> float:
+	var r := pct / 100.0
+	return roundf(CLICKS * 0.5 * (1.0 - (log(r) / log(3.0) if r > 1.0 else log(r) / log(4.0))))
+
+
+## The suspension in the units a rider sets a real bike up with.
+func _build_real_suspension() -> void:
+	_list.add_child(_wrap("Set it up like a real bike: pick the travel, set the sag, then clicks and spacers. Measured at the wheel, with the rider (88 kg) stood on the pedals."))
+	for wi: int in [1, 0]:
+		var legs: bool = wi == 0 and bike.rig.get("hardtail", false)
+		var p := "fork_" if wi == 1 else "shock_"
+		_list.add_child(_text("FORK (FRONT)" if wi == 1 else ("REAR (YOUR LEGS)" if legs else "SHOCK (REAR)"), 14, ORANGE))
+		if legs:
+			_list.add_child(_wrap("A hardtail has no shock. This is how your knees and ankles take the hits."))
+		var info := _wrap("")
+		var refresh := func() -> void:
+			var k: float = bike.susp_rate(wi) / 1000.0
+			info.text = "Sag is %d%% of the travel. Spring %.1f N/mm (%d lb/in)." % [
+				roundi(100.0 * bike.susp_sag(wi) / bike.susp_travel(wi)), k, roundi(k * 5.710)]
+		var say_sag := func(_x: float) -> String: return "%d mm" % roundi(bike.susp_sag(wi) * 1000.0)
+		if not legs:
+			var full := roundi((float(bike.rig["up"][wi]) + bike.susp_down) * 1000.0)
+			_real_row("Travel", full * Bike.TRAVEL_MIN, full, 5 if full > 120 else 2, full * float(_look[p + "travel"]) / 100.0,
+				func(x: float) -> String: return "%d mm" % roundi(x),
+				"How far the wheel can move. Less is firmer and more direct, but bottoms out sooner on big hits.",
+				func(x: float) -> void:
+					_look[p + "travel"] = roundi(100.0 * x / full)
+					_changed()
+					if sag_labels.has(wi):
+						(sag_labels[wi] as Label).text = say_sag.call(0.0)
+					refresh.call())
+		# (dragged right = more sag = a softer spring)
+		var sag := _real_row("Sag", -200, -50, 1, -float(_look[p + "spring"]), say_sag,
+			"How far it sinks under you before you hit anything. More sag: softer, more grip. Less: firmer, harder to bottom out.",
+			func(x: float) -> void:
+				_look[p + "spring"] = roundi(-x)
+				_changed()
+				refresh.call())
+		sag_labels[wi] = sag
+		_list.add_child(info)
+		refresh.call()
+		var clicks := func(x: float) -> String: return "closed" if x < 0.5 else ("%d click%s" % [roundi(x), "" if roundi(x) == 1 else "s"])
+		for d: Array in [["Compression", "comp", "Clicks out from closed (stock 12). Fewer clicks: slower squish, more support. More clicks: plusher over bumps."],
+				["Rebound", "reb", "Clicks out from closed (stock 12). Fewer clicks: the spring comes back slower and calmer. More clicks: faster and poppier."]]:
+			_real_row(d[0], 0, CLICKS, 1, _pct_click(float(_look[p + d[1]])), clicks, d[2],
+				func(x: float) -> void:
+					_look[p + d[1]] = roundi(_click_pct(x))
+					_changed())
+		_real_row("Volume spacers", 0, SPACERS, 1, roundf(4.0 + 2.0 * log(float(_look[p + "bottom"]) / 100.0) / log(2.0)),
+			func(x: float) -> String: return str(roundi(x)),
+			"Stock is 4. More spacers ramp up harder at the end of the travel, so big landings don't bottom out (and throw you off).",
+			func(x: float) -> void:
+				_look[p + "bottom"] = roundi(100.0 * pow(2.0, (x - 4.0) / 2.0))
+				_changed())
+
+
+var sag_labels := {}               # wheel -> the Sag row's value label
+
+
+## _slide, returning its value label; the value is written after cb so it can read the bike.
+func _real_row(label: String, lo: float, hi: float, step: float, at: float, say: Callable, help: String, cb: Callable) -> Label:
+	var row := HBoxContainer.new()
+	row.tooltip_text = help
+	var l := _text(label, 15, Color.WHITE)
+	l.custom_minimum_size = Vector2(130, 0)
+	row.add_child(l)
+	var s := HSlider.new()
+	s.min_value = lo
+	s.max_value = hi
+	s.step = step
+	s.value = at
+	s.tooltip_text = help
+	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(s)
+	var v := _text(say.call(s.value), 15, Color.WHITE)
+	v.custom_minimum_size = Vector2(80, 0)
+	v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	row.add_child(v)
+	s.value_changed.connect(func(x: float) -> void:
+		cb.call(x)
+		v.text = say.call(x))
+	_list.add_child(row)
+	return v
+
+
 func _build_suspension() -> void:
 	_fold("SUSPENSION")
+	if bike and bike.has_method("susp_sag"):
+		_choice("Show in", "susp_units", GarageLook.SUSP_UNITS, false, false)
+		if int(_look["susp_units"]) == 0:
+			_build_real_suspension()
+			_susp_reset()
+			return
 	_list.add_child(_wrap("Tune the fork and shock (100% = stock). Heavy flat landings crash when the suspension bottoms out: more Bottom-out or Spring helps."))
 	for end: Array in [["fork_", "FORK (FRONT)"], ["shock_", "SHOCK (REAR)"]]:
 		_list.add_child(_text(end[1], 14, ORANGE))
 		for r: Array in SUSP_ROWS:
 			_tune_row(r[1], end[0] + r[0], r[2], r[3], r[4])
+		if end[0] == "fork_" or not (bike and bike.rig.get("hardtail", false)):
+			_tune_row("Travel", end[0] + "travel", 60, 100, "How far the wheel can move. Less is firmer, but bottoms out sooner.")
+	_susp_reset()
+
+
+func _susp_reset() -> void:
 	var reset := Button.new()
 	reset.text = "RESET SUSPENSION TO STOCK"
 	UiStyle.style_button(reset, 16, true)
@@ -818,7 +1245,35 @@ func _build_suspension() -> void:
 	_list.add_child(reset)
 
 
-func _tune_row(label: String, key: String, lo: int, hi: int, help: String) -> void:
+# ------------------------------------------------------------------ brakes
+
+## Combined (one control, with a front / rear bias) or separate brakes, and how strong they are.
+func _build_brakes() -> void:
+	_fold("BRAKES")
+	_choice("Brakes", "brake_mode", GarageLook.BRAKE_MODES, false, false)
+	if int(_look["brake_mode"]) == 1:
+		_list.add_child(_wrap(Keybinds.fill("Each brake has its own control: rear {key:brake} / {pad:brake}, front {key:brake_front} / {pad:brake_front}. Change them in Settings > Controls. With the front turned up, a hard stop can throw you over the bars.")))
+		_tune_row("Front power", "brake_front", 50, 150, "The front brake stops you hardest; too much locks the wheel.")
+		_tune_row("Rear power", "brake_rear", 50, 150, "More locks the rear sooner, for skids.")
+	else:
+		_list.add_child(_wrap(Keybinds.fill("One control works both brakes ({key:brake} / {pad:brake}). Bias sets how much of it goes to the front: more rear skids sooner, more front stops harder. Past about 70% front, a hard stop can throw you over the bars.")))
+		_tune_row("Front / rear", "brake_bias", 0, 100, "Stock is 45% front, 55% rear.",
+			func(x: float) -> String: return "%d / %d" % [int(x), 100 - int(x)])
+		_tune_row("Power", "brake_power", 50, 150, "How hard both brakes pull together.")
+	var reset := Button.new()
+	reset.text = "RESET BRAKES TO STOCK"
+	UiStyle.style_button(reset, 16, true)
+	reset.custom_minimum_size.y = 40
+	reset.pressed.connect(func() -> void:
+		for k: String in GarageLook.BRAKE_KEYS:
+			_look[k] = GarageLook.DEFAULT[k]
+		_changed()
+		_show_tab(_tab))
+	_list.add_child(reset)
+
+
+func _tune_row(label: String, key: String, lo: int, hi: int, help: String, shown := Callable()) -> void:
+	var say := shown if shown.is_valid() else func(x: float) -> String: return "%d%%" % int(x)
 	var row := HBoxContainer.new()
 	row.tooltip_text = help
 	var l := _text(label, 15, Color.WHITE)
@@ -833,13 +1288,13 @@ func _tune_row(label: String, key: String, lo: int, hi: int, help: String) -> vo
 	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	s.tooltip_text = help
 	row.add_child(s)
-	var v := _text("%d%%" % int(s.value), 15, Color.WHITE)
-	v.custom_minimum_size = Vector2(56, 0)
+	var v := _text(say.call(s.value), 15, Color.WHITE)
+	v.custom_minimum_size = Vector2(64, 0)
 	v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	row.add_child(v)
 	s.value_changed.connect(func(x: float) -> void:
 		_look[key] = int(x)
-		v.text = "%d%%" % int(x)
+		v.text = say.call(x)
 		_changed())
 	_list.add_child(row)
 
@@ -969,6 +1424,8 @@ func _kits(label: String, kits: Array, key: String, use: Callable) -> void:
 	var ob := OptionButton.new()
 	ob.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ob.custom_minimum_size.y = 40
+	ob.fit_to_longest_item = false     # (locked items are long: they would stretch the whole panel)
+	ob.clip_text = true
 	ob.add_theme_font_size_override("font_size", 16)
 	for i in kits.size():
 		var why := Progress.lock_reason(kind, i)
@@ -1044,7 +1501,14 @@ func _choice(label: String, key: String, items: Array, rider: bool, marks_kit :=
 		if key == "hub":
 			_preview_hub(i)
 		if key in ["helmet", "armor", "bottom_style", "bike_model"]:
-			_show_tab(_tab))
+			_show_tab(_tab)
+		elif key in ["brake_mode", "susp_units"]:      # (far down the list: stay there)
+			var at := _scroll.scroll_vertical
+			_show_tab(_tab)
+			for k in 3:
+				await get_tree().process_frame
+			if is_instance_valid(_scroll):
+				_scroll.scroll_vertical = at)
 	row.add_child(ob)
 	_list.add_child(row)
 

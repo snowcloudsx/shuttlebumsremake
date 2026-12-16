@@ -154,6 +154,7 @@ func _flags() -> Dictionary:
 		"analog_whips": bool(s.get("analog_whips", false)),
 		"build_whips": bool(s.get("build_whips", false)),
 		"air_controls": bool(s.get("air_controls", true)),
+		"button_whips": bool(s.get("button_whips", false)),
 		"gfx_preset": int(s.get("gfx_preset", -1)),
 		"cam_mode": int(s.get("cam_mode", -1)),
 	}

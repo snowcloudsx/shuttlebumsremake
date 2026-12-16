@@ -5,6 +5,9 @@ extends Node3D
 ##    lake), low shrubs and ferns between them, a lake surface, islands out on the water.
 ##  - Badlands: the odd dark juniper on the gentler clay.
 ##  - Both: a vista ring of the same ground running on from the map edge to the horizon.
+##  - Ridgelands: only the vista ring (its grass and bushes are Undergrowth's): the ridges run
+##    on past the edge, low at first (where the map's edge eases them down) and back to full
+##    height further out.
 ## Trees are merged per 48 m chunk: a detailed mesh near, a simple cone mesh far, trunk
 ## collision on layer 1. Like Undergrowth, anything whose ground the Workshop edits is hidden
 ## (and comes back on undo).
@@ -51,6 +54,9 @@ static func create(t: Terrain) -> MapScenery:
 
 
 func build() -> void:
+	if terrain.style == Terrain.Style.RIDGELANDS:
+		_build_ring()
+		return
 	if terrain.style != Terrain.Style.BADLANDS and terrain.style != Terrain.Style.FOREST:
 		return
 	var t0 := Time.get_ticks_msec()
@@ -405,6 +411,11 @@ func _build_water() -> void:
 ## flat-topped mesas on the horizon (Badlands). Nothing extra inside the map.
 func _ring_height(x: float, z: float) -> float:
 	var h := terrain.far_height(x, z)
+	if terrain.style == Terrain.Style.RIDGELANDS:
+		# far_height is the ridges at the map edge's eased height (0.35 x): grow them back to full
+		# height away from the edge, so the horizon is ridgelines, not a flat skirt
+		var out := maxf(absf(x), absf(z)) - Terrain.HALF
+		return h * lerpf(1.0, 1.0 / 0.35, smoothstep(40.0, 420.0, out))
 	if terrain.style == Terrain.Style.FOREST:
 		for isl: Vector4 in [Vector4(720, -320, 130, 34), Vector4(940, 260, 190, 52), Vector4(1300, -60, 260, 70),
 				Vector4(560, 520, 110, 26)]:
@@ -423,6 +434,10 @@ func _ring_color(x: float, z: float, h: float, nrm: Vector3) -> Color:
 	var v := terrain._n_col.get_noise_2d(x * 0.25, z * 0.25)
 	if terrain.style == Terrain.Style.BADLANDS:
 		return Terrain.badlands_color(h, v, slope)
+	if terrain.style == Terrain.Style.RIDGELANDS:
+		# the map's own grass (Terrain._vertex_color); the ring is drawn with the map's ground
+		# material too (_build_ring), so it shades the same in every graphics style
+		return Terrain.R_GRASS.lerp(Terrain.R_GRASS_DARK, clampf(0.3 + v * 0.8 + slope * 0.45, 0.0, 1.0) * 0.85)
 	# forest: tree canopy everywhere above the shore, darker on the shaded slopes
 	var c := CANOPY.lerp(CANOPY_LIGHT, clampf(0.5 + v, 0.0, 1.0) * 0.7)
 	c = c.lerp(Terrain.F_ROCK.darkened(0.2), smoothstep(0.7, 1.0, slope) * 0.5)
@@ -445,6 +460,8 @@ func _build_ring() -> void:
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
 	var cols := PackedColorArray()
+	var uvs := PackedVector2Array()            # Ridgelands: the ground material's (dirt 0, colour noise)
+	var ground := terrain.style == Terrain.Style.RIDGELANDS
 	var idx := PackedInt32Array()
 	var vid := PackedInt32Array()
 	vid.resize(n * n)
@@ -472,6 +489,8 @@ func _build_ring() -> void:
 					verts.append(Vector3(x, hs[k], z))
 					norms.append(nrm)
 					cols.append(_ring_color(x, z, hs[k], nrm))
+					if ground:
+						uvs.append(Vector2(0.0, terrain._n_col.get_noise_2d(x * 0.25, z * 0.25)))
 			idx.append_array([vid[q[0]], vid[q[1]], vid[q[2]], vid[q[0]], vid[q[2]], vid[q[3]]])
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
@@ -479,13 +498,18 @@ func _build_ring() -> void:
 	arr[Mesh.ARRAY_NORMAL] = norms
 	arr[Mesh.ARRAY_COLOR] = cols
 	arr[Mesh.ARRAY_INDEX] = idx
+	if ground:
+		arr[Mesh.ARRAY_TEX_UV] = uvs
 	var am := ArrayMesh.new()
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.vertex_color_is_srgb = true
-	mat.roughness = 1.0
-	am.surface_set_material(0, mat)
+	if ground and terrain._mat:
+		am.surface_set_material(0, terrain._mat)
+	else:
+		var mat := StandardMaterial3D.new()
+		mat.vertex_color_use_as_albedo = true
+		mat.vertex_color_is_srgb = true
+		mat.roughness = 1.0
+		am.surface_set_material(0, mat)
 	var mi := MeshInstance3D.new()
 	mi.name = "VistaRing"
 	mi.mesh = am

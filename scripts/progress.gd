@@ -50,6 +50,9 @@ const SCRUB_XP := 25
 const MANUAL_MIN_T := 0.8
 const MANUAL_GRACE := 0.15
 const MANUAL_XP := {"MANUAL": 2.0, "WHEELIE": 1.0, "NOSE MANUAL": 4.0}
+## Rail slides (bike.gd grinding): named by how crossed up the bike sits on the rail, per metre.
+const GRIND_MIN_T := 0.3
+const GRIND_XP := 6.0
 const SPIN_XP := 150                         # per 360
 const FLIP_XP := 250                         # per flip
 const COMBO_STEP := 0.5                      # each extra trick in one air adds ×0.5
@@ -78,7 +81,13 @@ static var xp := 0
 static var medals := {}           # track id -> 1 bronze, 2 silver, 3 gold
 static var school_done := {}      # TrickSchool lesson id -> true
 static var _loaded := false
-
+## The account this progress belongs to (AccountSync.account_key; "" = none yet), the XP that account
+## earned on other devices (part of xp), and this install's id for it. Other accounts that played
+## here keep theirs in _others_here until they sign in again.
+static var account := ""
+static var xp_elsewhere := 0
+static var device := ""
+static var _others_here := {}
 
 
 static func ensure_loaded() -> void:
@@ -90,6 +99,12 @@ static func ensure_loaded() -> void:
 		xp = int(cf.get_value("rider", "xp", 0))
 		medals = cf.get_value("rider", "medals", {})
 		school_done = cf.get_value("rider", "school", {})
+		account = str(cf.get_value("account", "key", ""))
+		xp_elsewhere = int(cf.get_value("account", "xp_elsewhere", 0))
+		device = str(cf.get_value("account", "device", ""))
+		_others_here = cf.get_value("account", "others_here", {})
+	if device == "":
+		device = Crypto.new().generate_random_bytes(12).hex_encode()
 
 
 static func _write() -> void:
@@ -97,7 +112,47 @@ static func _write() -> void:
 	cf.set_value("rider", "xp", xp)
 	cf.set_value("rider", "medals", medals)
 	cf.set_value("rider", "school", school_done)
+	cf.set_value("account", "key", account)
+	cf.set_value("account", "xp_elsewhere", xp_elsewhere)
+	cf.set_value("account", "device", device)
+	cf.set_value("account", "others_here", _others_here)
 	cf.save(SAVE)
+
+
+## XP earned on this device (what it reports to the account).
+static func earned_here() -> int:
+	ensure_loaded()
+	return maxi(xp - xp_elsewhere, 0)
+
+
+## This progress is `key`'s now. Progress from before any account joins the first one that signs
+## in; another account's is put aside, so nobody takes someone else's level.
+static func bind_account(key: String) -> void:
+	ensure_loaded()
+	if key == account or key == "":
+		return
+	if account != "":
+		_others_here[account] = {"xp": xp, "elsewhere": xp_elsewhere, "medals": medals, "school": school_done}
+		var mine: Dictionary = _others_here.get(key, {})
+		_others_here.erase(key)
+		xp = int(mine.get("xp", 0))
+		xp_elsewhere = int(mine.get("elsewhere", 0))
+		medals = mine.get("medals", {})
+		school_done = mine.get("school", {})
+	account = key
+	_write()
+
+
+## What the account has: its total XP, how much of that it knows from this device, medals, lessons.
+static func merge_account(total: int, from_here: int, their_medals: Dictionary, lessons: Array) -> void:
+	var here := maxi(earned_here(), from_here)      # (XP earned while the request was out stays)
+	xp_elsewhere = maxi(total - from_here, 0)
+	xp = xp_elsewhere + here
+	for id: String in their_medals:
+		medals[id] = maxi(int(medals.get(id, 0)), clampi(int(their_medals[id]), 0, 3))
+	for id: Variant in lessons:
+		school_done[str(id)] = true
+	_write()
 
 
 ## XP needed to go from level n to n + 1 (200, 300, 400, …).
@@ -288,6 +343,11 @@ func _riding() -> bool:
 
 func _process(delta: float) -> void:
 	_animate(delta)
+	_save_in -= delta
+	if _dirty and _save_in <= 0.0:      # (not only on quit: a closed browser tab never says so)
+		_dirty = false
+		_save_in = 10.0
+		_write()
 	if main == null or not is_instance_valid(main):
 		return
 	var bike = main.get("bike")
@@ -307,6 +367,10 @@ func _process(delta: float) -> void:
 		if _air and _land_t <= 0.0:
 			_card_out()
 		_air = false
+		if _gr_name != "":
+			if bool(bike.get("is_crashed")):
+				_card_land(_gr_name, "BAILED", Color("#ff6b5a"), "", 0, -1)
+			_gr_name = ""
 		if _man_kind != "":
 			if bool(bike.get("is_crashed")) and _man_t >= MANUAL_MIN_T:
 				_card_land(_man_name(), "BAILED", Color("#ff6b5a"), "", 0, -1)
@@ -323,6 +387,7 @@ func _process(delta: float) -> void:
 		# the lip: the steepest the bike has been climbing over the last moment on the ground
 		_lip = maxf(_lip - delta * 40.0, rad_to_deg(asin(clampf(v.y / v.length(), -1.0, 1.0))))
 	_track_manual(bike, delta)
+	_track_grind(bike)
 	_track_air(bike, delta)
 
 
@@ -366,7 +431,7 @@ func _track_air(bike: Node3D, delta: float) -> void:
 			_launch = rad_to_deg(asin(clampf((v.y + 9.8 * since) / maxf(v.length(), 0.1), -1.0, 1.0)))
 			_early_roll = absf(_takeoff_roll)
 		return
-	if since < 0.05:
+	if since < 0.05 or bool(bike.get("grinding")):      # (onto a rail lands the air)
 		_air = false
 		_on_land(bike.global_position)
 		return
@@ -435,6 +500,39 @@ func _track_manual(bike: Node3D, delta: float) -> void:
 	trick_landed.emit({"name": "%s %d M" % [word, roundi(dist)], "tricks": 1, "air": 0.0, "xp": gain})
 
 
+var _gr_name := ""              # the slide going on (named once it's held GRIND_MIN_T)
+var _gr_dist := 0.0
+var _gr_t := 0.0
+
+
+## On a rail: the card names the slide and counts the metres; it pays when the bike leaves the
+## rail still riding (a crash on it is BAILED, above).
+func _track_grind(bike: Node3D) -> void:
+	if bool(bike.get("grinding")):
+		_gr_t = float(bike.get("grind_time"))
+		_gr_dist = float(bike.get("grind_dist"))
+		if _gr_t < GRIND_MIN_T:
+			return
+		var ang := float(bike.get("grind_angle"))
+		var word := "BASH SLIDE" if ang > 65.0 else "CRANKSLIDE"
+		if bool(bike.get("grind_edge")):
+			word = "LEDGE " + word
+		elif float(bike.get("grind_slope")) > 12.0:
+			word = "HANDRAIL " + word
+		_gr_name = "%s %d M" % [word, roundi(_gr_dist)]
+		if _popups_on():
+			_card_live({"name": _gr_name, "tier": 2 if _gr_dist > 4.0 else 1})
+		return
+	if _gr_name == "":
+		return
+	var name := _gr_name
+	_gr_name = ""
+	var gain := roundi(maxf(_gr_dist, 1.0) * GRIND_XP)
+	_card_land(name, "CLEAN", GREEN, "%.1f S" % _gr_t, gain, 2 if _gr_dist > 4.0 else 1)
+	add_xp(gain, "grind")
+	trick_landed.emit({"name": name, "tricks": 1, "air": 0.0, "xp": gain})
+
+
 func _man_word() -> String:
 	if _man_kind == "MANUAL" and _man_pedal > _man_t * 0.5:
 		return "WHEELIE"                         # pedalled most of the way: a wheelie, not a manual
@@ -468,6 +566,9 @@ func _air_score(landed: bool) -> Dictionary:
 		if deg >= tiers[i][0]:
 			wt = i
 	var whip := wt >= 0 and _air_t >= 0.3
+	# the trick buttons (Tricks)
+	var bt := main.get("bike") as Bike if main else null
+	var btn := Tricks.score(bt.tricks_done(not landed)) if bt else {"words": [], "xp": 0.0, "n": 0}
 	var scrub := _lip_at >= SCRUB_LIP and _launch <= _lip_at * SCRUB_LOW and _early_roll >= SCRUB_LEAN and _air_t >= 0.3
 	var spins := floori((absf(_spin) + deg_to_rad(50.0)) / TAU)
 	var flips := floori((absf(_flip) + deg_to_rad(60.0)) / TAU)
@@ -490,6 +591,12 @@ func _air_score(landed: bool) -> Dictionary:
 		gain += SPIN_XP * spins * spins
 		tricks += 1
 		tier = maxi(tier, mini(2 + spins, 4))
+	for w: String in btn.words:
+		words.append(w)
+	if int(btn.n) > 0:
+		gain += float(btn.xp)
+		tricks += int(btn.n)
+		tier = maxi(tier, 2 if float(btn.xp) < 100.0 else 3)
 	if whip:
 		words.append(tiers[wt][1])
 		gain += WHIP_XP * deg * deg * style_xp

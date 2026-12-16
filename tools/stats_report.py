@@ -46,13 +46,43 @@ installs = {r["install"] for r in rows}
 new = {i for i in installs if first[i] >= since}
 secs = [r["secs"] for r in rows]
 data = [json.loads(r["data"]) for r in rows]
-print("LOAM PLAY STATS: last %d days (%s to %s, UTC)" % (days, since, today))
+# a relaunch within RESTART of the last one ending (an update, a browser reload, a crash) is the
+# same sitting; launches counted alone made restarts look like players leaving after a minute
+RESTART = 10 * 60
+sittings = []                     # [install, start, end, secs, launches]
+last = {}
+for r in rows:
+    i = r["install"]
+    s0 = last.get(i)
+    if s0 is not None and r["started"] - s0[2] <= RESTART:
+        s0[2] = max(s0[2], r["updated"])
+        s0[3] += r["secs"]
+        s0[4] += 1
+    else:
+        s0 = [i, r["started"], r["updated"], r["secs"], 1]
+        sittings.append(s0)
+        last[i] = s0
+sit = [x[3] for x in sittings]
+began = con.execute("SELECT MIN(day) FROM stats").fetchone()[0]
+print("LOAM PLAY STATS: last %d days (%s to %s, UTC)" % (days, max(since, began), today))
+if began > since:
+    print("  (stats only exist since %s, when the game started sending them; older desktop builds never send)" % began)
 print()
-print("Players:   %d  (%d new)" % (len(installs), len(new)))
-print("Sessions:  %d  (%.1f per player)" % (len(rows), len(rows) / len(installs)))
-print("Session:   median %s, average %s, longest %s" % (hm(statistics.median(secs)), hm(sum(secs) / len(secs)), hm(max(secs))))
-print("           %s of sessions under 5 min, %s over an hour" % (pct(sum(s < 300 for s in secs), len(secs)), pct(sum(s >= 3600 for s in secs), len(secs))))
+print("Players:   %d  (%d new)  - installs: two browsers or web + desktop count twice" % (len(installs), len(new)))
+print("Sittings:  %d  (%.1f per player; relaunches within %d min merged: %d launches)" % (len(sittings), len(sittings) / len(installs), RESTART // 60, len(rows)))
+print("Sitting:   median %s, average %s, longest %s" % (hm(statistics.median(sit)), hm(sum(sit) / len(sit)), hm(max(sit))))
+print("           %s of sittings under 5 min, %s over an hour" % (pct(sum(s < 300 for s in sit), len(sit)), pct(sum(s >= 3600 for s in sit), len(sit))))
 print("Play time: %s in total" % hm(sum(secs)))
+print()
+per = defaultdict(float)
+for r in rows:
+    per[r["install"]] += r["secs"]
+tot = sorted(per.values(), reverse=True)
+print("PER PLAYER (total play time)")
+print("  median %s; %d played over an hour, %d over 3 hours" % (hm(statistics.median(tot)), sum(v >= 3600 for v in tot), sum(v >= 10800 for v in tot)))
+print("  top 5: " + ", ".join(hm(v) for v in tot[:5]))
+top_share = sum(tot[:max(1, len(tot) // 10)]) / max(sum(tot), 1)
+print("  the top 10%% of players are %s of all play time" % pct(top_share, 1))
 print()
 print("PLAYERS PER DAY")
 per_day = defaultdict(set)

@@ -11,6 +11,8 @@ const LEDGE_H := 0.45
 const LEDGE_FACE := 105.0
 const PAD_H := 0.22
 const PAD_LEN := 7.0
+const RAIL_H := 0.45
+const RAIL_Z := 110.0
 const STAIR_RISE := 0.17
 const STAIR_RUN := 0.30     # the rock-step lane's ledges (tests measure tyre overlap)
 var _mat: StandardMaterial3D
@@ -108,6 +110,18 @@ func build() -> void:
 	# a manual pad (urban box): 22 cm high, 7 m long, face at z = LEDGE_FACE, at x = -160
 	_box(Vector3(3, PAD_H, PAD_LEN), Transform3D(Basis(), Vector3(-160, Y + PAD_H * 0.5, LEDGE_FACE - PAD_LEN * 0.5)))
 	spawns["pad"] = _t(Vector3(-160, Y, 125))
+	# a flat rail (5 cm steel box, top at RAIL_H) 10 m long along -Z from z = RAIL_Z, at x = -185,
+	# and a 30 deg handrail (6 m) beside it at x = -192, top RAIL_H above its foot at z = 92
+	_box(Vector3(0.05, 0.05, 10), Transform3D(Basis(), Vector3(-185, Y + RAIL_H - 0.025, RAIL_Z - 5.0)))
+	spawns["rail"] = _t(Vector3(-185, Y + RAIL_H - 0.12, RAIL_Z - 0.4))
+	spawns["rail_side"] = _t(Vector3(-185 + 2.6, Y, RAIL_Z + 4.0))
+	# a round rail (6 cm tube like the urban spot's, top at RAIL_H) 10 m long along -Z, at x = -200
+	_rod(10.0, 0.03, Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(-200, Y + RAIL_H - 0.03, RAIL_Z - 5.0)))
+	spawns["round_rail"] = _t(Vector3(-200, Y + RAIL_H - 0.12, RAIL_Z - 0.4))
+	var hra := deg_to_rad(30.0)
+	var hrb := Basis(Vector3.RIGHT, -hra)
+	_box(Vector3(0.05, 0.05, 6), Transform3D(hrb, Vector3(-192, Y + RAIL_H + 1.5 * sin(hra) * 2.0 - 0.025, 92 + 3.0 * cos(hra))))
+	spawns["handrail"] = _t(Vector3(-192, Y + RAIL_H + 6.0 * sin(hra) - 0.2 - 0.3 * sin(hra), 92 + 6.0 * cos(hra) - 0.3 * cos(hra)))
 	# a 6-stair: 1.02 m run-in platform ending at z = 100, then six 17 cm / 30 cm steps, at x = 140
 	_box(Vector3(6, 6 * STAIR_RISE, 50), Transform3D(Basis(), Vector3(140, Y + 3 * STAIR_RISE, 125)))
 	for k in 5:
@@ -142,6 +156,28 @@ func build() -> void:
 
 func _t(p: Vector3) -> Transform3D:
 	return Transform3D(Basis(), p)
+
+
+## A round bar (a cylinder along its local Y; xf turns it).
+func _rod(length: float, radius: float, xf: Transform3D) -> void:
+	var body := StaticBody3D.new()
+	body.collision_layer = 1
+	var cs := CollisionShape3D.new()
+	var shape := CylinderShape3D.new()
+	shape.height = length
+	shape.radius = radius
+	cs.shape = shape
+	body.add_child(cs)
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.height = length
+	cm.top_radius = radius
+	cm.bottom_radius = radius
+	mi.mesh = cm
+	mi.material_override = _mat
+	body.add_child(mi)
+	body.transform = xf
+	add_child(body)
 
 
 func _box(size: Vector3, xf: Transform3D) -> void:

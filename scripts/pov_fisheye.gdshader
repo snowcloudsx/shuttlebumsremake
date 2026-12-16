@@ -9,6 +9,16 @@ uniform float strength = 0.16;
 
 void vertex() {
 	POSITION = vec4(VERTEX.xy, 0.0, 1.0);    // QuadMesh 2x2 -> covers clip space
+	// Only for the camera it hangs off (HeadCam.make_fisheye puts it 1 m in front). Written to
+	// clip space it would otherwise cover the picture of EVERY camera while it's shown: a riding
+	// camera left in helmet view under the Workshop's camera (the game pauses, so it never hides
+	// it), or the replay camera's pass after an onboard replay, re-drew the frame over the brush
+	// ring, build previews, co-editors' markers and riders' name tags (they draw before it and
+	// its screen copy holds only solid things). Other cameras get a zero-size triangle pair.
+	vec3 owner_cam = (MODEL_MATRIX * vec4(0.0, 0.0, 1.0, 1.0)).xyz;
+	if (distance(owner_cam, CAMERA_POSITION_WORLD) > 0.05) {
+		POSITION = vec4(2.0, 2.0, 2.0, 1.0);
+	}
 }
 
 void fragment() {

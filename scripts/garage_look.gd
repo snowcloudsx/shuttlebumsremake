@@ -64,9 +64,16 @@ const DEFAULT := {
 	# suspension tuning, % of stock (Garage > Bike > Suspension); not part of paint kits
 	"fork_spring": 100, "fork_comp": 100, "fork_reb": 100, "fork_bottom": 100,
 	"shock_spring": 100, "shock_comp": 100, "shock_reb": 100, "shock_bottom": 100,
+	"fork_travel": 100, "shock_travel": 100,
+	"susp_units": 0,            # how the Garage shows them: SUSP_UNITS
+	# brakes (Garage > Bike > Brakes): 0 combined (bias = front's share, %), 1 separate; power in % of stock
+	"brake_mode": 0, "brake_bias": 45, "brake_power": 100, "brake_front": 100, "brake_rear": 100,
 }
+const BRAKE_MODES := ["Combined", "Separate"]
+const BRAKE_KEYS := ["brake_mode", "brake_bias", "brake_power", "brake_front", "brake_rear"]
 const SUSPENSION_KEYS := ["fork_spring", "fork_comp", "fork_reb", "fork_bottom",
-	"shock_spring", "shock_comp", "shock_reb", "shock_bottom"]
+	"shock_spring", "shock_comp", "shock_reb", "shock_bottom", "fork_travel", "shock_travel"]
+const SUSP_UNITS := ["Real (mm, clicks)", "Percent of stock"]
 
 ## Stock rider kits: name + the keys they set (everything else keeps its value).
 const KITS := [
@@ -177,6 +184,7 @@ const BIKE_MODELS := ["Downhill (V10)", "Dirt jumper"]
 ## Artwork sent to other riders: WebP, small enough for one multiplayer message.
 const ART_NET_MAX := 60000          # base64 characters (the server takes 64 KB frames)
 
+static var saves := 0        # goes up with every save (AccountSync: has the look changed?)
 static var current := {}
 static var art := {}        # layer -> Image (RGBA8)
 static var art_tex := {}    # layer -> ImageTexture
@@ -198,6 +206,7 @@ static func get_look() -> Dictionary:
 
 
 static func save() -> void:
+	saves += 1
 	var cf := ConfigFile.new()
 	for k: String in current:
 		cf.set_value("look", k, current[k])
@@ -288,7 +297,18 @@ static func export_outfit() -> Dictionary:
 static func import_outfit(d: Dictionary) -> void:
 	var look := get_look()
 	var src: Dictionary = d.get("look", {})
-	for k: String in RIDER_KEYS:
+	_take(look, src, RIDER_KEYS)
+	if d.has("name"):
+		look["name"] = str(d["name"]).left(40)
+	look["kit"] = -1
+	_take_art(d.get("textures", {}))
+	apply_rider(look)
+	save()
+
+
+## Copy the known keys out of a downloaded look, each only if it's the right kind of value.
+static func _take(look: Dictionary, src: Dictionary, keys: Array) -> void:
+	for k: String in keys:
 		if not src.has(k):
 			continue
 		var v = src[k]
@@ -298,10 +318,9 @@ static func import_outfit(d: Dictionary) -> void:
 			look[k] = int(v)
 		elif DEFAULT[k] is String and v is String and (k == "name" or Color.html_is_valid(v)):
 			look[k] = (v as String).left(40)
-	if d.has("name"):
-		look["name"] = str(d["name"]).left(40)
-	look["kit"] = -1
-	var tex: Dictionary = d.get("textures", {})
+
+
+static func _take_art(tex: Dictionary) -> void:
 	for layer: String in ART:
 		var img: Image = null
 		var bytes = tex.get(layer)
@@ -310,8 +329,50 @@ static func import_outfit(d: Dictionary) -> void:
 			if img.load_png_from_buffer(bytes) != OK:
 				img = null
 		set_art(layer, img)
-	apply_rider(look)
-	save()
+
+
+## Everything in the Garage (rider, bike, setup, drawings) as one JSON-safe document for the account.
+static func pack() -> Dictionary:
+	var look := get_look()
+	var out := {}
+	for k: String in DEFAULT:
+		out[k] = look[k]
+	var tex := {}
+	for layer: String in ART:
+		if not art_blank(layer):
+			tex[layer] = Marshalls.raw_to_base64((art[layer] as Image).save_png_to_buffer())
+	return {"look": out, "textures": tex}
+
+
+## Take a pack() over the current look (not applied or saved yet).
+static func unpack(d: Dictionary) -> void:
+	var look := get_look()
+	var src: Variant = d.get("look", {})
+	if src is Dictionary:
+		_take(look, src, DEFAULT.keys())
+	var tex := {}
+	var b64: Variant = d.get("textures", {})
+	if b64 is Dictionary:
+		for layer: String in b64:
+			tex[layer] = Marshalls.base64_to_raw(str(b64[layer]))
+	_take_art(tex)
+
+
+## A short text that changes with the look; "" when everything is stock. Only what differs from
+## stock counts, so a new setting in an update doesn't look like the player changed something.
+static func fingerprint() -> String:
+	var look := get_look()
+	var diff := {}
+	for k: String in DEFAULT:
+		if look[k] != DEFAULT[k]:
+			diff[k] = look[k]
+	for layer: String in ART:
+		if not art_blank(layer):
+			var c := HashingContext.new()
+			c.start(HashingContext.HASH_MD5)
+			c.update((art[layer] as Image).get_data())
+			diff["art_" + layer] = c.finish().hex_encode()
+	return "" if diff.is_empty() else JSON.stringify(diff).md5_text()
 
 
 static func use_kit(look: Dictionary, index: int) -> void:
@@ -430,6 +491,8 @@ static func apply_bike(bike: Node, look: Dictionary) -> void:
 		bike.apply_paint(look)
 	if bike and bike.has_method("apply_suspension"):
 		bike.apply_suspension(look)
+	if bike and bike.has_method("apply_brakes"):
+		bike.apply_brakes(look)
 
 
 static func apply_all(bike: Node) -> void:

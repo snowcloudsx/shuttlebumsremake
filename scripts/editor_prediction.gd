@@ -13,7 +13,7 @@ const FLAT_GRADE := 0.08
 ## Normal landing speed (m/s) the bike survives: about where the 0.18 m of suspension stops
 ## absorbing it (the physics tests bottom out twice near 10 m/s). Above it the editor
 ## predicts a crash.
-const CRASH_IMPACT := 11.0
+const CRASH_IMPACT := 11.0 * Bike.FALL_SPEED
 
 var _terrain: Terrain
 var _line: PackedVector3Array
@@ -193,7 +193,7 @@ func _flight(start: Vector3, velocity: Vector3) -> Dictionary:
 	var peak := launch_speed
 	for tick in range(1, 120 * 4 + 1):
 		var before := current
-		velocity += (Vector3.DOWN * G - velocity * velocity.length() * DRAG) * STEP
+		velocity += (Vector3.DOWN * Bike.air_gravity(velocity.y) - velocity * velocity.length() * DRAG) * STEP
 		current += velocity * STEP
 		if absf(current.x) > Terrain.HALF or absf(current.z) > Terrain.HALF:
 			break

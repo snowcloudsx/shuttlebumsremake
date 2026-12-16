@@ -44,7 +44,7 @@ func build(_src: Bike, look: Dictionary, who: String) -> void:
 	_tag.outline_size = 10
 	_tag.outline_modulate = Color(0, 0, 0, 0.7)
 	_tag.no_depth_test = true
-	_tag.render_priority = 10
+	_tag.render_priority = Material.RENDER_PRIORITY_MAX    # after the helmet cam's fisheye (head_cam.gd), like rain
 	_tag.visibility_range_end = TAG_FAR
 	_tag.text = who
 	add_child(_tag)
@@ -58,7 +58,7 @@ func build(_src: Bike, look: Dictionary, who: String) -> void:
 	_lvl_tag.outline_modulate = Color(0, 0, 0, 0.7)
 	_lvl_tag.modulate = UiStyle.ORANGE
 	_lvl_tag.no_depth_test = true
-	_lvl_tag.render_priority = 10
+	_lvl_tag.render_priority = Material.RENDER_PRIORITY_MAX    # after the helmet cam's fisheye (head_cam.gd), like rain
 	_lvl_tag.visibility_range_end = TAG_FAR
 	_lvl_tag.offset = Vector2(0, 30)
 	_tag.add_child(_lvl_tag)

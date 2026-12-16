@@ -103,6 +103,19 @@ static func synth(kind: String, duration: float, loop := false, cadence := 0) ->
 				value += sin(TAU * 82.0 * t) * exp(-31.0 * t) * 0.53
 				value += sin(TAU * 192.0 * second) * exp(-23.0 * second) * 0.37
 				value += sin(TAU * 136.0 * third) * exp(-39.0 * third) * 0.27
+			"body_thud":
+				# a body landing on the ground: a dull falling thump, the dirt it hits and a few pebbles
+				var thump := sin(TAU * (96.0 * t - 48.0 * t * t)) * exp(-15.0 * t)
+				value = thump * 0.85 + bass * 1.5 * exp(-9.0 * t) + (mid - bass) * 0.55 * exp(-24.0 * t)
+				value += pebble * 0.45 * exp(-8.0 * t)
+			"clank":
+				# the bike hitting the ground: tube and rim rings (inharmonic), a rattle, a dirt knock
+				value = sin(TAU * 523.0 * t) * exp(-9.0 * t) * 0.42 + sin(TAU * 1307.0 * t) * exp(-14.0 * t) * 0.3
+				value += sin(TAU * 2161.0 * t) * exp(-21.0 * t) * 0.22 + sin(TAU * 3433.0 * t) * exp(-30.0 * t) * 0.14
+				value += (treble - mid) * exp(-38.0 * t) * 0.7 + bass * exp(-18.0 * t) * 0.8
+			"body_slide":
+				# a body (or the bike) scraping along dirt and gravel
+				value = bass * 0.85 + (mid - bass) * (0.6 + stroke * 0.7) + (treble - mid) * pebble * 0.9 + pebble * 0.35
 		if not loop:
 			value *= smoothstep(0.0, 0.0025, t) * (1.0 - smoothstep(duration - 0.055, duration, t))
 		samples[i] = Vector2(value + stereo_air * 0.42, value - stereo_air * 0.42)

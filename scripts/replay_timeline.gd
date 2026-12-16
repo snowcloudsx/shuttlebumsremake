@@ -29,6 +29,7 @@ signal title_changed(index: int, t: float, d: float)
 signal cam_clicked(cut_index: int, p: float, at: Vector2)
 signal key_moved(index: int, p: float)              # a keyframe dragged to video time p (live)
 signal key_drag_done
+signal key_clicked(index: int)                      # a keyframe clicked, not dragged
 signal key_menu(index: int, at: Vector2)            # right-click on a keyframe
 
 const GUTTER := 48.0
@@ -177,6 +178,8 @@ func _gui_input(event: InputEvent) -> void:
 			if _drag == "key":
 				if _drag_moved:
 					key_drag_done.emit()
+				else:
+					key_clicked.emit(_drag_i)
 			elif _drag in ["seg", "seg_edge", "title", "title_edge"] and _drag_moved:
 				if _drag == "seg" and _group:
 					var to := _drop_index(_drag_p)

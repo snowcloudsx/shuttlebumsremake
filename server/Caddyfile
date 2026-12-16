@@ -9,6 +9,14 @@ dirt.schoolcalender.org {
 		reverse_proxy 127.0.0.1:8787
 	}
 
+	# custom maps (main menu > CUSTOM MAPS, map_downloads.gd): index.json + one zip per map,
+	# shared by production and beta; zips change name-free, so revalidate
+	handle_path /maps/* {
+		root * /srv/mtb/maps
+		header Cache-Control "no-cache"
+		file_server
+	}
+
 	handle {
 		root * /srv/mtb/web
 		# the export is index.html + .js/.wasm/.pck; wasm needs its MIME type

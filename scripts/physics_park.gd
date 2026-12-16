@@ -178,7 +178,7 @@ func _lane_gap(key: String, x: float, h: float, lip_deg: float, gap: float) -> v
 	land.settle()
 	land.line(0.0, 20.0)
 	_loft(land.pts, x, 200.0, 6.0, DIRT)
-	var v_lip := sqrt(G * gap / sin(2.0 * a)) * 1.1
+	var v_lip := Bike.flight_speed(gap, 0.0, a) * 1.1
 	_start(key, x, 0.02, sqrt(v_lip * v_lip + 2.0 * G * h) * 1.04)
 
 

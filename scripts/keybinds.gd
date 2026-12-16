@@ -16,18 +16,24 @@ const PATH := "user://keybinds.cfg"
 ## [id, label, keyboard action, controller action, hint]; "" = no slot of that kind.
 const ROWS := [
 	["throttle", "Pedal", "throttle", "throttle", "Hold to pedal."],
-	["brake", "Brake", "brake", "brake", "Hold to brake. Pedal + brake together is a manual / wheelie."],
+	["brake", "Brake", "brake", "brake", "Hold to brake. With Garage > Bike > Brakes on Separate, this is the rear brake."],
+	["brake_front", "Front brake", "brake_front", "brake_front", "Garage > Bike > Brakes > Separate: the front brake's own control."],
 	["steer_left", "Steer left", "steer_left", "steer_left", ""],
 	["steer_right", "Steer right", "steer_right", "steer_right", ""],
 	["lean_forward", "Lean forward", "lean_forward", "lean_forward", "Body forward over the bars (pitch forward in the air)."],
 	["lean_back", "Lean back", "lean_back", "lean_back", "Body back (pitch back in the air)."],
-	["weight_forward", "Weight forward", "", "weight_forward", "Settings > Riding > Weight shift: on the ground, weight over the front (keyboard: Lean forward)."],
-	["weight_back", "Weight back", "", "weight_back", "Settings > Riding > Weight shift: on the ground, weight over the back (keyboard: Lean back)."],
-	["whip_left", "Whip left", "whip_left", "whip_stick_left", "With front / rear air controls on, this is the rear whip."],
-	["whip_right", "Whip right", "whip_right", "whip_stick_right", "With front / rear air controls on, this is the rear whip."],
-	["whip_q", "Q whip left", "whip_q", "whip_q", "Works with Settings > Controls > Options > Q / E whips on."],
-	["whip_e", "E whip right", "whip_e", "whip_e", "Works with Settings > Controls > Options > Q / E whips on."],
+	["weight_forward", "Weight forward", "", "weight_forward", "Settings > Riding > Move weight front / back: on the ground, weight over the front (keyboard: Lean forward)."],
+	["weight_back", "Weight back", "", "weight_back", "Settings > Riding > Move weight front / back: on the ground, weight over the back (keyboard: Lean back)."],
+	["trick_1", "Trick 1", "trick_1", "trick_1", "Pick which trick it does in Garage > Moves or Controls > Tricks. On a controller it waits while Button whips use the same button."],
+	["trick_2", "Trick 2", "trick_2", "trick_2", "Pick which trick it does in Garage > Moves or Controls > Tricks. On a controller it waits while Button whips use the same button."],
+	["trick_3", "Trick 3", "trick_3", "trick_3", "Pick which trick it does in Garage > Moves or Controls > Tricks."],
+	["trick_4", "Trick 4", "trick_4", "trick_4", "Pick which trick it does in Garage > Moves or Controls > Tricks. On a controller it waits while a separate front brake uses the same button."],
+	["whip_q", "Whip left", "whip_q", "whip_q", "Lays the bike over to the left in the air."],
+	["whip_e", "Whip right", "whip_e", "whip_e", "Lays the bike over to the right in the air."],
+	["whip_left", "Rear whip left", "whip_left", "whip_stick_left", "Swings the back end out. On a controller: only with Settings > Controls > Button whips on."],
+	["whip_right", "Rear whip right", "whip_right", "whip_stick_right", "Swings the back end out. On a controller: only with Settings > Controls > Button whips on."],
 	["pop", "Pop / jump", "pop", "pop", ""],
+	["tuck", "Tuck", "tuck", "tuck", "Hold to crouch and tuck, like holding pop, but letting go doesn't jump: soak up a lip, pump, tuck in the air."],
 	["reset", "Reset", "reset", "reset", "Back to the start (or the start flag you picked)."],
 	["camera_cycle", "Camera", "camera_cycle", "camera_cycle", "Next camera view."],
 	["start_wheel", "Start flags", "start_wheel", "start_wheel", "Hold for the start-flag wheel."],
@@ -76,6 +82,17 @@ static func capture_defaults() -> void:
 			if action != "":
 				_defaults[_k(action, pad)] = _slot_event(action, pad)
 	_load()
+	# a newer control whose default the player already gave to something else starts unbound
+	for pad in [false, true]:
+		for action: String in ["brake_front", "trick_1", "trick_2", "trick_3", "trick_4"]:
+			var fresh := _k(action, pad)
+			var d: InputEvent = _defaults.get(fresh)
+			if d == null or _custom.has(fresh):
+				continue
+			for key: String in _custom.keys():
+				var c: InputEvent = _custom[key]
+				if c != null and same(c, d) and key != fresh and not _may_share(key.get_slice(":", 1), action):
+					_custom[fresh] = null
 	_tidy()
 
 
@@ -94,6 +111,8 @@ static func current(id: String, pad: bool) -> InputEvent:
 		return null
 	if _custom.has(_k(action, pad)):
 		return _custom[_k(action, pad)]
+	if pad and _may_share(action, "trick_1") or action.begins_with("trick_"):
+		return _defaults.get(_k(action, pad))        # (may be waiting: see live())
 	# what's live (Lean on left stick moves the lean), else the default
 	return _slot_event(action, pad) if InputMap.has_action(action) else _defaults.get(_k(action, pad))
 
@@ -101,6 +120,38 @@ static func current(id: String, pad: bool) -> InputEvent:
 static func is_custom(id: String, pad: bool) -> bool:
 	var r := row(id)
 	return not r.is_empty() and _custom.has(_k(r[3] if pad else r[2], pad))
+
+
+## A trick button and a whip button / the front brake may sit on the same controller input: only one
+## of them is in use at a time (yield_tricks).
+static func _may_share(a: String, b: String) -> bool:
+	var other := ["whip_left", "whip_right", "whip_stick_left", "whip_stick_right", "brake_front"]
+	return (a.begins_with("trick_") and b in other) or (b.begins_with("trick_") and a in other)
+
+
+## After apply(): takes the controller's whip buttons away when Button whips are off, and any trick
+## button off an input that a whip button or the front brake is using.
+static func yield_tricks(button_whips: bool, front_brake: bool) -> void:
+	var busy: Array[InputEvent] = []
+	for a: String in ["whip_stick_left", "whip_stick_right", "brake_front"]:
+		var e := _slot_event(a, true)
+		if e == null:
+			continue
+		if (front_brake if a == "brake_front" else button_whips):
+			busy.append(e)
+		elif a != "brake_front":
+			InputMap.action_erase_event(a, e)
+	for i in range(1, 5):
+		var a := "trick_%d" % i
+		var e := _slot_event(a, true)
+		if e != null and busy.any(func(b: InputEvent) -> bool: return same(b, e)):
+			InputMap.action_erase_event(a, e)
+
+
+## The binding that's live now: null while something else has the input (yield_tricks).
+static func live(id: String, pad: bool) -> InputEvent:
+	var r := row(id)
+	return _slot_event(r[3] if pad else r[2], pad) if not r.is_empty() else null
 
 
 ## Put the saved changes (and the defaults under them) into the InputMap.
@@ -135,7 +186,7 @@ static func bind(id: String, e: InputEvent) -> String:
 		if o[0] == id:
 			continue
 		var other := current(o[0], pad)
-		if other != null and same(other, e):
+		if other != null and same(other, e) and not _may_share(o[3], r[3]):
 			var oa: String = o[3] if pad else o[2]
 			_custom[_k(oa, pad)] = old
 			swapped = o[1]
@@ -257,7 +308,7 @@ static func short(id: String, pad: bool) -> String:
 static func fill(text: String) -> String:
 	if not text.contains("{"):
 		return text
-	var re := RegEx.create_from_string("\\{(key:|pad:)?([a-z_]+)(?:\\|([^}]*))?\\}")
+	var re := RegEx.create_from_string("\\{(key:|pad:)?([a-z_0-9]+)(?:\\|([^}]*))?\\}")
 	var out := text
 	for m in re.search_all(text):
 		var dev := m.get_string(1)

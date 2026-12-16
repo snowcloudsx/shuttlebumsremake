@@ -34,6 +34,10 @@ window/size/viewport_height=720
 window/size/mode=3
 window/stretch/aspect="expand"
 
+[loam]
+
+spotify_client_id="97a73b334e2241a780441251156ae022"
+
 [physics]
 
 common/physics_ticks_per_second=120
@@ -43,11 +47,9 @@ common/physics_interpolation=true
 
 [rendering]
 
-textures/default_filters/anisotropic_filtering_level=4
-
-textures/vram_compression/import_etc2_astc=true
-
 renderer/rendering_method.mobile="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true
+textures/default_filters/anisotropic_filtering_level=4
 anti_aliasing/quality/msaa_3d=2
 
 [shader_globals]
@@ -68,7 +70,6 @@ weather_pack_origin={
 "type": "vec2",
 "value": Vector2(0, 0)
 }
-
 weather_wet={
 "type": "float",
 "value": 0.0
@@ -85,7 +86,3 @@ weather_rain={
 "type": "float",
 "value": 0.0
 }
-
-[loam]
-
-spotify_client_id="97a73b334e2241a780441251156ae022"

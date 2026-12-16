@@ -8,6 +8,7 @@ extends CanvasLayer
 ##   left stick   - X: steer_left / steer_right, up: throttle, down: brake
 ##   right stick  - X: whip_left / whip_right, Y: lean_forward (up) / lean_back (down)
 ##   POP button   - next to the right stick, hold to load, release to pop
+##   1 2 3        - trick buttons, above POP
 ##   reset / menu - small buttons, top right
 ##
 ## Shown when the device has a touch screen, or with `-- --touch` for desktop testing
@@ -18,6 +19,7 @@ const KNOB_RADIUS := 0.045
 const DEAD_ZONE := 0.12
 const POP_RADIUS := 0.07
 const SMALL_RADIUS := 0.035
+const TRICK_RADIUS := 0.045
 const COL_BASE := Color(1, 1, 1, 0.16)
 const COL_RING := Color(1, 1, 1, 0.45)
 const COL_ACTIVE := Color(1, 1, 1, 0.55)
@@ -32,7 +34,7 @@ var _sticks := {
 	"ls": {"origin": Vector2.ZERO, "home": Vector2.ZERO, "vec": Vector2.ZERO, "finger": -1},
 	"rs": {"origin": Vector2.ZERO, "home": Vector2.ZERO, "vec": Vector2.ZERO, "finger": -1},
 }
-var _held := {"pop": false, "reset": false, "menu": false}
+var _held := {"pop": false, "reset": false, "menu": false, "trick_1": false, "trick_2": false, "trick_3": false}
 # last strength sent per action, so we only send changes
 var _sent := {}
 
@@ -68,6 +70,9 @@ func _btn_pos(id: String) -> Vector2:
 	var h := s.y
 	match id:
 		"pop": return Vector2(s.x - h * 0.46, h * 0.84)
+		"trick_1": return Vector2(s.x - h * 0.56, h * 0.66)
+		"trick_2": return Vector2(s.x - h * 0.45, h * 0.60)
+		"trick_3": return Vector2(s.x - h * 0.33, h * 0.56)
 		"reset": return Vector2(s.x - h * 0.16, h * 0.08)
 		"menu": return Vector2(s.x - h * 0.06, h * 0.08)
 	return Vector2.ZERO
@@ -75,7 +80,7 @@ func _btn_pos(id: String) -> Vector2:
 
 func _btn_radius(id: String) -> float:
 	var h := _pad.get_viewport_rect().size.y
-	return h * (POP_RADIUS if id == "pop" else SMALL_RADIUS)
+	return h * (POP_RADIUS if id == "pop" else (TRICK_RADIUS if id.begins_with("trick") else SMALL_RADIUS))
 
 
 # ------------------------------------------------------------------ input
@@ -120,7 +125,7 @@ func _mouse_as_touch(event: InputEvent) -> InputEvent:
 func _touch_down(finger: int, pos: Vector2) -> bool:
 	var paused := get_tree().paused
 	# small buttons first (menu works while paused so the menu can be closed)
-	for id: String in ["menu", "reset", "pop"]:
+	for id: String in ["menu", "reset", "pop", "trick_1", "trick_2", "trick_3"]:
 		if paused and id != "menu":
 			continue
 		if pos.distance_to(_btn_pos(id)) <= _btn_radius(id) * 1.25:
@@ -232,6 +237,8 @@ class _Pad extends Control:
 					TouchControls.COL_ACTIVE if st["finger"] != -1 else TouchControls.COL_RING)
 			_button("pop", "POP")
 			_button("reset", "R")
+			for i in 3:
+				_button("trick_%d" % (i + 1), str(i + 1))
 		_button("menu", "≡")
 
 	func _button(id: String, text: String) -> void:

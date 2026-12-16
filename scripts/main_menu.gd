@@ -15,7 +15,8 @@ signal community_pressed
 signal multiplayer_pressed
 signal profile_pressed
 signal garage_pressed
-signal urban_pressed           # the urban spot (urban_spot.gd)
+signal custom_map_pressed(folder: String)   # main menu > CUSTOM MAPS > a converted map (custom_map.gd)
+signal urban_pressed(city: String)    # the urban spot (urban_spot.gd); "" = the street spot, else a real city (urban_city.gd)
 signal settings_pressed
 signal quit_pressed
 
@@ -28,6 +29,13 @@ var _last_row: Button                  # refocus(): back to the row a controller
 var _race: Button
 var _list: VBoxContainer
 var _online_list: VBoxContainer       # ONLINE's rows, shown in place of the main ones
+var _urban_list: VBoxContainer        # URBAN's rows: the street spot and the real cities
+var _urban_row: Button
+var _custom_list: VBoxContainer       # CUSTOM MAPS: the maps in user://maps/, rebuilt each time it opens
+var _custom_row: Button
+var _dl: MapDownloads                 # the server's custom maps (map_downloads.gd)
+var _map_rows := {}                   # folder -> [row, entry]
+var _dl_msg := ""                     # the last download's problem, shown as a row
 var _online_row: Button
 var _sub: Label
 var _map_text := ""
@@ -41,6 +49,8 @@ var _online_req := 0
 
 
 var _school_row: Button
+const EGG := "jivjibb the goat"         # hidden: click the title five times
+var _egg_clicks := 0
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -81,6 +91,14 @@ func _ready() -> void:
 	_online_list.add_theme_constant_override("separation", 2)
 	_online_list.hide()
 	col.add_child(_online_list)
+	_urban_list = VBoxContainer.new()
+	_urban_list.add_theme_constant_override("separation", 2)
+	_urban_list.hide()
+	col.add_child(_urban_list)
+	_custom_list = VBoxContainer.new()
+	_custom_list.add_theme_constant_override("separation", 2)
+	_custom_list.hide()
+	col.add_child(_custom_list)
 	_row("RIDE", func() -> void: ride_pressed.emit())
 	_school_row = _row("TRICK SCHOOL", func() -> void: school_pressed.emit())
 	_school_row.tooltip_text = "Learn every trick, one at a time"
@@ -98,8 +116,18 @@ func _ready() -> void:
 		Terrain.switch_style(other)
 		get_tree().reload_current_scene())
 	map_row.tooltip_text = "Switch to %s" % Terrain.STYLE_NAMES[other]
-	var urban_row := _row("URBAN SPOT", func() -> void: urban_pressed.emit())
-	urban_row.tooltip_text = "Concrete, rails and wooden ramps, with its own editor"
+	_urban_row = _row("URBAN", _show_urban.bind(true))
+	_urban_row.tooltip_text = "Street riding: your own spot, or a real city"
+	var street := _row("STREET SPOT", func() -> void: urban_pressed.emit(""), _urban_list)
+	street.tooltip_text = "Concrete, rails and wooden ramps, with its own editor"
+	for c: Array in UrbanCity.CITIES:
+		var city: String = c[0]
+		var r := _row(String(c[1]), func() -> void: urban_pressed.emit(city), _urban_list)
+		r.tooltip_text = "The real streets (OpenStreetMap); add ledges, stairs and rails with B"
+	_row("BACK", _show_urban.bind(false), _urban_list)
+	if OS.get_name() != "Web":
+		_custom_row = _row("CUSTOM MAPS", _show_custom.bind(true))
+		_custom_row.tooltip_text = "Extra maps, downloaded from the game server"
 	_row("GARAGE", func() -> void: garage_pressed.emit())
 	_row("SETTINGS", func() -> void: settings_pressed.emit())
 	if OS.get_name() != "Web":
@@ -130,6 +158,10 @@ func open(_rollers_available := false) -> void:
 	update_profile()
 	if _online_list.visible:
 		_show_online(false)
+	if _urban_list.visible:
+		_show_urban(false)
+	if _custom_list.visible:
+		_show_custom(false)
 	_rows[0].grab_focus()
 
 
@@ -144,10 +176,115 @@ func _show_online(open: bool) -> void:
 		_online_row.grab_focus()
 
 
-## Esc / B: out of ONLINE's rows. True if it did something.
+## URBAN's rows in place of the main ones, or back.
+func _show_urban(open: bool) -> void:
+	_urban_list.visible = open
+	_list.visible = not open
+	_sub.text = "Urban" if open else _map_text
+	if open:
+		(_urban_list.get_child(0) as Button).grab_focus()
+	else:
+		_urban_row.grab_focus()
+
+
+## CUSTOM MAPS' rows (rebuilt from user://maps/ each time) in place of the main ones, or back.
+func _show_custom(open: bool) -> void:
+	var keep := -1                 # (rebuilt while open: keep the focused row)
+	for i in _custom_list.get_child_count():
+		if _custom_list.get_child(i).has_focus():
+			keep = i
+	for b in _custom_list.get_children():
+		_rows.erase(b)
+		_custom_list.remove_child(b)
+		b.queue_free()
+	_map_rows.clear()
+	if open:
+		if _dl == null:
+			_dl = MapDownloads.new()
+			add_child(_dl)
+			_dl.catalog_changed.connect(func() -> void:
+				if _custom_list.visible:
+					_show_custom(true))
+			_dl.progress.connect(_map_progress)
+			_dl.finished.connect(func(folder: String, ok: bool, msg: String) -> void:
+				_dl_msg = "" if ok else msg
+				if _custom_list.visible:
+					_show_custom(true)
+				if ok and _custom_list.visible:
+					custom_map_pressed.emit(folder))
+		if not _custom_list.visible:
+			_dl.fetch_catalog()
+		var maps := _dl.entries()
+		for e: Dictionary in maps:
+			var f: String = e["folder"]
+			var b := _row(_map_label(e), func() -> void: _pick_map(e), _custom_list)
+			b.tooltip_text = "Downloads once from the game server, then it's yours" if not e["local"] else ""
+			_map_rows[f] = [b, e]
+		if maps.is_empty():
+			_row("NO MAPS YET" if Account.server != "" else "NO SERVER SET (PROFILE)", func() -> void: pass, _custom_list)
+		if _dl_msg != "":
+			_row(_dl_msg.to_upper(), func() -> void: pass, _custom_list)
+		var fold := _row("OPEN MAPS FOLDER", func() -> void:
+			DirAccess.make_dir_recursive_absolute(CustomMap.maps_folder())
+			OS.shell_open(CustomMap.maps_folder()), _custom_list)
+		fold.tooltip_text = CustomMap.maps_folder()
+		_row("BACK", _show_custom.bind(false), _custom_list)
+	_custom_list.visible = open
+	_list.visible = not open
+	_sub.text = "Custom maps" if open else _map_text
+	if open:
+		var n := _custom_list.get_child_count()
+		if n > 0:
+			(_custom_list.get_child(clampi(keep, 0, n - 1)) as Button).grab_focus.call_deferred()
+	else:
+		_dl_msg = ""
+		if _custom_row:
+			_custom_row.grab_focus()
+
+
+func _map_label(e: Dictionary) -> String:
+	var t := String(e["title"]).to_upper()
+	if _dl and _dl.busy == e["folder"]:
+		return t + "   ·   DOWNLOADING…  (PRESS TO STOP)"
+	if not e["local"]:
+		return t + "   ·   DOWNLOAD %d MB" % maxi(1, roundi(int(e["size"]) / 1048576.0))
+	if e["update"]:
+		return t + "   ·   UPDATE %d MB" % maxi(1, roundi(int(e["size"]) / 1048576.0))
+	return t
+
+
+func _pick_map(e: Dictionary) -> void:
+	var f: String = e["folder"]
+	if _dl.busy == f:
+		_dl.cancel()
+	elif _dl.busy != "":
+		return                      # one download at a time
+	elif not e["local"] or e["update"]:
+		_dl_msg = ""
+		_dl.download(f)
+		_show_custom(true)
+	else:
+		custom_map_pressed.emit(f)
+
+
+func _map_progress(folder: String, done: int, total: int) -> void:
+	if not _map_rows.has(folder):
+		return
+	var b: Button = _map_rows[folder][0]
+	var t := String(_map_rows[folder][1]["title"]).to_upper()
+	b.text = t + "   ·   %d%%  (%d / %d MB)  PRESS TO STOP" % [roundi(100.0 * done / maxf(total, 1.0)), done / 1048576, maxi(total / 1048576, 1)]
+
+
+## Esc / B: out of ONLINE's / URBAN's rows. True if it did something.
 func back() -> bool:
 	if _online_list.visible:
 		_show_online(false)
+		return true
+	if _urban_list.visible:
+		_show_urban(false)
+		return true
+	if _custom_list.visible:
+		_show_custom(false)
 		return true
 	return false
 
@@ -281,6 +418,8 @@ func set_interactive(on: bool) -> void:
 		b.mouse_filter = Control.MOUSE_FILTER_STOP if on else Control.MOUSE_FILTER_IGNORE
 	_list.modulate.a = 1.0 if on else 0.35
 	_online_list.modulate.a = _list.modulate.a
+	_urban_list.modulate.a = _list.modulate.a
+	_custom_list.modulate.a = _list.modulate.a
 	_pfp.modulate.a = 1.0 if on else 0.35
 
 
@@ -289,7 +428,28 @@ func _wordmark() -> Control:
 	var title := _text("LOAM", 88, UiStyle.TEXT)
 	title.add_theme_font_override("font", UiStyle.heavy_font())
 	title.add_theme_constant_override("line_spacing", -18)
+	title.mouse_filter = Control.MOUSE_FILTER_STOP
+	title.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	title.gui_input.connect(func(e: InputEvent) -> void:
+		var mb := e as InputEventMouseButton
+		if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			_egg_clicks += 1
+			if _egg_clicks >= 5:
+				_egg_clicks = 0
+				_show_egg())
 	return title
+
+
+func _show_egg() -> void:
+	if _sub.text == EGG:
+		return
+	var was := _sub.text
+	_sub.text = EGG
+	_sub.add_theme_color_override("font_color", ORANGE)
+	await get_tree().create_timer(4.0).timeout
+	if _sub.text == EGG:           # (opening ONLINE etc. has already changed it)
+		_sub.text = was
+	_sub.add_theme_color_override("font_color", UiStyle.DIM)
 
 
 func _text(t: String, size_px: int, c: Color) -> Label:

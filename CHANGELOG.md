@@ -1,21 +1,118 @@
 # Changelog
 
+## Not released yet
 
+In the game already, waiting for the community server update (sharing, account saves) or the map upload:
 
+- **Share movesets online**, and search, like and use other riders' sets.
+- **Your account keeps your outfit, level and XP.** Signed in, your Garage look (drawings, bike and
+  setup too), rider level, XP, medals and Trick school progress are saved to your account and follow
+  you to any device. XP from different devices adds up. If signing in replaces another outfit, the
+  old one is still under Garage > Outfits.
+- **Custom maps** (main menu > CUSTOM MAPS, desktop): TS Trails and Broad Street Skatepark. Each
+  downloads once from the game server (about 55 MB, with progress; press it again to stop), then
+  it's yours. Models, textures, terrain, colliders and a start inside the park.
 
+## December 15, night (Windows, web, Linux and Mac)
 
+- **Snow on the ground** (Settings > Visuals > Weather): set how deep the snow lies, right away, from 0% to 100%.
+  Auto lets it build up and melt as before. "Weather changes grip" (on by default) turns the grip change off.
+- **Replay keyframes**: left click one to stand exactly where its camera is, right click for its menu.
+  New keyframes are Fixed.
+- Fixed the key hints saying "unbound" for the trick buttons and the Workshop when the game starts.
+- **Fly on the Keyframes camera**: no need to switch to Free cam. Move with the sticks, or Tab for mouse and
+  W A S D, then press X (F on a keyboard) to save the view as a keyframe.
+- **Replay zoom on a controller**: right trigger zooms in, left trigger out, on the Free cam, Walk and
+  Keyframes cameras. On Keyframes it zooms the keyframe you're at. D-pad left / right still moves along the timeline.
+- **Throw flips & 360s with your body** (Settings > Riding, off by default): flips and 360s only go if you
+  throw them off the lip. Backflip: lean forward going up, then flick back as you leave. 360: steer away from
+  the spin, then flick into it. The faster the flick, the faster you go round.
+- **Real suspension setup** (Garage > Bike > Suspension): travel and sag in mm, spring rate in N/mm and lb/in,
+  compression and rebound in clicks, and volume spacers. Travel is new: shorten the fork or shock
+  for a firmer, more direct bike. Switch "Show in" to go back to percentages. Your tune is kept.
+- Garage: the Rider and Bike tabs no longer stretch too wide.
+- **Flips are set.** Once a flip is really turning it goes all the way round: leaning the other way or
+  pedalling can't pull you out of it. Hold to stay quick, let go to open up and slow it down, and it
+  comes round straight for the landing. Hold on with lots of air for a double. With Preload on,
+  hold pop and the lean up a big lip and the flip is set as you take off.
+- **Steadier wheelies and manuals.** Leaning forward lets the front down gently and the rider stays back.
+  A small hop on the back wheel no longer throws you forward, and neither does still holding lean
+  forward when the front wheel lands.
+- **New barspin**, copied from real riding: both hands throw the bars, one flicks up by the head, the other
+  tucks in and reaches over, and both catch.
+- **Button tricks are slower**, about 1.3 to 1.4 times as long, so you can see them. They need more air too.
+- **Preload covers button tricks** (Settings > Riding > Preload tricks on the lip): hold pop and the trick
+  button going up the lip and the rider winds up, then throws the trick as the bike leaves the
+  ground. With Preload on, a trick started in the air is slower. With it off, just press in the air.
 
-## Build NEXTBUILD
+## Build 202612152219 (Windows), 202612152228 (web)
 
-- **Urban spot** (main menu > URBAN SPOT): a concrete plaza in the city with stairs, handrails,
+- **Trick buttons.** Four buttons you pick tricks for: 1 / 2 / 3 / 4 on the keyboard, LB / RB / B / X on a
+  controller. Six tricks: barspin, tailwhip, crankflip, superman, seat grab and nac nac. Tap for the
+  spinning ones (hold to go round again), hold the others for as long as you dare. Landing in the
+  middle of one is a crash. They score, combo, and have lessons in Trick school. Phones get three
+  trick buttons above POP.
+- **Button whips is now a setting** (Settings > Controls), off to begin with, because LB and RB are trick buttons.
+  On a controller the right stick whips and steering all the way spins a 360. Turn it on to get
+  the old LB / RB rear whip back. Keyboard whips haven't changed.
+- **Movesets** (Garage > Moves): your stance, whips, body positions, how loose and snappy you ride and how
+  each trick looks, saved as a set. Start from Standard, Steezy, Race or Dirt jumper, keep as many
+  as 24, and watch tricks play on the bike while you change them.
+- **Clearer setting names**, such as Riding preset (was Tweaks), Separate front / rear air control, Classic
+  steering (was Legacy turning), Stop me washing out (was Grip assist), Help with landings and
+  Turndown by steering. What you had set is kept.
+- XP is saved every few seconds while you ride, so closing a browser tab doesn't lose it.
+- **Brakes in the Garage** (Bike > Brakes): Combined works both brakes from one control, with a front /
+  rear bias and a power slider. Separate gives each brake its own control (front: C, or X on a
+  controller; change it in Settings > Controls) and its own power.
+- **Less floaty air.** The bike hangs less at the top of a jump and drops faster. Takeoffs and
+  riding on the ground are the same. Jumps land a little shorter at the same speed, and the
+  Workshop's gap speeds and jump previews match.
+- **Better 360s.** The rider looks over their shoulder and leads the spin, tucks in and leans into it,
+  then spots the landing. The spin is quicker and eases out so you come round straight. Let go half
+  way for a 180, let go late and it finishes the turn, or keep holding on big air for a 720.
+- **One Preload setting** (Settings > Riding > Bike) replaces Lip-loaded whips and Pump & pop, and is on
+  if you had either. It now covers 360s too: hold pop and the spin going up the lip and the rider
+  winds up, then throws the bike round as it leaves the ground. With Preload on, a 360 started in
+  the air is slower.
+- Helmet cam: the view no longer flips to the sky half way round a 360.
+
+## Build 202612151148
+
+- **Urban spot** (main menu > URBAN > STREET SPOT): a concrete plaza in the city with stairs, handrails,
   ledges, hubbas, banks, a manual pad and a wooden DIY corner with kickers, quarters, a funbox, a
   spine and a wallride. Press B there for its own editor: pick pieces from the list, place them,
   drag, turn (Q / E), raise, copy, undo, test ride from anywhere and set your start. R takes you
   back to the start.
+- **Union Square, New York** (main menu > URBAN): ride the real streets around Union Square, with
+  the actual street layout, the park and its paths, trees and building heights. Press B to add
+  ledges, stairs and rails. Map data © OpenStreetMap contributors (ODbL).
+  It's full of spots: the Union Square steps, stair sets, hubbas, tiered blocks, gaps to banks,
+  rail gardens, manual lanes and wooden DIY corners on the plazas and in the park, plus ledges,
+  benches and rails along the kerbs. The streets have lamps, parked cars, crossings, bins,
+  hydrants, shop awnings, rooftop units and water towers, and the park has real leafy trees.
 - **Dirt jumper** (Garage > Bike > Bike): a 26" hardtail with a 100 mm fork, short and quick,
   next to the downhill bike. The fork turns and slides like the real one. Frame paint works on it,
-  and other riders see the bike you picked. (It still handles like the downhill bike: lighter,
-  quicker handling is coming.)
+  and other riders see the bike you picked. It rides like one too: much lighter, quicker to lean
+  and turn, pops higher and spins / flips / whips faster in the air, with a lower top speed.
+- **Rail slides** (Urban): hop onto a rail or a ledge's edge at an angle and slide it on the
+  chainring. Round rails now catch properly on both bikes, landing on a rail is steadier, popping
+  off one hops you clear to the side, and leaning too far off the side drops you off instead of
+  sliding on. The Trick school's Rail slide lesson now says how, with your own keys.
+- **Crashes sound like crashes:** after the first hit you hear the rider's body thud into the
+  ground as it tumbles and scrape as it slides, and the bike clank and scrape away on its own.
+- **Shlarps** don't fall over any more when you lay the bike right down on flat ground.
+- **Union Square** looks more like the city: buildings in brick, stone, punched-window and glass
+  tower styles, shopfronts along the street, grey pavement, walls darker down at the street, and
+  the shaded side of a street lit by the sun bouncing off the buildings opposite instead of black.
+- **Tuck** (Shift, or click the right stick; Settings > Controls): crouch and press into the ground
+  like holding pop, but letting go never pops.
+- **Ridgelands** reshaped: wider, lower ridges with rolling ground between them, and real hills
+  beyond the edge of the map. Trails you built there are moved onto the new ground.
+- **Nose manuals** can be held and balanced. Lean too far forward and you go over the bars.
+- **Workshop:** a Run-in length option for jumps, berms, wood and freeride features.
+- **Fixed:** the editor's brush ring and previews, and online name tags, sometimes not showing.
+- **Profile:** a cleaner sign-in and account page.
 
 ## Build 202612140626
 

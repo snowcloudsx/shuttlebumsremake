@@ -1,0 +1,89 @@
+{
+ "steps": [
+  {
+   "text": "Study the real tricks on video",
+   "state": "done"
+  },
+  {
+   "text": "Trick buttons you can assign, with button whips as a setting",
+   "state": "done"
+  },
+  {
+   "text": "Barspin, tailwhip, crankflip, superman, seat grab and nac nac",
+   "state": "done"
+  },
+  {
+   "text": "Movesets in the Garage: poses, whip stance and tricks",
+   "state": "done"
+  },
+  {
+   "text": "Share movesets online",
+   "state": "done"
+  },
+  {
+   "text": "Clearer setting names",
+   "state": "done"
+  },
+  {
+   "text": "Test everything",
+   "state": "done"
+  },
+  {
+   "text": "Release for Windows and web",
+   "state": "done"
+  }
+ ],
+ "log": [
+  {
+   "t": 1797371271,
+   "text": "Started on the trick system. Watching real tricks frame by frame."
+  },
+  {
+   "t": 1797371968,
+   "text": "Studied all six tricks on video. Starting on the code."
+  },
+  {
+   "t": 1797372573,
+   "text": "Barspin, tailwhip, crankflip, superman, seat grab and nac nac are in and tested."
+  },
+  {
+   "t": 1797373105,
+   "text": "Settings have clearer names."
+  },
+  {
+   "t": 1797373758,
+   "text": "Released: Windows build 202612152219 and the web version."
+  },
+  {
+   "t": 1797384150,
+   "text": "Slowed the tricks down and made Preload work with them."
+  },
+  {
+   "t": 1797384948,
+   "text": "Rebuilt the barspin from a real clip, and made flips go all the way round once they're set."
+  },
+  {
+   "t": 1797385801,
+   "text": "Added real suspension units: travel, sag, clicks and volume spacers."
+  },
+  {
+   "t": 1797386793,
+   "text": "Added body throws: load, then flick; the faster the flick, the faster the trick."
+  },
+  {
+   "t": 1797386989,
+   "text": "Added trigger zoom to the replay cameras and keyframes."
+  },
+  {
+   "t": 1797387490,
+   "text": "Added flying on the Keyframes camera."
+  },
+  {
+   "t": 1797387906,
+   "text": "Added a snow depth slider, click-to-go keyframes, and fixed key hints saying unbound."
+  }
+ ],
+ "updated": 1797387906,
+ "working": false,
+ "now": "Snow depth slider and easier replay keyframes. Finished and tested, not released yet."
+}

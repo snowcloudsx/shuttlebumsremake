@@ -13,6 +13,10 @@ while [ $# -gt 0 ]; do
   shift
 done
 mkdir -p "$ROOT/build/web"
+# build number just for the export (as deploy_desktop.sh), 0 again afterwards
+INFO="$ROOT/scripts/build_info.gd"
+trap 'sed -i "s/^const VERSION := .*/const VERSION := 0/" "$INFO"' EXIT
+sed -i "s/^const VERSION := .*/const VERSION := $(date -u +%Y%m%d%H%M)/" "$INFO"
 "$G" --headless --path "$ROOT" $MODE "Web" "$ROOT/build/web/index.html" 2>&1 | grep -vE "^(Godot Engine|OpenGL API)|^$"
 [ -f "$ROOT/build/web/index.html" ] || { echo "EXPORT FAILED: build/web/index.html missing"; exit 1; }
 ls -la "$ROOT/build/web"

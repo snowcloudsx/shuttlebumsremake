@@ -237,7 +237,7 @@ func _process(delta: float) -> void:
 		_heading = h.normalized()
 	var riding := not bike.is_crashed and not bike.freeze and not spec
 	var speed_target := smoothstep(5.0, 23.0, hv.length()) if not bike.freeze else 0.0
-	var brake_target := bike.in_brake * smoothstep(1.5, 14.0, bike.contact_speed.length()) if riding else 0.0
+	var brake_target := bike.brake_level() * smoothstep(1.5, 14.0, bike.contact_speed.length()) if riding else 0.0
 	_speed_effect = lerpf(_speed_effect, speed_target, 1.0 - exp(-3.2 * delta))
 	_brake_effect = lerpf(_brake_effect, brake_target, 1.0 - exp(-8.0 * delta))
 	_roughness = lerpf(_roughness, bike.contact_roughness * _speed_effect, 1.0 - exp(-15.0 * delta))

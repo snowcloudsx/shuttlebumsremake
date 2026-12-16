@@ -36,6 +36,9 @@ static func run(main: Node, dir: String) -> void:
 	var spot: UrbanSpot = main.get("urban")
 	var ed := spot.editor
 	if dj:
+		if "--dj-film" in OS.get_cmdline_user_args():
+			await _film(main, shot)
+			return
 		await _roll(main, dir, shot, "dj_")
 		await _side(main, shot)
 		return
@@ -101,4 +104,27 @@ static func _side(main: Node, shot: Callable) -> void:
 		for i in 6:
 			await tree.process_frame
 		shot.call(v[0])
+	cam.queue_free()
+
+
+## Side-on film of the stair drop: how the bike, fork and rider move on the landing.
+static func _film(main: Node, shot: Callable) -> void:
+	var tree := main.get_tree()
+	var spot: UrbanSpot = main.get("urban")
+	var xf := spot.start_xf()
+	main.set("_editor_start", {"spawn": xf, "velocity": -xf.basis.z * 7.0})
+	main.call("reset_bike")
+	var bike: Node3D = main.get("bike")
+	var cam := Camera3D.new()
+	cam.fov = 45.0
+	main.add_child(cam)
+	cam.make_current()
+	for f in 150:
+		await tree.process_frame
+		var b := bike.global_transform
+		var side := b.basis.x.normalized()
+		cam.global_position = b.origin - side * 3.0 + Vector3.UP * 0.4
+		cam.look_at(b.origin + Vector3.UP * 0.3, Vector3.UP)
+		if f >= 40 and f % 4 == 0:
+			shot.call("film_%03d.png" % f)
 	cam.queue_free()

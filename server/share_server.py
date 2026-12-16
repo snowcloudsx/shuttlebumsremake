@@ -15,9 +15,13 @@ API (JSON; CORS is open so the web build can call it):
     POST /api/auth/logout    (auth)            ends this session
     GET  /api/me             (auth)            {user, friends_pending}; also marks you online
     POST /api/me/password    (auth) {old, new} ends your other sessions
+    POST /api/me/sync        (auth) {device, xp, medals: {track: 1-3}, school: [id], look_rev?, look?, force?}
+                             -> {xp, xp_here, medals, school, look_rev, look?}. xp is what was earned on that
+                             device (the account's total is the sum over devices); the look comes back only
+                             when the account's is newer than look_rev. Private to the account.
     GET  /api/users/<name>                     {user: {name, created, online}, maps: [...]}
   community items (maps posted before accounts have no owner; only admin can change those):
-    GET  /api/items?kind=map|outfit&sort=new|top|downloads&q=text&owner=<name>&offset=0&limit=30
+    GET  /api/items?kind=map|outfit|moveset&sort=new|top|downloads&q=text&owner=<name>&offset=0&limit=30
     GET  /api/items/<id>            full item with its data payload (counts a download)
     GET  /api/items/<id>/thumb      PNG thumbnail
     GET  /api/code/<CODE>           same as /api/items/<id>, looked up by share code
@@ -67,7 +71,7 @@ from urllib.parse import parse_qs, urlparse
 MAX_BODY = 6 * 1024 * 1024          # one upload, base64 included
 MAX_DATA = 4 * 1024 * 1024          # decoded payload
 MAX_THUMB = 256 * 1024
-KINDS = ("map", "outfit")
+KINDS = ("map", "outfit", "moveset")
 REPORT_HIDE = 3
 UPLOADS_PER_HOUR = 20
 ACTIONS_PER_MINUTE = 60
@@ -85,6 +89,12 @@ ONLINE_SECS = 150                  # seen this recently = online
 MAX_FRIENDS = 500
 STATS_MAX = 8 * 1024               # one stats report
 STATS_ID = re.compile(r"[0-9a-f]{16,40}")
+
+MAX_LOOK = 5 * 1024 * 1024         # a saved Garage look, JSON with its drawings
+MAX_DEVICE_XP = 5_000_000
+MAX_DEVICES = 100                  # per account; past it the oldest are added together
+DEVICE_ID = re.compile(r"[0-9a-f]{16,40}")
+PROGRESS_ID = re.compile(r"[A-Za-z0-9_.:\-]{1,64}")
 
 ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
 _db_lock = threading.Lock()
@@ -155,6 +165,15 @@ def init_db(path: str) -> None:
             PRIMARY KEY (a, b)
         );
         CREATE INDEX IF NOT EXISTS friends_b ON friends(b);
+        CREATE TABLE IF NOT EXISTS saves (
+            user INTEGER PRIMARY KEY,
+            xp TEXT NOT NULL DEFAULT '{}',     -- {device: [xp earned there, last change]}
+            medals TEXT NOT NULL DEFAULT '{}', -- {track: 1 bronze, 2 silver, 3 gold}
+            school TEXT NOT NULL DEFAULT '[]',
+            look TEXT,                         -- the game's Garage look (GarageLook.pack), as sent
+            look_rev INTEGER NOT NULL DEFAULT 0,
+            updated REAL NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS stats (
             session TEXT PRIMARY KEY,      -- random per game launch
             install TEXT NOT NULL,         -- random per install (user://stats.cfg); not tied to an account
@@ -491,6 +510,8 @@ class Handler(BaseHTTPRequestHandler):
             return getattr(self, "auth_" + parts[2])(ip)
         if parts == ["api", "me", "password"]:
             return self.change_password(ip)
+        if parts == ["api", "me", "sync"]:
+            return self.sync(ip)
         if len(parts) == 3 and parts[:2] == ["api", "friends"] and parts[2] in ("request", "accept", "remove"):
             return self.friend(ip, parts[2])
         if len(parts) == 5 and parts[:3] == ["api", "admin", "items"] and parts[3].isdigit():
@@ -718,6 +739,59 @@ class Handler(BaseHTTPRequestHandler):
             _db.execute("DELETE FROM sessions WHERE user = ? AND token_hash != ?", (u["id"], th))
             _db.commit()
         self.reply(200, {"ok": True})
+
+    def sync(self, ip: str):
+        """The account's copy of the player's level, medals and Garage look (see the API notes)."""
+        u = self.need_user()
+        if u is None:
+            return
+        if not allow(str(u["id"]), "sync", 30, 60):
+            return self.error(429, "too many saves, try again in a minute")
+        body, err = self.body_json()
+        if err or not isinstance(body, dict):
+            return self.error(400, err or "bad json")
+        device, xp = body.get("device"), body.get("xp")
+        medals, school = body.get("medals", {}), body.get("school", [])
+        rev, look = body.get("look_rev"), body.get("look")
+
+        def whole(v):
+            return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < 1e12 and v == int(v)
+        if not isinstance(device, str) or not DEVICE_ID.fullmatch(device) or not whole(xp) \
+                or not isinstance(medals, dict) or not isinstance(school, list) \
+                or (rev is not None and not whole(rev)) or (look is not None and (rev is None or not isinstance(look, dict))):
+            return self.error(400, "bad save")
+        xp = min(int(xp), MAX_DEVICE_XP)
+        packed = json.dumps(look, separators=(",", ":")) if look is not None else None
+        if packed is not None and len(packed) > MAX_LOOK:
+            return self.error(413, "that outfit is too large to save")
+        now = time.time()
+        with _db_lock:
+            _db.execute("INSERT OR IGNORE INTO saves (user, updated) VALUES (?,?)", (u["id"], now))
+            row = _db.execute("SELECT xp, medals, school, look_rev FROM saves WHERE user = ?", (u["id"],)).fetchone()
+            per, have, done = json.loads(row["xp"]), json.loads(row["medals"]), json.loads(row["school"])
+            if xp > per.get(device, [0])[0]:
+                per[device] = [xp, now]
+            while len(per) > MAX_DEVICES:
+                old = sorted((k for k in per if k != device and k != "older"), key=lambda k: per[k][1])[0]
+                per["older"] = [per.get("older", [0])[0] + per.pop(old)[0], now]
+            for k, v in list(medals.items())[:5000]:
+                if PROGRESS_ID.fullmatch(k) and whole(v) and 1 <= v <= 3 and (k in have or len(have) < 5000):
+                    have[k] = max(int(v), have.get(k, 0))
+            for k in school[:200]:
+                if isinstance(k, str) and PROGRESS_ID.fullmatch(k) and k not in done and len(done) < 200:
+                    done.append(k)
+            cur = row["look_rev"]
+            out = {}
+            if packed is not None and (cur == 0 or body.get("force") is True or cur == int(rev)):
+                cur = max(cur, int(rev)) + 1
+                _db.execute("UPDATE saves SET look = ?, look_rev = ? WHERE user = ?", (packed, cur, u["id"]))
+            elif rev is not None and cur > int(rev):
+                out["look"] = json.loads(_db.execute("SELECT look FROM saves WHERE user = ?", (u["id"],)).fetchone()["look"])
+            _db.execute("UPDATE saves SET xp = ?, medals = ?, school = ?, updated = ? WHERE user = ?",
+                        (json.dumps(per), json.dumps(have), json.dumps(done), now, u["id"]))
+            _db.commit()
+        out.update(xp=sum(v[0] for v in per.values()), xp_here=per.get(device, [0])[0], medals=have, school=done, look_rev=cur)
+        self.reply(200, out)
 
     def profile(self, name: str):
         with _db_lock:

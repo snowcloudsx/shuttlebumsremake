@@ -183,6 +183,7 @@ func _ready() -> void:
 	hud.main_menu_requested.connect(_show_main_menu)
 	hud.park_requested.connect(_start_park)
 	hud.urban_requested.connect(_start_urban)
+	hud.custom_map_requested.connect(_start_custom_map)
 	replay = RideReplay.new()
 	replay.bike = bike
 	replay.terrain = terrain
@@ -322,6 +323,7 @@ func _ready() -> void:
 	await _load_step("Applying settings", 0.98)
 	Keybinds.capture_defaults()     # every action exists now (the Workshop's and the HUD's too)
 	_apply_settings()
+	hud._build_hints()              # (built earlier, before some keys existed: those read "unbound")
 	reset_bike()
 	_mark("settings+reset")
 	if _loader:
@@ -424,16 +426,29 @@ func _rider_shots() -> void:
 				shot += 1
 		get_tree().quit()
 		return
+	if OS.get_cmdline_user_args().has("--trick-shots"):   # every button trick at 8 moments, from the side and the front
+		await _trick_shots()
+		get_tree().quit()
+		return
 	if OS.get_cmdline_user_args().has("--garage-shot"):
 		hud.call("_open_garage")
 		for i in 30:
 			await get_tree().process_frame
 		var g: Node = hud.get("_garage")
 		if g and g.has_method("_show_tab"):
-			g.set("_folds_open", {"TROUSERS": true, "PROTECTION": true, "HELMET & GOGGLES": true})
-			g.call("_show_tab", g.get("_tab"))
-		for i in 10:
+			g.set("_folds_open", {"TROUSERS": true, "PROTECTION": true, "HELMET & GOGGLES": true, "BRAKES": true})
+			var ga := OS.get_cmdline_user_args()
+			if ga.has("--fold"):
+				(g.get("_folds_open") as Dictionary)[ga[ga.find("--fold") + 1]] = true
+			g.call("_show_tab", int(ga[ga.find("--tab") + 1]) if ga.has("--tab") else g.get("_tab"))
+		for i in (70 if OS.get_cmdline_user_args().has("--tab") else 10):
 			await get_tree().process_frame
+		if OS.get_cmdline_user_args().has("--fold"):
+			for n in get_tree().root.find_children("*", "ScrollContainer", true, false):
+				if n.is_visible_in_tree():
+					(n as ScrollContainer).scroll_vertical = 99999
+			for i in 5:
+				await get_tree().process_frame
 		get_viewport().get_texture().get_image().save_png(_auto_dir.path_join("garage.png"))
 		get_tree().quit()
 		return
@@ -461,6 +476,44 @@ func _rider_shots() -> void:
 			await get_tree().process_frame
 		get_viewport().get_texture().get_image().save_png(_auto_dir.path_join("rider_%s.png" % n))
 	get_tree().quit()
+
+
+func _trick_shots() -> void:
+	hud.hide()
+	set_physics_process(false)
+	if "--dj" in OS.get_cmdline_user_args():
+		bike.set_model(1)
+	bike.preview_pose("air", Transform3D(Basis(), bike.global_position + Vector3.UP * 40.0))
+	bike.set_process(false)
+	var c := Camera3D.new()
+	c.fov = 42.0
+	add_child(c)
+	c.make_current()
+	var cell := Vector2i(400, 400)
+	for i in range(1, Tricks.LIST.size()):
+		var sheet := Image.create(cell.x * 4, cell.y * 4, false, Image.FORMAT_RGB8)
+		var hold: bool = int(Tricks.info(i)["kind"]) == Tricks.HOLD
+		bike.preview_trick(i)
+		for k in 8:
+			var f := (k + 0.5) / 8.0
+			bike._show_t = 0.4 + float(Tricks.info(i)["time"]) * (f if not hold else f * 1.25)
+			bike._tick_preview_trick(0.0)
+			bike._update_preview()
+			for v in 2:
+				var at := bike.global_position + Vector3(0, 0.45, 0.3)
+				var d: Vector3 = [Vector3(1, 0.12, 0), (Vector3(-0.2, -0.12, -1.0) if "--front" in OS.get_cmdline_user_args() else Vector3(-0.75, 0.35, -0.8)).normalized()][v]
+				c.look_at_from_position(at + d * 3.6, at, Vector3.UP)
+				for n in 3:
+					await get_tree().process_frame
+				var img := get_viewport().get_texture().get_image()
+				img.convert(Image.FORMAT_RGB8)
+				var h := img.get_height()
+				var crop := img.get_region(Rect2i((img.get_width() - h) / 2, 0, h, h))
+				crop.resize(cell.x, cell.y)
+				sheet.blit_rect(crop, Rect2i(Vector2i.ZERO, cell), Vector2i((k % 4) * cell.x, (k / 4) * 2 * cell.y + v * cell.y))
+		sheet.save_png(_auto_dir.path_join("trick_%s.png" % Tricks.info(i)["id"]))
+
+
 var _loader: LoadingScreen
 var _was_paused := false
 
@@ -592,6 +645,11 @@ func _setup_env() -> void:
 	school.main = self
 	add_child(school)
 	progress.trick_landed.connect(school.on_trick)
+	if not _auto and _arg_after("--render-replay") == "":
+		var sync := AccountSync.new()       # Garage look, level and XP on your account
+		sync.name = "AccountSync"
+		sync.main = self
+		add_child(sync)
 	var stats := PlayStats.new()            # Settings > Online > Share anonymous stats
 	stats.name = "PlayStats"
 	stats.main = self
@@ -674,6 +732,7 @@ func _rumble_ride(delta: float) -> void:
 func _setup_input() -> void:
 	_add_action("throttle", [_key(KEY_W), _joy_axis(JOY_AXIS_TRIGGER_RIGHT, 1.0)])
 	_add_action("brake", [_key(KEY_S), _joy_axis(JOY_AXIS_TRIGGER_LEFT, 1.0)])
+	_add_action("brake_front", [_key(KEY_C), _joy_btn(JOY_BUTTON_X)])      # Garage > Bike > Brakes > Separate
 	_add_action("steer_left", [_key(KEY_A), _joy_axis(JOY_AXIS_LEFT_X, -1.0)])
 	_add_action("steer_right", [_key(KEY_D), _joy_axis(JOY_AXIS_LEFT_X, 1.0)])
 	_add_action("lean_back", [_key(KEY_DOWN), _joy_axis(JOY_AXIS_RIGHT_Y, 1.0)])
@@ -697,6 +756,12 @@ func _setup_input() -> void:
 	_add_action("ui_accept", [_joy_btn(JOY_BUTTON_A)])
 	_add_action("ui_cancel", [_joy_btn(JOY_BUTTON_B)])
 	_add_action("pop", [_key(KEY_SPACE), _joy_btn(JOY_BUTTON_A)])
+	_add_action("tuck", [_key(KEY_SHIFT), _joy_btn(JOY_BUTTON_RIGHT_STICK)])   # crouch / tuck, never pops
+	# button tricks (Tricks, Garage > Moves): LB / RB are free unless Button whips are on
+	_add_action("trick_1", [_key(KEY_1), _joy_btn(JOY_BUTTON_LEFT_SHOULDER)])
+	_add_action("trick_2", [_key(KEY_2), _joy_btn(JOY_BUTTON_RIGHT_SHOULDER)])
+	_add_action("trick_3", [_key(KEY_3), _joy_btn(JOY_BUTTON_B)])
+	_add_action("trick_4", [_key(KEY_4), _joy_btn(JOY_BUTTON_X)])
 	_add_action("reset", [_key(KEY_R), _joy_btn(JOY_BUTTON_Y)])
 	_add_action("camera_cycle", [_key(KEY_V), _joy_btn(JOY_BUTTON_DPAD_UP)])
 	_add_action("start_wheel", [_key(KEY_G), _joy_btn(JOY_BUTTON_DPAD_DOWN)])   # hold: start-flag wheel
@@ -924,10 +989,10 @@ func _apply_settings() -> void:
 	_analog_whips_set = bool(s.get("analog_whips", false)) and not _auto
 	bike.analog_whips = _analog_whips_set
 	bike.steer_turndowns = bool(s.get("steer_turndowns", false)) and not _auto
-	bike.lip_whips = bool(s.get("lip_whips", false)) and not _auto
+	bike.preload_tricks = bool(s.get("preload_tricks", false)) and not _auto
+	bike.body_throw = bool(s.get("body_throw", false)) and not _auto
 	bike.air_assist = 1.0 if _auto else float(s.get("air_assist", 1.0))
 	bike.landing_assist = 1.0 if _auto else float(s.get("landing_assist", 1.0))
-	bike.pump_pop = bool(s.get("pump_pop", false)) and not _auto
 	bike.weight_shift = bool(s.get("weight_shift", false)) and not _auto
 	bike.side_weight = bool(s.get("side_weight", false)) and not _auto
 	bike.grip_assist = bool(s.get("grip_assist", true)) and not _auto
@@ -937,6 +1002,10 @@ func _apply_settings() -> void:
 		media.set_enabled(bool(s.get("music_app", false)) and not _auto)
 	if not _auto:
 		Keybinds.apply()            # Settings > Controls
+		_trick_split = bike.brake_split
+		Keybinds.yield_tricks(bool(s.get("button_whips", false)), bike.brake_split)
+		for i in Tricks.BUTTONS:
+			bike.trick_slots[i] = int(s.get("trick_%d" % (i + 1), Tricks.DEFAULT_BUTTONS[i]))
 	_lean_stick(bool(s.get("left_stick_lean", false)) and not _auto)
 	bike.set_suspension_preset(Bike.SUSP_DEFAULT if _auto else int(s.get("susp_preset", Bike.SUSP_DEFAULT)))
 	if net:
@@ -967,6 +1036,19 @@ func _apply_web_resolution() -> void:
 		viewport.scaling_3d_scale = scale
 
 
+var _trick_split := false         # brakes were separate when the trick buttons were set up
+var _trick_held := 0
+
+## The trick button held (1-4; the newest when several are), 0 = none.
+func _trick_button() -> int:
+	for i in range(1, Tricks.BUTTONS + 1):
+		if Input.is_action_just_pressed("trick_%d" % i):
+			_trick_held = i
+	if _trick_held != 0 and not Input.is_action_pressed("trick_%d" % _trick_held):
+		_trick_held = 0
+	return _trick_held
+
+
 func _physics_process(delta: float) -> void:
 	if get_tree().paused:
 		return
@@ -988,6 +1070,9 @@ func _physics_process(delta: float) -> void:
 		var inv := -1.0 if hud.settings["invert_lean"] else 1.0
 		bike.in_throttle = Input.get_action_strength("throttle")
 		bike.in_brake = Input.get_action_strength("brake")
+		bike.in_brake_front = Input.get_action_strength("brake_front") if bike.brake_split else 0.0
+		if bike.brake_split and touch.visible:
+			bike.in_brake_front = maxf(bike.in_brake_front, bike.in_brake)     # (touch has one brake)
 		bike.in_steer = Input.get_axis("steer_left", "steer_right")
 		bike.in_pitch = Input.get_axis("lean_forward", "lean_back") * inv
 		# (with Lean on left stick the left stick's up / down already leans: no separate weight)
@@ -997,7 +1082,7 @@ func _physics_process(delta: float) -> void:
 		if bike.beta_whip and bool(hud.settings.get("invert_rear_stick", true)):
 			stick_whip = -stick_whip     # the rear whip swings the tail: LB turns the bike left like the stick
 		var key_side := Input.get_axis("whip_left", "whip_right")
-		var qe := Input.get_axis("whip_q", "whip_e") if hud.settings["qe_whips"] else 0.0
+		var qe := Input.get_axis("whip_q", "whip_e") if hud.settings["qe_whips"] or bike.steer_spins else 0.0
 		var building := _kb_whip and bool(hud.settings.get("build_whips", false))
 		if building:
 			_built_side = _build_whip(_built_side, key_side, delta)
@@ -1013,17 +1098,26 @@ func _physics_process(delta: float) -> void:
 		var standard_whip := 0.0 if bike.beta_whip else side_whip
 		var extra_whip := qe
 		bike.in_whip = clampf(standard_whip + extra_whip, -1.0, 1.0)
+		if bike.brake_split != _trick_split:
+			_apply_settings()        # the Garage gave the front brake its own button (or took it back)
+		# a controller without button whips has no rear whip: the 360 is steering alone
+		bike.steer_spins = Pad.using_pad and not bool(hud.settings.get("button_whips", false))
+		bike.in_trick = _trick_button()
 		bike.in_pop = Input.is_action_pressed("pop")
+		bike.in_tuck = Input.is_action_pressed("tuck")
 		_rumble_ride(delta)
 		if net_hud.typing:
 			bike.in_throttle = 0.0      # typing a chat message: the keys are for the text box
 			bike.in_brake = 0.0
+			bike.in_brake_front = 0.0
 			bike.in_steer = 0.0
 			bike.in_pitch = 0.0
 			bike.in_weight = 0.0
 			bike.in_rear_whip = 0.0
 			bike.in_whip = 0.0
 			bike.in_pop = false
+			bike.in_tuck = false
+			bike.in_trick = 0
 	if bike.global_position.y < (-460.0 if _use_pad else -120.0):
 		reset_bike()
 
@@ -1055,8 +1149,9 @@ func _on_crash(reason: String) -> void:
 	ragdoll = Ragdoll.new()
 	ragdoll.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(ragdoll)
-	ragdoll.build(bike.rider, bike.linear_velocity, bike.angular_velocity, bike.global_transform * Bike.RIDER_COM)
+	ragdoll.build(bike.rider, bike.linear_velocity, bike.angular_velocity, bike.global_transform * bike.h_rider_com)
 	cam.crash_focus = ragdoll.bodies.get("torso")      # the camera follows the rider, not the bike
+	ride_audio.crash_audio(ragdoll)                    # the body thudding / sliding, the bike clattering
 	if _auto:
 		_st["crash_t"] = _auto_t
 
@@ -1281,11 +1376,17 @@ func _start_park(station: int) -> void:
 var urban: UrbanSpot
 
 
-func _start_urban() -> void:
+func _start_urban(city := "") -> void:
 	if build.active:
 		return
+	if urban != null and urban.city != city:      # another place: build that one instead
+		if urban.editor and urban.editor.active:
+			return
+		urban.free()
+		urban = null
 	if urban == null:
 		urban = UrbanSpot.new()
+		urban.city = city
 		urban.bike = bike
 		add_child(urban)
 		urban.build()
@@ -1294,6 +1395,30 @@ func _start_urban() -> void:
 			hud.visible = not on)
 	race.leave()
 	_urban_ride(urban.start_xf())
+
+
+## Main menu > CUSTOM MAPS (custom_map.gd): a converted map from user://maps/, built on demand
+## (one at a time) far from the trail world. R goes back to its start.
+var custom_map: CustomMap
+
+
+func _start_custom_map(folder: String) -> void:
+	if build.active:
+		return
+	if custom_map != null and custom_map.folder != folder:
+		custom_map.free()
+		custom_map = null
+	if custom_map == null:
+		custom_map = CustomMap.new()
+		custom_map.bike = bike
+		add_child(custom_map)
+		if not custom_map.build(folder):
+			custom_map.free()
+			custom_map = null
+			return
+	var xf: Transform3D = await custom_map.wait_spawn()    # (maps without a start search for a floor first)
+	race.leave()
+	_urban_ride(xf)
 
 
 func _urban_ride(xf: Transform3D) -> void:
@@ -1332,6 +1457,9 @@ func _scenarios() -> Array:
 			return {"throttle": pedal.call(t, 10.0), "steer": (1.0 if fmod(t, 3.0) < 1.5 else -1.0) if t > 3.0 else 0.0}},
 		{"name": "pop", "dur": 7.0, "crash": false, "shots": [4.3], "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0}},
+		# Tuck (Shift / R3): the same hold as the pop above, but letting go must not jump (INFO: air ~0)
+		{"name": "tuck_no_pop", "dur": 7.0, "crash": null, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 3.7), "tuck": t > 3.7 and t < 4.0}},
 		{"name": "whip_return", "dur": 7.0, "crash": false, "shots": [4.35, 4.55], "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "whip": 1.0 if t > 4.05 and t < 4.4 else 0.0}},
 		{"name": "whip_left_return", "dur": 7.0, "crash": false, "f": func(t: float) -> Dictionary:
@@ -1350,6 +1478,17 @@ func _scenarios() -> Array:
 			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "pitch": 1.0 if t > 4.0 else 0.0}},
 		{"name": "brake", "dur": 7.0, "crash": false, "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 4.0), "brake": 1.0 if t > 4.0 else 0.0}},
+		# Garage > Bike > Brakes: all rear / all front bias, then separate rear, front and both
+		{"name": "brake_bias_rear", "set": {"brake_bias": 0.0}, "dur": 9.0, "crash": false, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 4.0), "brake": 1.0 if t > 4.0 else 0.0}},
+		{"name": "brake_bias_front", "set": {"brake_bias": 1.0}, "dur": 9.0, "crash": null, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 4.0), "brake": 1.0 if t > 4.0 else 0.0}},
+		{"name": "brake_sep_rear", "set": {"brake_split": true}, "dur": 9.0, "crash": false, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 4.0), "brake": 1.0 if t > 4.0 else 0.0}},
+		{"name": "brake_sep_front", "set": {"brake_split": true}, "dur": 9.0, "crash": false, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 4.0), "brake_front": 1.0 if t > 4.0 else 0.0}},
+		{"name": "brake_sep_both", "set": {"brake_split": true}, "dur": 9.0, "crash": false, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 4.0), "brake": 1.0 if t > 4.0 else 0.0, "brake_front": 1.0 if t > 4.0 else 0.0}},
 		# --- downhill / big-air scenarios (Day 3 riding)
 		{"name": "descent", "spawn": "descent", "dur": 9.0, "crash": false, "f": func(_t: float) -> Dictionary: return {}},
 		{"name": "descent_carve", "spawn": "descent", "dur": 9.0, "crash": false, "f": func(t: float) -> Dictionary:
@@ -1373,7 +1512,7 @@ func _scenarios() -> Array:
 		{"name": "shlarp_flat", "dur": 10.0, "crash": false, "shots": [6.6], "f": func(t: float) -> Dictionary:
 			var on := t > 5.5 and t < 7.0
 			return {"throttle": pedal.call(t, 5.5), "steer": 1.0 if on else 0.0, "whip": 1.0 if on else 0.0}},
-		# --- Settings > Riding extras (Weight shift, Pump & pop, Lip-loaded whips, assists): INFO
+		# --- Settings > Riding extras (Weight shift, Preload, assists): INFO
 		{"name": "pop_baseline", "dur": 6.0, "crash": null, "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 3.4), "pop": t > 3.2 and t < 3.6}},
 		{"name": "w_rear_pop", "set": {"weight_shift": true}, "dur": 6.0, "crash": null, "f": func(t: float) -> Dictionary:
@@ -1417,16 +1556,154 @@ func _scenarios() -> Array:
 		{"name": "td_simple_spin", "set": {"steer_turndowns": true}, "dur": 6.0, "crash": null, "f": func(t: float) -> Dictionary:
 			var on := t > 4.05 and t < 4.6
 			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "whip": 1.0 if on else 0.0, "steer": -1.0 if on else 0.0}},
+		# 360s, thrown up into real air: held all the way, let go half way (180), let go late, and a 720
+		{"name": "spin_beta", "set": {"beta_whip": true}, "dur": 7.0, "crash": false, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 7.6)
+			var on := t > 3.2 and t < 9.0
+			return {"throttle": pedal.call(t, 3.0), "steer": -1.0 if on else 0.0, "rear": 1.0 if on else 0.0}},
+		{"name": "spin_simple", "set": {}, "dur": 7.0, "crash": false, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 7.6)
+			var on := t > 3.2 and t < 9.0
+			return {"throttle": pedal.call(t, 3.0), "steer": -1.0 if on else 0.0}},
+		{"name": "spin_180", "set": {}, "dur": 7.0, "crash": false, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 7.6)
+			var on := t > 3.2 and t < 3.8
+			return {"throttle": pedal.call(t, 3.0), "steer": -1.0 if on else 0.0}},
+		{"name": "spin_let_go", "set": {}, "dur": 7.0, "crash": false, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 9.0)
+			var on := t > 3.2 and t < 4.1
+			return {"throttle": pedal.call(t, 3.0), "steer": -1.0 if on else 0.0}},
+		{"name": "spin_720", "set": {"beta_whip": true}, "dur": 7.0, "crash": null, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 18.0)
+			var on := t > 3.2 and t < 9.0
+			return {"throttle": pedal.call(t, 3.0), "steer": -1.0 if on else 0.0, "rear": 1.0 if on else 0.0}},
+		{"name": "spin_small", "set": {}, "dur": 7.0, "crash": null, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 4.2)
+			var on := t > 3.2 and t < 9.0
+			return {"throttle": pedal.call(t, 3.0), "steer": -1.0 if on else 0.0}},
+		# flips: set, then leaning forward / pedalling can't pull you out; let go early; wound up on the lip
+		{"name": "flip_set", "dur": 7.0, "crash": false, "flips": 1, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 11.0)
+			return {"throttle": pedal.call(t, 3.0), "pitch": 1.0 if t > 3.1 and t < 3.75 else (-1.0 if t >= 3.75 and t < 4.6 else 0.0)}},
+		{"name": "flip_let_go", "dur": 7.0, "crash": false, "flips": 1, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 11.0)
+			return {"throttle": pedal.call(t, 3.0), "pitch": 1.0 if t > 3.1 and t < 3.75 else 0.0}},
+		{"name": "flip_held", "dur": 7.0, "crash": false, "flips": 1, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 11.0)
+			return {"throttle": pedal.call(t, 3.0), "pitch": 1.0 if t > 3.1 and t < 5.5 else 0.0}},
+		{"name": "flip_pedal", "set": {"beta_whip": true}, "dur": 7.0, "crash": false, "flips": 1, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 11.0)
+			return {"throttle": 1.0 if t < 3.0 or t > 3.8 else 0.0, "brake": 1.0 if t > 3.1 and t < 3.8 else 0.0}},
+		{"name": "flip_front", "dur": 7.0, "crash": false, "flips": 1, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 11.0)
+			return {"throttle": pedal.call(t, 3.0), "pitch": -1.0 if t > 3.1 and t < 3.8 else 0.0}},
+		{"name": "flip_wound", "set": {"preload_tricks": true}, "dur": 7.0, "crash": false, "flips": 1, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 9.0)
+			return {"throttle": pedal.call(t, 2.6), "pop": t > 2.65 and t < 3.0, "pitch": 1.0 if t > 2.65 and t < 3.3 else 0.0}},
+		# Body throws: loaded on the ground, flicked over as the wheels leave (t = 3.0)
+		{"name": "throw_flip", "set": {"body_throw": true}, "dur": 7.0, "crash": false, "flips": 1, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 9.0)
+			return {"throttle": pedal.call(t, 2.6), "pitch": -1.0 if t > 2.6 and t < 2.88 else (1.0 if t > 2.93 and t < 3.4 else 0.0)}},
+		{"name": "throw_flip_slow", "set": {"body_throw": true}, "dur": 7.0, "crash": false, "flips": 1, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 11.0)
+			return {"throttle": pedal.call(t, 2.4), "pitch": -1.0 if t > 2.4 and t < 2.66 else (1.0 if t > 2.96 and t < 3.4 else 0.0)}},
+		{"name": "throw_flip_late", "set": {"body_throw": true}, "dur": 7.0, "crash": false, "flips": 1, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 9.0)
+			return {"throttle": pedal.call(t, 2.6), "pitch": -1.0 if t > 2.7 and t < 3.05 else (1.0 if t > 3.15 and t < 3.6 else 0.0)}},
+		{"name": "throw_front", "set": {"body_throw": true}, "dur": 7.0, "crash": false, "flips": 1, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 10.0)
+			return {"throttle": pedal.call(t, 2.6), "pitch": 1.0 if t > 2.7 and t < 2.9 else (-1.0 if t > 2.95 and t < 3.4 else 0.0)}},
+		{"name": "throw_flip_none", "set": {"body_throw": true}, "dur": 7.0, "crash": false, "flips": 0, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 9.0)
+			return {"throttle": pedal.call(t, 2.6), "pitch": 1.0 if t > 2.9 and t < 4.2 else 0.0}},
+		{"name": "throw_spin", "set": {"body_throw": true}, "dur": 7.0, "crash": false, "spun": 330, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 7.0)
+			return {"throttle": pedal.call(t, 2.6), "steer": 1.0 if t > 2.7 and t < 2.9 else (-1.0 if t > 2.95 and t < 9.0 else 0.0)}},
+		{"name": "throw_spin_beta", "set": {"body_throw": true, "beta_whip": true}, "dur": 7.0, "crash": false, "spun": 330, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 7.0)
+			var go := t > 2.95 and t < 9.0
+			return {"throttle": pedal.call(t, 2.6), "steer": 1.0 if t > 2.7 and t < 2.9 else (-1.0 if go else 0.0), "rear": 1.0 if go else 0.0}},
+		{"name": "throw_spin_none", "set": {"body_throw": true}, "dur": 7.0, "crash": false, "spun": 0, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 7.0)
+			return {"throttle": pedal.call(t, 2.6), "steer": -1.0 if t > 3.1 and t < 4.0 else 0.0}},
+		{"name": "flip_not", "dur": 7.0, "crash": false, "flips": 0, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 9.0)
+			return {"throttle": pedal.call(t, 3.0), "pitch": 1.0 if t > 3.1 and t < 3.3 else 0.0}},
+		{"name": "wheelie_fwd", "dur": 7.0, "crash": false, "f": func(t: float) -> Dictionary:
+			var pg := rad_to_deg(asin(clampf(-bike.global_basis.z.y, -1, 1)))
+			return {"throttle": pedal.call(t, 5.5), "pitch": (-1.0 if t > 3.7 else (1.0 if pg < 24.0 else 0.0)) if t > 2.5 and t < 5.0 else 0.0}},
+		# button tricks (Tricks): one press, held for more, held into the ground with and without help
+		{"name": "trick_bar", "dur": 6.0, "crash": false, "did": "[[1, 1", "f": func(t: float) -> Dictionary:
+			_throw_up(t, 7.0)
+			return {"throttle": pedal.call(t, 3.0), "trick": 1 if t > 3.3 and t < 3.4 else 0}},
+		{"name": "trick_whip", "dur": 6.0, "crash": false, "did": "[[2, 1", "f": func(t: float) -> Dictionary:
+			_throw_up(t, 7.0)
+			return {"throttle": pedal.call(t, 3.0), "trick": 2 if t > 2.9 and t < 3.4 else 0}},
+		{"name": "trick_whip_hold", "dur": 7.0, "crash": false, "did": "[[2, 2", "f": func(t: float) -> Dictionary:
+			_throw_up(t, 13.0)
+			return {"throttle": pedal.call(t, 3.0), "trick": 2 if t > 3.1 else 0}},
+		{"name": "trick_super", "dur": 6.0, "crash": false, "did": "[[4, 1", "f": func(t: float) -> Dictionary:
+			_throw_up(t, 7.0)
+			return {"throttle": pedal.call(t, 3.0), "trick": 3 if t > 3.2 else 0}},
+		{"name": "trick_super_raw", "set": {"landing_assist": 0.0}, "dur": 6.0, "crash": true, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 7.0)
+			return {"throttle": pedal.call(t, 3.0), "trick": 3 if t > 3.2 else 0}},
+		{"name": "trick_late", "dur": 6.0, "crash": true, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 5.0)
+			return {"throttle": pedal.call(t, 3.0), "trick": 2 if t > 3.65 and t < 3.8 else 0}},
+		{"name": "trick_two", "dur": 7.0, "crash": false, "did": "[[1, 1, 0.0], [6, 1", "f": func(t: float) -> Dictionary:
+			_throw_up(t, 13.0)
+			return {"throttle": pedal.call(t, 3.0), "trick": 1 if t > 3.2 and t < 3.3 else (4 if t > 4.05 and t < 4.55 else 0)}},
+		{"name": "trick_wound", "set": {"preload_tricks": true}, "dur": 7.0, "crash": false, "did": "[[2, 1", "f": func(t: float) -> Dictionary:
+			_throw_up(t, 5.0)
+			return {"throttle": pedal.call(t, 2.6), "pop": t > 2.6 and t < 3.0, "trick": 2 if t > 2.6 and t < 3.5 else 0}},
+		{"name": "trick_wound_super", "set": {"preload_tricks": true}, "dur": 7.0, "crash": false, "did": "[[4, 1", "f": func(t: float) -> Dictionary:
+			_throw_up(t, 5.0)
+			return {"throttle": pedal.call(t, 2.6), "pop": t > 2.6 and t < 3.0, "trick": 3 if t > 2.6 else 0}},
+		{"name": "trick_wound_off", "set": {"preload_tricks": true}, "dur": 7.0, "crash": false, "did": "[]", "f": func(t: float) -> Dictionary:
+			_throw_up(t, 5.0)
+			return {"throttle": pedal.call(t, 2.6), "pop": t > 2.6 and t < 3.0, "trick": 2 if t > 2.5 and t < 2.9 else 0}},
+		{"name": "trick_cold", "set": {"preload_tricks": true}, "dur": 7.0, "crash": false, "did": "[[2, 1", "f": func(t: float) -> Dictionary:
+			_throw_up(t, 9.0)
+			return {"throttle": pedal.call(t, 2.6), "trick": 2 if t > 3.4 and t < 3.5 else 0}},
+		{"name": "trick_ground", "dur": 4.0, "crash": false, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 3.0), "trick": 2 if t > 2.0 and t < 3.0 else 0}},
+		{"name": "trick_spin", "dur": 7.0, "crash": false, "did": "[[2, 1", "f": func(t: float) -> Dictionary:
+			_throw_up(t, 7.6)
+			var on := t > 3.2 and t < 9.0
+			return {"throttle": pedal.call(t, 3.0), "steer": -1.0 if on else 0.0, "trick": 2 if t > 3.4 and t < 3.5 else 0}},
+		# controller with button whips off: steering alone is the 360, whip + opposite steer a tabletop
+		{"name": "stick_spin", "set": {"beta_whip": true, "steer_spins": true}, "dur": 7.0, "crash": false, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 7.6)
+			var on := t > 3.2 and t < 9.0
+			return {"throttle": pedal.call(t, 3.0), "steer": -1.0 if on else 0.0}},
+		{"name": "stick_table", "set": {"beta_whip": true, "steer_spins": true}, "dur": 7.0, "crash": false, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 7.0)
+			var on := t > 3.2 and t < 3.9
+			return {"throttle": pedal.call(t, 3.0), "whip": 1.0 if on else 0.0, "steer": -1.0 if on else 0.0}},
+		# Preload on: wound up before takeoff with pop + the spin, then the same started in the air (slower)
+		{"name": "spin_wound", "set": {"preload_tricks": true, "beta_whip": true}, "dur": 7.0, "crash": false, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 3.6)
+			var on := t > 2.6 and t < 9.0
+			return {"throttle": pedal.call(t, 2.6), "pop": t > 2.6 and t < 3.0, "steer": -1.0 if on else 0.0, "rear": 1.0 if on else 0.0}},
+		{"name": "spin_wound_simple", "set": {"preload_tricks": true}, "dur": 7.0, "crash": null, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 7.0)
+			var on := t > 2.6 and t < 9.0
+			return {"throttle": pedal.call(t, 2.6), "pop": t > 2.6 and t < 3.0, "steer": -1.0 if on else 0.0}},
+		{"name": "spin_cold", "set": {"preload_tricks": true, "beta_whip": true}, "dur": 7.0, "crash": null, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 7.0)
+			var on := t > 3.2 and t < 9.0
+			return {"throttle": pedal.call(t, 2.6), "steer": -1.0 if on else 0.0, "rear": 1.0 if on else 0.0}},
 		{"name": "w_manual_back", "set": {"weight_shift": true}, "dur": 7.0, "crash": null, "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 2.4), "weight": -1.0 if t > 2.5 else 0.0}},
 		{"name": "coast_rollers", "spawn": "rollers", "dur": 11.0, "crash": null, "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 2.5)}},
-		{"name": "pump_rollers", "spawn": "rollers", "set": {"pump_pop": true}, "dur": 11.0, "crash": null, "f": func(t: float) -> Dictionary:
+		{"name": "pump_rollers", "spawn": "rollers", "set": {"preload_tricks": true}, "dur": 11.0, "crash": null, "f": func(t: float) -> Dictionary:
 			var fwd := -bike.global_basis.z
 			return {"throttle": pedal.call(t, 2.5), "pop": t > 2.5 and bike.avg_normal.dot(fwd) > 0.04 and bike.since_ground < 0.05}},
-		{"name": "lip_whip", "set": {"lip_whips": true}, "dur": 7.0, "crash": null, "f": func(t: float) -> Dictionary:
+		{"name": "lip_whip", "set": {"preload_tricks": true}, "dur": 7.0, "crash": null, "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "whip": 1.0 if t > 3.8 and t < 4.4 else 0.0}},
-		{"name": "late_whip_lipmode", "set": {"lip_whips": true}, "dur": 7.0, "crash": null, "f": func(t: float) -> Dictionary:
+		{"name": "late_whip_lipmode", "set": {"preload_tricks": true}, "dur": 7.0, "crash": null, "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "whip": 1.0 if t > 4.25 and t < 4.6 else 0.0}},
 		{"name": "late_whip", "dur": 7.0, "crash": null, "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "whip": 1.0 if t > 4.25 and t < 4.6 else 0.0}},
@@ -1479,15 +1756,22 @@ func _auto_drive(delta: float) -> void:
 	var inp: Dictionary = (sc["f"] as Callable).call(t)
 	bike.in_throttle = inp.get("throttle", 0.0)
 	bike.in_brake = inp.get("brake", 0.0)
+	bike.in_brake_front = inp.get("brake_front", 0.0)
 	bike.in_steer = inp.get("steer", 0.0)
 	bike.in_pitch = inp.get("pitch", 0.0)
 	bike.in_whip = inp.get("whip", 0.0)
+	bike.in_rear_whip = inp.get("rear", 0.0)
 	bike.in_pop = inp.get("pop", false)
+	bike.in_tuck = inp.get("tuck", false)
 	bike.in_weight = inp.get("weight", 0.0)
+	bike.in_trick = inp.get("trick", 0)
 	if bike.grounded[1] and not bike.grounded[0] and not bike.is_crashed:
 		_st["rear_up"] += delta
 	if bike.grounded[0] and not bike.grounded[1] and not bike.is_crashed:
 		_st["manual"] += delta
+	if bike.grinding:
+		_st["grind"] += delta
+		_st["grind_d"] = maxf(_st["grind_d"], bike.grind_dist)
 	_st["min_pitch"] = minf(_st["min_pitch"], rad_to_deg(asin(clampf(-bike.global_basis.z.y, -1, 1))))
 	_st["slide"] = maxf(_st["slide"], bike.slide)
 	_st["turned"] += absf(bike.angular_velocity.y) * delta
@@ -1506,17 +1790,30 @@ func _auto_drive(delta: float) -> void:
 		_st["max_yaw"] = maxf(_st["max_yaw"], absf(rad_to_deg(bike.yaw_off)))
 	if OS.get_cmdline_user_args().has("--verbose") and fmod(t, 0.25) < delta:
 		print("  t=%5.2f h=%4.2f v=%4.1f lean=%6.1f pitch=%5.1f yaw=%6.1f st=%5.1f gnd=%s %s" % [t, p.y - gh - 0.42, bike.speed,
-			rad_to_deg(bike.lean), rad_to_deg(asin(clampf(fwd.y, -1, 1))), rad_to_deg(bike.yaw_off), rad_to_deg(bike.steer), str(bike.grounded), "CRASHED" if bike.is_crashed else ""])
+			rad_to_deg(bike.lean), rad_to_deg(asin(clampf(fwd.y, -1, 1))), rad_to_deg(bike.yaw_off), rad_to_deg(bike.steer), str(bike.grounded), ("CRASHED" if bike.is_crashed else "") + (" GRIND %.1fm" % bike.grind_dist if bike.grinding else (" [%s]" % bike.grind_end_why if bike.grind_end_why != "" else ""))])
 	var shots: Array = sc.get("shots", [])
 	for s: float in shots:
 		if t >= s and t - delta < s:
 			_save_shot.call_deferred("%s/%s_%04.2f.png" % [_auto_dir, sc["name"], s])
+	if not bike.trick_log.is_empty():
+		_st["tricks"] = str(bike.trick_log)
+	if bike.spinning:
+		_st["spun"] = maxf(float(_st.get("spun", 0.0)), rad_to_deg(bike._spin_turned))
+	_st["flips"] = maxi(int(_st.get("flips", 0)), bike.flip_count)
 	if t >= sc["dur"]:
 		var ok: bool = sc["crash"] == null or bike.is_crashed == sc["crash"]
+		if sc.has("did"):              # the button tricks this ride should have finished
+			ok = ok and str(_st.get("tricks", "[]")).begins_with(sc["did"])
+		if sc.has("spun"):             # at least this far round (0: no 360 at all)
+			var spun := float(_st.get("spun", 0.0))
+			ok = ok and (spun >= float(sc["spun"]) if float(sc["spun"]) > 0.0 else spun == 0.0)
+		if sc.has("flips"):
+			ok = ok and int(_st.get("flips", 0)) == int(sc["flips"])
 		print("%-18s %s  crashed=%-5s kmh_max=%5.1f air=%4.2f lean_max=%5.1f pitch_max=%5.1f yaw_max=%5.1f impact=%4.1f bottom_outs=%d%s" % [
 			sc["name"], ("PASS" if sc["crash"] != null else "INFO") if ok else "FAIL", str(bike.is_crashed), _st["max_v"] * 3.6, _st["max_air"],
 			_st["max_lean"], _st["max_pitch"], _st["max_yaw"], bike.peak_impact, bike.bottom_outs, ("  crash_t=%.2f" % _st["crash_t"]) if _st.has("crash_t") else ""]
-			+ "  rear_only=%.2f min_pitch=%.1f end_kmh=%.1f slide=%.2f turned=%.0f rise=%.2f end_rise=%.2f manual=%.2f" % [_st["rear_up"], _st["min_pitch"], _st["end_v"] * 3.6, _st["slide"], rad_to_deg(_st["turned"]), _st["rise"], _st["end_rise"], _st["manual"]])
+			+ "  rear_only=%.2f min_pitch=%.1f end_kmh=%.1f slide=%.2f turned=%.0f rise=%.2f end_rise=%.2f manual=%.2f grind=%.2f grind_m=%.1f" % [_st["rear_up"], _st["min_pitch"], _st["end_v"] * 3.6, _st["slide"], rad_to_deg(_st["turned"]), _st["rise"], _st["end_rise"], _st["manual"], _st["grind"], _st["grind_d"]]
+			+ ("  spun=%d" % _st["spun"] if _st.has("spun") else "") + ("  flips=%d" % _st["flips"] if int(_st.get("flips", 0)) > 0 else "") + ("  tricks=%s" % _st["tricks"] if _st.has("tricks") else ""))
 		_next_scenario()
 
 
@@ -1561,6 +1858,30 @@ func _bike_tests(pedal: Callable) -> Array:
 				var zr: float = z + bike.wheelbase * 0.5          # (rear axle, roughly)
 				return {"pitch": (1.0 if pg < 18.0 else 0.0) if z < 4.0 and z > -TestWorld.PAD_LEN - 1.0 else 0.0,
 					"pop": zr < 1.6 and zr > 0.9}},
+			# rail slides: dropped onto the flat rail at 30 / 60 / 90 deg to it (crankslide ... bash slide)
+			{"name": "b_rail30_" + tag, "model": m, "spawn": "rail", "yaw": 30.0, "speed": 4.5, "dur": 5.0, "crash": null, "f": func(_t: float) -> Dictionary:
+				return {}},
+			{"name": "b_rail90_" + tag, "model": m, "spawn": "rail", "yaw": 90.0, "speed": 4.5, "dur": 5.0, "crash": null, "f": func(_t: float) -> Dictionary:
+				return {}},
+			# the same on a round tube (the urban spot's rails): the scan must see its curved top as one rail.
+			# 2 s: the slide itself (no input, it stalls ~5 m on and a bike stopped on a tube falls off)
+			{"name": "b_round30_" + tag, "model": m, "spawn": "round_rail", "yaw": 30.0, "speed": 4.5, "dur": 2.0, "crash": false, "f": func(_t: float) -> Dictionary:
+				return {}},
+			{"name": "b_round80_" + tag, "model": m, "spawn": "round_rail", "yaw": 80.0, "speed": 4.5, "dur": 2.0, "crash": false, "f": func(_t: float) -> Dictionary:
+				return {}},
+			# ride at the flat rail at 25 deg, hop, land the chainring on it (crankslide)
+			{"name": "b_railhop_" + tag, "model": m, "spawn": "rail_side", "turn": 25.0, "speed": 5.0, "dur": 6.0, "shots": [1.5, 2.2], "crash": null, "f": func(_t: float) -> Dictionary:
+				var side: float = bike.global_position.x - (-185.0)          # across to the rail line
+				return {"throttle": 0.4 if side > 1.2 else 0.0, "pop": side < 1.6 and side > 1.2}},
+			# slide, then pop off the rail half way (load 0.3 s, let go) and ride away
+			{"name": "b_railpop_" + tag, "model": m, "spawn": "rail", "yaw": 30.0, "speed": 4.5, "dur": 5.0, "crash": false, "f": func(t: float) -> Dictionary:
+				return {"pop": t > 0.9 and t < 1.2}},
+			# down the 30 deg handrail
+			{"name": "b_handrail_" + tag, "model": m, "spawn": "handrail", "yaw": 60.0, "speed": 3.0, "set": {"air_assist": 0.0}, "dur": 5.0, "crash": null, "f": func(_t: float) -> Dictionary:
+				return {}},
+			# the same with the game's default air assist (what most players ride with)
+			{"name": "b_handrail_asst_" + tag, "model": m, "spawn": "handrail", "yaw": 60.0, "speed": 3.0, "dur": 5.0, "crash": null, "f": func(_t: float) -> Dictionary:
+				return {}},
 			# nose manual along the top of the 45 cm ledge and off the end
 			{"name": "b_ledgenose_" + tag, "model": m, "spawn": "ledge_top", "speed": 4.5, "dur": 7.0, "crash": null, "f": func(t: float) -> Dictionary:
 				var pg := rad_to_deg(asin(clampf(-bike.global_basis.z.y, -1, 1)))
@@ -1583,8 +1904,9 @@ func _next_scenario() -> void:
 		bike.call("set_model", int(_sc[_sc_i].get("model", 0)))     # downhill unless the ride says
 	reset_bike()
 	# Settings > Riding extras: off unless the scenario turns them on
-	var extras := {"weight_shift": false, "pump_pop": false, "lip_whips": false, "air_assist": 1.0, "landing_assist": 1.0,
-		"grip_assist": false, "side_weight": false, "steer_turndowns": false, "beta_whip": false}
+	var extras := {"weight_shift": false, "preload_tricks": false, "body_throw": false, "air_assist": 1.0, "landing_assist": 1.0,
+		"grip_assist": false, "side_weight": false, "steer_turndowns": false, "beta_whip": false,
+		"steer_spins": false, "brake_split": false, "brake_bias": Bike.BRAKE_BIAS, "brake_power": 1.0, "brake_front_power": 1.0, "brake_rear_power": 1.0}
 	extras.merge(_sc[_sc_i].get("set", {}), true)
 	for k: String in extras:
 		bike.set(k, extras[k])
@@ -1592,7 +1914,17 @@ func _next_scenario() -> void:
 	weather._wet = float(wx.get("wet", 0.0))          # (weather.gd writes WeatherGround from these)
 	weather._snow_cover = float(wx.get("snow", 0.0))
 	weather._water = float(wx.get("puddles", 0.0))
-	if _use_pad and _sc[_sc_i].has("speed"):
+	if _use_pad and _sc[_sc_i].has("turn"):
+		# set off turned away from the spawn's heading (riding at an angle to a rail)
+		var tb := _test_pad.basis.rotated(Vector3.UP, deg_to_rad(float(_sc[_sc_i]["turn"])))
+		bike.reset_to(Transform3D(tb, _test_pad.origin), -tb.z * float(_sc[_sc_i].get("speed", 0.0)))
+	elif _use_pad and _sc[_sc_i].has("yaw"):
+		# dropped onto a rail at an angle to it: the bottom bracket over the spawn's line, moving along it
+		var yb := _test_pad.basis.rotated(Vector3.UP, deg_to_rad(float(_sc[_sc_i]["yaw"])))
+		var bb: Vector3 = bike.rig.get("bb", Vector3.ZERO)
+		var off := yb * Vector3(0, 0, bb.z)
+		bike.reset_to(Transform3D(yb, _test_pad.origin - Vector3(off.x, 0, off.z)), -_test_pad.basis.z * float(_sc[_sc_i].get("speed", 0.0)))
+	elif _use_pad and _sc[_sc_i].has("speed"):
 		bike.reset_to(_test_pad, -_test_pad.basis.z * float(_sc[_sc_i]["speed"]))
 		bike.lean_target = float(_sc[_sc_i].get("lean", 0.0)) * PI / 180.0
 	_auto_t = 0.0
@@ -1601,8 +1933,15 @@ func _next_scenario() -> void:
 	if OS.get_cmdline_user_args().has("--verbose"):
 		print("start %s: mass=%.1f com=%s inertia=%s crashed=%s rider_vis=%s" % [_sc[_sc_i]["name"], bike.mass, bike.center_of_mass, bike.inertia, bike.is_crashed, bike.rider.visible])
 	_st = {"max_h": 0.0, "max_v": 0.0, "max_air": 0.0, "max_lean": 0.0, "max_pitch": -90.0, "max_yaw": 0.0,
-		"rear_up": 0.0, "manual": 0.0, "min_pitch": 90.0, "slide": 0.0, "end_v": 0.0, "turned": 0.0,
+		"rear_up": 0.0, "manual": 0.0, "grind": 0.0, "grind_d": 0.0, "min_pitch": 90.0, "slide": 0.0, "end_v": 0.0, "turned": 0.0,
 		"y0": bike.global_position.y, "rise": 0.0, "end_rise": 0.0}
+
+
+## Scenario helper: once, at 3 s, throw the bike up at `up` m/s (a jump's worth of air on flat ground).
+func _throw_up(t: float, up: float) -> void:
+	if t >= 3.0 and not _st.get("thrown", false):
+		_st["thrown"] = true
+		bike.linear_velocity.y = up
 
 
 var _bench_rows: Array = []

@@ -37,9 +37,18 @@ def main():
     out = os.path.join(ROOT, "build", "web")
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
-    log("exporting web build")
-    r = subprocess.run([GODOT, "--headless", "--path", ROOT, "--export-release", "Web", os.path.join(out, "index.html")],
-                       capture_output=True, text=True, errors="replace")
+    # the build number (UTC YYYYMMDDHHMM) goes into scripts/build_info.gd just for the export, like
+    # deploy_desktop.sh, so the play stats can tell web builds apart (they reported 0); 0 goes back after
+    version = time.strftime("%Y%m%d%H%M", time.gmtime())
+    info = os.path.join(ROOT, "scripts", "build_info.gd")
+    src = open(info, encoding="utf-8", newline="").read()
+    open(info, "w", encoding="utf-8", newline="").write(re.sub(r"(?m)^const VERSION := .*$", "const VERSION := " + version, src))
+    log("exporting web build " + version)
+    try:
+        r = subprocess.run([GODOT, "--headless", "--path", ROOT, "--export-release", "Web", os.path.join(out, "index.html")],
+                           capture_output=True, text=True, errors="replace")
+    finally:
+        open(info, "w", encoding="utf-8", newline="").write(src)
     for line in (r.stdout + r.stderr).splitlines():
         if "ERROR" in line:
             print(line)
@@ -92,7 +101,7 @@ def main():
     bad = [f for f in files if check.get(f) != files[f]]
     if bad:
         sys.exit(f"CHECKSUM MISMATCH, not swapping: {bad}")
-    run(f"for d in desktop download spotify-connect; do [ -d {SITE}/$d ] && cp -al {SITE}/$d {SITE}.new/; done; true")
+    run(f"for d in desktop download spotify-connect status; do [ -d {SITE}/$d ] && cp -al {SITE}/$d {SITE}.new/; done; true")
     run(f"cd /srv/mtb && rm -rf web.prev && (test -d web && mv web web.prev || true) && mv web.new web && chmod -R a+rX web")
     code = run(f"curl -s -o /dev/null -w '%{{http_code}}' --resolve {DOMAIN}:443:127.0.0.1 https://{DOMAIN}/")
     c.close()

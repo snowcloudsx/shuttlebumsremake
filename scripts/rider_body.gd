@@ -41,6 +41,7 @@ var look_basis := Basis()        # the body's motion WITHOUT the body pose (firs
 var look_spin := Vector3.ZERO
 var _bike_spin := Vector3.ZERO   # low-passed bike angular velocity (what the body damps against)
 var _primed := false
+var loose := 1.0                  # Movesets style: > 1 trails further behind the bike, < 1 sits tighter
 
 
 ## Puts the body exactly in its riding position on the bike, moving with it.
@@ -65,14 +66,16 @@ func is_primed() -> bool:
 ## travel: horizontal travel direction (unit) or zero; airborne: both wheels off the ground.
 ## pose_rel: body-pose rotation relative to the bike as euler YXZ (x chest pitch, y hip twist,
 ## z roll); roll_w: how much the pose roll replaces the natural one (0..1; whips in the air).
+## lead / lead_w: in a 360 the shoulders turn `lead` rad ahead of the bike instead of staying with
+## the travel (which hung back against the spin, then snapped round past sideways).
 func step(dt: float, frame: Transform3D, rest_local: Vector3, point_vel: Vector3, bike_spin: Vector3,
-		travel: Vector3, airborne: bool, pose_rel := Vector3.ZERO, roll_w := 0.0) -> void:
+		travel: Vector3, airborne: bool, pose_rel := Vector3.ZERO, roll_w := 0.0, lead := 0.0, lead_w := 0.0) -> void:
 	var fb := frame.basis.orthonormalized()
 	if not _primed or pos.distance_to(frame * rest_local) > 1.5:
 		reset(frame, rest_local, point_vel, bike_spin)
 		return
 	# ---- position: anisotropic spring-damper toward the riding position, in the rider frame
-	var w := FREQ * TAU
+	var w := FREQ * TAU / loose
 	# frame is where the bike will be after this tick and pos is where the body is before it:
 	# compare like with like (the target as of now), or at steady speed the body settles one
 	# tick of travel ahead of the bike (the rider - and the first-person eye - crept forward
@@ -100,6 +103,8 @@ func step(dt: float, frame: Transform3D, rest_local: Vector3, point_vel: Vector3
 		var flat := Vector3(bike_fwd.x, 0.0, bike_fwd.z)
 		if flat.length_squared() > 0.01 and flat.normalized().dot(travel) > -0.2:
 			fwd_t = bike_fwd + (travel - flat.normalized()) * to_travel * flat.length()
+	if lead_w > 0.0:
+		fwd_t = fwd_t.lerp(bike_fwd.rotated(fb.y, lead), lead_w)
 	fwd_t = (fwd_t - up_t * fwd_t.dot(up_t))
 	if fwd_t.length_squared() < 0.0001:
 		fwd_t = bike_fwd - up_t * bike_fwd.dot(up_t)
@@ -120,7 +125,7 @@ func step(dt: float, frame: Transform3D, rest_local: Vector3, point_vel: Vector3
 	var err := dq.get_axis() * dq.get_angle() if dq.get_angle() > 0.00001 else Vector3.ZERO
 	if dq.get_angle() > PI:
 		err = -dq.get_axis() * (TAU - dq.get_angle())
-	var wr := ROT_FREQ * TAU
+	var wr := ROT_FREQ * TAU / loose
 	spin += (err * wr * wr - (spin - _bike_spin) * 2.0 * ROT_ZETA * wr) * dt
 	if spin.length_squared() > 0.0001:
 		basis = Basis(spin.normalized(), spin.length() * dt) * basis
