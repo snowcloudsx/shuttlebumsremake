@@ -10,6 +10,11 @@ online multiplayer server, a Trail Workshop map editor, community maps, a Garage
 look, and a replay editor that exports photos and videos. The user has the original inspiration
 game's developer's permission to copy it 1:1. The V10 model's brand logos were replaced with "SANTAS SHOES" on 2026-12-13 for trademark reasons (tools/rebrand_v10.*); keep the model's CC-BY credit in CREDITS.md.
 
+## Deploy 2026-12-17 13:31 UTC: build 202612171331 is on production (web 202612171330)
+- Live for Windows, Linux, Mac and web from commit b387a01 (pushed to vps-beta). Contents in CHANGELOG.md, December 17.
+- Waiting for the user's OK: community server update (moveset sharing, account saves), custom map upload, download page.
+- After changing a shader or Godot, remake web/shader_bank.json with tools/web_shaders.py (any run of it starts recording).
+
 ## Deploy 2026-12-14 04:29 UTC (Windows session): build 202612140429 is on production
 - Live for Windows, Linux, Mac and web; site pages 200, version.json + exe_sha256, zip / tar contents and Mac
   testzip checked. Contents in CHANGELOG.md (Grip assist, Combos & run score, riding settings, Sim tweak,
