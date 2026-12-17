@@ -36,6 +36,25 @@ uniform float realism = 0.0;       // Graphics style: 1 = Realistic (surface bum
 uniform float photo = 0.0;
 uniform float grass_field = 0.0;   // RealGrass is on (1): darken the ground under its blades
 uniform float grass_radius = 20.0;
+uniform sampler2D noise_table : filter_linear, repeat_enable;     // Graphics.noise_table()
+uniform sampler2D bump_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;   // sharp at low angles (trail ahead)   // Graphics.bump_texture()
+// Browsers allow 16 textures in a shader, the engine's own (shadows, sky, fog) included: past that the
+// ground isn't drawn at all. The photo textures are for Forward+ only (Real life, Forest floor), so the
+// Compatibility renderer does without them; those branches never run there.
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+#define ph_grass_a bump_tex
+#define ph_grass_b bump_tex
+#define ph_dirt bump_tex
+#define ph_loam bump_tex
+#define ph_grass_a_n bump_tex
+#define ph_grass_b_n bump_tex
+#define ph_dirt_n bump_tex
+#define ph_loam_n bump_tex
+#define ff_sand bump_tex
+#define ff_sand_n bump_tex
+#define ff_litter bump_tex
+#define ff_litter_n bump_tex
+#else
 uniform sampler2D ph_grass_a : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D ph_grass_b : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D ph_dirt : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -44,8 +63,11 @@ uniform sampler2D ph_grass_a_n : hint_normal, filter_linear_mipmap_anisotropic, 
 uniform sampler2D ph_grass_b_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D ph_dirt_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D ph_loam_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D noise_table : filter_linear, repeat_enable;     // Graphics.noise_table()
-uniform sampler2D bump_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;   // sharp at low angles (trail ahead)   // Graphics.bump_texture()
+uniform sampler2D ff_sand : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D ff_sand_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D ff_litter : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D ff_litter_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+#endif
 // WeatherGround: how wet the ground is, how far the puddles have filled, settled snow, rain now
 global uniform float weather_wet;
 global uniform float weather_puddle;
@@ -58,10 +80,6 @@ global uniform vec2 weather_field_at;
 global uniform vec2 weather_pack_origin;
 // The Forest map in Realistic / Real life: pale sandy soil with pine needles over it (day2video3)
 uniform float forest_floor = 0.0;
-uniform sampler2D ff_sand : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D ff_sand_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D ff_litter : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D ff_litter_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 varying float world_y;
 varying vec2 world_xz;
 varying vec3 world_n;
@@ -194,7 +212,7 @@ float cracks(vec2 p) {
 
 // Badlands (Download(16)): pale clay with warm rust stains at the foot of the slopes, grey crusts,
 // dried-mud plates and loose stones. The ridden line is only a little smoother and duller.
-vec3 clay_ground(vec3 base, float dd, vec2 wp, float away, float fade_mid, float fade_fine) {
+vec3 clay_ground(vec3 base, float dd, vec2 paint, vec2 wp, float away, float fade_mid, float fade_fine) {
 	float flat_g = smoothstep(0.62, 0.9, world_n.y);
 	float n1 = fbm(wp * 0.028 + vec2(13.0, 5.0));
 	float n2 = fbm(wp * 0.13 + vec2(3.0, 37.0));
@@ -204,9 +222,12 @@ vec3 clay_ground(vec3 base, float dd, vec2 wp, float away, float fade_mid, float
 	c = mix(c, c * (base / max(lum, 0.05)), 0.25) * (0.6 + 0.55 * lum);      // the rock bands of the map
 	float rust = smoothstep(0.47, 0.62, n2 * 0.65 + n3 * 0.2 + fbm(wp * 0.045 + vec2(51.0, 8.0)) * 0.25);
 	rust *= mix(0.45, 1.0, 1.0 - smoothstep(40.0, 160.0, away));
+	// (paint: Terrain._clay_at, -1 none .. 1 all; the edges stay ragged)
+	rust = mix(rust * (1.0 - clamp(-paint.x, 0.0, 1.0)), 1.0, smoothstep(0.3, 0.75, paint.x + (n3 + n2 - 1.0) * 1.5));
 	c = mix(c, vec3(0.50, 0.27, 0.11), rust * mix(0.4, 0.85, flat_g));
 	// brown gravelly skins
 	float grav = smoothstep(0.5, 0.64, fbm(wp * 0.21 + vec2(7.0, 71.0))) * (1.0 - rust * 0.5);
+	grav = mix(grav * (1.0 - clamp(-paint.y, 0.0, 1.0)), 1.0, smoothstep(0.3, 0.75, paint.y + (n3 + n2 - 1.0) * 1.2) * (1.0 - rust * 0.6));
 	c = mix(c, vec3(0.27, 0.22, 0.165), grav * 0.75);
 	// steep faces: darker, streaked straight down by the rain
 	vec2 hn = world_n.xz;
@@ -232,10 +253,14 @@ vec3 clay_ground(vec3 base, float dd, vec2 wp, float away, float fade_mid, float
 	c = mix(c, mix(vec3(0.82, 0.79, 0.73), vec3(0.28, 0.24, 0.2), step(0.62, hash12(floor(wp * 7.0) + 4.1))), st * 0.8);
 	float chip = pebbles(wp + vec2(5.3, 1.1), 2.6, 0.1) * fade_mid * grav;
 	c = mix(c, vec3(0.80, 0.78, 0.74), chip * 0.7);
+	// the plain far below: one pale sheet, not a patchwork
+	c = mix(c, vec3(0.64, 0.575, 0.465), flat_g * smoothstep(70.0, 260.0, away) * 0.75);
 	// where it is ridden: swept smooth, a shade darker
 	c *= 0.86;
-	float line = smoothstep(0.35, 0.95, dd);
-	c = mix(c, mix(c, vec3(0.60, 0.52, 0.41), 0.4) * 0.95, line * 0.55);
+	// (packed tan: lighter than the gravel and rust, darker than the bare mud; scuffed dark along its edges)
+	float line = smoothstep(0.3, 0.8, dd + (n3 - 0.5) * 0.25);
+	c *= 1.0 - 0.3 * smoothstep(0.08, 0.3, dd) * (1.0 - line);
+	c = mix(c, vec3(0.50, 0.39, 0.265) * (0.85 + 0.3 * g1), line * 0.8);
 	return c;
 }
 
@@ -416,7 +441,7 @@ void fragment() {
 		col = forest_ground(COLOR.rgb, dd, v, wp, fade_mid, fade_fine, ff_bump);
 	}
 	if (ground_kind == 1) {
-		vec3 clay = clay_ground(COLOR.rgb, dd, wp, length(wp - CAMERA_POSITION_WORLD.xz), fade_mid, fade_fine);
+		vec3 clay = clay_ground(COLOR.rgb, dd, ground_kind == 1 ? UV2 : vec2(0.0), wp, length(wp - CAMERA_POSITION_WORLD.xz), fade_mid, fade_fine);
 		col = mix(clay, col, smoothstep(0.02, 0.5, sd));        // (packed sand from the Workshop stays sand)
 		tread_k = 0.0;
 	}
@@ -547,9 +572,10 @@ void fragment() {
 		vec2 ng = ground_kind == 2 ? texture(ph_loam_n, wp / 2.2).xy
 			: mix(texture(ph_grass_a_n, wp / 2.4).xy, texture(ph_grass_b_n, wp / 3.2).xy, gmix);
 		vec2 nd = texture(ph_dirt_n, wp / 1.8).xy;
-		vec2 slope = (mix(ng, nd, tread_k) * 2.0 - 1.0) * vec2(1.0, -1.0) * 1.1 * (1.0 - water) + ripple;
+		float clay_k = ground_kind == 1 ? 1.0 - sd : 0.0;        // clay: no blades of grass, and smooth enough for a low sun
+		vec2 slope = (mix(ng, nd, max(tread_k, clay_k)) * 2.0 - 1.0) * vec2(1.0, -1.0) * mix(1.1, 0.4, clay_k) * (1.0 - water) + ripple;
 		vec2 b1 = texture(bump_tex, wp * 0.11).xy * 2.0 - 1.0;     // and the big lumps
-		slope += b1 * 0.8 * (1.0 - water);
+		slope += b1 * mix(0.8, 0.28, clay_k) * (1.0 - water);
 		// far hills: the fine relief has blurred away there, so big swells and runnels (~50 m and
 		// ~180 m) keep them from reading as smooth plastic
 		float far_k = smoothstep(30.0, 140.0, length(wp - CAMERA_POSITION_WORLD.xz));
@@ -563,7 +589,7 @@ void fragment() {
 	} else if (realism > 0.0 && fade_mid > 0.0) {
 		vec2 b1 = texture(bump_tex, wp * 0.11).xy * 2.0 - 1.0;
 		vec2 b2 = texture(bump_tex, wp * 0.43 + vec2(0.37, 0.71)).xy * 2.0 - 1.0;
-		vec2 slope = (b1 * 1.2 + b2 * mix(0.5, 1.1, dd) * fade_fine) * (1.0 - water) + ripple;
+		vec2 slope = (b1 * 1.2 + b2 * mix(0.5, 1.1, dd) * fade_fine) * (ground_kind == 1 ? 0.4 : 1.0) * (1.0 - water) + ripple;
 		vec3 n = normalize(world_n + vec3(slope.x, 0.0, slope.y) * realism * fade_mid);
 		NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 	} else if (ripple != vec2(0.0)) {

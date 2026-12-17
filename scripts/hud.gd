@@ -25,7 +25,7 @@ const HINTS_FOR := 10.0          # seconds the control hints stay up at the star
 var settings := {
 	"cam_distance": 4.3, "cam_height": 1.6, "fov": 70.0, "fisheye": 0.3, "gopro_angle": 10.0, "head_look": 1,
 	"ride_motion": 0.8, "ride_volume": 0.8, "amb_volume": 0.7, "music_volume": 0.5,
-	"steer_sens": 1.0, "whip_strength": 1.0, "pop_strength": 1.0,
+	"steer_sens": 1.0, "whip_strength": 1.0, "whip_speed": 0.5, "steady_tricks": true, "pop_strength": 1.0,
 	"invert_lean": false, "show_controls": true, "show_telemetry": false, "show_inputs": true,
 	"qe_whips": true, "air_controls": true, "legacy_turning": false, "susp_preset": 1, "left_stick_lean": false, "steer_turndowns": false, "analog_whips": false, "build_whips": false, "invert_rear_stick": true, "music_app": false, "np_card": true, "xp_popups": true, "share_stats": true, "ghost": true, "online": true, "show_riders": true,
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true,
@@ -38,7 +38,7 @@ var settings := {
 ## Riding > Bike > Tweaks: whole riding + controller setups in one pick. Each sets every key in
 ## TWEAK_KEYS (anything not listed takes the default). Changing one of those keys by hand shows
 ## "Custom". The pick isn't trusted from the save: it's worked out from the settings themselves.
-const TWEAK_KEYS := ["steer_sens", "whip_strength", "pop_strength", "air_controls", "legacy_turning",
+const TWEAK_KEYS := ["steer_sens", "whip_strength", "whip_speed", "steady_tricks", "pop_strength", "air_controls", "legacy_turning",
 	"susp_preset", "invert_lean", "qe_whips", "analog_whips", "build_whips", "left_stick_lean",
 	"steer_turndowns", "invert_rear_stick", "vibration", "preload_tricks", "classic_air", "body_throw", "air_assist", "landing_assist",
 	"weight_shift", "grip_assist", "side_weight", "button_whips"]
@@ -520,7 +520,8 @@ func _refresh_school_rows() -> void:
 	var ls := TrickSchool.lessons()
 	for i in _school_rows.size():
 		var done := TrickSchool.is_done(ls[i][0])
-		_set_row_text(_school_rows[i], String(ls[i][1]) + ("  ✓" if done else ""))
+		var locked := not done and school != null and school.needs(ls[i][0]) != ""
+		_set_row_text(_school_rows[i], String(ls[i][1]) + ("  ✓" if done else ("  ·  needs a setting" if locked else "")))
 	var on := school != null and school.active()
 	_set_row_text(_school_go, "Carry on" if TrickSchool.done_count() > 0 else "Start from the first lesson")
 	_set_avail(_school_stop, on)
@@ -1477,6 +1478,10 @@ func _build_settings() -> void:
 		+ "\n".join(TWEAKS.map(func(t: Dictionary) -> String: return t["name"] + ": " + t["desc"])))
 	_slider(p, "Steering speed", "steer_sens", 0.4, 1.6, 0.05, false, _times)
 	_slider(p, "Whip strength", "whip_strength", 0.4, 1.6, 0.05, false, _times)
+	_slider(p, "Whip speed (controller)", "whip_speed", 0.3, 1.2, 0.05, false, _times,
+		"How fast the bike lays over when you whip with a controller. How far it goes stays the same. Keys and Classic air always use 100%.")
+	_toggle(p, "Consistent tricks (controller)", "steady_tricks",
+		"The same move gives the same trick even when your thumbs are a little off. While you whip, the left stick can't start a 360 or a flip. A 360 takes a firm sideways push, held for a moment. Pops come out more even. Off: every stick always counts, exactly as far as it's pushed. Preload, body throws and Classic air keep their own rules.")
 	_toggle(p, "Classic air", "classic_air",
 		"The air from December 13, on every jump: the old gravity, with more hang time and softer landings, and flips and 360s that go only as far as you hold them. On a controller the bumpers whip the back end again, so move any trick buttons you have there. Preload leaves whips, flips and 360s alone, and Throw flips & 360s with your body is off.")
 	_slider(p, "Jump (pop) strength", "pop_strength", 0.5, 1.6, 0.05, false, _times)
@@ -1540,7 +1545,7 @@ func _build_settings() -> void:
 	_toggle(p, "Lean with the left stick", "left_stick_lean",
 		"Controller: lean forward / back with the left stick's up / down instead of the right stick's. How far you push sets how far you lean.")
 	_toggle(p, "Turndown by steering", "steer_turndowns",
-		"In the air, whip and steer hard the same way to turn the bars down into a TURNDOWN (no bumpers needed). Off: steering the same way makes the whip deeper. Needs Separate front / rear air control.")
+		"In the air, whip and steer hard the same way to turn the bars down into a TURNDOWN (no bumpers needed). Let go by the top of the jump. Off: steering the same way makes the whip deeper, or spins a 360 with one-stick air control.")
 	var inv := _toggle(p, "Swap the whip buttons", "invert_rear_stick",
 		"Button whips: LB swings the bike left, the same way as pushing the right stick left. Off: LB moves the tail that way instead.")
 	_invert_rear_row = inv.get_parent().get_parent() as Control

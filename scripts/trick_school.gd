@@ -18,6 +18,7 @@ const KEY := "[b][color=#b5e35a]%s[/color][/b]"     # a control's name in the ho
 
 var main: Node
 var _lesson := -1                            # index into lessons(), -1 = school closed
+var _look_t := 0.0
 var _done_t := 0.0                           # > 0: showing "done", counting down to the next
 var _box: PanelContainer
 var _count: Label
@@ -36,11 +37,11 @@ static func lessons() -> Array:
 		["whip", "Whip", "Lay the bike over in the air, then bring it back straight before you land.", "WHIP"],
 		["flat", "Flat whip", "Lay it over 65° or more: a FLAT or PANCAKE WHIP.", "FLAT WHIP|PANCAKE WHIP"],
 		["table", "Tabletop", "Lay the bike flat but keep it pointing where you're flying.", "TABLETOP|FULL TABLE"],
-		["turndown", "Turndown", "Lay it over with the nose turned down the same way.", "TURNDOWN"],
-		["scrub", "Scrub", "Lay the bike over as you go up the lip so you fly out low and fast.", "SCRUB"],
-		["spin", "360", "Spin all the way round in one jump. Needs big air (about 1.5 s).", "360|720|1080"],
-		["back", "Backflip", "Flip all the way round backwards. Needs a big jump.", "BACKFLIP"],
-		["front", "Frontflip", "Flip all the way round forwards. Needs a big jump.", "FRONTFLIP"],
+		["turndown", "Turndown", "Lay it over with the bars turned down toward the ground.", "TURNDOWN"],
+		["scrub", "Scrub", "Soak up the lip and lay the bike over, so you fly out low and fast.", "SCRUB"],
+		["spin", "360", "Spin all the way round in one jump.", "360|720|1080"],
+		["back", "Backflip", "Flip all the way round backwards.", "BACKFLIP"],
+		["front", "Frontflip", "Flip all the way round forwards.", "FRONTFLIP"],
 		["manual", "Manual", "Ride on the back wheel without pedalling for 0.8 s or more.", "MANUAL|-NOSE"],
 		["wheelie", "Wheelie", "Ride on the back wheel while pedalling for 0.8 s or more.", "WHEELIE"],
 		["nose", "Nose manual", "Ride on the front wheel for 0.8 s or more. The hardest one.", "NOSE MANUAL"],
@@ -51,7 +52,7 @@ static func lessons() -> Array:
 		["superman", "Superman", "Stretch out behind the bike, then get back on.", "SUPERMAN"],
 		["seatgrab", "Seat grab", "A superman with a hand on the saddle.", "SEAT GRAB"],
 		["nacnac", "Nac nac", "Kick a leg over the back wheel and back.", "NAC NAC"],
-		["combo", "Combo", "Two tricks in one jump, e.g. a scrub into a whip, or a 360 with a whip.", "combo"],
+		["combo", "Combo", "Two tricks in one jump.", "combo"],
 	]
 
 
@@ -101,11 +102,12 @@ static func done_count() -> int:
 	return n
 
 
+## The next lesson not done yet that can be done with your settings (-1: none).
 func _next_open(from: int) -> int:
 	var ls := lessons()
 	for k in ls.size():
 		var i := (from + k) % ls.size()
-		if not Progress.school_done.has(ls[i][0]):
+		if not Progress.school_done.has(ls[i][0]) and needs(ls[i][0]) == "":
 			return i
 	return -1
 
@@ -153,7 +155,9 @@ func _complete() -> void:
 	_title.add_theme_color_override("font_color", Color("#3f7d1f"))
 	_goal.text = "Nice!" + ("  +%d XP" % LESSON_XP if first else "")
 	var nxt := _next_open(_lesson + 1)
-	_how.text = "Next: [b]%s[/b]" % lessons()[nxt][1] if nxt >= 0 else "[b]Every lesson done.[/b] Go and link them up."
+	var left := lessons().size() - done_count()
+	_how.text = "Next: [b]%s[/b]" % lessons()[nxt][1] if nxt >= 0 else ("[b]Every lesson done.[/b] Go and link them up." if left <= 0 \
+		else "[b]That's every lesson your settings allow.[/b] The other %d say what to change in Pause > Trick school." % left)
 	_foot.text = ""
 
 
@@ -174,6 +178,10 @@ func _process(delta: float) -> void:
 		return
 	if not ride_ok:
 		return
+	_look_t -= delta
+	if _look_t <= 0.0:                        # a setting, a button or the device changed: say it the new way
+		_look_t = 0.5
+		_fill_text()
 	if lessons()[_lesson][3] == "speed":
 		var bike = main.get("bike") if main else null
 		if bike and absf(float(bike.get("speed"))) * 3.6 >= 25.0:
@@ -192,10 +200,20 @@ func _show_lesson() -> void:
 	_count.text = "TRICK SCHOOL  ·  %d / %d%s" % [_lesson + 1, lessons().size(), "  ✓" if is_done(l[0]) else ""]
 	_title.text = String(l[1]).to_upper()
 	_title.add_theme_color_override("font_color", INK)
-	_goal.text = l[2]
-	_how.text = how_text(l[0])
+	_fill_text()
 	_foot.text = "Pause > Trick school to pick another or stop"
 	_box.visible = _riding()
+
+
+func _fill_text() -> void:
+	var l: Array = lessons()[_lesson]
+	var need := needs(l[0])
+	var goal := goal_text(l) if need == "" else "Can't be done with your settings yet."
+	var how := how_text(l[0]) if need == "" else need
+	if _goal.text != goal:
+		_goal.text = goal
+	if _how.text != how:
+		_how.text = how
 
 
 func _s(key: String, default: Variant) -> Variant:
@@ -203,14 +221,84 @@ func _s(key: String, default: Variant) -> Variant:
 	return hud.settings.get(key, default) if hud else default
 
 
-## Your controls for a lesson: bold names of your own bindings on the device you used last.
-func how_text(id: String) -> String:
+## How this rider plays now: settings and the device used last, worked out once for how_text and needs.
+func _setup() -> Dictionary:
 	var pad := Pad.using_pad
-	var beta := bool(_s("air_controls", true))
-	var qe := bool(_s("qe_whips", true)) or pad
-	var td := bool(_s("steer_turndowns", false))
+	var classic := bool(_s("classic_air", false))
+	var btn := bool(_s("button_whips", false)) or classic
+	var rear := not pad or btn                  # there's a rear whip control
+	return {"pad": pad, "classic": classic, "beta": bool(_s("air_controls", true)), "rear": rear,
+		"qe": bool(_s("qe_whips", true)) or not rear, "td": bool(_s("steer_turndowns", false)),
+		"loaded": bool(_s("preload_tricks", false)) and not classic, "thrown": bool(_s("body_throw", false)) and not classic,
+		"steady": pad and bool(_s("steady_tricks", true)) and not classic and not bool(_s("preload_tricks", false)) and not bool(_s("body_throw", false)),
+		"speed": clampf(float(_s("whip_speed", 0.5)), 0.3, 1.2) if pad and not classic else 1.0}
+
+
+## What has to change before a lesson can be done at all ("" = it can be done as things are).
+func needs(id: String) -> String:
+	var c := _setup()
+	match id:
+		"whip", "flat", "scrub", "table", "combo":
+			if c.beta and not c.qe:
+				return "Your whip control is off. Turn on Settings > Controls > Whip with Q / E or right stick."
+	match id:
+		"flat":
+			if _lay() < 67.0:
+				return "Your moves only lay the bike over %d°, and this takes 65°. Pick another set in Garage > Moves, or turn up its lay-over." % roundi(_lay())
+		"table":
+			if not c.beta and not c.steady:
+				if c.pad and not (c.loaded or c.thrown or c.classic):
+					return "With one-stick air control, whipping and steering together spins a 360. Turn on Settings > Riding > Consistent tricks (controller), or Separate front / rear air control."
+				return "With one-stick air control, whipping and steering together spins a 360. Turn on Settings > Riding > Separate front / rear air control."
+		"turndown":
+			if not c.td and not (c.beta and c.rear):
+				return "Turn on Settings > Controls > Turndown by steering."
+		"barspin", "tailwhip", "crankflip", "superman", "seatgrab", "nacnac":
+			if _trick_button(id) == "":
+				return _trick_missing(id)
+	if how_text(id).contains("unbound"):
+		return "One of its controls isn't set. Pick one in Settings > Controls > Keys & buttons."
+	return ""
+
+
+## How far your whip lays the bike over at most (deg): set by the moves from Garage > Moves.
+func _lay() -> float:
+	if not BodyPoses.use_whips_in_air:
+		return 68.0
+	return maxf(BodyPoses.get_value("whip_left", "lay_over"), BodyPoses.get_value("whip_right", "lay_over")) * Bike.WHIP_ROLL_PER_LAY
+
+
+## Seconds of air a lesson takes with your settings and bike.
+func _air_needed(id: String) -> float:
+	var c := _setup()
+	var bike := main.get("bike") as Bike if main else null
+	var turn := [1.0, 1.0, 1.0]
+	if bike:
+		turn = bike.h_air.map(func(h: float) -> float: return maxf(h, 0.5))
+	match id:
+		"flat":
+			return snappedf(0.65 + 65.0 / (rad_to_deg(Bike.AIR_WHIP_RATE) * float(c.speed) * turn[2]), 0.1)
+		"spin":
+			return snappedf((2.0 if c.classic else 1.5) / turn[1], 0.1)
+		"back", "front":
+			return snappedf((2.0 if c.classic else 1.5) / turn[0], 0.1)
+	return 0.0
+
+
+## The lesson's goal, with the numbers your settings make true.
+func goal_text(l: Array) -> String:
+	var air := _air_needed(l[0])
+	return String(l[2]) + (" Needs about %.1f s of air." % air if air > 0.0 else "")
+
+
+## Your controls for a lesson: bold names of your own bindings on the device you used last. Every
+## way described here was ridden with those settings and scored as that trick (2026-12-17).
+func how_text(id: String) -> String:
+	var c := _setup()
+	var pad: bool = c.pad
+	var beta: bool = c.beta
+	var rear: bool = c.rear
 	var b := func(action: String) -> String: return KEY % Keybinds.fill("{%s}" % action)
-	var no_rear := pad and not bool(_s("button_whips", false)) and not bool(_s("classic_air", false))      # no rear whip on this controller setup
 	# which control lays the bike which way. Front whip: Q / E (controller: the right stick).
 	# Rear whip: the side keys (controller: the bumpers, swapped by Invert stick rear whip).
 	var fr: String = b.call("whip_e")
@@ -223,69 +311,79 @@ func how_text(id: String) -> String:
 	else:
 		rr = b.call("whip_right")
 		rl = b.call("whip_left")
+	if not c.qe and not beta:
+		fr = rr                              # (one-stick air control: the side keys are the whip too)
+		fl = rl
 	var sr: String = b.call("steer_right")
 	var sl: String = b.call("steer_left")
 	var back: String = b.call("lean_back")
 	var fwd: String = b.call("lean_forward")
-	var whip := "%s / %s" % [fr, fl] if beta and qe else "%s / %s" % [rr, rl]
-	var need_beta := "" if beta else "\n[i]Turn on Settings > Riding > Separate front / rear air control for this one.[/i]"
+	if bool(_s("invert_lean", false)):
+		var was := back
+		back = fwd
+		fwd = was
+	var pop: String = b.call("pop")
+	var whip := "%s / %s" % [fl, fr]
 	var let_go := "\nLet go before you land so the bike is straight."
-	var loaded := bool(_s("preload_tricks", false))
-	var thrown := bool(_s("body_throw", false))
+	var loaded: bool = c.loaded
+	var thrown: bool = c.thrown
 	var lip := "\nPreload is on: start it going up the lip, a whip started in the air is smaller." if loaded else ""
 	match id:
 		"ride":
 			return "Hold %s to pedal, %s to brake, steer with %s / %s." % [b.call("throttle"), b.call("brake"), sl, sr]
 		"air":
-			return "Ride fast at a jump. On a bump, hold %s and let go at the top to pop up." % b.call("pop")
+			return "Ride fast at a jump. On a bump, hold %s and let go at the top to pop up." % pop
 		"whip":
 			return "In the air hold %s (one side or the other)." % whip + lip + let_go
 		"flat":
-			return "On a bigger jump hold %s all the way, and longer, so it lays right over." % whip + lip + let_go
+			return "On a bigger jump hold %s all the way, and longer, so it lays right over." % whip + lip + let_go \
+				+ ("\nToo slow? Raise Settings > Riding > Whip speed (controller)." if float(c.speed) < 0.75 else "")
 		"table":
-			if not beta:
-				return need_beta.strip_edges()
-			if no_rear:
-				return "In the air whip and steer the other way: %s + %s, or %s + %s." % [fr, sl, fl, sr] + let_go
-			return "In the air hold %s and %s together (both lay it right), or %s and %s." % [fr, rr, fl, rl] \
-				+ "\nOr front whip and steer the other way: %s + %s." % [fr, sl] + let_go
+			if beta and rear and (not pad or c.classic):
+				return "In the air hold %s and %s together (both lay it right), or %s and %s." % [fr, rr, fl, rl] + let_go
+			return "In the air whip and steer the other way, both all the way: %s + %s, or %s + %s." % [fr, sl, fl, sr] \
+				+ "\nLet go at the top of the jump so the bike is straight when you land."
 		"turndown":
-			if not beta:
-				return need_beta.strip_edges()
-			if no_rear:
-				if td:
-					return "In the air whip and steer hard the same way: %s + %s." % [fr, sr] + let_go
-				return "On a controller turn on Settings > Controls > Turndown by steering (whip and steer the same way), or Button whips."
-			var t := "In the air hold the rear whip on its own: %s or %s." % [rr, rl]
-			if td:
-				t += "\nOr (Turndown by steering) front whip and steer hard the same way: %s + %s." % [fr, sr]
-			elif pad:
-				t += "\n[i]Sticks only? Turn on Settings > Controls > Turndown by steering.[/i]"
-			return t + let_go
+			var ways: Array[String] = []
+			if beta and rear:
+				ways.append("In the air hold the rear whip on its own: %s or %s." % [rr, rl] + let_go)
+			if c.td:
+				ways.append("In the air whip and steer hard the same way: %s + %s, or %s + %s." % [fr, sr, fl, sl] \
+					+ "\nLet go by the top of the jump. Held longer, you land on the front wheel and crash.")
+			return "\nOr: ".join(ways)
 		"scrub":
-			return "Pick a jump with a steep lip. As the bike goes up the lip, whip (%s) so it stays low, and fly out flatter than the jump wants." % whip
+			return "Pick a jump with a steep lip. Hold %s going up it so it can't throw you, then whip (%s) as you leave it." % [b.call("tuck"), whip] \
+				+ "\nYou fly low: hold the whip for about %.1f s, then let go to land straight." % (0.15 + 0.15 / float(c.speed))
 		"spin":
+			var other := beta and rear             # the 360 is steer and the rear whip on opposite sides
 			if thrown:
-				var into := "%s and %s" % [sl, rr] if beta and not no_rear else sl
+				var into := "%s and %s" % [sl, rr] if other else sl
 				return "Body throws: going up the lip steer the other way (%s), then flick to %s as your wheels leave and keep holding. That spins left; mirror it to go right." % [sr, into] \
 					+ "\nThe faster you flick across, the faster you spin."
+			var spin := "%s + %s (left) or %s + %s (right)" % [sl, rr, sr, rl] if other else "%s or %s" % [sl, sr]
+			if c.classic:
+				return "In the air hold %s all the way." % spin \
+					+ "\nClassic air is on: it turns only while you hold it, so let go when you're nearly straight again."
 			if loaded:
-				var spin := "%s + %s (left) or %s + %s (right)" % [sl, rr, sr, rl] if beta and not no_rear else "%s or %s" % [sl, sr]
-				return "Preload: going up the lip hold %s and %s, all the way, to wind up. Let go of %s at the top and keep holding the spin." % [b.call("pop"), spin, b.call("pop")] \
+				return "Preload: going up the lip hold %s and %s, all the way, to wind up. Let go of %s at the top and keep holding the spin." % [pop, spin, pop] \
 					+ "\nStarted in the air it's slower and needs a much bigger jump."
-			if beta and not no_rear:
-				return "In the air hold steer and the rear whip on opposite sides, both all the way: %s + %s (left) or %s + %s (right)." % [sl, rr, sr, rl] \
-					+ "\nKeep holding: you come round straight for the landing, or go again if there's air for a 720."
-			return "In the air hold %s or %s all the way." % [sl, sr] \
+			return "In the air hold %s all the way%s." % [spin, ", with the whip stick let go" if c.steady else ""] \
 				+ "\nKeep holding: you come round straight for the landing, or go again if there's air for a 720."
 		"back", "front":
 			var lean: String = back if id == "back" else fwd
 			if thrown:
 				return "Body throws: going up a big lip hold %s, then flick to %s as your wheels leave and keep leaning." % [fwd if id == "back" else back, lean] \
-					+ "\nThe faster the flick, the faster the flip. A slow one needs a bigger jump."
-			return ("Preload: going up a big lip hold %s and %s, let go of %s at the top and keep leaning. It's set as you take off." % [b.call("pop"), lean, b.call("pop")] if loaded \
-				else "Off a big jump hold %s in the air until it's really turning: then it's set." % lean) \
-				+ "\nOnce it's set it goes all the way round. Keep holding to stay quick, let go to slow it down."
+					+ "\nThe faster the flick, the faster the flip. Let go once you're past upside down."
+			var also := ""
+			if beta:
+				also = "\nSeparate front / rear control: stay off %s in the air, it tips you forward. Holding %s helps you back." % [b.call("throttle"), b.call("brake")] if id == "back" \
+					else "\nSeparate front / rear control: hold %s as well, it tips you forward. Stay off %s." % [b.call("throttle"), b.call("brake")]
+			if c.classic:
+				return "Off a big jump hold %s in the air." % lean + also \
+					+ "\nClassic air is on: it turns only while you hold it, so let go when you're nearly the right way up."
+			return ("Preload: going up a big lip hold %s and %s, let go of %s at the top and keep leaning. It's set as you take off." % [pop, lean, pop] if loaded \
+				else "Off a big jump hold %s in the air until it's really turning: then it's set." % lean) + also \
+				+ "\nOnce it's set it goes all the way round. Let go once you're past upside down."
 		"manual":
 			return "Ride fast, stop pedalling, then tap %s to lift the front. Balance with %s / %s: too far back and you loop out." % [back, back, fwd]
 		"wheelie":
@@ -296,21 +394,39 @@ func how_text(id: String) -> String:
 			return ("In the Urban spot or Union Square (main menu > URBAN), ride at a rail or a ledge's edge at about 30° to it." \
 				+ "\nHold %s and let go just before it so the bike hops up and the chainring lands on top: a CRANKSLIDE (side on, ~90°: a BASH SLIDE)." \
 				+ "\nOn the rail, %s / %s and %s / %s move your weight to stay over it. Tap %s again to hop off the side your front wheel points to.") \
-				% [b.call("pop"), sl, sr, back, fwd, b.call("pop")]
+				% [pop, sl, sr, back, fwd, pop]
 		"barspin", "tailwhip", "crankflip", "superman", "seatgrab", "nacnac":
 			var on := _trick_button(id)
-			var t := Tricks.info(Tricks.index_of(id))
 			if on == "":
-				return "Put it on a trick button first: Garage > Moves, or Settings > Controls > Tricks."
-			if loaded:
-				return "Preload: going up the lip hold %s and %s to wind up. Let go of %s at the top and keep holding %s: it goes as you take off. Started in the air it's slower. %s" % [b.call("pop"), KEY % on, b.call("pop"), KEY % on,
+				return _trick_missing(id)
+			var t := Tricks.info(Tricks.index_of(id))
+			if bool(_s("preload_tricks", false)):
+				return "Preload: going up the lip hold %s and %s to wind up. Let go of %s at the top and keep holding %s: it goes as you take off. Started in the air it's slower. %s" % [pop, KEY % on, pop, KEY % on,
 					"Let go early enough to get back on the bike." if int(t["kind"]) == Tricks.HOLD else "Landing in the middle of it is a crash."]
 			if int(t["kind"]) == Tricks.HOLD:
 				return "In the air hold %s. Let go early enough to get back on the bike before you land." % (KEY % on)
 			return "In the air tap %s. Hold it to go round again if there's air for it. Landing in the middle of it is a crash." % (KEY % on)
 		"combo":
-			return "Do two in one air: e.g. a scrub off the lip, then a whip (%s); or a 360 then a whip before landing. Each extra trick adds ×0.5 XP." % whip
+			var with := ""
+			for l: Array in lessons():
+				if Tricks.index_of(l[0]) > 0 and _trick_button(l[0]) != "":
+					with = "a %s (%s)" % [String(l[1]).to_lower(), KEY % _trick_button(l[0])]
+					break
+			return ("In one jump, whip (%s) and do %s at the same time." % [whip, with] if with != "" \
+				else "In one jump, spin a 360 and whip (%s) as you come round." % whip) + lip + let_go + "\nEach extra trick adds ×0.5 XP."
 	return ""
+
+
+## Why a trick has no button that works: not on one, or on one something else is using.
+func _trick_missing(id: String) -> String:
+	for i in Tricks.BUTTONS:
+		if int(_s("trick_%d" % (i + 1), Tricks.DEFAULT_BUTTONS[i])) == Tricks.index_of(id):
+			var e := Keybinds.current("trick_%d" % (i + 1), Pad.using_pad)
+			if e == null:
+				return "It's on Trick %d, which has no button yet. Pick one in Settings > Controls > Keys & buttons." % (i + 1)
+			return "It's on %s, but %s is using that button. Move it in Settings > Controls > Tricks." % [KEY % Keybinds.name_of(e),
+				"Classic air's rear whip" if bool(_s("classic_air", false)) else "the rear whip or the front brake"]
+	return "It isn't on a button. Pick one in Garage > Moves, or Settings > Controls > Tricks."
 
 
 ## The name of the button this trick is on ("" = not on one that works right now).

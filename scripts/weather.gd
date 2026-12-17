@@ -326,8 +326,12 @@ func _update(delta: float) -> void:
 	# --- sun and moon from the clock
 	var a := (time - 6.0) / 12.0 * PI
 	var clay := map_mood == 2                 # Badlands: a low side sun that models the clay
-	var elev := (42.0 if clay else 62.0) * sin(a)
-	var az := (time - 12.0) / 6.0 * 80.0 + (110.0 if clay else 185.0 if map_mood == 3 else 20.0)     # Forest: from behind as you ride the jump line
+	var elev := 62.0 * sin(a)
+	if clay:                                  # (up quickly in the morning, or the trail lies in its own shade)
+		elev = 35.0 * signf(sin(a)) * pow(absf(sin(a)), 0.55)
+	var az := (time - 12.0) / 6.0 * 80.0 + (185.0 if map_mood == 3 else 20.0)     # Forest: from behind as you ride the jump line
+	if clay:                                  # from the left and a little behind as you ride the spur, at any hour
+		az = (time - 12.0) / 6.0 * 15.0 + 50.0
 	var day := smoothstep(-6.0, 8.0, elev)
 	var dusk := (1.0 - smoothstep(2.0, 22.0, absf(elev))) * smoothstep(-8.0, 0.0, elev)
 	var is_moon := elev < -2.0
@@ -364,7 +368,7 @@ func _update(delta: float) -> void:
 		horizon = horizon.lerp(Color(0.88, 0.85, 0.80), 0.75 * day)
 		warm = warm.lerp(Color(1.0, 0.90, 0.76), 0.6 * day)
 		sun.light_color = warm if not is_moon else sun.light_color
-		sun.light_energy *= 1.25
+		sun.light_energy *= 1.5
 	elif map_mood == 3:
 		top = top.lerp(Color(0.28, 0.37, 0.56), 0.7 * day)
 		horizon = horizon.lerp(Color(0.96, 0.78, 0.58), 0.6 * day)
@@ -439,7 +443,10 @@ func _update(delta: float) -> void:
 		env.fog_depth_begin = _fog_begin
 		env.fog_depth_curve = 1.6
 	if map_mood == 2:
-		env.ambient_light_energy *= lerpf(1.0, 0.36, day * (1.0 - gloom))      # hard desert shadows
+		# (the web renderer's shade is far darker for the same light: it would go pure black)
+		var shade := 0.26 if RenderingServer.get_current_rendering_method() == "forward_plus" else 0.75
+		shade = lerpf(0.9, shade, smoothstep(8.0, 28.0, elev))       # (softer under a low sun: the shade is long then)
+		env.ambient_light_energy *= lerpf(1.0, shade, day * (1.0 - gloom))      # hard desert shadows
 	if map_mood == 1:
 		env.fog_depth_begin = minf(env.fog_depth_begin, 70.0)
 		env.fog_depth_end = minf(env.fog_depth_end, 620.0)

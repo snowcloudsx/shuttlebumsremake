@@ -2340,6 +2340,18 @@ func set_contours(alpha: float, step := 0.5) -> void:
 		_mat.set_shader_parameter("contour_step", step)
 
 
+## Badlands: what the clay is at a spot, from editor_data["clay"] ([x, z, radius, rust, gravel], later
+## ones over earlier ones): (rust, gravel), -1 = none here .. 0 = as the ground shader has it .. 1 = all.
+func _clay_at(x: float, z: float) -> Vector2:
+	var out := Vector2.ZERO
+	for c: Array in editor_data.get("clay", []):
+		var d := Vector2(x - float(c[0]), z - float(c[1])).length_squared()
+		var r := float(c[2]) * 1.35
+		if d < r * r:
+			out = out.lerp(Vector2(c[3], c[4]), 1.0 - smoothstep(0.2, 1.0, sqrt(d) / r))
+	return out
+
+
 func _chunk_mesh(ci: int, cj: int) -> ArrayMesh:
 	var side := _chunk_size + 1
 	var verts := PackedVector3Array()
@@ -2350,6 +2362,14 @@ func _chunk_mesh(ci: int, cj: int) -> ArrayMesh:
 	verts.resize(side * side)
 	norms.resize(side * side)
 	cols.resize(side * side)
+	var clay := false                  # any of the clay patches in this chunk?
+	var paint := PackedVector2Array()
+	if style == Style.BADLANDS:
+		var box := Rect2(ci - HALF, cj - HALF, _chunk_size, _chunk_size)
+		for c: Array in editor_data.get("clay", []):
+			clay = clay or box.grow(float(c[2]) * 1.35).has_point(Vector2(c[0], c[1]))
+		if clay:
+			paint.resize(side * side)
 	var vi := 0
 	for j in range(cj, cj + side):
 		for i in range(ci, ci + side):
@@ -2360,6 +2380,8 @@ func _chunk_mesh(ci: int, cj: int) -> ArrayMesh:
 			norms[vi] = nrm
 			cols[vi] = _vertex_color(idx, nrm)
 			uvs[vi] = Vector2(dirt[idx], _coln[idx])
+			if clay:
+				paint[vi] = _clay_at(verts[vi].x, verts[vi].z)
 			vi += 1
 	var index := _grid
 	var lods := _lods
@@ -2385,6 +2407,8 @@ func _chunk_mesh(ci: int, cj: int) -> ArrayMesh:
 				for p in 5:
 					cols.append(cols[s].lerp(cols[s + 1], p * 0.25).lerp(cols[s + side].lerp(cols[s + side + 1], p * 0.25), q * 0.25))
 					uvs.append(uvs[s].lerp(uvs[s + 1], p * 0.25).lerp(uvs[s + side].lerp(uvs[s + side + 1], p * 0.25), q * 0.25))
+					if clay:
+						paint.append(paint[s].lerp(paint[s + 1], p * 0.25).lerp(paint[s + side].lerp(paint[s + side + 1], p * 0.25), q * 0.25))
 			for k: int in FINE_TRIS:
 				index.append(first + k)
 	var arr := []
@@ -2393,6 +2417,8 @@ func _chunk_mesh(ci: int, cj: int) -> ArrayMesh:
 	arr[Mesh.ARRAY_NORMAL] = norms
 	arr[Mesh.ARRAY_COLOR] = cols
 	arr[Mesh.ARRAY_TEX_UV] = uvs
+	if clay:
+		arr[Mesh.ARRAY_TEX_UV2] = paint
 	arr[Mesh.ARRAY_INDEX] = index
 	var am := ArrayMesh.new()
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], lods)

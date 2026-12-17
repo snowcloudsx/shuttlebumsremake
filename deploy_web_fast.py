@@ -54,6 +54,8 @@ def main():
             print(line)
     if not os.path.isfile(os.path.join(out, "index.html")):
         sys.exit("EXPORT FAILED: build/web/index.html missing")
+    for f in ("shader_bank.js", "shader_bank.json"):      # keeps the page from freezing (tools/web_shaders.py makes the list)
+        shutil.copy(os.path.join(ROOT, "web", f), out)
     files = {f: sha256(os.path.join(out, f)) for f in sorted(os.listdir(out)) if os.path.isfile(os.path.join(out, f))}
 
     txt = open(DETAILS, encoding="utf-8", errors="ignore").read()

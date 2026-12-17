@@ -68,6 +68,17 @@ static func step(m: Node, t: float, delta: float) -> void:
 			r._undo_edit()
 			_state(r, "undo"),
 		OPEN_T + 6.4: func() -> void:
+			r._seek_prog(0.2)
+			r._mark_slow()
+			r._seek_prog(1.4)
+			r._mark_slow()
+			var long: int = r._count_render_frames(30)
+			r._set_slow_speed(0, 0.15)
+			var longer: int = r._count_render_frames(30)
+			r._undo_edit()
+			var undone: float = r._slow[0].z
+			r._set_slow_speed(0, 0.15)
+			print("EDTOUR slow-mo frames %d -> %d, undone to x%.2f" % [long, longer, undone])
 			r._save_clip()
 			var path: String = r.list_saved()[0]
 			var n: int = r._seq.size()
@@ -75,12 +86,15 @@ static func step(m: Node, t: float, delta: float) -> void:
 			r.open_saved(path, m.ragdoll)
 			r._set_playing(false)
 			_state(r, "reloaded")
+			print("EDTOUR slow-mo speed kept ok=%s" % [r._slow.size() == 1 and is_equal_approx(r._slow[0].z, 0.15)])
 			print("EDTOUR reload ok=%s (clips %d vs %d, total %.2f vs %.2f)" % [
 				n == r._seq.size() and absf(total - r._seq_total) < 0.1, r._seq.size(), n, r._seq_total, total]),
 		OPEN_T + 6.6: func() -> void:
 			# an old (v2) clip: trim + a removed section become clips
 			var seq: Array = r._seq_from_file({"trim": Vector2(1.0, 4.0), "removed": [Vector2(2.0, 2.5)]})
 			print("EDTOUR v2 convert %s (want [1-2] [2.5-4])" % [seq.map(func(c: Dictionary) -> String: return "[%.1f-%.1f]" % [c.a, c.b])]),
+		OPEN_T + 6.65: func() -> void:
+			r._slow_menu(0, Vector2(500, 560)),
 		OPEN_T + 6.9: func() -> void:
 			r._toggle_editor()
 			r._append_saved(r.list_saved()[0])
@@ -91,7 +105,7 @@ static func step(m: Node, t: float, delta: float) -> void:
 			steps[k].call()
 	# screenshots: the editor, mid-crossfade (playing), the dip, the title
 	for sh: Array in [[OPEN_T + 0.4, "editor_open"], [OPEN_T + 2.9, "editor_edited"], [OPEN_T + 3.55, "crossfade"],
-			[OPEN_T + 7.3, "after_append"]]:
+			[OPEN_T + 6.8, "slow_menu"], [OPEN_T + 7.3, "after_append"]]:
 		if t >= sh[0] and t - delta < sh[0]:
 			m._save_shot.call_deferred("%s/ed_%s.png" % [m._auto_dir, sh[1]])
 	if r.active and r._playing:
@@ -112,12 +126,12 @@ static func step(m: Node, t: float, delta: float) -> void:
 			r._seq_changed()
 			r._render_size = 2
 			r._render_ultra = false
-			r._start_render("%s/test_phone.avi" % ProjectSettings.globalize_path(m._auto_dir))
+			r._start_render("%s/test_phone.mp4" % ProjectSettings.globalize_path(m._auto_dir))
 			print("EDTOUR render started pid=%d frames=%d size=%s" % [r._render_pid, r._render_total, r._render_frame_size()])
 		else:
 			m.get_tree().quit()
 	if t > OPEN_T + 8.0 and r._render_pid < 0:
-		var out := "%s/test_phone.avi" % ProjectSettings.globalize_path(m._auto_dir)
+		var out := "%s/test_phone.mp4" % ProjectSettings.globalize_path(m._auto_dir)
 		if FileAccess.file_exists(out):
 			print("EDTOUR render done %s bytes=%d result=%s" % [out, FileAccess.open(out, FileAccess.READ).get_length(),
 				FileAccess.get_file_as_string(r.RENDER_DIR.path_join("result.txt"))])

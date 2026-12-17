@@ -334,8 +334,16 @@ func _brake_force(front: bool, sl: float) -> float:
 # tunables (settings menu)
 var steer_sensitivity := 1.0
 var whip_strength := 1.0
+## Settings > Riding > Whip speed (controller): how fast a whip lays over and crosses back, x the
+## normal speed. main.gd keeps it at 1 for the keyboard (Hold-to-build does that) and Classic air.
+var whip_speed := 1.0
 var pop_strength := 1.0
 var beta_whip := false
+## Consistent tricks (StickIntent): what the left stick is for right now. 0: worked out here from how far
+## it's pushed, 1: a 360, -1: not a 360.
+var stick_spin := 0
+## Consistent tricks: a pop is nearly the same height however long the button was held.
+var even_pops := false
 ## Settings > Riding > Legacy turning: the pre-December-11 handling (36 deg lean cap, the old
 ## slow lean-in, the old countersteer and rider lean stiffness, no turn-in assist, plain grip).
 ## The constants above are the current (fast) values. With all of it the bike holds a shlarp on
@@ -446,6 +454,7 @@ var grip_assist := false
 ## lean it into a gentle carve.
 var side_weight := false
 var _side := 0.0                 # the hips now (-1 left .. 1 right), eased
+## (Progress scores it as a TURNDOWN)
 var _td_air := false             # a turndown was thrown this air (it snaps back quickly when let go)
 var _hips_out := 0.0             # 0..1 hips out of the turn now (more sideways grip: weight on the outside pedal)
 const WEIGHT_COM := 0.16          # m the centre of mass moves at full weight forward / back
@@ -948,7 +957,8 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			st_cmd = whip_fork
 		if spinning:      # the bars turn into it
 			st_cmd = -_spin_dir * deg_to_rad(SPIN_BARS) * _spin_shape + in_whip * deg_to_rad(AIR_FORK_WHIP) * 0.5
-	steer = move_toward(steer, clampf(st_cmd, -max_st, max_st), dt * 5.0)
+	var bar_rate := 5.0 * (whip_speed if since_ground > 0.08 and ctrl and not spinning else 1.0)     # (the fork turns in with the whip)
+	steer = move_toward(steer, clampf(st_cmd, -max_st, max_st), dt * bar_rate)
 
 	# ---------------- wheels
 	var n_ground := 0
@@ -1451,7 +1461,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		# pop on release
 		if _pop_was and not in_pop:
 			if since_ground < 0.15 and load_t > 0.04 and not in_tuck:
-				var k := clampf(load_t / 0.3, 0.4, 1.0) * pop_strength * h_pop
+				var k := (clampf(load_t / 0.15, 0.6, 1.0) if even_pops else clampf(load_t / 0.3, 0.4, 1.0)) * pop_strength * h_pop
 				if preload_tricks:
 					# compressed into the lip: the suspension gives it back
 					k *= 1.0 + 0.3 * smoothstep(0.04, 0.14, _susp_peak)
@@ -1737,10 +1747,24 @@ func _grind_step(st: PhysicsDirectBodyState3D, space: PhysicsDirectSpaceState3D,
 		_grind_end(0.4, "stalled")
 
 
+## One-stick air controls: 0..1, how much a 360 is being asked for. It takes the stick nearly all the
+## way over (user: spun round too easily: half way did it, so a turn carried off a lip was a 360);
+## less only points the bike a little. Once it's going, half way keeps it going. Keys are always all
+## the way. Body throws ask for it with the flick, and Classic air stays as it was.
+func _steer_spin_mix() -> float:
+	if stick_spin != 0:
+		return 1.0 if stick_spin > 0 else 0.0
+	if spinning or body_throw or classic_air:
+		return smoothstep(0.2, 0.45, absf(in_steer))
+	return smoothstep(0.75, 0.98, absf(in_steer))
+
+
 ## Front / rear air controls: 0..1, how much a 360 is being asked for.
 func _beta_spin_mix() -> float:
 	var mix := smoothstep(0.65, 0.98, -in_steer * in_rear_whip)
-	if steer_spins and absf(in_rear_whip) < 0.1:
+	if steer_spins and absf(in_rear_whip) < 0.1 and stick_spin != 0:
+		mix = 1.0 if stick_spin > 0 else 0.0
+	elif steer_spins and absf(in_rear_whip) < 0.1:
 		mix = smoothstep(0.75, 0.98, absf(in_steer)) * (1.0 - smoothstep(0.1, 0.35, absf(in_whip)))
 	return mix
 
@@ -1942,7 +1966,7 @@ func _corner_grip() -> float:
 ## The 360 being asked for, -1..1 (+ = left): steer on its own, or steer and the rear whip on
 ## opposite sides with the front / rear air controls.
 func _spin_ask() -> float:
-	var mix := smoothstep(0.2, 0.45, absf(in_steer))
+	var mix := _steer_spin_mix()
 	if beta_whip:
 		mix = _beta_spin_mix()
 	elif steer_turndowns and absf(in_whip) > 0.2 and signf(in_steer) == signf(in_whip):
@@ -2053,7 +2077,7 @@ func _air_control(st: PhysicsDirectBodyState3D, fwd: Vector3, right: Vector3, up
 	# and actively slows it when the player eases off or changes direction.
 	var pitch_command := air_pitch_input()
 	var pitch_input := signf(pitch_command) * smoothstep(0.1, 1.0, absf(pitch_command))
-	var spin_mix := smoothstep(0.2, 0.45, absf(in_steer))
+	var spin_mix := _steer_spin_mix()
 	var spin_input := signf(in_steer) * smoothstep(0.2, 1.0, absf(in_steer))
 	var settle_beta := beta_whip and maxf(absf(in_steer), maxf(absf(in_whip), absf(in_rear_whip))) < 0.10
 	var wanted_roll := in_whip * deg_to_rad(68.0)
@@ -2078,6 +2102,12 @@ func _air_control(st: PhysicsDirectBodyState3D, fwd: Vector3, right: Vector3, up
 		wanted_roll = clampf(wanted_roll, -deg_to_rad(72.0), deg_to_rad(72.0))
 		wanted_yaw = clampf(wanted_yaw, -deg_to_rad(65.0), deg_to_rad(65.0))
 		spin_mix = _beta_spin_mix()
+	elif not (body_throw or classic_air):
+		# short of a 360, steering points the bike a little (as much as with the front / rear controls)
+		# (no further over than the front / rear controls go: past that a fast whip tips onto its back)
+		var most_roll := maxf(absf(wanted_roll), deg_to_rad(72.0))
+		wanted_roll = clampf(wanted_roll - deg_to_rad(in_steer * 13.0) * (1.0 - spin_mix), -most_roll, most_roll)
+		wanted_yaw -= deg_to_rad(in_steer * 18.0) * (1.0 - spin_mix)
 	if steer_turndowns and absf(in_whip) > 0.2 and signf(in_steer) == signf(in_whip):
 		# bars pushed down the way it's laid over: the nose swings round with the lay-over
 		# (simple air controls: steering the same way as the whip turns down instead of spinning;
@@ -2134,7 +2164,8 @@ func _air_control(st: PhysicsDirectBodyState3D, fwd: Vector3, right: Vector3, up
 	var level_now := Vector3.UP - fwd * fwd.y
 	var roll_now := level_now.normalized().signed_angle_to(up, fwd) if level_now.length_squared() > 0.01 else 0.0
 	var whipped_off := absf(roll_now) > deg_to_rad(6.0) or absf(yaw_off) > deg_to_rad(6.0)
-	if whip_in < 0.1 and whipped_off and not spinning and absf(pitch_command) < 0.1 and upright > 0.5:
+	var pointing := not (beta_whip or classic_air or body_throw) and absf(in_steer) > 0.1     # (held off line with the steering, not swinging back)
+	if whip_in < 0.1 and whipped_off and not pointing and not spinning and absf(pitch_command) < 0.1 and upright > 0.5:
 		# the hold follows the nose down while it is still settling (whip momentum) and never
 		# lets it rise again: "stays at whatever angle it was at"
 		_whip_pitch_lock = minf(_whip_pitch_lock, pitch)
@@ -2165,13 +2196,15 @@ func _air_control(st: PhysicsDirectBodyState3D, fwd: Vector3, right: Vector3, up
 	if level_up.length_squared() > 0.01:
 		var roll := level_up.normalized().signed_angle_to(up, fwd)
 		# swinging back toward straight (input eased off) is slower than whipping out (user)
-		var roll_rate := AIR_WHIP_RATE * h_air[2] if absf(wanted_roll) >= absf(roll) - 0.02 else (AIR_WHIP_RATE * h_air[2] if _td_air else AIR_WHIP_RETURN_RATE)
+		var roll_out := AIR_WHIP_RATE * h_air[2] * (1.0 if _td_air else whip_speed)
+		var roll_rate := roll_out if absf(wanted_roll) >= absf(roll) - 0.02 or _td_air else AIR_WHIP_RETURN_RATE
 		roll_goal = clampf((wanted_roll - roll) * 8.0 * whip_strength,
 			-roll_rate, roll_rate) * whip_assist
 	var yaw_goal := 0.0
 	if absf(yaw_off) < deg_to_rad(85.0):
 		var yaw_gain := 8.0 if settle_beta else 6.0
-		var yaw_rate := 3.0 if absf(wanted_yaw) >= absf(yaw_off) - 0.02 else (3.0 if _td_air else AIR_YAW_RETURN_RATE)
+		var yaw_out := 3.0 * (1.0 if _td_air else whip_speed)
+		var yaw_rate := yaw_out if absf(wanted_yaw) >= absf(yaw_off) - 0.02 or _td_air else AIR_YAW_RETURN_RATE
 		yaw_goal = clampf((wanted_yaw - yaw_off) * yaw_gain * whip_strength, -yaw_rate, yaw_rate) * whip_assist
 	yaw_goal = spin_rate if spinning else lerpf(yaw_goal, -spin_input * AIR_SPIN_RATE * h_air[1], spin_mix)
 

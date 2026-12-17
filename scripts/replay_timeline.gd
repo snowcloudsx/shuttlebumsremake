@@ -9,7 +9,7 @@ extends Control
 ##   KEY    camera keyframes: click one to select it (the inspector edits it), drag it to move it
 ##          in time, right-click for its menu. Diamonds: the camera moves there; squares: it cuts
 ##          there (Instant)
-##   FX     slow motion
+##   FX     slow motion, each block with its speed: right-click one to change it
 ##   T1     titles
 ##
 ## Click or drag on the ruler to move the playhead. Click a clip or title to select it; drag a
@@ -31,6 +31,7 @@ signal key_moved(index: int, p: float)              # a keyframe dragged to vide
 signal key_drag_done
 signal key_clicked(index: int)                      # a keyframe clicked, not dragged
 signal key_menu(index: int, at: Vector2)            # right-click on a keyframe
+signal slow_menu(index: int, at: Vector2)           # right-click on slow motion
 
 const GUTTER := 48.0
 const RULER_H := 20.0
@@ -63,7 +64,7 @@ var total := 1.0
 var playhead := 0.0
 var segs: Array = []        # [{p0, p1, label, tr (0 cut), td}]
 var cams: Array = []        # [{p0, p1, name, cut}] cut = index into the cuts (-1: the base camera)
-var slows: Array = []       # [Vector2(p0, p1)]
+var slows: Array = []       # [{p0, p1, i (index into RideReplay._slow), rate}]
 var titles: Array = []      # [{p0, p1, text}]
 var events: Array = []      # [{p0, p1, kind}]
 var keys: Array = []        # [{p, i (index into RideReplay._keys), mode}]
@@ -169,6 +170,14 @@ func _gui_input(event: InputEvent) -> void:
 		if kj >= 0:
 			selected.emit("key", int(keys[kj].i))
 			key_menu.emit(int(keys[kj].i), get_global_transform() * event.position)
+		accept_event()
+		return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed \
+			and _row_at(event.position.y) == 3:
+		for s: Dictionary in slows:
+			if int(s.i) >= 0 and event.position.x >= _x(s.p0) - 3.0 and event.position.x <= _x(s.p1) + 3.0:
+				slow_menu.emit(int(s.i), get_global_transform() * event.position)
+				break
 		accept_event()
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
@@ -466,8 +475,12 @@ func _draw() -> void:
 			draw_polyline(pts, TEXT, 2.0)
 	# FX: slow motion
 	var y3 := _row_y(3)
-	for s: Vector2 in slows:
-		draw_rect(Rect2(_x(s.x), y3 + 2, maxf(_x(s.y) - _x(s.x), 2.0), FX_H - 4), Color(SLOW, 0.8))
+	for s: Dictionary in slows:
+		var sx := _x(s.p0)
+		var sw := maxf(_x(s.p1) - sx, 2.0)
+		draw_rect(Rect2(sx, y3 + 1, sw, FX_H - 2), Color(SLOW, 0.8))
+		if sw > 30.0:
+			draw_string(_font, Vector2(sx + 4, y3 + FX_H - 3), "x" + String.num(float(s.rate), 2), HORIZONTAL_ALIGNMENT_LEFT, sw - 6, 11, Color.BLACK)
 	# T1: titles
 	var y4 := _row_y(4)
 	for i in titles.size():

@@ -46,40 +46,42 @@ vec2 lens(vec2 uv, float aspect, float k) {
 	return 0.5 + d * f / dist_scale;
 }
 
+// Every read of the picture goes through one line of code inside plain loops (and textureLod, which
+// lets the loops stay loops). Written out per look, browsers on Windows took 7 seconds to compile this,
+// with the whole page frozen when the replay opened.
 vec3 grab0(vec2 uv) {
 	uv = clamp(uv, vec2(0.0005), vec2(0.9995));
-	vec3 c;
-	if (supersample > 1.01) {
-		vec2 q = 0.25 / out_size;
-		c = (texture(src, uv - q).rgb + texture(src, uv + q).rgb
-			+ texture(src, uv + vec2(q.x, -q.y)).rgb + texture(src, uv + vec2(-q.x, q.y)).rgb) * 0.25;
-	} else {
-		c = texture(src, uv).rgb;
+	int n = supersample > 1.01 ? 4 : 1;
+	vec2 q = n == 4 ? 0.25 / out_size : vec2(0.0);
+	vec3 c = vec3(0.0);
+	for (int i = 0; i < n; i++) {
+		c += textureLod(src, uv + q * vec2((i & 1) == 0 ? -1.0 : 1.0, i < 2 ? -1.0 : 1.0), 0.0).rgb;
 	}
+	c /= float(n);
 	if (xfade > 0.0) {
-		c = mix(c, texture(prev_tex, uv).rgb, xfade);
+		c = mix(c, textureLod(prev_tex, uv, 0.0).rgb, xfade);
 	}
 	return c;
 }
-vec3 grab1(vec2 uv) {
-	if (whip <= 0.0) {
-		return grab0(uv);
-	}
-	// whip pan: the picture smeared sideways (and a little pushed along)
-	vec3 acc = vec3(0.0);
-	float len = whip * 0.09;
-	for (int i = 0; i < 8; i++) {
-		acc += grab0(uv + vec2((float(i) / 7.0 - 0.5) * len + whip * 0.03, 0.0));
-	}
-	return acc / 8.0;
-}
+// the picture with the whip pan (smeared sideways and a little pushed along) and colour fringes
 vec3 grab(vec2 uv) {
-	if (chroma <= 0.0) {
-		return grab1(uv);
+	int smear = whip > 0.0 ? 8 : 1;
+	int fringe = chroma > 0.0 ? 3 : 1;         // red, green and blue each at their own size
+	vec3 c = vec3(0.0);
+	for (int i = 0; i < smear * fringe; i++) {
+		int k = i % fringe;
+		vec2 at = uv;
+		vec3 part = vec3(1.0);
+		if (fringe == 3) {
+			at = 0.5 + (uv - 0.5) * (1.0 + 0.014 * chroma * float(1 - k));
+			part = vec3(k == 0 ? 1.0 : 0.0, k == 1 ? 1.0 : 0.0, k == 2 ? 1.0 : 0.0);
+		}
+		if (smear == 8) {
+			at.x += (float(i / fringe) / 7.0 - 0.5) * whip * 0.09 + whip * 0.03;
+		}
+		c += grab0(at) * part;
 	}
-	vec2 d = uv - 0.5;
-	float s = 0.014 * chroma;
-	return vec3(grab1(0.5 + d * (1.0 + s)).r, grab1(uv).g, grab1(0.5 + d * (1.0 - s)).b);
+	return c / float(smear);
 }
 
 void fragment() {
@@ -103,40 +105,45 @@ void fragment() {
 	float inside = min(min(fuv.x, 1.0 - fuv.x), min(fuv.y, 1.0 - fuv.y));
 	uv = fuv;
 	vec3 c;
-	if (look == 3 || look == 4) {
-		// tape: a little softer sideways, colour bleeding further than brightness (no blocky lines)
-		vec2 px = vec2(1.0 / res.x, 0.0);
-		float smear = look == 4 ? 1.4 : 0.8;
-		vec3 y = (grab(uv - px * smear) + grab(uv) * 2.0 + grab(uv + px * smear)) * 0.25;
-		vec3 ch = vec3(0.0);
-		float shift = look == 4 ? 0.0012 : 0.0005;
-		for (int i = -2; i <= 2; i++) {
-			ch += grab(uv + px * float(i) * smear * 2.5 + vec2(shift, 0.0));
+	// the taps each look needs: tape 3 + 5 in a row, sharpening / softening a cross of 5, else 1
+	bool tape = look == 3 || look == 4;
+	int taps = tape ? 8 : ((look == 1 || look == 2 || look == 8 || sharpen > 0.0) ? 5 : 1);
+	vec2 px = 1.0 / res;
+	float smear = look == 4 ? 1.4 : 0.8;
+	float shift = look == 4 ? 0.0012 : 0.0005;
+	vec3 m = vec3(0.0);                         // the picture (tape: its brightness)
+	vec3 blur = vec3(0.0);                      // its surroundings (tape: its colour)
+	for (int i = 0; i < taps; i++) {
+		vec2 o = vec2(0.0);
+		float wm = i == 0 ? 1.0 : 0.0;
+		float wb = i == 0 ? 0.0 : 0.25;
+		if (tape) {
+			wm = i == 1 ? 0.5 : (i < 3 ? 0.25 : 0.0);
+			wb = i < 3 ? 0.0 : 0.2;
+			o.x = i < 3 ? px.x * smear * float(i - 1) : px.x * smear * 2.5 * float(i - 5) + shift;
+		} else if (i > 0) {
+			float way = (i & 1) == 0 ? -1.0 : 1.0;
+			o = i < 3 ? vec2(px.x * way, 0.0) : vec2(0.0, px.y * way);
 		}
-		ch /= 5.0;
-		float luma = dot(y, vec3(0.299, 0.587, 0.114));
-		vec3 chr = ch - vec3(dot(ch, vec3(0.299, 0.587, 0.114)));
+		vec3 s = grab(uv + o);
+		m += s * wm;
+		blur += s * wb;
+	}
+	if (tape) {
+		// tape: a little softer sideways, colour bleeding further than brightness (no blocky lines)
+		float luma = dot(m, vec3(0.299, 0.587, 0.114));
+		vec3 chr = blur - vec3(dot(blur, vec3(0.299, 0.587, 0.114)));
 		c = vec3(luma) + chr * (look == 4 ? 0.85 : 0.95);
 	} else if (look == 8) {
 		// VX1000: a very little gaussian blur softens the picture
-		vec2 px = 1.0 / res;
-		vec3 m = grab(uv);
-		vec3 blur = (grab(uv + vec2(px.x, 0)) + grab(uv - vec2(px.x, 0)) + grab(uv + vec2(0, px.y)) + grab(uv - vec2(0, px.y))) * 0.25;
-		c = mix(m, blur, 0.45);
-		c = m + (c - m) * (1.0 - sharpen);
+		c = m + (mix(m, blur, 0.45) - m) * (1.0 - sharpen);
 	} else if (look == 1 || look == 2) {
 		// clean glass and a touch of sharpening
-		vec2 px = 1.0 / res;
-		vec3 m = grab(uv);
-		vec3 blur = (grab(uv + vec2(px.x, 0)) + grab(uv - vec2(px.x, 0)) + grab(uv + vec2(0, px.y)) + grab(uv - vec2(0, px.y))) * 0.25;
 		c = m + (m - blur) * ((look == 2 ? 0.3 : 0.15) + sharpen);
 	} else if (sharpen > 0.0) {
-		vec2 px = 1.0 / res;
-		vec3 m = grab(uv);
-		vec3 blur = (grab(uv + vec2(px.x, 0)) + grab(uv - vec2(px.x, 0)) + grab(uv + vec2(0, px.y)) + grab(uv - vec2(0, px.y))) * 0.25;
 		c = m + (m - blur) * sharpen;
 	} else {
-		c = grab(uv);
+		c = m;
 	}
 	vec2 d = UV - 0.5;
 	float vig = dot(d * vec2(aspect, 1.0), d * vec2(aspect, 1.0));

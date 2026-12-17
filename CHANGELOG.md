@@ -13,6 +13,36 @@ In the game already, waiting for the community server update (sharing, account s
   downloads once from the game server (about 55 MB, with progress; press it again to stop), then
   it's yours. Models, textures, terrain, colliders and a start inside the park.
 
+## December 17 (every platform)
+
+- **Trick school matches your controls.** Every lesson was ridden with each control setup, and now tells you the way that works
+  with your settings, with the air it needs. If a setting makes a trick impossible, the lesson says which one to change
+  and is skipped until then. It updates as soon as you change a setting or switch between keyboard and controller.
+- **Fairer trick scoring**: turndowns made with Turndown by steering are no longer called tabletops, tabletops done by
+  steering against the whip count as tabletops, finished flips no longer land as just BIG AIR, and slow whips can score scrubs.
+- **Change the speed of slow motion** in the replay editor: right-click a slow-mo block and pick x0.1 to x0.75. Each block has
+  its own speed, shown on the timeline.
+- **Tabletops with one-stick air control** no longer tip past flat and crash at high whip speeds.
+- **The ground is back in the browser version.** It had been missing on the web since the December 16 morning update.
+- **No more long freezes in the browser.** The page used to lock up for up to a minute while loading, and again for several
+  seconds when a replay was opened. Loading now shows its progress, starts sooner, and replays open right away.
+- **Smaller replay videos**: the desktop now saves an .mp4, often 5 to 10 times smaller than the old .avi. Videos
+  recorded in the browser are about half the size at 720p.
+- **Pick the video format.** Desktop (Save video > Format): H.264, H.265, AV1 or AVI for editing. Browser (Download video):
+  H.264, H.265, AV1, VP9 or VP8. Only the ones your computer or browser can make are listed.
+- **Consistent tricks on a controller**: whipping while you're still steering or leaning no longer turns into a 360 or a
+  flip. 360s take a firm sideways push held for a moment, even a slightly diagonal one, three quarters of a push is a
+  full whip, and quick pops come out higher and more even. Settings > Riding > Consistent tricks (controller) turns it off.
+- **Calmer whips on a controller**: they lay over at half the speed, as far as before. Settings > Riding >
+  Whip speed (controller) sets it. Keyboard and Classic air whips are unchanged.
+- **No more accidental 360s on a controller** (one-stick air control): a 360 now takes a firm push of the
+  steering stick. Less than that only points the bike a little.
+- **Turning on a controller** is as strong as on keys: full steering comes at about 80% of the push, and with Lean with
+  the left stick, steering no longer leans you forward or back by accident.
+- **Badlands' starting trail rebuilt** as one high clay spur: over a gravelly crest, through a cracked bowl, off a
+  pointed lip onto a narrow nose, across a gap to a streaked shelf, then down to the plain. Harder, lower sun
+  and a paler, flatter basin with ranges closer in. A worn track shows the way, lit at any hour. Maps you've edited keep their own trail.
+
 ## December 16, morning (every platform)
 
 - **New Badlands**: pale cracked clay with rust-coloured stains, dark bushy junipers, a low desert sun and

@@ -36,6 +36,7 @@ const WHIP_XP := 0.004                       # × degrees²: 30° 4, 50° 10, 70
 ## deepest lay-over): nearly straight is a TABLETOP (flat but still pointing where you go: the
 ## hardest to hold), turned against the lay-over is a WHIP, turned with it a TURNDOWN.
 const TABLE_STRAIGHT := 22.0                 # degrees of nose off the travel direction
+const TABLE_STEERED := 37.0                  # ... steered against the whip, which is how you ask for a tabletop
 const TABLE_TIERS := [[40.0, "TABLETOP"], [65.0, "FLAT TABLETOP"], [80.0, "FULL TABLE"]]
 const TURNDOWN_TIERS := [[30.0, "TURNDOWN"], [50.0, "DEEP TURNDOWN"], [70.0, "FULL TURNDOWN"]]
 const TABLE_XP := 1.3                        # × the whip XP for the same lay-over
@@ -226,6 +227,9 @@ var _air := false
 var _air_t := 0.0
 var _takeoff_roll := 0.0
 var _roll_peak := 0.0                        # degrees, signed by side
+var score_tests := false                     # main.gd's riding tests that check what a trick is scored as
+var _turned_down := false                     # a Turndown by steering was thrown this air (Bike._td_air)
+var _steered_t := 0.0                        # s steered firmly against the whip this air (a tabletop)
 var _spin := 0.0                             # radians turned about the vertical
 var _flip := 0.0                             # radians turned nose over tail
 var _land_t := 0.0                           # > 0: checking the landing
@@ -329,10 +333,10 @@ func add_xp(amount: int, _why: String) -> void:
 
 
 func _riding() -> bool:
-	if main == null or bool(main.get("_auto")):
+	if main == null or (bool(main.get("_auto")) and not score_tests):
 		return false
 	var hud = main.get("hud")
-	if hud == null or hud.is_menu_open():
+	if hud == null or (hud.is_menu_open() and not score_tests):
 		return false
 	for k in ["replay", "build"]:
 		var n = main.get(k)
@@ -424,6 +428,8 @@ func _track_air(bike: Node3D, delta: float) -> void:
 			_peak_yaw = 0.0
 			_spin = 0.0
 			_flip = 0.0
+			_turned_down = false
+			_steered_t = 0.0
 			_lip_at = _lip
 			_lip = 0.0
 			var v: Vector3 = bike.linear_velocity
@@ -436,7 +442,10 @@ func _track_air(bike: Node3D, delta: float) -> void:
 		_on_land(bike.global_position)
 		return
 	_air_t = since
-	if since < 0.4:
+	_turned_down = _turned_down or bool(bike.get("_td_air"))
+	if float(bike.get("in_whip")) * float(bike.get("in_steer")) < -0.4 and not bool(bike.get("spinning")):
+		_steered_t += delta
+	if since < 0.4 / clampf(float(bike.get("whip_speed")), 0.3, 1.0):      # (a slower whip gets longer to lay over)
 		_early_roll = maxf(_early_roll, absf(_roll_of(b)))
 	var w: Vector3 = bike.angular_velocity
 	_spin += w.dot(Vector3.UP) * delta
@@ -553,9 +562,14 @@ func _air_score(landed: bool) -> Dictionary:
 	var tier := 0
 	var deg := absf(_roll_peak)
 	# which lay-over trick: by where the nose points (see TABLE_STRAIGHT)
+	var bt := main.get("bike") as Bike if main else null
 	var tiers: Array = WHIP_TIERS
 	var style_xp := 1.0
-	if deg >= TABLE_TIERS[0][0] and absf(_peak_yaw) < TABLE_STRAIGHT:
+	if _turned_down:
+		# Turndown by steering: the nose drops toward the ground, so it hardly points off to a side
+		tiers = TURNDOWN_TIERS
+		style_xp = TURNDOWN_XP
+	elif deg >= TABLE_TIERS[0][0] and absf(_peak_yaw) < (TABLE_STEERED if _steered_t > 0.2 else TABLE_STRAIGHT):
 		tiers = TABLE_TIERS
 		style_xp = TABLE_XP
 	elif absf(_peak_yaw) >= TABLE_STRAIGHT and signf(_peak_yaw) == signf(_roll_peak):
@@ -567,11 +581,12 @@ func _air_score(landed: bool) -> Dictionary:
 			wt = i
 	var whip := wt >= 0 and _air_t >= 0.3
 	# the trick buttons (Tricks)
-	var bt := main.get("bike") as Bike if main else null
 	var btn := Tricks.score(bt.tricks_done(not landed)) if bt else {"words": [], "xp": 0.0, "n": 0}
 	var scrub := _lip_at >= SCRUB_LIP and _launch <= _lip_at * SCRUB_LOW and _early_roll >= SCRUB_LEAN and _air_t >= 0.3
 	var spins := floori((absf(_spin) + deg_to_rad(50.0)) / TAU)
-	var flips := floori((absf(_flip) + deg_to_rad(60.0)) / TAU)
+	var flips := floori((absf(_flip) + deg_to_rad(90.0 if landed else 60.0)) / TAU)
+	if bt and flips == 0 and bt.flip_count > 0 and absf(_flip) > PI:
+		flips = 1              # went right round: the take-off and landing slopes took some of the turn
 	if whip:
 		words.append("RIGHT" if _roll_peak > 0.0 else "LEFT")
 	elif spins > 0:

@@ -19,6 +19,7 @@ trap 'sed -i "s/^const VERSION := .*/const VERSION := 0/" "$INFO"' EXIT
 sed -i "s/^const VERSION := .*/const VERSION := $(date -u +%Y%m%d%H%M)/" "$INFO"
 "$G" --headless --path "$ROOT" $MODE "Web" "$ROOT/build/web/index.html" 2>&1 | grep -vE "^(Godot Engine|OpenGL API)|^$"
 [ -f "$ROOT/build/web/index.html" ] || { echo "EXPORT FAILED: build/web/index.html missing"; exit 1; }
+cp "$ROOT/web/shader_bank.js" "$ROOT/web/shader_bank.json" "$ROOT/build/web/"      # (tools/web_shaders.py)
 ls -la "$ROOT/build/web"
 if [ -n "$SERVE" ]; then
   echo "Serving http://localhost:$PORT/ (Ctrl+C to stop)"

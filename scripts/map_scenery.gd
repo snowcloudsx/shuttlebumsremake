@@ -534,11 +534,12 @@ func _ring_height(x: float, z: float) -> float:
 			h = maxf(h, mesa.w * (1.0 - smoothstep(mesa.z * 0.75, mesa.z, d))) if terrain.style != Terrain.Style.BADLANDS else h
 		if terrain.style == Terrain.Style.BADLANDS:
 			# a wide flat basin, then long fluted ranges behind it
-			var far := Vector2(x, z).length()
-			h = lerpf(h, 1.0 + h * 0.06, smoothstep(330.0, 520.0, far))
+			var out := maxf(absf(x), absf(z)) - Terrain.HALF
+			h = lerpf(h, 1.0 + h * 0.06, smoothstep(6.0, 120.0, out))
 			var ridge := 1.0 - absf(terrain._n_col.get_noise_2d(x * 0.045 + 70.0, z * 0.045 - 20.0)) * 2.0
 			var gully := 1.0 - absf(terrain._n_col.get_noise_2d(x * 0.25, z * 0.25)) * 2.0
-			h += smoothstep(800.0, 1250.0, far) * (45.0 + 95.0 * maxf(ridge, 0.0)) * (0.7 + 0.3 * gully)
+			# (near enough to be in sight with View distance on Far: 550 m)
+			h += (smoothstep(190.0, 380.0, out) * (16.0 + 46.0 * maxf(ridge, 0.0)) + smoothstep(420.0, 900.0, out) * 60.0) * (0.6 + 0.4 * gully)
 	return h
 
 
