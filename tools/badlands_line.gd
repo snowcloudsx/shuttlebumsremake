@@ -241,11 +241,90 @@ static func _shape(a: float, r: float, nz: FastNoiseLite) -> Array:
 	return [h, w, off]
 
 
+# ---- the clay spine (Dec 17, after day2/video4): its own line on the natural ridge south of the
+# start (world x ~ -120), ridden toward -z. Off a narrow spine, a big gap onto a steep landing
+# (~1.7-2 s of air at ~40 km/h), two step-downs, then a steep peak to manual up and turn down off.
+
+const SPINE_X := -120.0
+const SPINE_Z := -102.0         # s = 0 (the top), s grows toward -z
+const SPINE_END := 127.0
+const SPINE_LIP := 51.0         # the lip's end; the landing's knuckle is at 59
+
+
+## The ridden line: [s, height (world)], straight between (the 1 m ground grid rounds it).
+const SPINE := [[0.0, 40.0], [5.0, 40.0], [8.0, 39.6], [12.0, 38.6], [16.0, 37.8], [20.0, 37.3],
+	[48.0, 33.0], [49.0, 33.06], [50.0, 33.22], [51.0, 33.5],                                    # spine, lip (~18 deg)
+	[51.4, 32.0], [52.2, 30.5], [57.2, 30.5], [58.2, 31.4], [59.0, 31.9],                        # the gap
+	[68.0, 25.6], [70.0, 24.4], [72.0, 23.4], [74.0, 22.6], [76.0, 22.0], [78.0, 21.6], [80.0, 21.4],   # landing (~35 deg), long bottom
+	[86.0, 21.0], [86.6, 19.9], [89.0, 19.6], [93.0, 19.5], [93.6, 18.5], [96.0, 18.2], [100.0, 18.1],   # two step-downs
+	[101.0, 18.25], [102.0, 18.6], [103.0, 19.15], [104.0, 19.8], [105.0, 20.45], [106.0, 21.0], [106.8, 21.3], [107.6, 21.4],   # the peak (~33 deg up)
+	[108.4, 21.25], [109.4, 20.6], [110.4, 19.6], [111.4, 18.5], [112.4, 17.5], [113.5, 16.6], [115.0, 15.9],                # and off it (~45 deg)
+	[121.0, 13.8], [127.0, 11.4]]
+
+
+static func spine_h(s: float) -> float:
+	s = clampf(s, 0.0, SPINE_END)
+	for k in SPINE.size() - 1:
+		if s <= SPINE[k + 1][0]:
+			return lerpf(SPINE[k][1], SPINE[k + 1][1], (s - SPINE[k][0]) / (SPINE[k + 1][0] - SPINE[k][0]))
+	return SPINE[SPINE.size() - 1][1]
+
+
+## Half the width of the flat top at s, and how steeply its sides fall (1 = 45 degrees).
+static func spine_shape(s: float) -> Vector2:
+	if s >= 20.0 and s < SPINE_LIP:
+		return Vector2(0.9, 1.4)                  # the spine: 1.8 m of top, steep sides
+	if s >= SPINE_LIP and s < 59.0:
+		return Vector2(2.2, 1.1)
+	if s >= 76.0 and s < 99.0:
+		return Vector2(2.2, 1.0)                  # the step-downs
+	if s >= 99.0 and s < 122.0:
+		return Vector2(2.6, 1.0)                  # the peak: room to come down it crooked
+	return Vector2(1.6, 1.1)
+
+
+static func spine_route() -> PackedVector3Array:
+	var out := PackedVector3Array()
+	var s := 0.0
+	while s <= SPINE_END:
+		out.append(Vector3(SPINE_X, spine_h(s), SPINE_Z - s))
+		s += 0.5
+	return out
+
+
+static func _spine(todo: Dictionary) -> void:
+	for j in range(2, Terrain.N - 2):
+		var z := float(j - Terrain.HALF)
+		var s := SPINE_Z - z
+		if s < -8.0 or s > SPINE_END + 8.0:
+			continue
+		for i in range(2, Terrain.N - 2):
+			var x := float(i - Terrain.HALF)
+			var d := absf(x - SPINE_X)
+			if d > 16.0:
+				continue
+			var idx := j * Terrain.N + i
+			var g: float = todo[idx][0] if todo.has(idx) else T.heights[idx]
+			var sc := clampf(s, 0.0, SPINE_END)
+			var sh := spine_shape(sc)
+			var f := spine_h(sc) - sh.y * maxf(d - sh.x, 0.0)
+			var h := f if f >= g else lerpf(f, g, smoothstep(sh.x + 1.0, sh.x + 7.0, d))
+			h = lerpf(g, h, smoothstep(-8.0, 0.0, s) * (1.0 - smoothstep(SPINE_END, SPINE_END + 8.0, s)))
+			var tread := (1.0 - smoothstep(0.75, 1.4, d)) * smoothstep(-1.0, 1.0, s) * (1.0 - smoothstep(SPINE_END - 1.0, SPINE_END + 1.0, s))
+			# (no worn dirt down the gap's walls)
+			if sc > SPINE_LIP + 0.4 and sc < 58.6:
+				tread = 0.0
+			if absf(h - g) < 0.03 and tread < 0.05:
+				continue
+			todo[idx] = [h, maxf(tread * 2.0, todo[idx][1] if todo.has(idx) else 0.0)]
+
+
 static func run(m: Node) -> void:
 	if _ran:
 		return
 	_ran = true
 	T = m.terrain
+	Terrain.patch_write_limit = Terrain.PATCH_READ_LIMIT      # (this map ships with the game)
 	_fit()
 	var nz := FastNoiseLite.new()
 	nz.seed = 1604
@@ -295,6 +374,7 @@ static func run(m: Node) -> void:
 				continue
 			var idx := j * Terrain.N + i
 			todo[idx] = [todo[idx][0] if todo.has(idx) else T.heights[idx], tread]
+	_spine(todo)
 	for idx: int in todo:
 		T.set_cell(idx, todo[idx][0], todo[idx][1])
 	T.editor_data["jumps"] = []
@@ -317,10 +397,32 @@ static func run(m: Node) -> void:
 	T.editor_data["home"] = start
 	T.editor_data["bare"] = true              # no marker posts, ropes or logs from the old trail
 	var ob := T._trail[60] - T._trail[40]
-	T.editor_data["spawns"] = [start.duplicate(), {"point": Vector3(T._trail[40].x, T.get_height(T._trail[40].x, T._trail[40].y), T._trail[40].y), "heading": Vector3(ob.x, 0, ob.y).normalized(), "speed": 0.0, "name": "Old singletrack"}]
+	T.editor_data["spawns"] = [start.duplicate(), {"point": Vector3(T._trail[40].x, T.get_height(T._trail[40].x, T._trail[40].y), T._trail[40].y), "heading": Vector3(ob.x, 0, ob.y).normalized(), "speed": 0.0, "name": "Old singletrack"},
+		{"point": Vector3(SPINE_X, T.get_height(SPINE_X, SPINE_Z - 2.0), SPINE_Z - 2.0), "heading": Vector3(0, 0, -1), "speed": 0.0, "name": "Clay spine"}]
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://assets/maps"))
 	var ok := T.save_edits(ProjectSettings.globalize_path(Terrain.BADLANDS_START))
-	if todo.size() > Terrain.PATCH_LIMIT - 2000:
+	_clear_spine_scenery(m)
+	ok = T.save_edits(ProjectSettings.globalize_path(Terrain.BADLANDS_START)) and ok
+	if T._modified.size() > Terrain.PATCH_READ_LIMIT - 4000:
 		push_error("badlands line: too many cells, the map wouldn't load them or leave room for edits")
-	print("badlands line: saved %s, %d cells, %d things, sparse %s; old trail point 40 at %s" % [ok, todo.size(), objs.size(), T._sparse_save, T._trail[40]])
+	Terrain.patch_write_limit = Terrain.PATCH_LIMIT
+	print("badlands line: saved %s, %d cells, %d things, sparse %s; old trail point 40 at %s" % [ok, T._modified.size(), objs.size(), T._sparse_save, T._trail[40]])
 	m.get_tree().quit()
+
+
+## Junipers and rocks standing on the spine line.
+static func _clear_spine_scenery(m: Node) -> void:
+	var line := spine_route()
+	var gone: Array = T.editor_data.get(SceneryPick.KEY, [])
+	for sc: MapScenery in m.find_children("MapScenery", "", true, false):
+		for key: Vector2i in sc._chunks:
+			for it: Dictionary in sc._chunks[key]["items"]:
+				var p: Vector2 = it["p"]
+				if absf(p.x - SPINE_X) > 12.0:
+					continue
+				var near := 1e9
+				for q in line:
+					near = minf(near, Vector2(q.x, q.z).distance_squared_to(p))
+				if near < 25.0 and not gone.has(it["id"]):
+					gone.append(it["id"])
+	T.editor_data[SceneryPick.KEY] = gone

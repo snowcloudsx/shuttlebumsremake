@@ -246,6 +246,9 @@ func _set_muted(who: String, on: bool) -> void:
 
 
 func _train_command(words: PackedStringArray) -> void:
+	if not net.place.is_empty():
+		add_note("Trains start out on the trails: go riding first")
+		return
 	var sub := words[0].to_lower() if words.size() > 0 else "list"
 	var arg := " ".join(words.slice(1)) if words.size() > 1 else ""
 	match sub:

@@ -8,6 +8,7 @@ extends Node3D
 ## On the Forest map they grow everywhere; on any map the Workshop's Plants brush decides
 ## (editor_data "plants": 2 m square -> what grows there), saved, shared and undone with the map.
 
+const TrailEdges := preload("res://scripts/trail_edges.gd")
 const KEY := "plants"
 enum Grow { NATURAL, MIXED, BUSHES, SAPLINGS, GRASS, NONE }
 const SQUARE := 24.0             # metres per built square
@@ -37,6 +38,11 @@ static func create(t: Terrain) -> ForestCover:
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	# rough trail edges and trailside clutter (Forest map): its own streaming, same squares
+	var edges := TrailEdges.new()
+	edges.name = "TrailEdges"
+	edges.terrain = terrain
+	add_child(edges)
 	_patch.seed = 411
 	_patch.frequency = 0.09           # clumps a few metres across with bare ground between
 	_patch.fractal_octaves = 3
@@ -94,7 +100,7 @@ func _process(delta: float) -> void:
 			if d < best_d:
 				best_d = d
 				best = key
-	if best != Vector2i.MAX:
+	if best != Vector2i.MAX and (Engine.get_process_frames() % 2 == 1 or terrain.style != Terrain.Style.FOREST):
 		_build(best)
 	if _built.size() > 140:
 		for key: Vector2i in _built.keys():
@@ -130,6 +136,16 @@ func _signature(key: Vector2i) -> int:
 	return h
 
 
+## Ridden dirt within ~0.9 m (a plant here would spread over the tread).
+func _by_tread(x: float, z: float) -> bool:
+	for o: Vector2 in [Vector2(0.9, 0), Vector2(-0.9, 0), Vector2(0, 0.9), Vector2(0, -0.9), Vector2(0.6, 0.6), Vector2(-0.6, 0.6), Vector2(0.6, -0.6), Vector2(-0.6, -0.6)]:
+		var i := clampi(roundi(x + o.x + Terrain.HALF), 0, Terrain.N - 1)
+		var j := clampi(roundi(z + o.y + Terrain.HALF), 0, Terrain.N - 1)
+		if terrain.dirt[j * Terrain.N + i] > 0.5:
+			return true
+	return false
+
+
 func _build(key: Vector2i) -> void:
 	var sig := _signature(key)
 	if _built.has(key):
@@ -163,6 +179,8 @@ func _build(key: Vector2i) -> void:
 			var d := terrain.dirt[idx]
 			if d > 0.3 or (d > 0.05 and r2 < 0.4):
 				continue
+			if _by_tread(x, z):
+				continue                      # (its leaves would hang over the trail)
 			var y := terrain.get_height(x, z)
 			if y < terrain.water_level + 0.5:
 				continue

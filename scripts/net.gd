@@ -33,6 +33,8 @@ var always_show := {}             # slots shown even with that off (your train: 
 var state := State.OFF
 var status := ""                  # why not online / last error, for the HUD
 var map := {}                     # Race.map_identity
+var place := {}                   # somewhere that isn't the map (the house): its room instead {key, name, id}
+var walker: Walker                # on foot there: sent in place of the bike and rider
 var you := 0
 var room := 0
 var players := {}                 # slot -> {name, look, rider: RemoteRider, buf: NetBuffer, heard}
@@ -69,7 +71,7 @@ func join(rider: String) -> void:
 
 ## The map changed (Workshop edits, a share, a download).
 func refresh_map() -> void:
-	var m := Race.map_identity(terrain)
+	var m := Race.map_identity(terrain) if place.is_empty() else place
 	if m.get("key") != map.get("key"):
 		map = m
 		if state != State.OFF:
@@ -333,7 +335,7 @@ func _drop(slot: int) -> void:
 
 ## u8 version, u8 parts, u8 bones, u8 flags, u16 seq, u32 sender ms, then one PoseCodec frame.
 func _send_pose() -> void:
-	var fr := PoseCodec.sample(bike, _parts)
+	var fr := PoseCodec.sample(bike, _parts) if walker == null else walker.net_frame(_parts)
 	var b := StreamPeerBuffer.new()
 	b.put_u8(VERSION)
 	b.put_u8((fr[2] as Array).size())

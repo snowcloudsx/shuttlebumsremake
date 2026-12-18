@@ -691,6 +691,11 @@ var head_turn := 0.0
 var gaze := Vector3.ZERO
 var gaze_up := Vector3.UP
 const HEAD_ABOVE_GAZE := 7.0      # deg: the head points a little above where the eyes look
+const HEAD_TURN_RATE := 420.0     # deg/s: fastest the head turns on the neck (nothing snaps it round)
+var _head_rel := Quaternion()     # head relative to the spine, as last drawn
+var _head_us := -1                # when it was (usec), -1 = not yet
+var _head_side := 0.0             # side the head is turned to (-1 / 1), kept while looking behind
+var head_settling := false        # still turning toward where it wants to be (needs more frames)
 
 
 var _toes := [0.0, 0.0]         # l, r: 0 = flat on the pedal, 1 = off it, toes pointed along the shin
@@ -814,9 +819,36 @@ func _pose(ends: Callable, level_feet: bool) -> void:
 		var up := gaze_up.normalized().lerp(head_b.y.normalized(), 0.3).normalized()
 		var want := Basis.looking_at(gaze.normalized(), up) * Basis(Vector3.RIGHT, deg_to_rad(HEAD_ABOVE_GAZE))
 		var e := (head_b.inverse() * want).get_euler(EULER_ORDER_YXZ)
+		# looking behind (360s, big whips) the yaw wraps from +180 to -180: clamped, the head
+		# flipped from one shoulder to the other in a frame. Stay on the shoulder it's on.
+		if absf(e.y) > deg_to_rad(110.0) and _head_side != 0.0:
+			e.y = _head_side * absf(e.y)
+		elif absf(e.y) > deg_to_rad(20.0):
+			_head_side = signf(e.y)
 		e = Vector3(clampf(e.x, deg_to_rad(-40.0), deg_to_rad(35.0)),
 			clampf(e.y, deg_to_rad(-70.0), deg_to_rad(70.0)), clampf(e.z, deg_to_rad(-30.0), deg_to_rad(30.0)))
 		head_b = head_b * Basis.from_euler(e, EULER_ORDER_YXZ)
+	if _bodies.is_empty():
+		# riding (not the ragdoll): the head turns at a neck's pace toward its aim, so a jump in
+		# the aim (look target switching, aim fading near straight down) never snaps it round
+		var target_rel := (spine.orthonormalized().inverse() * head_b.orthonormalized()).get_rotation_quaternion()
+		var now := Time.get_ticks_usec()
+		# (the rider is only re-posed when something changes: a long gap is a quiet spell, not a
+		# reason to snap, so the step is capped at a normal frame's)
+		var dt := minf((now - _head_us) / 1000000.0, 1.0 / 30.0) if _head_us >= 0 else INF
+		_head_us = now
+		head_settling = false
+		if dt == INF:
+			_head_rel = target_rel                    # first pose: just put it there
+		else:
+			var ang := _head_rel.angle_to(target_rel)
+			var step := deg_to_rad(HEAD_TURN_RATE) * dt
+			if ang > step and ang > 0.0001:
+				_head_rel = _head_rel.slerp(target_rel, step / ang)
+				head_settling = true
+			else:
+				_head_rel = target_rel
+		head_b = spine.orthonormalized() * Basis(_head_rel)
 	var neck_top := neck + (chest * Basis(Vector3.RIGHT, deg_to_rad(NECK_LIFT))) * Vector3(0, NECK_TOP, 0)
 	_set_bone(B.HEAD, head_b, neck_top - head_b * Vector3(0, NECK_TOP, 0))
 	for s in ["l", "r"]:

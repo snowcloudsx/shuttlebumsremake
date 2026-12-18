@@ -2,7 +2,8 @@ extends Node3D
 ## Persistent rideable structures and scenery authored by the in-game editor.
 
 const Lines := preload("res://scripts/editor_lines.gd")
-const PROP_NAMES := ["Boulder", "Pine", "Log", "Trail marker", "Picnic table", "Rope line", "White post", "Fallen trunk", "Limestone rocks", "Tall pine", "Juniper"]
+const Slabs := preload("res://scripts/rock_slabs.gd")
+const PROP_NAMES := ["Boulder", "Pine", "Log", "Trail marker", "Picnic table", "Rope line", "White post", "Fallen trunk", "Limestone rocks", "Tall pine", "Juniper", "Granite rollover", "Granite drop"]
 const WOOD_STYLES := ["Deck", "Ladder", "Wall ride"]
 var terrain: Terrain
 var _objects: Node3D
@@ -241,6 +242,10 @@ func _prop(item: Dictionary) -> void:
 						size * rng.randf_range(0.4, 0.7), size * rng.randf_range(0.6, 0.9), Color(0.16, 0.22, 0.13) * rng.randf_range(0.85, 1.15))
 				bush.mesh = g.mesh(Trees.material())
 			body.add_child(bush)
+		11:
+			Slabs.build(body, terrain, Slabs.ROLLOVER, size)
+		12:
+			Slabs.build(body, terrain, Slabs.DROP, size)
 
 
 ## A bleached trunk lying on the ground, bark gone, a few broken branches left on it.

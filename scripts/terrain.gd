@@ -14,6 +14,12 @@ const SAVE_VERSION := 7
 const WORKSHOP_SAVE := 6
 const DENSE_SAVE := 4
 const PATCH_LIMIT := 12000
+## A sparse save is read up to this many cells (Dec 17: the Badlands start map's spine and gap took
+## it past PATCH_LIMIT). Saves are still only written sparse up to PATCH_LIMIT, so every version
+## can load what this one writes; past it they are written dense, as before.
+const PATCH_READ_LIMIT := 60000
+## Raised by the start-map builders only (tools/*_line.gd): the map they write ships with the game.
+static var patch_write_limit := PATCH_LIMIT
 const ROLLER_SAVE := 5
 const LEGACY_GREEN_SAVE := 3
 const RIDGE_SAVE := 4
@@ -2171,7 +2177,7 @@ func _load_edits(green_heights: PackedFloat32Array, green_dirt: PackedFloat32Arr
 func _load_sparse(f: FileAccess, flags: int, green_heights: PackedFloat32Array,
 		green_dirt: PackedFloat32Array) -> bool:
 	var count := f.get_32()
-	if count > PATCH_LIMIT:
+	if count > PATCH_READ_LIMIT:
 		return false
 	var bytes := f.get_buffer(count * 12)
 	if bytes.size() != count * 12:
@@ -2200,6 +2206,8 @@ func _load_sparse(f: FileAccess, flags: int, green_heights: PackedFloat32Array,
 		heights[index] = value.x
 		dirt[index] = value.y
 	_modified = changes
+	if changes.size() > patch_write_limit:
+		_sparse_save = false        # (saved dense from here on: older versions only read sparse saves up to PATCH_LIMIT)
 	return true
 
 
@@ -2249,7 +2257,7 @@ func _index_saved_changes() -> void:
 
 func _track_modified(index: int, value: Vector2) -> void:
 	_modified[index] = value
-	if _modified.size() > PATCH_LIMIT:
+	if _modified.size() > patch_write_limit:
 		_modified.clear()
 		_sparse_save = false
 

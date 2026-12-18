@@ -11,6 +11,7 @@ const BIRD_KINDS := 7
 
 var weather: Weather
 var volume := 0.7                          # Settings > Ambience volume
+var indoors := 0.0                         # 0 outside .. 1 in the house: the outdoors is muffled
 var _sounds := {}                          # name -> AudioStreamWAV (filled in over a few frames)
 var _todo: Array[String] = []
 var _rng := RandomNumberGenerator.new()
@@ -65,7 +66,7 @@ func _process(delta: float) -> void:
 	var day := smoothstep(5.0, 7.0, t) * (1.0 - smoothstep(19.5, 21.0, t))
 	var dawn_chorus := 1.0 + 0.8 * exp(-pow((t - 7.0) / 1.5, 2.0))   # birds are loudest at dawn
 	var calm := 1.0 - smoothstep(0.2, 0.75, rain)
-	var v := volume
+	var v := volume * lerpf(1.0, 0.3, indoors)
 	# wind in the leaves: always there a little, swells with the weather's wind and its gusts
 	var gust := 0.55 + 0.45 * sin(Time.get_ticks_msec() * 0.00037) * sin(Time.get_ticks_msec() * 0.00011 + 1.3)
 	# plus random gusts in level and pitch, so the 6 s loop doesn't repeat the same way

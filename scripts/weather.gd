@@ -122,6 +122,8 @@ var _cam_last := Vector3.ZERO
 var _cam_vel := Vector3.ZERO
 var _flashlight: SpotLight3D
 var _flash_level := 0.0
+var covered := false        # the camera is under a roof (the house): no rain or snow in front of it
+var afoot := false          # off the bike: its light stays off
 ## 0 = automatic (on when it gets dark), 1 = always on, 2 = off. L cycles it.
 var flashlight_mode := 0
 var darkness := 0.0
@@ -471,6 +473,8 @@ func _update(delta: float) -> void:
 		match flashlight_mode:
 			0: want = smoothstep(0.45, 0.75, darkness)
 			1: want = 1.0
+		if afoot:
+			want = 0.0
 		_flash_level = move_toward(_flash_level, want, maxf(delta, 0.05) * 2.5)
 		_flashlight.light_energy = _flash_level * 5.0
 		_flashlight.visible = _flash_level > 0.01
@@ -582,6 +586,8 @@ func _follow_camera() -> void:
 	var ahead := -cam.global_basis.z
 	ahead.y = 0.0
 	var at := cam.global_position + ahead * 4.0
+	_rain.visible = not covered
+	_snow.visible = not covered
 	_rain.global_position = at + _cam_vel * 1.0 + Vector3.UP * 14.0
 	_snow.global_position = at + _cam_vel * 1.6 + Vector3.UP * 3.0
 

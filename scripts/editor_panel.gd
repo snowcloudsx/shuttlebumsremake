@@ -106,7 +106,7 @@ const PICKS := {
 	"surface": ["Surface", ["packed sand", "packed dirt", "loose dirt", "grass", "keep"]],
 	"kicker": ["Material", ["dirt", "wood"]],
 	"wood_style": ["Style", ["deck", "ladder", "wall ride"]],
-	"prop_type": ["Object", ["boulder", "pine", "log", "marker", "picnic table", "rope line", "white post", "fallen trunk", "limestone rocks", "tall pine", "juniper"]],
+	"prop_type": ["Object", ["boulder", "pine", "log", "marker", "picnic table", "rope line", "white post", "fallen trunk", "limestone rocks", "tall pine", "juniper", "granite rollover", "granite drop"]],
 	"plant": ["Grow", ["mixed", "bushes", "little pines", "grass", "none"]],
 	"gate": ["Gate", ["start", "checkpoint", "finish"]],
 	"block_brush": ["Brush", ["1×1", "2×2", "3×3"]],

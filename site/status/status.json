@@ -1,35 +1,19 @@
 {
  "steps": [
   {
-   "text": "Study the real tricks on video",
+   "text": "Web",
    "state": "done"
   },
   {
-   "text": "Trick buttons you can assign, with button whips as a setting",
+   "text": "Windows",
    "state": "done"
   },
   {
-   "text": "Barspin, tailwhip, crankflip, superman, seat grab and nac nac",
+   "text": "Linux",
    "state": "done"
   },
   {
-   "text": "Movesets in the Garage: poses, whip stance and tricks",
-   "state": "done"
-  },
-  {
-   "text": "Share movesets online",
-   "state": "done"
-  },
-  {
-   "text": "Clearer setting names",
-   "state": "done"
-  },
-  {
-   "text": "Test everything",
-   "state": "done"
-  },
-  {
-   "text": "Release for Windows and web",
+   "text": "Mac",
    "state": "done"
   }
  ],
@@ -97,9 +81,29 @@
   {
    "t": 1797422058,
    "text": "Released new Forest and Badlands trails on every platform."
+  },
+  {
+   "t": 1797514223,
+   "text": "Trick school matches your controls, slow-mo speeds, web fixes: committed, releasing now"
+  },
+  {
+   "t": 1797514226,
+   "text": "Trick school matches your controls, slow-mo speeds, web fixes: committed, releasing now"
+  },
+  {
+   "t": 1797514837,
+   "text": "Web and Windows are live"
+  },
+  {
+   "t": 1797515096,
+   "text": "Linux is live"
+  },
+  {
+   "t": 1797515411,
+   "text": "Windows, Linux, Mac and web all live"
   }
  ],
- "updated": 1797422058,
+ "updated": 1797515411,
  "working": false,
- "now": "New update is live on every platform."
+ "now": "December 17 update is live on every platform"
 }

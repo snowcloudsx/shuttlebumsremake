@@ -11,6 +11,9 @@ extends Control
 ##   OUTFITS community outfits: browse, search and wear them.
 ##   MOVES   how the rider moves (Movesets): pick or make a moveset, the trick buttons, how tricks
 ##           look (playing on the bike), the body positions, and sharing movesets.
+## In the house (stage = the House) it opens where you are instead of the showroom: "shop" at the
+## workbench (Bike, Moves: the real bike in its work stand, and you go and do each change to it)
+## or "closet" at the mirror (the outfit tabs, on you). Moves still shows the showroom.
 
 signal closed
 signal body_requested      # Moves > Stance, whips and body positions (hud.gd swaps to the pose editor)
@@ -48,6 +51,9 @@ var _outfit_search := ""
 var _thumbs := {}
 var _confirm_delete := 0
 var _reset_button: Button
+var stage = null                  # (a House, untyped: no class cycle) set before it's added: the Garage is in the house (see above)
+var stage_mode := ""              # "shop" / "closet"
+var _snap := {}                   # the look as last applied: what a change changed
 
 
 func _init(the_bike: Node3D) -> void:
@@ -59,10 +65,18 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_PASS
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_look = GarageLook.get_look()
-	_enter_showroom()
+	_snap = _look.duplicate()
+	if stage:
+		stage.stage_begin(stage_mode)
+		_yaw = PI - 0.5 if stage_mode == "closet" else 0.85
+		_pitch = 0.10 if stage_mode == "closet" else 0.2
+		_want_dist = _home_dist()
+		_dist = _want_dist
+	else:
+		_enter_showroom()
 	_build_ui()
 	_setup_camera()
-	_show_tab(0)
+	_show_tab(_tab_ok(0))
 
 
 ## Esc / (B): leave the designer first, then the Garage.
@@ -77,6 +91,8 @@ func back() -> void:
 func close() -> void:
 	GarageLook.save()
 	_leave_showroom()
+	if stage:
+		stage.stage_end()
 	if _prev_cam and is_instance_valid(_prev_cam):
 		_prev_cam.current = true
 	if _cam:
@@ -134,7 +150,7 @@ func _leave_showroom() -> void:
 func _setup_camera() -> void:
 	_prev_cam = get_viewport().get_camera_3d()
 	_cam = Camera3D.new()
-	_cam.fov = 38.0
+	_cam.fov = 38.0 if stage == null else (56.0 if stage_mode == "closet" else 48.0)
 	_cam.near = 0.05
 	_cam.h_offset = -0.75          # bike sits right of centre, clear of the panel
 	_cam.process_mode = Node.PROCESS_MODE_ALWAYS
@@ -148,6 +164,8 @@ func _setup_camera() -> void:
 func _target() -> Vector3:
 	var sk := _rider()
 	if _design == "" or sk == null:
+		if _here():
+			return stage.stage_focus()
 		return bike.global_position + Vector3.UP * 0.62
 	var s := sk.skeleton
 	var bone := func(b: int) -> Transform3D: return s.global_transform * s.get_bone_global_pose(b)
@@ -165,6 +183,8 @@ func _target() -> Vector3:
 
 ## The rider shown in the garage (the live skin nearest the bike).
 func _rider() -> RiderSkin:
+	if stage_mode == "closet":
+		return stage.get("walker").skin
 	var best: RiderSkin = null
 	var best_d := INF
 	for w in RiderSkin._skins:
@@ -181,11 +201,12 @@ func _place_camera() -> void:
 	if _cam == null or not is_instance_valid(bike):
 		return
 	var target := _focus
-	var heading := -bike.global_transform.basis.z
+	var heading: Vector3 = stage.stage_heading() if _here() else -bike.global_transform.basis.z
 	heading.y = 0.0
 	var base := atan2(heading.x, heading.z)
 	var dir := Vector3(sin(base + _yaw) * cos(_pitch), sin(_pitch), cos(base + _yaw) * cos(_pitch))
-	_cam.global_position = target + dir * _dist
+	var reach: float = stage.room(target, dir * _dist) if _here() else _dist        # (walls pull it in)
+	_cam.global_position = target + dir * reach
 	_cam.look_at(target, Vector3.UP)
 	_cam.h_offset = -0.75 * _dist / 3.5     # keep the subject clear of the panel at any zoom
 
@@ -195,8 +216,13 @@ func _process(delta: float) -> void:
 	var k := 1.0 - exp(-delta * 6.0)
 	if not is_nan(_want_yaw):
 		_yaw = lerp_angle(_yaw, _want_yaw, k)
-	elif not _dragging and _design == "":
+	elif not _dragging and _design == "" and not _here():
 		_yaw += delta * 0.12
+	if _here() and _design == "":
+		_want_dist = _home_dist()
+		if stage_mode == "shop" and not _dragging:          # framing the job you're doing
+			_want_yaw = stage.stage_yaw()
+			_pitch = lerpf(_pitch, stage.stage_pitch(), k)
 	_focus = _focus.lerp(_target(), k)
 	_dist = lerpf(_dist, _want_dist, k)
 	_place_camera()
@@ -254,8 +280,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_yaw -= (event as InputEventJoypadMotion).axis_value * 0.08
 	elif event is InputEventJoypadButton and event.pressed:
 		match (event as InputEventJoypadButton).button_index:
-			JOY_BUTTON_LEFT_SHOULDER: _show_tab(posmod(_tab - 1, TAB_NAMES.size()))
-			JOY_BUTTON_RIGHT_SHOULDER: _show_tab(posmod(_tab + 1, TAB_NAMES.size()))
+			JOY_BUTTON_LEFT_SHOULDER: _show_tab(_tab_ok(posmod(_tab - 1, TAB_NAMES.size()), -1))
+			JOY_BUTTON_RIGHT_SHOULDER: _show_tab(_tab_ok(posmod(_tab + 1, TAB_NAMES.size()), 1))
 
 
 # ------------------------------------------------------------------ layout
@@ -286,11 +312,11 @@ func _build_ui() -> void:
 	panel.add_theme_constant_override("separation", 10)
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(panel)
-	var title := _text("GARAGE", 76, UiStyle.TEXT)
+	var title := _text({"shop": "WORKSHOP", "closet": "CLOSET"}.get(stage_mode, "GARAGE"), 76, UiStyle.TEXT)
 	title.add_theme_font_override("font", UiStyle.heavy_font())
 	title.add_theme_constant_override("line_spacing", -14)
 	panel.add_child(title)
-	panel.add_child(_text("DRESS THE RIDER  ·  PAINT THE BIKE", 15, ORANGE))
+	panel.add_child(_text({"shop": "TUNE AND PAINT THE BIKE", "closet": "WHAT TO WEAR"}.get(stage_mode, "DRESS THE RIDER  ·  PAINT THE BIKE"), 15, ORANGE))
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 4)
 	panel.add_child(tabs)
@@ -304,6 +330,7 @@ func _build_ui() -> void:
 		b.text = String(TAB_NAMES[i]).to_upper()
 		tabs.add_child(b)
 		_tabs.append(b)
+		b.visible = _tab_ok(i) == i
 	_scroll = ScrollContainer.new()
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -325,7 +352,7 @@ func _build_ui() -> void:
 	UiStyle.style_button(_reset_button, 20, true)
 	bottom.add_child(_reset_button)
 	UiStyle.add_pointer(panel)
-	var hint := _text("Drag the bike to turn it · wheel to zoom · Esc / (B) back", 12, Color(1, 1, 1, 0.5))
+	var hint := _text(("Drag to look around" if stage else "Drag the bike to turn it") + " · wheel to zoom · Esc / (B) back", 12, Color(1, 1, 1, 0.5))
 	hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
 	hint.offset_left = -420
 	hint.offset_top = -40
@@ -334,6 +361,11 @@ func _build_ui() -> void:
 
 func _show_tab(i: int) -> void:
 	_tab = i
+	if stage_mode == "shop":              # Moves plays tricks on the bike: in the showroom
+		if i == MOVES:
+			_enter_showroom()
+		else:
+			_leave_showroom()
 	_play(_trick_shown if i == MOVES else 0)
 	for k in _tabs.size():
 		_tabs[k].button_pressed = k == i
@@ -351,7 +383,7 @@ func _show_tab(i: int) -> void:
 	_confirm_delete = 0
 	if _designer != null and _design == "":
 		_want_yaw = NAN        # leaving the designer: back to the slow turntable
-		_want_dist = 4.4
+		_want_dist = _home_dist()
 		_pitch = 0.16
 	_designer = null
 	if _design != "":
@@ -1681,6 +1713,37 @@ func _swatch_style(b: Button, c: Color, selected: bool) -> void:
 func _changed() -> void:
 	GarageLook.apply_rider(_look)
 	GarageLook.apply_bike(bike, _look)
+	if stage:
+		var keys := []
+		for k: String in _look:
+			if not _snap.has(k) or _snap[k] != _look[k]:
+				keys.append(k)
+		_snap = _look.duplicate()
+		if not keys.is_empty():
+			stage.stage_changed(keys)
+
+
+## In the house, and looking at it (not at the showroom).
+func _here() -> bool:
+	return stage != null and not _in_showroom
+
+
+func _home_dist() -> float:
+	if stage == null:
+		return 4.4
+	return 2.0 if stage_mode == "closet" else stage.stage_dist()
+
+
+## Tab i if this Garage has it, else the next one it has (going `dir`).
+func _tab_ok(i: int, dir := 1) -> int:
+	var have: Array = {"shop": [BIKE, MOVES], "closet": [RIDER, DESIGN, UPLOAD, OUTFITS]}.get(stage_mode, [])
+	if have.is_empty():
+		return i
+	for n in TAB_NAMES.size():
+		var j := posmod(i + n * dir, TAB_NAMES.size())
+		if j in have:
+			return j
+	return i
 
 
 func _text(t: String, size_px: int, c: Color) -> Label:

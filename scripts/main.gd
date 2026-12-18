@@ -217,6 +217,7 @@ func _ready() -> void:
 		if net:
 			community.current_map_key = str(net.map.get("key", ""))
 			community.current_map_name = str(net.map.get("name", ""))
+			community.ride_map_key = str(Race.map_identity(terrain).get("key", ""))
 			community.net = net
 		community.open(section))
 	add_child(replay)
@@ -275,7 +276,7 @@ func _ready() -> void:
 	community.join_requested.connect(func(rider: String) -> void:
 		if rider != "":
 			net.join(rider)
-		if hud.is_main_menu_open():
+		if hud.is_main_menu_open() or in_house():
 			hud.leave_main_menu()
 			_start_ride(false))
 	build.exited.connect(_on_build_exited)
@@ -292,6 +293,22 @@ func _ready() -> void:
 		if co.ride_key() != co_was[0]:
 			co_was[0] = co.ride_key()
 			net.refresh_map())
+	if (not _auto and render_job == "") or args.has("--house"):
+		await _load_step("Opening up the house", 0.965)
+		house = House.new()                   # where the game starts (house.gd)
+		add_child(house)
+		house.build()
+		house.net = net
+		house.used.connect(_use_in_house)
+		hud.house_requested.connect(_enter_house)
+		hud.has_house()
+		community.house_requested.connect(func(rider: String) -> void:
+			if rider != "":
+				net.join(rider)
+			if hud.is_main_menu_open():
+				hud.leave_main_menu()
+			_enter_house())
+		_mark("house")
 	start_wheel = StartWheel.new()
 	hud.add_child(start_wheel)
 	start_wheel.picked.connect(_on_start_picked)
@@ -350,7 +367,11 @@ func _ready() -> void:
 	elif joining and not _auto:
 		_start_ride(false)
 	elif not _auto:
-		_show_main_menu()
+		if bool(hud.settings.get("start_house", true)):
+			_touch_was_visible = touch.visible
+			_enter_house(House.been_here)       # a new map was picked: next to your bike
+		else:
+			_show_main_menu()
 
 
 var _mark_ms := 0
@@ -842,6 +863,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			replay.close()
 		get_viewport().set_input_as_handled()
 		return
+	if in_house():                     # on foot: none of the riding keys
+		if event.is_action_pressed("menu"):
+			_show_main_menu()
+			get_viewport().set_input_as_handled()
+		elif house.walker.control and house.handle(event):
+			get_viewport().set_input_as_handled()
+		return
 	if event.is_action_pressed("camera_cycle") and not build.active and not hud.is_menu_open():
 		var next := (cam.mode + 1) % ChaseCam.Mode.size()
 		hud.settings["cam_mode"] = next
@@ -962,7 +990,7 @@ func _ride_route(rollers: bool) -> void:
 func _update_music(delta: float) -> void:
 	if not music:
 		return
-	var in_menu := hud.is_menu_open() or community.visible
+	var in_menu := hud.is_menu_open() or community.visible or (in_house() and house.radio)     # (the record player)
 	# your own music app instead: the game's music stays quiet
 	var own_app := media != null and media.live()
 	var target := 1.0 if in_menu and _music_volume > 0.0 and not music_hold and not own_app else 0.0
@@ -994,6 +1022,12 @@ func _apply_settings() -> void:
 	ride_audio.volume = s["ride_volume"]
 	if ambience:
 		ambience.volume = float(s.get("amb_volume", 0.7))
+	if house:
+		house.volume = float(s["ride_volume"])
+		house.walker.base_fov = float(s["fov"])
+		house.walker.bob = float(s["ride_motion"])
+		house.walker.mouse_speed = 0.0022 * float(s.get("walk_look", 1.0))
+		house.walker.invert_y = bool(s.get("walk_invert", false))
 	if music:
 		_music_volume = float(s.get("music_volume", 0.5))   # _update_music applies it
 	bike.steer_sensitivity = s["steer_sens"]
@@ -1036,6 +1070,10 @@ func _apply_graphics() -> void:
 	var cull: Array[Node] = [features]
 	Graphics.apply(self, hud.settings, cam, terrain, cull, _web)
 	weather.apply(hud.settings)
+	if in_house():
+		# a roof needs shadows, whatever the setting: without them the sun shines on the floor. (The
+		# map isn't drawn from here, so there's room for it)
+		Graphics._apply_shadows(weather.sun, maxi(int(hud.settings["gfx_shadows"]), 1), _web)
 	# the cheap contact-shadow quad only stands in when real sun shadows are off
 	bike.set_contact_shadow(not Graphics.shadows_on(hud.settings))
 
@@ -1069,7 +1107,7 @@ func _trick_button() -> int:
 func _physics_process(delta: float) -> void:
 	if get_tree().paused:
 		return
-	if build.active and not _auto:
+	if (build.active or in_house()) and not _auto:
 		return
 	if _auto:
 		_auto_drive(delta)
@@ -1162,12 +1200,14 @@ func _on_pad_changed() -> void:
 ## behind it) or watching a replay. The pause menu and Community keep you connected.
 func _process(delta: float) -> void:
 	_update_music(delta)
+	if in_house():
+		_house_frame()
 	if _auto and _bench_on:
 		_bench_frame()
 	if net:
 		# online in the Workshop too (user: see the people riding while you build); the hidden,
 		# frozen bike isn't sent, so others just don't see you until you ride again
-		var riding := not hud.is_main_menu_open() and not replay.active
+		var riding := (not hud.is_main_menu_open() or in_house()) and not replay.active
 		net.want = riding and (not _auto or OS.get_cmdline_user_args().has("--online"))
 
 
@@ -1213,6 +1253,7 @@ func train_place(xf: Transform3D, velocity: Vector3, hold: bool) -> void:
 
 
 func _place_bike(xf: Transform3D, velocity: Vector3) -> void:
+	_leave_house()                     # (every way of starting a ride comes through here)
 	if ragdoll:
 		ragdoll.queue_free()
 		ragdoll = null
@@ -1225,6 +1266,92 @@ func _place_bike(xf: Transform3D, velocity: Vector3) -> void:
 	hud.reset_run()
 	hud.show_crash("")
 	cam.snap()
+
+
+# ------------------------------------------------------------------ the house
+
+var house: House               # null in tests and replay renders
+
+
+func in_house() -> bool:
+	return house != null and house.active
+
+
+## Walk around the house (house.gd): the bike stands in the workshop, frozen, until you ride.
+func _enter_house(by_bike := false) -> void:
+	if house == null or build.active or replay.active:
+		return
+	touch.visible = _touch_was_visible
+	if in_house():
+		return                         # (the menu closed over it)
+	if school.active():
+		school.stop()
+	race.leave()
+	_sync_race_menu()
+	_editor_start.clear()
+	_place_bike(house.bike_xf(), Vector3.ZERO)
+	bike.freeze = true
+	bike.global_transform = house.stand_bike(bike)
+	bike.reset_physics_interpolation()
+	House.been_here = true
+	hud.on_foot = true
+	hud._set_ride_hud(false)
+	house.walker.touch = touch.visible
+	house.enter(by_bike)
+	net.place = {"key": House.KEY, "name": "The house", "id": 0}
+	net.walker = house.walker
+	net.refresh_map()
+	weather.afoot = true
+	_apply_graphics()
+
+
+func _leave_house() -> void:
+	if not in_house():
+		return
+	house.leave()
+	bike.freeze = false
+	bike.rider.visible = true
+	hud.on_foot = false
+	hud._set_ride_hud(true)
+	cam.make_current()
+	net.place = {}
+	net.walker = null
+	net.refresh_map()
+	weather.afoot = false
+	weather.covered = false
+	ambience.indoors = 0.0
+	_apply_graphics()
+
+
+func _house_frame() -> void:
+	bike.rider.visible = bike.is_previewing()        # (the Garage shows the rider; your bike's stand doesn't)
+	var eye := get_viewport().get_camera_3d()
+	var inside := eye != null and house.roofed(eye.global_position)
+	weather.covered = inside
+	ambience.indoors = move_toward(ambience.indoors, 1.0 if inside else 0.0, get_process_delta_time() * 2.0)
+	if _auto:
+		return
+	house.walker.touch = touch.visible
+	var on := hud.visible and not hud.is_menu_open() and not community.visible and not train_menu.visible \
+		and not net_hud.typing and not get_tree().paused
+	if house.set_control(on):
+		_show_main_menu()              # Esc in a browser: it lets go of the mouse and keeps the key
+
+
+func _use_in_house(what: String) -> void:
+	match what:
+		"ride":
+			WeatherFx.wash()
+			_start_ride(false)
+		"maps":
+			_show_main_menu()
+			hud.show_maps()
+		"garage", "closet":
+			_touch_was_visible = touch.visible
+			touch.hide()
+			hud.open_garage_from_house("shop" if what == "garage" else "closet", house)
+		"community":
+			hud.community_requested.emit("maps")
 
 
 # ------------------------------------------------------------------ main menu
@@ -1313,6 +1440,7 @@ func _edit_replay_location(point: Vector3, heading: Vector3, guide: PackedVector
 
 
 func _enter_build_at(point: Vector3, heading: Vector3, guide := PackedVector3Array()) -> void:
+	_leave_house()
 	_pre_build = bike.global_transform
 	_editor_start.clear()
 	bike.freeze = true
@@ -2364,6 +2492,9 @@ func _tour(delta: float) -> void:
 	if OS.get_cmdline_user_args().has("--build-start"):     # (the trails Forest and Badlands start with)
 		if t > 1.0:
 			(load("res://tools/%s_line.gd" % ("badlands" if terrain.style == Terrain.Style.BADLANDS else "forest")) as GDScript).call("run", self)
+		return
+	if OS.get_cmdline_user_args().has("--house"):
+		(load("res://scripts/house_tour.gd") as GDScript).call("step", self, t, delta)
 		return
 	if OS.get_cmdline_user_args().has("--loading-shots"):
 		preload("res://scripts/loading_shots_tour.gd").step(self, t, delta)

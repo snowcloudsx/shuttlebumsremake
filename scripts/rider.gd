@@ -81,6 +81,8 @@ func _process(_dt: float) -> void:
 		skin.gaze = gaze
 		skin.gaze_up = gaze_up
 		_pose_pending = true
+	if skin.head_settling:
+		_pose_pending = true      # the head is still turning to its aim
 	if _pose_pending and is_visible_in_tree():
 		skin.head_turn = head_turn
 		skin.pose_rider(seg)

@@ -237,6 +237,18 @@ float looseness(vec3 p, float part) {
 
 void vertex() {
 	vec3 p = vec3(UV.x, UV.y, UV2.x);
+	// (user: "the pockets go through" the shirt in crouches and whips) the trousers' seat and the
+	// tops of the legs are always under the shirt: tuck them in, and let the shirt's lower half
+	// hang a little looser, so the bent pose doesn't push the seat out through it
+	if (pants) {
+		// (+NORMAL is inward on these meshes) the legs' tops swing out of the shirt's sides in a
+		// whip, so they tuck in deeper than the seat
+		float under = UV2.y > 2.5 ? -0.045 * smoothstep(PEL_Y - 0.16, PEL_Y - 0.04, p.y)
+				: 0.03 * smoothstep(PEL_Y - 0.13, PEL_Y - 0.03, p.y);
+		VERTEX += NORMAL * under;
+	} else if (UV2.y < 0.5) {
+		VERTEX -= NORMAL * 0.02 * smoothstep(PEL_Y + 0.22, PEL_Y + 0.02, p.y);
+	}
 	float w = looseness(p, UV2.y) * cloth_amount;
 	if (w > 0.001) {
 		float spd = length(cloth_wind);

@@ -40,8 +40,7 @@ const TITLE_STYLES := ["Big title", "Lower third", "Caption"]
 const MIN_SEG := 0.25                      # s, the shortest clip
 const SequenceTimeline := preload("res://scripts/replay_timeline.gd")
 const RATES := [1.0, 0.5, 0.25]
-const SLOW_RATE := 0.3                     # director-mode slow motion, until a block is given its own
-const SLOW_RATES := [0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.75]      # right-click a slow-mo block
+const SLOW_RATE := 0.3                     # director-mode slow motion
 const CAMERAS := ["Chase", "Low filmer", "Side track", "Helmet cam", "Chin cam", "Drone", "Tripod",
 	"Pan & follow", "Keyframes", "Free cam", "Orbit", "Overhead", "Walk", "VX filmer"]
 const CAM_KEYS := 8
@@ -148,12 +147,11 @@ class TimelineBar extends Control:
 	signal key_drag_done
 	signal key_clicked(index: int)             # clicked, not dragged
 	signal key_menu(index: int, at: Vector2)
-	signal slow_menu(index: int, at: Vector2)  # right-click on slow motion
 	var total := 1.0
 	var playhead := 0.0
 	var run_starts: Array[float] = []
 	var cuts: Array = []
-	var slow: Array = []                    # [{p0, p1, i (index into RideReplay._slow), rate}]
+	var slow: Array = []
 	var trim := Vector2(-1, -1)
 	var removed: Array = []
 	var remove_start := -1.0
@@ -186,12 +184,6 @@ class TimelineBar extends Control:
 			if ki >= 0:
 				key_menu.emit(ki, get_global_transform() * event.position)
 				accept_event()
-			else:
-				for s: Dictionary in slow:
-					if int(s.i) >= 0 and event.position.x >= _x(s.p0) - 3.0 and event.position.x <= _x(s.p1) + 3.0:
-						slow_menu.emit(int(s.i), get_global_transform() * event.position)
-						accept_event()
-						break
 			return
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed:
@@ -238,8 +230,8 @@ class TimelineBar extends Control:
 				pts.append(Vector2(_x(g.x), mid - 5.0 - g.y * (mid - 7.0)))
 			draw_polyline(pts, Color(1, 1, 1, 0.3), 1.5, true)
 		draw_rect(Rect2(0, mid - 3, size.x, 6), Color(1, 1, 1, 0.22))
-		for r: Dictionary in slow:
-			draw_rect(Rect2(_x(r.p0), mid - 5, maxf(_x(r.p1) - _x(r.p0), 2.0), 10), Color("#f2c94c", 0.55))
+		for r: Vector2 in slow:
+			draw_rect(Rect2(_x(r.x), mid - 5, maxf(_x(r.y) - _x(r.x), 2.0), 10), Color("#f2c94c", 0.55))
 		draw_rect(Rect2(0, mid - 3, _x(playhead), 6), Color(1, 1, 1, 0.55))
 		for e: Dictionary in events:
 			var x0 := _x(e.t0)
@@ -322,7 +314,7 @@ var _rate_i := 0
 var _camera_i := 0
 var _director := true
 var _cuts: Array = []                      # [{t, cam}] sorted by t
-var _slow: Array = []                      # [Vector3(t0, t1, speed)]
+var _slow: Array = []                      # [Vector2(t0, t1)]
 var _slow_start := -1.0
 var _seq: Array = []                       # the clips in video order: [{a, b, tr, td}] source ranges, tr / td the transition into it
 var _seq_starts := PackedFloat32Array()    # where each clip starts in the video (program time)
@@ -672,7 +664,7 @@ func open_saved(path: String, ragdoll: Ragdoll) -> bool:
 		active = false
 	_view_runs.assign(data["runs"])
 	_cuts = data.get("cuts", [])
-	_slow = _slow_from_file(data)
+	_slow = data.get("slow", [])
 	_camera_i = int(data.get("camera", 0))
 	_keys = data.get("keys", [])
 	_look_i = clampi(int(data.get("look", 0)), 0, LOOKS.size() - 1)
@@ -957,45 +949,19 @@ func _effective_rate() -> float:
 func _rate_at(t: float) -> float:
 	var r: float = RATES[_rate_i]
 	if _director:
-		r *= _slow_speed(t)
+		r *= lerpf(1.0, SLOW_RATE, _slow_weight(t))
 	return r
 
 
 ## 0 = normal speed, 1 = full slow motion; eases in and out over RAMP at each end of a range.
 func _slow_weight(t: float) -> float:
 	var w := 0.0
-	for s: Vector3 in _slow:
-		w = maxf(w, _block_weight(s, t))
+	for s: Vector2 in _slow:
+		var ramp := minf(RAMP, (s.y - s.x) * 0.5)
+		w = maxf(w, minf(smoothstep(s.x - 0.0001, s.x + ramp, t), 1.0 - smoothstep(s.y - ramp, s.y + 0.0001, t)))
 	if _slow_start >= 0.0 and t >= _slow_start:
 		w = 1.0
 	return w
-
-
-func _block_weight(s: Vector3, t: float) -> float:
-	var ramp := minf(RAMP, (s.y - s.x) * 0.5)
-	return minf(smoothstep(s.x - 0.0001, s.x + ramp, t), 1.0 - smoothstep(s.y - ramp, s.y + 0.0001, t))
-
-
-## How fast slow motion plays recording time t: each block at its own speed, the slowest where two overlap.
-func _slow_speed(t: float) -> float:
-	var r := 1.0
-	for s: Vector3 in _slow:
-		r = minf(r, lerpf(1.0, s.z, _block_weight(s, t)))
-	if _slow_start >= 0.0 and t >= _slow_start:
-		r = minf(r, SLOW_RATE)
-	return r
-
-
-## A clip's slow motion. The speeds are beside the ranges ("slow_rates"), so a game from before they
-## were added still opens the clip; a clip from before plays at SLOW_RATE.
-static func _slow_from_file(data: Dictionary) -> Array:
-	var out: Array = []
-	var ranges: Array = data.get("slow", [])
-	var rates: Array = data.get("slow_rates", [])
-	for i in ranges.size():
-		var r: Vector2 = ranges[i]
-		out.append(Vector3(r.x, r.y, clampf(float(rates[i]), 0.05, 1.0) if i < rates.size() else SLOW_RATE))
-	return out
 
 
 func _in_slow(t: float) -> bool:
@@ -1651,7 +1617,6 @@ func _build_editor(col: VBoxContainer) -> void:
 	_timeline.key_drag_done.connect(_key_drag_finished)
 	_timeline.key_clicked.connect(_go_to_key)
 	_timeline.key_menu.connect(_key_menu)
-	_timeline.slow_menu.connect(_slow_menu)
 	_inspector = HFlowContainer.new()
 	_inspector.add_theme_constant_override("h_separation", 5)
 	_inspector.add_theme_constant_override("v_separation", 5)
@@ -1877,8 +1842,8 @@ func _append_saved(path: String) -> void:
 	for c: Dictionary in fcuts:
 		_cuts.append({"t": float(c.t) + base, "cam": c.cam})
 	_cuts.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.t < b.t)
-	for r: Vector3 in _slow_from_file(data):
-		_slow.append(r + Vector3(base, base, 0.0))
+	for r: Vector2 in data.get("slow", []):
+		_slow.append(r + Vector2.ONE * base)
 	for k: Dictionary in data.get("keys", []):
 		var c := k.duplicate()
 		c.t = float(k.t) + base
@@ -2043,7 +2008,7 @@ func _sync_inspector() -> void:
 			_select("", -1)
 			_refresh_bar(), "Del", _inspector)
 	else:
-		var l := _label("Click a clip or title to change it  ·  drag a box (or Shift+drag) to select several, Ctrl+A all  ·  drag clips to move them, their ends to trim them  ·  right-click slow-mo for its speed", 12, DIM)
+		var l := _label("Click a clip or title to change it  ·  drag a box (or Shift+drag) to select several, Ctrl+A all  ·  drag clips to move them, their ends to trim them", 12, DIM)
 		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		_inspector.add_child(l)
 
@@ -2263,49 +2228,6 @@ func _key_menu(i: int, at: Vector2) -> void:
 	pm.popup(Rect2i(Vector2i(at) + Vector2i(4, -pm.size.y - 4), Vector2i.ZERO))
 
 
-## Right-click on slow motion: how slow it is, or delete it.
-func _slow_menu(i: int, at: Vector2) -> void:
-	if i < 0 or i >= _slow.size():
-		return
-	var now: float = _slow[i].z
-	var pm := PopupMenu.new()
-	pm.add_theme_font_override("font", UiStyle.bold_font())
-	pm.add_theme_font_size_override("font_size", 16)
-	pm.add_separator("Slow motion speed")
-	for k in SLOW_RATES.size():
-		pm.add_radio_check_item("x%s" % _rate_text(SLOW_RATES[k]), k)
-		pm.set_item_checked(pm.get_item_index(k), is_equal_approx(SLOW_RATES[k], now))
-	pm.add_separator()
-	pm.add_item("Go to it", 100)
-	pm.add_item("Delete", 101)
-	pm.id_pressed.connect(func(id: int) -> void:
-		if i >= _slow.size():
-			return
-		if id < SLOW_RATES.size():
-			_set_slow_speed(i, SLOW_RATES[id])
-		elif id == 100:
-			var ps := _to_prog(_slow[i].x)
-			if not ps.is_empty():
-				_seek_prog(ps[0])
-		elif id == 101:
-			_push_undo()
-			_slow.remove_at(i)
-			_toast_show("Slow motion removed")
-			_refresh_bar())
-	pm.popup_hide.connect(pm.queue_free)
-	_overlay.add_child(pm)
-	pm.reset_size()
-	pm.popup(Rect2i(Vector2i(at) + Vector2i(4, -pm.size.y - 4), Vector2i.ZERO))
-
-
-func _set_slow_speed(i: int, rate: float) -> void:
-	_push_undo()
-	_slow[i] = Vector3(_slow[i].x, _slow[i].y, rate)
-	_director = true
-	_toast_show("Slow motion · x%s" % _rate_text(rate))
-	_refresh_bar()
-
-
 ## A keyframe's camera exactly where it is now, as a new type (fixed / track / follow).
 func _set_key_mode(i: int, mode: int) -> void:
 	if i < 0 or i >= _keys.size() or int(_keys[i].mode) == mode:
@@ -2454,7 +2376,7 @@ func _delete_here() -> void:
 		_refresh_bar()
 		return
 	for i in _slow.size():
-		var r: Vector3 = _slow[i]
+		var r: Vector2 = _slow[i]
 		if _playhead >= r.x - 0.05 and _playhead <= r.y + 0.05:
 			_push_undo()
 			_slow.remove_at(i)
@@ -2681,7 +2603,7 @@ func _auto_edit() -> void:
 	var edit := _shots.auto_edit(span)
 	_push_undo()
 	_cuts = edit.cuts
-	_slow = _slow_from_file(edit)
+	_slow = edit.slow
 	_slow_start = -1.0
 	_director = true
 	var jumps := _shots.events.filter(func(e: Dictionary) -> bool: return e.kind == "jump")
@@ -3027,10 +2949,10 @@ func _mark_slow() -> void:
 		var r := Vector2(minf(_slow_start, _playhead), maxf(_slow_start, _playhead))
 		if r.y - r.x > 0.05:
 			_push_undo()
-			_slow.append(Vector3(r.x, r.y, SLOW_RATE))
+			_slow.append(r)
 		_slow_start = -1.0
 		_director = true
-		_toast_show("Slow motion added · right-click it to change its speed")
+		_toast_show("Slow motion added")
 	_refresh_bar()
 
 
@@ -3954,8 +3876,8 @@ func _clip_data() -> Dictionary:
 			var t: float = (kept[ri] as Vector2).x
 			cuts.append({"t": moved.call(t), "cam": _camera_at(t, false)})
 	cuts.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.t < b.t)
-	var slow_kept := _slow.filter(func(r: Vector3) -> bool: return inside.call(r.x) or inside.call(r.y))
-	var slow := slow_kept.map(func(r: Vector3) -> Vector2: return Vector2(moved.call(r.x if inside.call(r.x) else r.y), moved.call(r.y if inside.call(r.y) else r.x)))
+	var slow := _slow.filter(func(r: Vector2) -> bool: return inside.call(r.x) or inside.call(r.y)) \
+		.map(func(r: Vector2) -> Vector2: return Vector2(moved.call(r.x if inside.call(r.x) else r.y), moved.call(r.y if inside.call(r.y) else r.x)))
 	var keys := _keys.filter(func(k: Dictionary) -> bool: return inside.call(float(k.t))) \
 		.map(func(k: Dictionary) -> Dictionary:
 			var c := k.duplicate()
@@ -3965,8 +3887,7 @@ func _clip_data() -> Dictionary:
 	var title := "%s · %s" % [map_name if map_name != "" else "Ride", stamp.replace("T", " ").substr(0, 16)]
 	var camera := _camera_i if _camera_i not in [CAM_FREE, CAM_WALK] else 0
 	return {"version": FILE_VERSION, "title": title, "map": map_name, "date": stamp,
-		"runs": runs, "cuts": cuts, "slow": slow, "slow_rates": slow_kept.map(func(r: Vector3) -> float: return r.z),
-		"keys": keys, "seq": seq, "titles": _titles.duplicate(true),
+		"runs": runs, "cuts": cuts, "slow": slow, "keys": keys, "seq": seq, "titles": _titles.duplicate(true),
 		"look": _look_i, "lens": _lens_i, "fx": _fx.duplicate(), "camera": camera, "length": _seq_total}
 
 
@@ -4213,13 +4134,10 @@ func _refresh_bar() -> void:
 		for p: float in _to_prog(float(c.t)):
 			cuts.append({"t": p, "cam": c.cam})
 	var slow: Array = []
-	for i in _slow.size():
-		var s: Vector3 = _slow[i]
-		for r: Vector2 in _range_to_prog(Vector2(s.x, s.y)):
-			slow.append({"p0": r.x, "p1": r.y, "i": i, "rate": s.z})
+	for r: Vector2 in _slow:
+		slow.append_array(_range_to_prog(r))
 	if _slow_start >= 0.0:
-		for r: Vector2 in _range_to_prog(Vector2(_slow_start, maxf(_slow_start, _playhead))):
-			slow.append({"p0": r.x, "p1": r.y, "i": -1, "rate": SLOW_RATE})
+		slow.append_array(_range_to_prog(Vector2(_slow_start, maxf(_slow_start, _playhead))))
 	var keys: Array = []
 	var tl_keys: Array = []
 	for ki in _keys.size():
@@ -4576,7 +4494,6 @@ func _build_overlay() -> void:
 	_bar.key_drag_done.connect(_key_drag_finished)
 	_bar.key_clicked.connect(_go_to_key)
 	_bar.key_menu.connect(_key_menu)
-	_bar.slow_menu.connect(_slow_menu)
 	col.add_child(_bar)
 	_build_editor(col)
 	# the tools, in the top bar: play, camera, edit, then lens / undo / menu on the right. Every
@@ -4590,7 +4507,7 @@ func _build_overlay() -> void:
 	_tool_group("")
 	_tool_edit = _tool_button("Timeline", "The timeline editor: clips, cameras, slow motion and titles on tracks", _toggle_editor, "T")
 	_tool_button("Cut", "From here on, switch to the next camera", func() -> void: _add_cut(), "X")
-	_tool_slow = _tool_button("", "Slow motion: press at the start, then again at the end. Right-click it on the timeline to change its speed", _mark_slow, "S")
+	_tool_slow = _tool_button("", "Slow motion: press at the start, then again at the end", _mark_slow, "S")
 	_tool_remove = _tool_button("", "Cut a section out of the video: press at the start, then again at the end (Ctrl+Z brings it back)", _mark_remove, "R")
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL

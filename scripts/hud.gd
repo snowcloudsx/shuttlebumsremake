@@ -17,6 +17,7 @@ signal leaderboard_requested            # race.gd
 signal race_requested(on: bool)         # race mode on / off (main.gd)
 signal look_changed                     # the Garage closed: outfit / paint may be new (Net)
 signal train_menu_requested             # pause menu > Train (main opens TrainMenu)
+signal house_requested                  # to the house, or back to it from the menu (house.gd)
 
 const LANDING_EDGE := preload("res://scripts/landing_edge.gdshader")
 
@@ -99,6 +100,9 @@ var _race_active := false
 var _race_ranked := false
 var _main: MainMenu
 var _settings_from_main := false
+var on_foot := false             # walking round the house: no ride HUD (main.gd)
+var _garage_from_house := false
+var _house_button: Button
 var _garage: Garage
 var _body_editor: BodyEditor
 var _rollers_available := false
@@ -120,7 +124,8 @@ func _ready() -> void:
 	settings.merge(Graphics.defaults(OS.has_feature("web")))
 	settings.merge(Weather.defaults())
 	settings.merge({"ed_fly_speed": 14.0, "ed_look_sens": 1.0, "ed_invert": false,
-		"ed_fov": 70.0, "ed_start_fly": false, "cam_mode": 0})
+		"ed_fov": 70.0, "ed_start_fly": false, "cam_mode": 0,
+		"start_house": true, "walk_look": 1.0, "walk_invert": false})
 	_load()
 	_impact_screen = ColorRect.new()
 	_impact_screen.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -249,7 +254,7 @@ func menu_back() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("telemetry") and not is_menu_open():
+	if event.is_action_pressed("telemetry") and not is_menu_open() and not on_foot:
 		settings["show_telemetry"] = not settings["show_telemetry"]
 		_apply_visibility()
 		_save()
@@ -270,7 +275,7 @@ func _process(delta: float) -> void:
 		_update_screen(delta)
 	_gauges.modulate.a = 0.0 if is_menu_open() else 1.0   # menus read clean
 	_speed_gauge.modulate.a = _gauges.modulate.a
-	_gauges.visible = bool(settings["show_inputs"])
+	_gauges.visible = bool(settings["show_inputs"]) and not on_foot
 	if _impact_warmup > 0:
 		_impact_warmup -= 1
 	elif _impact_screen.visible:
@@ -345,7 +350,9 @@ func main_menu_back() -> void:
 	elif _settings_from_main:
 		_show_settings(false)
 	elif _main and _main.visible:
-		_main.back()
+		if not _main.back() and on_foot:
+			_leave_main_menu()
+			house_requested.emit()
 
 
 ## Main: leave the home screen for a ride started elsewhere (Join from Multiplayer / Friends).
@@ -364,7 +371,9 @@ func _leave_main_menu() -> void:
 
 
 func _set_ride_hud(on: bool) -> void:
+	on = on and not on_foot
 	_gauges.visible = on
+	_speed_gauge.visible = on
 	_crash.modulate.a = 1.0 if on else 0.0
 	_apply_visibility()
 	if not on:
@@ -408,6 +417,9 @@ func _build_main_menu() -> void:
 		_show_settings(true))
 	_main.quit_pressed.connect(func() -> void: get_tree().quit())
 	_main.garage_pressed.connect(_open_garage)
+	_main.house_pressed.connect(func() -> void:
+		_leave_main_menu()
+		house_requested.emit())
 	_main.custom_map_pressed.connect(func(folder: String) -> void:
 		WeatherFx.wash()
 		_leave_main_menu()
@@ -418,11 +430,13 @@ func _build_main_menu() -> void:
 		urban_requested.emit(city))
 
 
-func _open_garage() -> void:
+func _open_garage(mode := "", stage: Node3D = null) -> void:
 	if _garage or bike == null:
 		return
 	_main.hide()
 	_garage = Garage.new(bike)
+	_garage.stage = stage
+	_garage.stage_mode = mode
 	add_child(_garage)
 	_garage.closed.connect(func() -> void:
 		look_changed.emit()
@@ -430,6 +444,11 @@ func _open_garage() -> void:
 		AccountSync.poke()
 		_garage.queue_free()
 		_garage = null
+		if _garage_from_house:
+			_garage_from_house = false
+			get_tree().paused = false
+			house_requested.emit()
+			return
 		_main.open(_rollers_available)
 		_main.focus_row("GARAGE"))
 	_garage.body_requested.connect(func() -> void:
@@ -437,6 +456,26 @@ func _open_garage() -> void:
 		_garage.queue_free()
 		_garage = null
 		_open_body_editor())
+
+
+## The workbench ("shop") or the closet mirror ("closet") in the house: the Garage, there,
+## and back to the house when it closes.
+func open_garage_from_house(mode: String, stage: Node3D) -> void:
+	if _garage or bike == null:
+		return
+	_garage_from_house = true
+	_open_garage(mode, stage)
+
+
+## The map board in the house: the main menu's map list.
+func show_maps() -> void:
+	_main._show_maps(true)
+
+
+## There is a house to go to (not in tests).
+func has_house() -> void:
+	_set_avail(_house_button, true)
+	_main.show_house()
 
 
 ## Body position (Garage > Moves): the pose editor over the frozen rider.
@@ -755,6 +794,10 @@ func _build_menu() -> void:
 	_now_button = _menu_button(list, "Now playing", _show_now.bind(true))
 	_menu_button(list, "Trail Workshop", func() -> void: editor_requested.emit())
 	_settings_button = _menu_button(list, "Settings", _show_settings.bind(true))
+	_house_button = _menu_button(list, "Go to the house", func() -> void:
+		toggle_menu()
+		house_requested.emit())
+	_set_avail(_house_button, false)
 	_menu_button(list, "Main menu", func() -> void: main_menu_requested.emit())
 	if OS.get_name() != "Web":
 		_menu_button(list, "Quit", func() -> void: get_tree().quit())
@@ -1605,6 +1648,9 @@ func _build_settings() -> void:
 	p = _tab(pages, gi, "Misc", "Odds and ends")
 	_misc_row = _cat_rows[_cat_rows.size() - 1]
 	_misc_row.visible = bool(settings["misc_unlocked"])
+	_toggle(p, "Start in the house", "start_house", "Where the game opens: walking around the house, or the main menu.")
+	_slider(p, "Walking: look speed", "walk_look", 0.2, 3.0, 0.05, false, _percent, "Mouse speed on foot in the house.")
+	_toggle(p, "Walking: invert up / down look", "walk_invert")
 	_toggle(p, "Pocket player pause menu", "pocket_pause",
 		"The pause menu as a click-wheel music player, with Now playing.", _apply_pause_style)
 	_toggle(p, "Trick school in the pause menu", "school_menu",
@@ -2415,9 +2461,9 @@ func _apply_visibility() -> void:
 	if _controls:
 		_build_hints()
 		var touch := DisplayServer.is_touchscreen_available() or OS.get_cmdline_user_args().has("--touch")
-		_controls.visible = settings["show_controls"] and not touch
+		_controls.visible = settings["show_controls"] and not touch and not on_foot
 	if _telemetry_box:
-		_telemetry_box.visible = settings["show_telemetry"]
+		_telemetry_box.visible = settings["show_telemetry"] and not on_foot
 
 
 ## The key caps for the current input device and air-control scheme.

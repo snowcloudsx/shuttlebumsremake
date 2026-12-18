@@ -17,10 +17,12 @@ extends CanvasLayer
 
 signal closed
 signal map_loading            # main.gd reloads the scene after this
+signal house_requested(rider: String)  # join someone in the house (house.gd)
 signal join_requested(rider: String)   # ride with a friend on this same map (main.gd -> Net)
 
 ## Set by main: the map you're on (Race.map_identity key), to tell when a friend shares it.
 var current_map_key := ""
+var ride_map_key := ""          # the loaded map's, also while you're in the house
 var current_map_name := ""
 var net: Net                  # set by main: connection state for the Live tab
 
@@ -805,7 +807,13 @@ func _join_ride(where: Dictionary, rider: String) -> void:
 	if not Account.signed_in():
 		_set_status("Sign in first to ride online.")
 		return
-	if str(where.get("key", "")) == current_map_key:
+	var key := str(where.get("key", ""))
+	if key == House.KEY:
+		hide()
+		closed.emit()
+		house_requested.emit(rider)
+		return
+	if key == current_map_key or (key != "" and key == ride_map_key):
 		hide()
 		closed.emit()
 		join_requested.emit(rider)
@@ -887,7 +895,7 @@ func _show_live(quiet := false) -> void:
 			names.append(n + (" (friend)" if friends.has(n) else ""))
 			has_friend = has_friend or friends.has(n)
 		var line := "%d/8  ·  %s" % [riders.size(), ", ".join(names)]
-		var same := str(room.get("key", "")) == current_map_key
+		var same := str(room.get("key", "")) in [current_map_key, ride_map_key, House.KEY]
 		var mine := riders.has(Account.user_name)
 		var label := "You're here" if mine else ("Join" if same else (
 			"Load map + join" if int(room.get("map_id", 0)) > 0 else "Not shared"))

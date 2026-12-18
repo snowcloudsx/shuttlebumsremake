@@ -8,6 +8,11 @@ extends Node3D
 ## Public API (used by bike.gd and ride_replay.gd): Sample, Frame, warmup(), show_contacts(),
 ## burst(), clear(). Takeoffs are detected from the contact samples alone (both contact points
 ## stop moving after travelling fast), so replays get the same columns.
+##
+## physicsexampleimportant 0.5-4.5 s: a hard fast berm carve also throws DEBRIS (dirt clods and
+## grey pebbles, bigger than the spray) high out of the turn, hanging ~1 s. downlaod8 5.5-6.5 s:
+## a heavy landing throws a big DUST CLOUD out round the wheels and leaves a DUST TRAIL behind
+## the rear wheel for a moment as the bike rolls on.
 
 const CrashDust := preload("res://scripts/crash_dust.gd")
 
@@ -15,6 +20,9 @@ const ROOST_MIN := 0.33          # scrub strength (after dirt) that starts the r
 const TAKEOFF_SPEED := 6.0       # m/s along the ground before the wheels leave it
 const TAKEOFF_STILL := 0.07      # s both contacts must be frozen to call it a takeoff
 const CLOUD_MIN := 0.09          # roost power (scrub x dirt x speed) that throws the big cloud
+const DEBRIS_MIN := 0.16         # roost power that also throws clods and pebbles high
+const LAND_CLOUD_MIN := 0.42     # landing strength (0.28 soft .. 1 at 10.5 m/s) for the big cloud
+const TRAIL_TIME := 1.1          # s a heavy landing leaves a dust trail behind the rear wheel
 
 class Sample:
 	var point := Vector3.ZERO
@@ -44,6 +52,12 @@ static var roost_enabled := true
 var _spray: CPUParticles3D           # rear-tyre clods
 var _spray_dust: CPUParticles3D      # the dust cloud that goes with them
 var _cloud: CPUParticles3D           # big lingering roost cloud on hard fast carves (day2video4)
+var _debris: CPUParticles3D          # clods + pebbles thrown high by a hard fast carve
+var _land_clouds: Array[CPUParticles3D] = []
+var _land_i := 0
+var _trail: CPUParticles3D           # dust left behind the rear wheel after a heavy landing
+var _trail_t := 0.0
+var _trail_k := 0.0
 var _columns: Array[CPUParticles3D] = []
 var _column_i := 0
 var _web := OS.has_feature("web")
@@ -70,6 +84,15 @@ func _ready() -> void:
 	for i in 2:
 		_columns.append(_column())
 	_cloud = _big_cloud()
+	_debris = _debris_spray()
+	for i in 2:
+		_land_clouds.append(_land_cloud())
+	_trail = _emitter(40, false)
+	_trail.lifetime = 1.6
+	_trail.spread = 40.0
+	_trail.gravity = Vector3.UP * 0.25
+	_trail.damping_min = 1.6
+	_trail.damping_max = 2.6
 	# crash dust needs the bike's crash signal and its ragdoll: only when we sit on a bike
 	var bike := get_parent()
 	if bike and bike.has_signal("crashed"):
@@ -103,6 +126,7 @@ func show_contacts(contacts: Array[Sample], active := true) -> void:
 		emitter.initial_velocity_max = lerpf(2.2, 6.2, dry_strength)
 		emitter.color = _tint(sample.dirt, lerpf(0.16, 0.56, dry_strength))
 	_show_roost(contacts[0], active)
+	_show_trail(contacts[0], active)
 	_track_takeoff(contacts, active)
 
 
@@ -120,16 +144,61 @@ func burst(wheel: int, sample: Sample) -> void:
 	emitter.color = _tint(sample.dirt, lerpf(0.24, 0.74, strength))
 	emitter.restart()
 	emitter.emitting = true
+	_land_burst(sample, strength)
+
+
+## A heavy landing: a big cloud out round the wheel and a trail behind it for a moment.
+func _land_burst(sample: Sample, strength: float) -> void:
+	if strength < LAND_CLOUD_MIN or sample.dirt < 0.25 or _dry() < 0.4:
+		return
+	var k := smoothstep(LAND_CLOUD_MIN, 0.95, strength)
+	var e := _land_clouds[_land_i]
+	_land_i = (_land_i + 1) % _land_clouds.size()
+	e.global_position = sample.point + Vector3.UP * 0.1
+	e.direction = Vector3.UP
+	e.initial_velocity_min = lerpf(1.6, 2.6, k)
+	e.initial_velocity_max = lerpf(3.4, 6.0, k)
+	e.scale_amount_min = lerpf(1.4, 2.2, k)
+	e.scale_amount_max = lerpf(3.0, 5.0, k)
+	e.color = _tint(sample.dirt, lerpf(0.55, 0.9, k))
+	e.restart()
+	e.emitting = true
+	if k > _trail_k or _trail_t <= 0.0:
+		_trail_k = k
+		_trail_t = TRAIL_TIME * lerpf(0.6, 1.0, k)
+
+
+func _show_trail(sample: Sample, active: bool) -> void:
+	if _trail_t > 0.0:
+		_trail_t -= 1.0 / float(Engine.physics_ticks_per_second)
+	var speed := _vel[0].length()
+	var on := active and _trail_t > 0.0 and speed > 2.0 and sample.dirt > 0.2
+	_trail.emitting = on
+	if not on:
+		return
+	var fade := clampf(_trail_t / (TRAIL_TIME * 0.6), 0.0, 1.0) * _trail_k
+	_trail.global_position = sample.point + Vector3.UP * 0.12
+	# kicked up and back, the bike rolls away from it
+	var back := -_vel[0].normalized()
+	_trail.direction = (back * 0.5 + Vector3.UP).normalized()
+	_trail.initial_velocity_min = 0.6
+	_trail.initial_velocity_max = 1.4 + speed * 0.08
+	_trail.scale_amount_min = lerpf(0.9, 1.6, fade)
+	_trail.scale_amount_max = lerpf(1.8, 3.2, fade)
+	_trail.color = _tint(sample.dirt, lerpf(0.2, 0.7, fade) * _dry())
 
 
 func clear() -> void:
-	for emitter in _roost + _bursts + _columns:
+	for emitter in _roost + _bursts + _columns + _land_clouds:
 		emitter.restart()
 		emitter.emitting = false
 	_spray.emitting = false
 	_spray_dust.emitting = false
 	_cloud.restart()
 	_cloud.emitting = false
+	_debris.emitting = false
+	_trail.emitting = false
+	_trail_t = 0.0
 	_air_fired = false
 	for w in 2:
 		_still[w] = 0.0
@@ -178,6 +247,7 @@ func _show_cloud(sample: Sample, dry: float, active: bool) -> void:
 	var power := dry * smoothstep(3.5, 13.0, speed)
 	var on := active and power > CLOUD_MIN
 	_cloud.emitting = on
+	_show_debris(sample, power, active)
 	if not on:
 		return
 	var k := smoothstep(CLOUD_MIN, 0.5, power)
@@ -193,6 +263,27 @@ func _show_cloud(sample: Sample, dry: float, active: bool) -> void:
 	_cloud.scale_amount_max = lerpf(4.0, 6.5, k)
 	var c := _tint(sample.dirt, lerpf(0.6, 0.95, k) * lerpf(0.35, 1.0, sample.dirt))
 	_cloud.color = Color(c.r * 0.86, c.g * 0.8, c.b * 0.72, c.a)     # browner than the fine dust
+
+
+## physicsexampleimportant 3.4-4.5 s: clods and grey pebbles thrown high out of a hard fast carve,
+## arcing out over the outside of the berm (well above and past the fine spray). Thrown even on
+## damp ground (mud flies too); none on grass.
+func _show_debris(sample: Sample, power: float, active: bool) -> void:
+	var on := active and power > DEBRIS_MIN and sample.dirt > 0.3
+	_debris.emitting = on
+	if not on:
+		return
+	var k := smoothstep(DEBRIS_MIN, 0.55, power)
+	var speed := _vel[0].length()
+	var out := sample.direction
+	out.y = 0.0
+	var dir := (out.normalized() * 0.75 + Vector3.UP * 0.8).normalized() if out.length() > 0.01 else Vector3.UP
+	_debris.global_position = sample.point + Vector3.UP * 0.1
+	_debris.direction = dir
+	_debris.initial_velocity_min = lerpf(3.5, 5.0, k) + speed * 0.1
+	_debris.initial_velocity_max = lerpf(6.0, 9.5, k) + speed * 0.18
+	var c := _tint(sample.dirt, 1.0).darkened(0.3 + 0.3 * WeatherGround.wet)
+	_debris.color = c
 
 
 # ---------------------------------------------------------------- takeoff columns
@@ -303,6 +394,40 @@ func _clods() -> CPUParticles3D:
 	e.color_ramp = fade
 	e.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(e)
+	return e
+
+
+## Clods and pebbles: a mix of dark soil lumps and grey stones (per-particle tint), ~1.2 s arcs.
+func _debris_spray() -> CPUParticles3D:
+	var e := _clods()
+	e.amount = 22 if _web else 40
+	e.lifetime = 1.25
+	e.lifetime_randomness = 0.35
+	e.spread = 24.0
+	e.scale_amount_min = 1.1
+	e.scale_amount_max = 2.6
+	var mix := Gradient.new()
+	mix.offsets = PackedFloat32Array([0.0, 0.55, 0.62, 1.0])
+	mix.colors = PackedColorArray([Color(0.75, 0.7, 0.62), Color(1, 1, 1), Color(1.25, 1.3, 1.4), Color(1.5, 1.5, 1.55)])
+	e.color_initial_ramp = mix
+	return e
+
+
+## A heavy landing's cloud: big puffs thrown out all round and up, hanging ~2 s.
+func _land_cloud() -> CPUParticles3D:
+	var e := _emitter(44, true)
+	e.amount = 24 if _web else 44
+	e.explosiveness = 0.9
+	e.lifetime = 2.1
+	e.lifetime_randomness = 0.3
+	e.spread = 80.0
+	e.gravity = Vector3.UP * 0.15
+	e.damping_min = 2.0
+	e.damping_max = 3.2
+	var fade := Gradient.new()
+	fade.offsets = PackedFloat32Array([0.0, 0.08, 0.5, 1.0])
+	fade.colors = PackedColorArray([Color(1, 1, 1, 0.6), Color.WHITE, Color(1, 1, 1, 0.7), Color(1, 1, 1, 0)])
+	e.color_ramp = fade
 	return e
 
 

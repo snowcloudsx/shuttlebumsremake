@@ -2,6 +2,20 @@
 
 ## Not released yet
 
+- **A house to start in.** The game now opens in a house: a living room with a fireplace and TV, a kitchen, a
+  workshop with your bike on its stand, a porch and a yard with a fire pit. Walk around in first or third person
+  (V / D-pad up), run, jump, and sit on the sofa, chairs, stools, bean bag or by the fire. Walk up to your bike to
+  ride, the map board to pick a map, the workbench for the Garage and the computer for Community maps; the TV, lamps
+  and record player switch on and off. Everyone online in the house is in the same room. Esc opens the menu as before
+  (THE HOUSE there takes you back), the pause menu has Go to the house, and Settings > Misc can start you on the
+  main menu instead.
+- **Upstairs, a bedroom and a closet.** Stairs from the living room go up to a hall, a bedroom (lie on the bed,
+  sit at the desk for Community maps) and a walk-in closet with a full-length mirror: change clothes there and
+  you see yourself in it while you pick. The yard is planted with the Forest's own trees and undergrowth.
+- **The workbench is a real workshop.** Your bike sits in a repair stand, and changing something walks you up to
+  it and does the job: pumping the fork, turning a wrench on the shock, squeezing the brake levers, spinning the
+  rear wheel for a new hub, or spraying the paint, with the camera on the part.
+
 In the game already, waiting for the community server update (sharing, account saves) or the map upload:
 
 - **Share movesets online**, and search, like and use other riders' sets.

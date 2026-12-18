@@ -20,6 +20,7 @@ signal custom_map_pressed(folder: String)   # main menu > CUSTOM MAPS > a conver
 signal urban_pressed(city: String)    # the urban spot (urban_spot.gd); "" = the street spot, else a real city (urban_city.gd)
 signal settings_pressed
 signal quit_pressed
+signal house_pressed                   # the house (house.gd); from inside it, back to walking
 
 const ORANGE := Color("#d4743c")       # clay (Loam palette, UiStyle)
 const ROW_W := 360.0
@@ -52,6 +53,7 @@ var _online_req := 0
 
 
 var _school_row: Button
+var _house_row: Button
 const EGG := "jivjibb the goat"         # hidden: click the title five times
 var _egg_clicks := 0
 
@@ -107,6 +109,9 @@ func _ready() -> void:
 	_custom_list.hide()
 	col.add_child(_custom_list)
 	_row("RIDE", func() -> void: ride_pressed.emit())
+	_house_row = _row("THE HOUSE", func() -> void: house_pressed.emit())
+	_house_row.tooltip_text = "Walk around, sit down, see who's there"
+	_house_row.hide()
 	_school_row = _row("TRICK SCHOOL", func() -> void: school_pressed.emit())
 	_school_row.tooltip_text = "Learn every trick, one at a time"
 	_school_row.hide()
@@ -153,6 +158,10 @@ func _ready() -> void:
 func show_school(on: bool) -> void:
 	if _school_row:
 		_school_row.visible = on
+
+
+func show_house() -> void:
+	_house_row.show()
 
 
 ## Select the row last used (or the first) so a controller can carry on.
