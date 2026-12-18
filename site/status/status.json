@@ -6,23 +6,23 @@
   },
   {
    "text": "Commit",
-   "state": "doing"
+   "state": "done"
   },
   {
    "text": "Windows",
-   "state": "todo"
+   "state": "done"
   },
   {
    "text": "Linux",
-   "state": "todo"
+   "state": "done"
   },
   {
    "text": "Mac",
-   "state": "todo"
+   "state": "done"
   },
   {
    "text": "Web",
-   "state": "todo"
+   "state": "done"
   }
  ],
  "log": [
@@ -117,9 +117,13 @@
   {
    "t": 1797633063,
    "text": "Corners and berms feel better: the bike lies under you and holds its speed."
+  },
+  {
+   "t": 1797634554,
+   "text": "Released: Windows, Linux, Mac and the web version."
   }
  ],
- "updated": 1797633063,
- "working": true,
- "now": "Testing the bike, then building every version."
+ "updated": 1797634554,
+ "working": false,
+ "now": "All versions are up."
 }
