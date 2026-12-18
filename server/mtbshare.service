@@ -6,7 +6,7 @@ After=network.target
 User=mtbshare
 WorkingDirectory=/opt/mtbshare
 Environment=ADMIN_TOKEN=CHANGE_ME_TO_A_LONG_RANDOM_STRING
-ExecStart=/usr/bin/python3 /opt/mtbshare/share_server.py --host 127.0.0.1 --port 8787 --db /opt/mtbshare/share.db --behind-proxy
+ExecStart=/opt/mtbshare/venv/bin/python /opt/mtbshare/share_server.py --host 127.0.0.1 --port 8787 --db /opt/mtbshare/share.db --behind-proxy
 Restart=on-failure
 NoNewPrivileges=true
 ProtectSystem=strict

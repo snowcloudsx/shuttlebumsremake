@@ -29,7 +29,7 @@ const PRIVACY := [
 		+ "your friends, race times and what you share. Your outfit, level and XP can be saved to it too. No email or real name is asked for."],
 	["Riding online", "While you ride online, other riders see your rider name, look, position and chat messages."],
 	["Anonymous stats", "How long you play, what you spend it on, which maps and options, and keyboard or controller, with a random number "
-		+ "for this install. Not your name, account, chat or IP address. Turn it off: Settings > Online > Share anonymous stats."],
+		+ "for this install. Not your name, account, chat or IP address. Turn it off: Settings > Online > Anonymous stats."],
 	["Server logs", "Like any website, the server's log has the IP address of each connection. It's used to limit abuse and fix problems."],
 	["Never", "Your data isn't sold and there are no ads."],
 	["Riders and maps you don't want to see", "Press Report on a shared map, look or moveset to flag it. In chat, /mute <name> hides a rider's messages."],

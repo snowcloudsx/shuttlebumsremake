@@ -244,6 +244,7 @@ const SLIDE_MIN_SPEED := 6.0    # m/s
 const SLIDE_RETURN := 1.1       # /s: how fast the slide fades once you let go (~0.9 s)
 const SLIDE_LAY_RATE := 2.0    # rad/s the bike is laid down into a shlarp (normal turn-in: LEAN_IN_RATE)
 const SLIDE_LIFT_RATE := 0.8    # rad/s the bike is lifted back up out of a shlarp (normal lean: LEAN_IN_RATE)
+const LEAN_EASE_ACCEL := 30.0    # rad/s^2: how fast the lean speeds up / slows down (0 = old dead start/stop)
 const LEAN_IN_RATE := 4.4       # rad/s the asked-for lean moves (user: ~30% quicker than 3.4; was 5.0, 3.4, 2.0)
 ## Turn-in assist (user: "make the turning faster"): a yaw torque about the ground normal that
 ## brings the turn rate up to what the asked-for lean will hold (g tan(lean) / v), while the
@@ -536,6 +537,7 @@ var is_crashed := false
 var steer := 0.0
 var lean := 0.0
 var lean_target := 0.0
+var _lean_vel := 0.0       # rad/s the asked-for lean is moving at (eased)
 ## 0..1: how far into a "shlarp" (day2 videos): steer + body lean (arrows) into the turn at speed lays the
 ## bike past the tyres' grip (up to SLIDE_LEAN), the rear steps out and scrubs speed; let go and
 ## it stands back up. Read by the body pose / dust.
@@ -945,7 +947,23 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		# laying it down into a shlarp: at the pre-Dec-11 rate. The nimble turn-in rate dropped it
 		# so fast both tyres left the ground and it fell over (shlarp_flat)
 		lean_rate_max = minf(lean_rate_max, SLIDE_LAY_RATE)
-	lean_target = move_toward(lean_target, steer_cmd * max_lean, dt * lean_rate_max)
+	var lean_want := steer_cmd * max_lean
+	if legacy_turning or slide > 0.0 or want_slide or LEAN_EASE_ACCEL <= 0.0:
+		lean_target = move_toward(lean_target, lean_want, dt * lean_rate_max)
+		_lean_vel = 0.0
+	else:
+		# eased in and out (same top rate): it speeds up into the lean and slows into the held
+		# angle instead of starting and stopping dead. (A dead start at full rate, with full key
+		# steering, whipped the bike over so hard the tyres went light and the lean stuttered.)
+		var to_go := lean_want - lean_target
+		var v_goal := signf(to_go) * minf(sqrt(2.0 * LEAN_EASE_ACCEL * absf(to_go)), lean_rate_max)
+		_lean_vel = move_toward(_lean_vel, v_goal, LEAN_EASE_ACCEL * dt)
+		var step := _lean_vel * dt
+		if absf(step) >= absf(to_go) and signf(step) == signf(to_go):
+			lean_target = lean_want
+			_lean_vel = v_goal if absf(to_go) > 0.0001 else 0.0
+		else:
+			lean_target += step
 	# laid over relative to the ground, the fork's steer turns the bike less along the ground
 	# (by ~cos of that lean): steer more to match, or the bike leans a lot but turns wide
 	# (user: "leaning a lot in the berms but not turning as much as I should")
@@ -2410,6 +2428,7 @@ func reset_to(xf: Transform3D, initial_velocity := Vector3.ZERO) -> void:
 	landing_bottomed = false
 	_omega = [0.0, 0.0]
 	lean_target = 0.0
+	_lean_vel = 0.0
 	load_t = 0.0
 	_upside_t = 0.0
 	_pop_was = false

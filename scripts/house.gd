@@ -3,13 +3,23 @@ extends Node3D
 ## The house: where the game starts. A living room, kitchen, workshop with your bike in a work stand,
 ## upstairs a bedroom and a walk-in closet, a porch and a yard with a fire pit, far off the map (like urban_spot.gd). You walk around in it
 ## (walker.gd), sit down on anything made for it, and use the things in it: the bike (go riding),
-## the map board, the workbench (Garage), the computer (Community), the TV, the record player and
+## the map board (house_map_picker.gd), the workbench (Garage), the computer (house_desktop.gd), the TV
+## (your clips, house_tv.gd), the fridge, tap, stove and fires (house_props.gd), the record player and
 ## the lamps. Everyone in the house online shares one multiplayer room (KEY).
 ##
 ## What it looks like is in house_build.gd (built in code with house_kit.gd); what you bump into is
 ## a separate set of plain boxes. Main owns what the things do: it listens to `used`.
 
-signal used(what: String)          # ride / maps / garage / community
+signal used(what: String)          # ride / maps / garage / closet / computer
+
+## The photographed sky over the house (Poly Haven "Alps Field", CC0): 2k on desktop, 1k on the web.
+## Sun at (u, v) in the panorama and its sky's average luminance, measured once from the file.
+static func sky() -> Dictionary:
+	var big := "res://assets/realworld/sky_alps_field.hdr"
+	var path := big if ResourceLoader.exists(big) else "res://assets/house/sky_alps_field_1k.hdr"
+	if not ResourceLoader.exists(path):
+		return {}
+	return {"tex": load(path), "u": 0.5996, "v": 0.2656, "lum": 0.305}
 
 const ORIGIN := Vector3(0, 0, -3000)
 const KEY := "sig-10a3000000000001"       # the multiplayer room (the relay takes any sig- key)
@@ -67,6 +77,10 @@ var _captured := false
 var _hint_t := 0.0
 var _hint_mode := -1
 var _time := 0.0
+var _cow_anims: Array[AnimationPlayer] = []
+var tv: HouseTV
+var props: HouseProps
+var _cow_walk: Array[Dictionary] = []
 
 
 func build() -> void:
@@ -79,6 +93,13 @@ func build() -> void:
 	walker.collision_mask = 1 | SMALL
 	walker.stepped.connect(_on_step)
 	_build_mirror()
+	_cows()
+	props = HouseProps.new(self)
+	props.build()
+	tv = HouseTV.new()
+	tv.name = "TV"
+	tv.house = self
+	add_child(tv)
 	_build_ui()
 	process_mode = Node.PROCESS_MODE_PAUSABLE
 	hide()
@@ -86,7 +107,63 @@ func build() -> void:
 	_ui.hide()
 
 
+# ---------------------------------------------------------------- cows
+
+const COW := "res://assets/house/cow.fbx"      # Quaternius "Farm Animals" (CC0), animated
+const COW_SCALE := 0.27                         # its 9 m to a cow's 2.4 m
+
+## Cows out on the meadow, some black-and-white, some Swiss brown: most stand chewing (Idle,
+## each at its own point in the loop), two wander slowly round a loop.
+func _cows() -> void:
+	if not ResourceLoader.exists(COW):
+		return
+	var scene: PackedScene = load(COW)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 77
+	var brown: StandardMaterial3D
+	var lawn := HouseBuild.LAWN
+	for e: Array in [[18.0, 30.0, 30.0], [24.0, 34.0, 200.0], [-26.0, 28.0, 80.0], [30.0, 12.0, -40.0],
+			[-30.0, -18.0, 120.0], [-22.0, -24.0, 15.0], [12.0, -28.0, 250.0], [40.0, 40.0, 140.0],
+			[-36.0, 8.0, 0.0, 9.0], [26.0, -14.0, 0.0, 7.0]]:
+		var cow: Node3D = scene.instantiate()
+		cow.scale = Vector3.ONE * COW_SCALE * rng.randf_range(0.92, 1.06)
+		cow.position = Vector3(e[0], lawn + HouseBuild.ground(e[0], e[1]), e[1])
+		cow.rotation.y = deg_to_rad(e[2])
+		add_child(cow)
+		if rng.randf() < 0.5:
+			for mi in cow.find_children("*", "MeshInstance3D", true, false):
+				var m := mi as MeshInstance3D
+				if brown == null:
+					brown = (m.mesh.surface_get_material(0) as StandardMaterial3D).duplicate()
+					brown.albedo_color = Color("#7a4a2c")
+				m.set_surface_override_material(0, brown)
+		var ap: AnimationPlayer = cow.find_child("AnimationPlayer", true, false)
+		if ap == null:
+			continue
+		var walk := e.size() > 3
+		var anim := "Armature|WalkSlow" if walk else "Armature|Idle"
+		if ap.has_animation(anim):
+			ap.get_animation(anim).loop_mode = Animation.LOOP_LINEAR
+			ap.play(anim)
+			ap.seek(rng.randf() * ap.current_animation_length, true)
+			ap.speed_scale = rng.randf_range(0.8, 1.1)
+		ap.active = false
+		_cow_anims.append(ap)
+		if walk:
+			var r: float = e[3]
+			_cow_walk.append({"n": cow, "o": Vector3(e[0], lawn, e[1]), "r": r, "a": rng.randf() * TAU,
+				"w": 0.45 / r * (1.0 if rng.randf() < 0.5 else -1.0)})
+
+
 # ---------------------------------------------------------------- things you can switch
+
+## You're downstairs and near enough the TV to see it (else it isn't filmed: a second 3D view costs).
+func _tv_near() -> bool:
+	if get_viewport().get_camera_3d() != walker.cam:
+		return false                          # (the clip editor or a menu's camera: the puppet would be in its shot)
+	var l := to_local(walker.global_position)
+	return l.y < 2.0 and l.distance_to(Vector3(-6.45, 1.1, 1.8)) < HouseTV.NEAR
+
 
 func toggle_lamps() -> void:
 	_lamps_on = not _lamps_on
@@ -96,7 +173,13 @@ func toggle_lamps() -> void:
 
 
 func toggle_tv() -> void:
+	# showing your clips: the next one, and off after the last
+	if _tv_on and tv.has_clips():
+		if tv.next():
+			return
 	_tv_on = not _tv_on
+	if _tv_on and tv.has_clips():
+		tv.next()
 	if tv_mat:
 		tv_mat.albedo_color = Color.WHITE if _tv_on else Color(0.015, 0.015, 0.02)
 	if tv_light:
@@ -213,9 +296,27 @@ func roofed(p: Vector3) -> bool:
 
 
 func _process(dt: float) -> void:
+	if _cow_anims.size() > 0 and _cow_anims[0].active != active:
+		for ap in _cow_anims:
+			ap.active = active                   # (no cows chewing while you're out riding)
 	if not active:
+		if tv:
+			tv.pause()
+		if props:
+			props.leave()
 		return
 	_time += dt
+	props.update(dt)
+	for c: Dictionary in _cow_walk:              # the two that wander: slowly round a loop
+		c["a"] = float(c["a"]) + dt * float(c["w"])
+		var o: Vector3 = c["o"]
+		var r: float = c["r"]
+		var a := float(c["a"])
+		var n: Node3D = c["n"]
+		var cp := o + Vector3(cos(a), 0, sin(a)) * r
+		cp.y = HouseBuild.LAWN + HouseBuild.ground(cp.x, cp.z)
+		n.position = cp
+		n.rotation.y = -a + (PI if float(c["w"]) > 0.0 else 0.0)
 	if walker.global_position.y < ORIGIN.y - 6.0:          # (shouldn't happen; never leave you falling)
 		enter(false)
 	for i in fires.size():
@@ -226,7 +327,13 @@ func _process(dt: float) -> void:
 		for j in fl.size():
 			var s := 0.78 + 0.22 * sin(_time * (6.0 + j * 1.3) + j * 2.1) + 0.10 * sin(_time * 17.0 + j)
 			(fl[j] as Node3D).scale = Vector3(1.0 + 0.12 * sin(_time * 8.0 + j), s, 1.0)
-	if _tv_on and tv_mat and tv_pics.size() > 1:          # the TV goes through the maps
+	if _tv_on and tv_mat and tv.has_clips():                # your saved clips, when you're near enough to see
+		tv_mat.albedo_texture = tv.texture()
+		tv_mat.albedo_color = Color.WHITE
+		tv.play(dt, _tv_near())
+	else:
+		tv.pause()
+	if not tv.has_clips() and _tv_on and tv_mat and tv_pics.size() > 1:    # else the TV goes through the maps
 		_tv_t += dt
 		tv_mat.albedo_texture = tv_pics[int(_tv_t / 7.0) % tv_pics.size()]
 		var part := fmod(_tv_t, 7.0)
@@ -596,16 +703,19 @@ func _plant_trees() -> void:
 	rng.seed = 21
 	var lawn := HouseBuild.LAWN
 	var spots := []                       # [foot, height, seed, spruce]
-	for i in 72:
-		var a := TAU * i / 72.0 + rng.randf() * 0.06
-		var r := rng.randf()
-		var p := Vector3(cos(a) * (19.5 + r * 24.0), lawn, 4.0 + sin(a) * (20.5 + r * 24.0))
-		var h := rng.randf_range(8.0, 15.0)
-		var sd := rng.randi() & 0xFFFFFF
-		var spruce := rng.randf() < 0.3
+	# groves of spruce out on the meadow (gaps between, so the mountains show), a few lone ones
+	for g: Array in [[-30.0, -20.0, 9], [34.0, 22.0, 7], [-58.0, 30.0, 12], [62.0, -10.0, 10], [10.0, -48.0, 8], [-20.0, 72.0, 9], [75.0, 55.0, 8]]:
+		for i in int(g[2]):
+			var p := Vector3(float(g[0]) + rng.randf_range(-7.0, 7.0), lawn, float(g[1]) + rng.randf_range(-7.0, 7.0))
+			p.y += HouseBuild.ground(p.x, p.z) - 0.3
+			spots.append([p, rng.randf_range(10.0, 18.0), rng.randi() & 0xFFFFFF, true])
+	for i in 10:
+		var a := rng.randf() * TAU
+		var p := Vector3(cos(a), 0, sin(a)) * rng.randf_range(22.0, 60.0) + Vector3(0, lawn, 4.0)
 		if absf(p.x - 4.4) < 3.2 and p.z > 0.0:
 			continue                          # (the drive)
-		spots.append([p, h, sd, spruce])
+		p.y += HouseBuild.ground(p.x, p.z) - 0.3
+		spots.append([p, rng.randf_range(7.0, 13.0), rng.randi() & 0xFFFFFF, true])
 	var inside: Array[Vector3] = [Vector3(-11.6, lawn, -8.4), Vector3(11.4, lawn, -8.6), Vector3(-11.8, lawn, 16.6), Vector3(9.8, lawn, 16.9)]
 	for p in inside:
 		spots.append([p, rng.randf_range(6.0, 9.0), rng.randi() & 0xFFFFFF, false])
@@ -634,29 +744,32 @@ func _plant_trees() -> void:
 			var mi := MeshInstance3D.new()
 			mi.mesh = g.mesh(Trees.material())
 			_trees.add_child(mi)
-	# ferns and bushes along the fence, inside
-	var shrubs := TrailRocks.Geo.new()
-	shrubs.collide = false
-	for i in 90:
-		var side := i % 4
-		var t := rng.randf()
-		var inset := rng.randf_range(0.5, 1.6)
-		var p := [Vector3(lerpf(-13.6, 13.6, t), lawn, -11.0 + inset), Vector3(13.8 - inset, lawn, lerpf(-10.6, 18.6, t)),
-			Vector3(lerpf(-13.6, 13.6, t), lawn, 19.0 - inset), Vector3(-13.8 + inset, lawn, lerpf(-10.6, 18.6, t))][side] as Vector3
-		if absf(p.x - 4.4) < 2.4 and p.z > 15.0:
-			continue
-		if rng.randf() < 0.6:
-			Undergrowth.fern(shrubs, rng, p, rng.randf_range(0.5, 0.95))
-		else:
-			TrailGround.bush(shrubs, rng, p, rng.randf_range(0.5, 0.9))
-	var sm := StandardMaterial3D.new()
-	sm.vertex_color_use_as_albedo = true
-	sm.vertex_color_is_srgb = true
-	sm.roughness = 0.95
-	sm.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var smi := MeshInstance3D.new()
-	smi.mesh = shrubs.mesh(sm)
-	_trees.add_child(smi)
+	if rich == 1:
+		_grass(rng)
+	else:
+		# ferns and bushes along the fence, inside
+		var shrubs := TrailRocks.Geo.new()
+		shrubs.collide = false
+		for i in 90:
+			var side := i % 4
+			var t := rng.randf()
+			var inset := rng.randf_range(0.5, 1.6)
+			var p := [Vector3(lerpf(-13.6, 13.6, t), lawn, -11.0 + inset), Vector3(13.8 - inset, lawn, lerpf(-10.6, 18.6, t)),
+				Vector3(lerpf(-13.6, 13.6, t), lawn, 19.0 - inset), Vector3(-13.8 + inset, lawn, lerpf(-10.6, 18.6, t))][side] as Vector3
+			if absf(p.x - 4.4) < 2.4 and p.z > 15.0:
+				continue
+			if rng.randf() < 0.6:
+				Undergrowth.fern(shrubs, rng, p, rng.randf_range(0.5, 0.95))
+			else:
+				TrailGround.bush(shrubs, rng, p, rng.randf_range(0.5, 0.9))
+		var sm := StandardMaterial3D.new()
+		sm.vertex_color_use_as_albedo = true
+		sm.vertex_color_is_srgb = true
+		sm.roughness = 0.95
+		sm.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var smi := MeshInstance3D.new()
+		smi.mesh = shrubs.mesh(sm)
+		_trees.add_child(smi)
 	# the trunks in the yard are solid
 	var body := StaticBody3D.new()
 	body.collision_layer = 1
@@ -670,6 +783,44 @@ func _plant_trees() -> void:
 		cs.position = p + Vector3(0, 2.0, 0)
 		body.add_child(cs)
 	_trees.add_child(body)
+
+
+## Realistic / Real life: a light row of ferns, weeds and grass along the inside of the fence, from
+## the Forest's photo cards (ForestPlants). In squares, each hidden past its own range.
+func _grass(rng: RandomNumberGenerator) -> void:
+	const SQ := 16.0
+	var lawn := HouseBuild.LAWN
+	var chunks := {}
+	const STEP := 0.6
+	for j in int(30.0 / STEP):
+		for i in int(28.0 / STEP):
+			var x := -14.0 + (i + rng.randf()) * STEP
+			var z := -11.0 + (j + rng.randf()) * STEP
+			var r1 := rng.randf()
+			var r2 := rng.randf()
+			if not (absf(x) > 12.4 or z < -9.4 or z > 17.4) or r1 > 0.17:
+				continue                                  # (only the band along the fence, and thinly)
+			if absf(x - 4.4) < 1.9 and z > 5.0:
+				continue                                  # (the drive)
+			var pick := rng.randf()
+			var cell := ForestPlants.FERN if pick < 0.35 else (ForestPlants.LEAFY if pick < 0.5 else ForestPlants.GREEN_GRASS)
+			var size := lerpf(0.35, 0.75, rng.randf())
+			var w := size * 1.25
+			var key := Vector2i(floori(x / SQ), floori(z / SQ))
+			if not chunks.has(key):
+				chunks[key] = [[] as Array[Transform3D], PackedColorArray(), PackedColorArray()]
+			chunks[key][0].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(w, size * 0.9 * 1.25, w)), Vector3(x, lawn - 0.02, z)))
+			chunks[key][1].append(Color(0.95, 1.0, 0.85) * lerpf(0.8, 1.1, r2))
+			chunks[key][2].append(Color(cell.position.x, cell.position.y, cell.size.x, cell.size.y))
+	for key: Vector2i in chunks:
+		var e: Array = chunks[key]
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = ForestPlants.multimesh(ForestPlants.cards(), e[0], e[1], e[2])
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visibility_range_end = 70.0
+		mi.visibility_range_end_margin = 10.0
+		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		_trees.add_child(mi)
 
 
 # ---------------------------------------------------------------- the work stand
@@ -706,6 +857,15 @@ func stand_bike(b: Bike) -> Transform3D:
 
 ## The Garage opened at the workbench ("shop": you work on the real bike in its stand) or at the
 ## closet mirror ("closet": you try clothes on). Garage asks where to look and says what changed.
+## Puts you somewhere in the house at once (the computer's apps: the closet's mirror, the bike).
+func place_walker(local: Vector3) -> void:
+	if walker.sitting():
+		walker.seat = {}
+		walker.sit_k = 0.0
+	walker.velocity = Vector3.ZERO
+	walker.global_position = to_global(local + Vector3(0, 0.05, 0))
+
+
 func stage_begin(mode: String) -> void:
 	_stage = mode
 	if walker.sitting():

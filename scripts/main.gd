@@ -1016,6 +1016,7 @@ func _apply_settings() -> void:
 	HeadCam.fisheye = float(s.get("fisheye", HeadCam.FISHEYE))
 	HeadCam.gopro_up = float(s.get("gopro_angle", HeadCam.GOPRO_UP))
 	HeadCam.look_mode = int(s.get("head_look", 1))
+	Bike.TireDust.enabled = bool(s.get("dust", true))
 	Bike.TireDust.roost_enabled = bool(s.get("dust_roost", true))
 	if int(s.get("cam_mode", 0)) != cam.mode:
 		cam.set_mode(int(s.get("cam_mode", 0)))
@@ -1271,6 +1272,8 @@ func _place_bike(xf: Transform3D, velocity: Vector3) -> void:
 # ------------------------------------------------------------------ the house
 
 var house: House               # null in tests and replay renders
+var map_picker: HouseMapPicker  # the house's map board (made the first time it's used)
+var desktop: HouseDesktop      # the bedroom computer (likewise)
 
 
 func in_house() -> bool:
@@ -1297,11 +1300,13 @@ func _enter_house(by_bike := false) -> void:
 	hud.on_foot = true
 	hud._set_ride_hud(false)
 	house.walker.touch = touch.visible
+	house.tv.refresh(map_name)          # your saved clips on this map, on the TV
 	house.enter(by_bike)
 	net.place = {"key": House.KEY, "name": "The house", "id": 0}
 	net.walker = house.walker
 	net.refresh_map()
 	weather.afoot = true
+	weather.house_sky = House.sky()          # the Alps over the house
 	_apply_graphics()
 
 
@@ -1318,6 +1323,7 @@ func _leave_house() -> void:
 	net.walker = null
 	net.refresh_map()
 	weather.afoot = false
+	weather.house_sky = {}
 	weather.covered = false
 	ambience.indoors = 0.0
 	_apply_graphics()
@@ -1333,6 +1339,7 @@ func _house_frame() -> void:
 		return
 	house.walker.touch = touch.visible
 	var on := hud.visible and not hud.is_menu_open() and not community.visible and not train_menu.visible \
+		and not (map_picker != null and map_picker.visible) and not (desktop != null and desktop.visible) \
 		and not net_hud.typing and not get_tree().paused
 	if house.set_control(on):
 		_show_main_menu()              # Esc in a browser: it lets go of the mouse and keeps the key
@@ -1344,14 +1351,53 @@ func _use_in_house(what: String) -> void:
 			WeatherFx.wash()
 			_start_ride(false)
 		"maps":
-			_show_main_menu()
-			hud.show_maps()
+			if map_picker == null:
+				map_picker = HouseMapPicker.new()
+				add_child(map_picker)
+				map_picker.ride_here.connect(_use_in_house.bind("ride"))
+				map_picker.more_maps.connect(func() -> void:
+					_show_main_menu()
+					hud.show_maps())
+			map_picker.open()
 		"garage", "closet":
 			_touch_was_visible = touch.visible
 			touch.hide()
 			hud.open_garage_from_house("shop" if what == "garage" else "closet", house)
 		"community":
 			hud.community_requested.emit("maps")
+		"computer":
+			if desktop == null:
+				desktop = HouseDesktop.new()
+				add_child(desktop)
+				desktop.app.connect(_desktop_app)
+			desktop.open()
+
+
+## The computer's apps: each opens the game's own screen for it.
+func _desktop_app(what: String) -> void:
+	if what.begins_with("clip:"):
+		_touch_was_visible = touch.visible
+		touch.hide()
+		hud.hide()
+		replay.open_saved(what.substr(5), ragdoll)
+		return
+	match what:
+		"builder":
+			_enter_build()
+		"community", "multiplayer", "profile":
+			hud.community_requested.emit("maps" if what == "community" else what)
+		"outfits":
+			house.place_walker(house.mirror.get("stand", Vector3.ZERO))    # (to the mirror: the closet frames you there)
+			_use_in_house("closet")
+			if hud._garage:
+				hud._garage._show_tab(Garage.OUTFITS)
+		"garage":
+			house.place_walker(House.BIKE_AT + Vector3(-1.3, 0, 0))
+			_use_in_house("garage")
+		"maps":
+			_use_in_house("maps")
+		"radio":
+			house.toggle_radio()
 
 
 # ------------------------------------------------------------------ main menu
@@ -1411,7 +1457,10 @@ func _watch_replay() -> void:
 
 
 func _return_from_replay() -> void:
-	cam.make_current()
+	if in_house():
+		house.walker.cam.make_current()      # (a clip opened from the computer: back at the desk)
+	else:
+		cam.make_current()
 	hud.show()
 	touch.visible = _touch_was_visible
 	hud.focus_replay()

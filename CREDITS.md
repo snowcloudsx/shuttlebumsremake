@@ -75,6 +75,10 @@
 - **Forest map plants and sand**: the leaf cards in `assets/forest/foliage.png` are cut from the
   [Poly Haven](https://polyhaven.com/) scans pine_tree_01, fern_02, shrub_03, shrub_04 and
   grass_medium_01 (`tools/forest_atlas.py`), and the ground is forrest_sand_01. All CC0.
+- **Cows** at the house: "Cow" from [Farm Animals](https://opengameart.org/content/lowpoly-animated-farm-animal-pack)
+  by [Quaternius](https://quaternius.com/), [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+- **The house sky**: [Alps Field](https://polyhaven.com/a/alps_field) from [Poly Haven](https://polyhaven.com/),
+  [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain).
 - **Skies** for the Real life graphics style: HDRI panoramas from [Poly Haven](https://polyhaven.com/),
   [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain):
   [Kloofendal 43d Clear (Pure Sky)](https://polyhaven.com/a/kloofendal_43d_clear_puresky),

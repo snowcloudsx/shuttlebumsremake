@@ -1135,7 +1135,7 @@ func _build_bike() -> void:
 	_section("PARTS")
 	var hubs: Array = FreehubSynth.PROFILES.map(func(p: Dictionary) -> String: return str(p.name))
 	_choice("Rear hub", "hub", hubs, false, false)
-	_list.add_child(_wrap("High engagement: the loud, high-pitched buzz. Recorded BMX freewheel: a real hub recording."))
+	_list.add_child(_wrap("Fart hub: the loud, high-pitched buzz. Recorded BMX freewheel: a real hub recording."))
 	_build_brakes()
 	_build_suspension()
 

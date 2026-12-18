@@ -100,6 +100,69 @@ func _material(tex: Texture2D, per_m: float, rough: float, metal := 0.0) -> Stan
 	return m
 
 
+## The yard's ground: photographed grass (Poly Haven, as Real life's) at two scales so it doesn't
+## tile, its colour steered by the vertex colours (lush and dry patches, the mown yard) relative to
+## the photo's own average; the browser (no photos) gets the plain textured grass instead.
+const MEADOW_SHADER := """
+shader_type spatial;
+render_mode diffuse_burley;
+uniform sampler2D tex : source_color, filter_linear_mipmap_anisotropic;
+uniform sampler2D nor : hint_normal, filter_linear_mipmap_anisotropic;
+uniform vec3 avg = vec3(0.3);
+varying vec3 wp;
+
+void vertex() {
+	wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+	vec2 a = wp.xz / 3.2;
+	vec2 b = mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8)) * wp.xz / 11.0;
+	float m = 0.5 + 0.35 * sin(wp.x * 0.07 + 1.0) * sin(wp.z * 0.05);
+	vec3 t = mix(texture(tex, a).rgb, texture(tex, b).rgb, m);
+	// the photo's detail (its light and dark), the colour mostly from the vertex colours
+	vec3 lw = vec3(0.2126, 0.7152, 0.0722);
+	vec3 detail = mix(t / avg, vec3(dot(t, lw) / dot(avg, lw)), 0.65);
+	ALBEDO = COLOR.rgb * detail;
+	NORMAL_MAP = mix(texture(nor, a), texture(nor, b), m).rgb;
+	NORMAL_MAP_DEPTH = 0.8;
+	ROUGHNESS = 0.95;
+	SPECULAR = 0.25;
+}
+"""
+
+
+func _meadow_material() -> Material:
+	if not Graphics.has_photos():
+		return _mats["grass"]
+	var img: Image = (load(Graphics.REAL_DIR + "grass_ground_diff.jpg") as Texture2D).get_image()
+	img.decompress()
+	img.resize(1, 1, Image.INTERPOLATE_BILINEAR)
+	var c := img.get_pixel(0, 0)
+	var sh := Shader.new()
+	sh.code = MEADOW_SHADER
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	m.set_shader_parameter("tex", load(Graphics.REAL_DIR + "grass_ground_diff.jpg"))
+	m.set_shader_parameter("nor", load(Graphics.REAL_DIR + "grass_ground_nor.jpg"))
+	m.set_shader_parameter("avg", Vector3(c.r, c.g, c.b))
+	return m
+
+
+## A photo texture laid on from above and the sides (rock, gravel), tinted `col`; without the
+## photos it's that colour on the speckled paint.
+func _photo(diff: String, nor: String, per_m: float, col: Color, rough: float) -> StandardMaterial3D:
+	var m := _material(UrbanSpot._noise_texture(0.10) if not Graphics.has_photos() else Graphics.real_more(diff), per_m, rough)
+	if not Graphics.has_photos():
+		m.uv1_scale = Vector3.ONE * 0.5
+		m.albedo_color = col
+		return m
+	m.albedo_color = col
+	m.normal_enabled = true
+	m.normal_texture = Graphics.real_more(nor)
+	return m
+
+
 func _make_materials() -> void:
 	var speck := UrbanSpot._noise_texture(0.10)
 	var weave := UrbanSpot._noise_texture(0.22)
@@ -118,9 +181,14 @@ func _make_materials() -> void:
 		"plain": _material(null, 1.0, 0.75),
 		"metal": _material(null, 1.0, 0.4, 0.7),
 		"grass": _material(weave, 0.35, 1.0),
+		"rock": _photo("rock", "rock_n", 0.45, Color("#a39d93") if not Graphics.has_photos() else Color(1.05, 1.02, 0.98), 0.9),
+		"gravel": _photo("sand", "sand_n", 0.4, Color("#a59b88") if not Graphics.has_photos() else Color(0.92, 0.93, 0.95), 0.95),
+		"timber": _photo("bark", "bark_n", 1.1, Color("#7a5a3c") if not Graphics.has_photos() else Color(0.95, 0.85, 0.75), 0.85),
 		"glow": glow,
 		"glass": glass,
 	}
+	(_mats["fabric"] as StandardMaterial3D).metallic_specular = 0.12      # (cloth: matte)
+	_mats["meadow"] = _meadow_material()
 	house.mats = _mats
 
 
@@ -504,14 +572,8 @@ func _kitchen(k: HouseKit) -> void:
 			k.box("wood", Vector3(e[0] + s * e[1], 1.95, -0.037), Vector3(e[1] * 0.48, 0.62, 0.016), front.lightened(0.07))
 		k.solid(Vector3(e[0], 1.95, 0.14), Vector3(e[1], 0.66, 0.36))
 	k.solid(Vector3(0, 0.46, 0), Vector3(5.66, 0.92, 0.68))
-	# fridge
+	# fridge (HouseProps builds it, its door opens); you bump into its box
 	k.xf = at(-0.76, -4.56, 180)
-	k.rbox("metal", Vector3(0, 0.95, 0), Vector3(0.74, 1.86, 0.68), 0.03, Color("#c8c4b8"))
-	k.box("plain", Vector3(0, 1.28, -0.342), Vector3(0.70, 0.008, 0.004), DARK)
-	for y: float in [1.05, 1.5]:
-		k.cyl("metal", Vector3(-0.30, y - 0.14, -0.37), Vector3(-0.30, y + 0.14, -0.37), 0.011, 0.011, STEEL, 8)
-	for e: Array in [[0.1, 1.55, "#d9b36a"], [0.2, 1.42, "#7d2f27"], [-0.05, 1.45, "#3c6e71"]]:
-		k.box("plain", Vector3(e[0], e[1], -0.343), Vector3(0.075, 0.095, 0.004), Color(String(e[2])), Basis(Vector3.BACK, e[0]))
 	k.solid(Vector3(0, 0.95, 0), Vector3(0.76, 1.9, 0.70))
 	# island, with a bowl of fruit
 	k.xf = at(-4.2, -2.35, 180)
@@ -647,7 +709,7 @@ func _bed(u: HouseKit, us: HouseKit) -> void:
 	u.xf = Transform3D()
 	for z: float in [-3.25, -3.95]:
 		_seat(-2.43, z, -90, 0.56, "Sit on the bed", {"floor": F, "recline": 6.0})
-	_seat(-3.0, -3.8, 180, 0.57, "Lie down", {"floor": F, "recline": 80.0, "foot": 0.47, "reach": 0.95,
+	_seat(-3.0, -3.8, 180, 0.57, "Lie down", {"floor": F, "recline": 80.0, "foot": 0.47, "reach": 0.95, "lie": true,
 		"exits": [Vector3(-1.15, 0, -0.1), Vector3(1.15, 0, -0.1), Vector3(0, 0, -1.6)], "aim": Vector3(0, 0, -0.75),
 		"from": Vector3(0, 0, -1.5)})
 	# a bedside table either side, a lamp on the left one
@@ -690,7 +752,7 @@ func _bedroom(u: HouseKit, us: HouseKit) -> void:
 	u.solid(Vector3(0, 1.07, 0.16), Vector3(0.74, 0.44, 0.06))
 	u.xf = Transform3D()
 	_seat(-1.86, -2.1, -90, 0.48, "Sit at the computer", {"floor": F, "recline": 8.0, "reach": 0.34,
-		"use": "community", "label_use": "Community maps", "from": Vector3(0, 0, 0.8)})
+		"use": "computer", "label_use": "Use the computer", "from": Vector3(0, 0, 0.8)})
 	_desk_chair(us, at(-1.86, -2.1, -90, F))
 	# an armchair by the west window
 	_armchair(u, at(-6.3, -1.8, -90, F), Color("#7b4b6b"))
@@ -727,16 +789,20 @@ func _closet(u: HouseKit, us: HouseKit) -> void:
 	u.cyl("metal", Vector3(-6.62, F + 1.82, 1.25), Vector3(-6.62, F + 1.82, 4.75), 0.014, 0.014, STEEL, 8)
 	for z: float in [1.25, 4.75]:
 		u.cyl("metal", Vector3(-6.92, F + 1.82, z), Vector3(-6.62, F + 1.82, z), 0.012, 0.012, STEEL, 6)
+	# real clothes on hangers: tees, jerseys, hoodies, jackets, jeans (HouseKit.garment), facing along the rail
+	var kinds := ["tee", "long", "hoodie", "jacket", "tee", "jeans", "long", "hoodie"]
 	var z := 1.45
+	var gi := 0
 	while z < 4.6:
-		var long := rng.randf() < 0.3
+		var kind: String = kinds[(gi * 5 + rng.randi_range(0, 2)) % kinds.size()]
 		var c := cloth[rng.randi() % cloth.size()]
-		var l := 1.05 if long else 0.72
-		var b := Basis(Vector3.UP, rng.randf_range(-0.12, 0.12))
-		u.cyl("metal", Vector3(-6.62, F + 1.84, z), Vector3(-6.62, F + 1.76, z), 0.006, 0.006, STEEL, 5)
-		u.box("metal", Vector3(-6.62, F + 1.74, z), Vector3(0.42, 0.02, 0.012), DARK, b)
-		u.rbox("fabric", Vector3(-6.62, F + 1.74 - l * 0.5, z), Vector3(0.48 if not long else 0.44, l, 0.05), 0.02, c, b)
-		z += rng.randf_range(0.11, 0.17)
+		var trim := cloth[rng.randi() % cloth.size()] if kind == "long" else c.darkened(0.25)
+		if kind == "jeans":
+			c = [Color("#2f4a6b"), Color("#3b5577"), Color("#22252b"), Color("#6b6355")][rng.randi() % 4]
+		var b := Basis(Vector3.UP, rng.randf_range(-0.12, 0.12))      # (width out from the wall, like on a real rail)
+		u.garment(kind, Vector3(-6.62, F + 1.835, z), b, c, trim)
+		z += rng.randf_range(0.10, 0.15) + (0.04 if kind == "hoodie" or kind == "jacket" else 0.0)
+		gi += 1
 	u.solid(Vector3(-6.62, F + 1.0, 3.0), Vector3(0.62, 2.0, 3.7))
 	# shelves along the front wall: folded clothes, shoes below, helmets on top
 	u.xf = at(-4.8, 4.71, 180, F)
@@ -932,7 +998,7 @@ func _porch(k: HouseKit) -> void:
 	k.box("paint", Vector3(4.4, LAWN * 0.5 - 0.05, 5.08 + out * 0.5), Vector3(3.3, 0.1, Vector2(out, LAWN).length()),
 		CONCRETE.darkened(0.05), Basis(Vector3.RIGHT, atan2(-LAWN, out)))
 	_ramp(k, Vector3(4.4, 0, 5.08), 3.3, out)
-	k.box("paint", Vector3(4.4, LAWN - 0.035, 12.8), Vector3(3.3, 0.1, 12.2), Color("#7d7262"))
+	k.box("gravel", Vector3(4.4, LAWN - 0.035, 12.8), Vector3(3.3, 0.1, 12.2), Color(0.85, 0.82, 0.78))
 	# two porch chairs, a small table between
 	var c := Color("#4f7a74")
 	for x: float in [-5.4, -3.6]:
@@ -1005,7 +1071,6 @@ func _yard(k: HouseKit) -> void:
 	const X := 14.0
 	const Z0 := -11.0
 	const Z1 := 19.0
-	k.box("grass", Vector3(0, LAWN - 0.5, 4), Vector3(160, 1.0, 160), Color("#5d7a3c"))
 	k.solid(Vector3(0, LAWN - 1.0, 4), Vector3(60, 2.0, 60))
 	# fence; its solid is taller than you can jump
 	var rail := Color("#7a5a3c")
@@ -1017,17 +1082,17 @@ func _yard(k: HouseKit) -> void:
 		k.xf = Transform3D(Basis(Vector3.UP, atan2(-d.z, d.x)), a)
 		var n := roundi(l / 2.0)
 		for i in n + 1:
-			k.box("wood", Vector3(l * i / n, 0.55, 0), Vector3(0.11, 1.1, 0.11), rail.darkened(0.1))
+			k.box("timber", Vector3(l * i / n, 0.55, 0), Vector3(0.11, 1.1, 0.11), Color.WHITE.darkened(0.12) if Graphics.has_photos() else rail.darkened(0.1))
 		for y: float in [0.45, 0.9]:
-			k.box("wood", Vector3(l * 0.5, y, 0), Vector3(l, 0.11, 0.045), rail)
+			k.box("timber", Vector3(l * 0.5, y, 0), Vector3(l, 0.11, 0.045), Color.WHITE if Graphics.has_photos() else rail)
 		k.solid(Vector3(l * 0.5, 1.5, 0), Vector3(l + 0.4, 3.2, 0.2))
 	# fire pit, four camp chairs round it
 	var pit := Vector3(-5.0, LAWN, 12.6)
 	k.xf = Transform3D(Basis(), pit)
 	for i in 14:
 		var a := TAU * i / 14.0
-		k.rbox("paint", Vector3(cos(a) * 0.62, 0.11, sin(a) * 0.62), Vector3(0.22, 0.24, 0.26), 0.05,
-			Color("#8d857a").darkened(0.06 * (i % 4)), Basis(Vector3.UP, -a), 1)
+		k.rbox("rock", Vector3(cos(a) * 0.62, 0.11, sin(a) * 0.62), Vector3(0.22, 0.24, 0.26), 0.05,
+			Color.WHITE.darkened(0.08 * (i % 4)), Basis(Vector3.UP, -a), 1)
 	k.cyl("plain", Vector3.ZERO, Vector3(0, 0.03, 0), 0.55, 0.55, Color("#2a2320"), 18)
 	_logs(k, Vector3(0, 0.02, 0), 0.7)
 	k.solid_cyl(Vector3(0, 0.4, 0), 0.76, 0.8)
@@ -1045,25 +1110,286 @@ func _yard(k: HouseKit) -> void:
 		k.solid(Vector3(0, 0.22, 0), Vector3(0.68, 0.45, 0.56))
 		k.solid(Vector3(0, 0.50, 0.30), Vector3(0.68, 1.0, 0.12))
 		_seat(p.x, p.z, rad_to_deg(a), 0.44, "Sit by the fire", {"recline": 15.0, "floor": LAWN})
-	# hills behind the trees (House plants those: the Forest map's own)
 	k.xf = Transform3D()
-	const N := 72
-	for ring: Array in [[70.0, 9.0, "#4d6440", 3.0], [78.0, 17.0, "#5f7565", 8.0]]:
-		var r: float = ring[0]
-		var c := Color(String(ring[2]))
-		var foot: Array[Vector3] = []
-		var top: Array[Vector3] = []
-		var nor: Array[Vector3] = []
-		for i in N + 1:
-			var t := TAU * (i % N) / N
-			var d := Vector3(cos(t), 0, sin(t))
-			var h: float = float(ring[1]) * (0.6 + 0.25 * sin(t * 3.0 + ring[3]) + 0.15 * sin(t * 7.0 + float(ring[3]) * 2.0) + 0.05 * sin(t * 17.0))
-			foot.append(Vector3(0, LAWN, 4) + d * (r - 16.0))
-			top.append(Vector3(0, LAWN + h, 4) + d * r)
-			nor.append((Vector3.UP - d * 0.5).normalized())
+	_swiss(k)
+
+
+# ---------------------------------------------------------------- the Swiss valley round it
+
+## Out past the fence: an alpine meadow running to the photo's mountains (only a low swell of
+## ground at 110 m, so the real peaks show), wildflowers, cows with bells, two chalets and a hay
+## barn, a wooden water trough and a flag in the yard, geraniums under the front windows.
+func _swiss(k: HouseKit) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 41
+	_meadow()
+	# wildflowers: patches, thick near the house and thinning out
+	var flower: Array[Color] = [Color("#f2d64b"), Color("#f4f1ea"), Color("#8f6bc4"), Color("#d8473a"), Color("#e9a23b"), Color("#6f8fd9")]
+	for patch in 70:
+		var a := rng.randf() * TAU
+		var r := rng.randf_range(5.0, 70.0)
+		var c0 := Vector3(cos(a) * r, LAWN, 4.0 + sin(a) * r)
+		var col := flower[rng.randi() % flower.size()]
+		for j in rng.randi_range(60, 110):
+			var p := c0 + Vector3(rng.randf_range(-2.0, 2.0), 0, rng.randf_range(-2.0, 2.0)) * rng.randf()
+			if absf(p.x) < 7.6 and p.z > -5.6 and p.z < 7.0:
+				continue                          # (not in the house or on the porch)
+			if absf(p.x - 4.4) < 1.8 and p.z > 5.0:
+				continue                          # (the drive)
+			p.y = LAWN + ground(p.x, p.z)
+			var h := rng.randf_range(0.06, 0.18)
+			var lean := Basis(Vector3(rng.randf_range(-1, 1), 0, rng.randf_range(-1, 1)).normalized(), rng.randf_range(0.0, 0.25))
+			var top := p + lean * Vector3(0, h, 0)
+			k.box("plain", p.lerp(top, 0.5), Vector3(0.006, h, 0.006), Color("#628c36"), lean)
+			# a bloom: two crossed petal strips round a lighter heart, tipped a little to the sun
+			var b := Basis(Vector3.UP, rng.randf() * PI) * Basis(Vector3.RIGHT, rng.randf_range(-0.4, 0.4))
+			var pc := col.lightened(rng.randf() * 0.15)
+			k.box("plain", top, Vector3(0.055, 0.008, 0.02), pc, b)
+			k.box("plain", top, Vector3(0.02, 0.008, 0.055), pc, b)
+			k.box("plain", top + b * Vector3(0, 0.005, 0), Vector3(0.016, 0.006, 0.016), Color("#f3d24a") if col != flower[0] else Color("#c9862a"), b)
+			if j % 6 == 0:
+				# a tuft of longer grass among them
+				for gi in 3:
+					var gb := Basis(Vector3.UP, rng.randf() * TAU) * Basis(Vector3.RIGHT, rng.randf_range(0.2, 0.5))
+					var gh := rng.randf_range(0.18, 0.3)
+					k.box("plain", p + gb * Vector3(0, gh * 0.5, 0), Vector3(0.012, gh, 0.004), Color("#5d7d30").lightened(rng.randf() * 0.12), gb)
+	# geraniums in boxes under the front windows (living room, bedroom, hall)
+	for e: Array in [[-4.6, 0.85, 2.4], [-2.0, F + 0.9, 1.2], [0.62, F + 1.0, 0.75]]:
+		var y: float = e[1]
+		var x: float = e[0]
+		var w: float = e[2]
+		k.box("wood", Vector3(x, y - 0.12, 5.24), Vector3(w + 0.1, 0.2, 0.26), WALNUT)
+		for i in int(w / 0.12):
+			var fx := x - w * 0.5 + 0.06 + i * 0.12
+			k.ball("fabric", Vector3(fx, y + 0.02, 5.25), Vector3(0.09, 0.07, 0.1), Color("#3f6b2a"), 4, 7)
+			k.ball("plain", Vector3(fx + rng.randf_range(-0.03, 0.03), y + 0.09, 5.26 + rng.randf_range(-0.04, 0.04)), Vector3.ONE * 0.045,
+				Color("#d42a2a") if i % 3 != 2 else Color("#f07aa8"), 4, 7)
+	# a wooden water trough with a spout, in the yard
+	_woodpile(k, at(-7.55, 2.3, 90, LAWN))
+	# a bench by the west fence, looking out at the mountains
+	k.xf = at(-12.2, 3.0, 90, LAWN)
+	var bw := Color("#8a6643")
+	for s: float in [-0.75, 0.75]:
+		k.box("wood", Vector3(s, 0.22, 0.0), Vector3(0.09, 0.44, 0.42), bw.darkened(0.15))
+		k.box("wood", Vector3(s, 0.68, 0.24), Vector3(0.08, 0.5, 0.07), bw.darkened(0.15), Basis(Vector3.RIGHT, -0.18))
+	for i in 3:
+		k.box("wood", Vector3(0, 0.46, -0.14 + i * 0.14), Vector3(1.8, 0.04, 0.12), bw)
+	for i in 2:
+		k.box("wood", Vector3(0, 0.66 + i * 0.2, 0.27 + i * 0.035), Vector3(1.8, 0.12, 0.035), bw, Basis(Vector3.RIGHT, -0.18))
+	k.solid(Vector3(0, 0.25, 0.0), Vector3(1.8, 0.5, 0.45))
+	k.solid(Vector3(0, 0.75, 0.28), Vector3(1.8, 0.6, 0.1))
+	_seat(-12.2, 3.0, 90, 0.48, "Sit on the bench", {"recline": 10.0, "floor": LAWN})
+	# a mailbox at the gate
+	k.xf = at(6.6, 18.5, 180, LAWN)
+	k.box("wood", Vector3(0, 0.55, 0), Vector3(0.09, 1.1, 0.09), bw.darkened(0.2))
+	k.rbox("paint", Vector3(0, 1.22, 0), Vector3(0.34, 0.3, 0.42), 0.05, Color("#c8322a"))
+	k.box("plain", Vector3(0, 1.28, -0.215), Vector3(0.2, 0.03, 0.01), Color("#1e1a16"))
+	k.box("paint", Vector3(0, 1.08, -0.215), Vector3(0.16, 0.06, 0.01), Color("#f2ede2"))
+	k.solid(Vector3(0, 0.7, 0), Vector3(0.36, 1.4, 0.44))
+	k.xf = Transform3D()
+	# round hay bales on a mown patch, and boulders out on the meadow
+	for i in 7:
+		var p := Vector3(-30.0 + rng.randf_range(-9.0, 9.0), 0, 40.0 + rng.randf_range(-7.0, 7.0))
+		p.y = LAWN + ground(p.x, p.z) + 0.62
+		var ax := Basis(Vector3.UP, rng.randf() * PI) * Vector3.RIGHT * 0.6
+		k.cyl("fabric", p - ax, p + ax, 0.66, 0.66, Color("#c7b16a").darkened(rng.randf() * 0.12), 16)
+	for i in 26:
+		var a := rng.randf() * TAU
+		var rr := rng.randf_range(32.0, 110.0)
+		var p := Vector3(cos(a) * rr, 0, 4.0 + sin(a) * rr)
+		var s := rng.randf_range(0.5, 1.6) * (1.0 + rr / 110.0)
+		p.y = LAWN + ground(p.x, p.z) - s * 0.25
+		k.ball("rock", p, Vector3(s * rng.randf_range(1.0, 1.5), s * 0.6, s), Color.WHITE.darkened(rng.randf() * 0.3), 5, 9)
+	# the flag on a pole by the gate
+	k.xf = at(7.6, 17.0, 0, LAWN)
+	k.cyl("metal", Vector3.ZERO, Vector3(0, 7.0, 0), 0.05, 0.035, Color("#e8e8e6"), 10)
+	k.ball("metal", Vector3(0, 7.04, 0), Vector3.ONE * 0.07, BRASS, 5, 8)
+	k.box("plain", Vector3(0.62, 6.35, 0), Vector3(1.2, 1.2, 0.02), Color("#d52b1e"))
+	k.box("plain", Vector3(0.62, 6.35, 0), Vector3(0.75, 0.23, 0.03), Color.WHITE)
+	k.box("plain", Vector3(0.62, 6.35, 0), Vector3(0.23, 0.75, 0.03), Color.WHITE)
+	k.solid_cyl(Vector3(0, 1.5, 0), 0.08, 3.0)
+	k.xf = Transform3D()
+	# neighbours: two chalets and a hay barn out on the meadow, a gravel track to them
+	_chalet(k, at(-46.0, 52.0, 160, LAWN + ground(-46.0, 52.0)), 1.0, rng)
+	_chalet(k, at(58.0, -38.0, -60, LAWN + ground(58.0, -38.0)), 0.85, rng)
+	_chalet(k, at(38.0, 66.0, 200, LAWN + ground(38.0, 66.0)), 1.25, rng, true)
+	# a gravel track from the gate out to the chalet: one smooth strip, wheel ruts either side of a grassy middle
+	var pts := track()
+	for i in 60:
+		var a := pts[i]
+		var b := pts[i + 1]
+		var sa := (pts[mini(i + 1, 60)] - pts[maxi(i - 1, 0)]).cross(Vector3.UP).normalized()
+		var sb := (pts[mini(i + 2, 60)] - pts[i]).cross(Vector3.UP).normalized()
+		var g := Color.WHITE.darkened(rng.randf() * 0.06)
+		for lane: Array in [[-1.15, -0.3, g, "gravel"], [-0.3, 0.3, Color("#647a36"), "meadow"], [0.3, 1.15, g, "gravel"]]:
+			var u0: float = lane[0]
+			var u1: float = lane[1]
+			var lift := 0.004 if u0 == -0.3 else 0.0
+			k.quad(lane[3], a + sa * u0 + Vector3.UP * lift, b + sb * u0 + Vector3.UP * lift, b + sb * u1 + Vector3.UP * lift, a + sa * u1 + Vector3.UP * lift, Vector3.UP, lane[2])
+	# (the cows are real models, placed by House._cows)
+
+
+## Split firewood stacked against a wall under a small shed roof: the ends face -Z, the wall is behind (+Z).
+func _woodpile(k: HouseKit, xf: Transform3D) -> void:
+	k.xf = xf
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	const L := 3.2
+	k.box("wood", Vector3(0, 0.06, 0), Vector3(L, 0.12, 0.6), Color("#4f3a28"))
+	for row in 7:
+		for i in 13:
+			var x := -L * 0.5 + 0.13 + i * 0.24 + (0.12 if row % 2 else 0.0)
+			if x > L * 0.5 - 0.1:
+				continue
+			var y := 0.24 + row * 0.2
+			var c := Color("#a27b52").darkened(rng.randf() * 0.25)
+			k.cyl("timber", Vector3(x, y, -0.3), Vector3(x, y, 0.3), 0.11, 0.11, Color.WHITE.darkened(rng.randf() * 0.25) if Graphics.has_photos() else c, 8)
+			k.cyl("plain", Vector3(x, y, -0.302), Vector3(x, y, -0.3), 0.095, 0.095, Color("#d8b98a").darkened(rng.randf() * 0.15), 8)
+	for s: float in [-1.0, 1.0]:
+		k.box("wood", Vector3(s * (L * 0.5 + 0.05), 0.95, -0.15), Vector3(0.1, 1.9, 0.1), Color("#5d4430"))
+	k.box("planks", Vector3(0, 1.95, 0.0), Vector3(L + 0.4, 0.06, 1.0), Color("#4a4440"), Basis(Vector3.RIGHT, -0.25))
+	k.solid(Vector3(0, 0.8, 0), Vector3(L + 0.2, 1.6, 0.7))
+	k.xf = Transform3D()
+
+
+## The gravel track's middle line, gate to chalet (61 points, on the ground).
+static func track() -> Array[Vector3]:
+	var pts: Array[Vector3] = []
+	for i in 61:
+		var t := i / 60.0
+		var p := Vector3(4.4, 0, 19.0).lerp(Vector3(-40.0, 0, 46.0), t)
+		p.x += sin(t * 5.0) * 6.0
+		p.y = LAWN + ground(p.x, p.z) + 0.015
+		pts.append(p)
+	return pts
+
+
+## Height of the meadow above LAWN at x, z (house space): flat round the house and yard, rolling
+## gently further out, rising into a swell at ~125 m that hides the photo's own hazy foot, low again
+## behind it. Things out on the meadow (trees, cows, chalets, flowers) stand on this.
+static func ground(x: float, z: float) -> float:
+	var d := Vector2(x, z - 4.0)
+	var r := d.length()
+	if r < 28.0:
+		return 0.0
+	var roll := 1.5 * sin(x * 0.043 + 1.3) * sin(z * 0.037 + 0.4) + 0.8 * sin(x * 0.10 - z * 0.071 + 2.0) \
+		+ 0.3 * sin(x * 0.23 + z * 0.19)
+	roll = (roll + 1.0) * smoothstep(28.0, 62.0, r)
+	var t := atan2(d.y, d.x)
+	var swell := 4.6 + 1.6 * sin(t * 2.0 + 1.0) + 0.9 * sin(t * 5.0 + 2.0) + 0.4 * sin(t * 13.0)
+	var up := smoothstep(80.0, 125.0, r) * (1.0 - smoothstep(130.0, 185.0, r))
+	return lerpf(roll, swell + roll * 0.4, up)
+
+
+## The ground all round, one smooth mesh out to 600 m: mown green by the house, patchy with longer
+## and drier grass further out (the haze in Weather takes it the rest of the way into the photo).
+func _meadow() -> void:
+	var near := Color("#4f7a2c")
+	var lush := Color("#3f6e28")
+	var dry := Color("#7a8a3e")
+	var radii: Array[float] = [0.0]
+	var r := 0.0
+	while r < 600.0:
+		r += clampf(r * 0.06, 1.5, 40.0)
+		radii.append(r)
+	const N := 180
+	var v := PackedVector3Array()
+	var n := PackedVector3Array()
+	var c := PackedColorArray()
+	var idx := PackedInt32Array()
+	var o := Vector3(0, LAWN, 4.0)
+	for ri in radii.size():
 		for i in N:
-			k.tri("grass", foot[i], foot[i + 1], top[i + 1], nor[i], nor[i + 1], nor[i + 1], c)
-			k.tri("grass", foot[i], top[i + 1], top[i], nor[i], nor[i + 1], nor[i], c)
+			var t := TAU * i / N
+			var x := cos(t) * radii[ri]
+			var z := 4.0 + sin(t) * radii[ri]
+			var h := ground(x, z)
+			v.append(Vector3(x, LAWN + h, z))
+			const E := 0.6
+			n.append(Vector3(ground(x - E, z) - ground(x + E, z), 2.0 * E, ground(x, z - E) - ground(x, z + E)).normalized())
+			# patches: long lush grass and drier, yellower slopes, more of both further out
+			var p := sin(x * 0.09 + 0.7) * sin(z * 0.075 + 2.1) + 0.6 * sin(x * 0.21 - z * 0.17) + 0.3 * sin(x * 0.53 + z * 0.41)
+			var out := smoothstep(16.0, 60.0, radii[ri])
+			var col := near.lerp(lush, clampf(-p, 0.0, 1.0) * (0.3 + 0.5 * out))
+			col = col.lerp(dry, clampf(p - 0.2, 0.0, 1.0) * (0.15 + 0.55 * out))
+			c.append(col.darkened(0.04 * clampf(h - 2.0, 0.0, 3.0) / 3.0))
+			if ri == 0:
+				continue
+			var a := (ri - 1) * N + i
+			var b := (ri - 1) * N + (i + 1) % N
+			var a2 := ri * N + i
+			var b2 := ri * N + (i + 1) % N
+			idx.append_array([a, a2, b2, a, b2, b])
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = v
+	arr[Mesh.ARRAY_NORMAL] = n
+	arr[Mesh.ARRAY_COLOR] = c
+	arr[Mesh.ARRAY_INDEX] = idx
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	m.surface_set_material(0, _mats["meadow"])
+	var mi := MeshInstance3D.new()
+	mi.name = "Meadow"
+	mi.mesh = m
+	house.add_child(mi)
+
+
+## A chalet: a stone ground floor, dark timber above, a balcony with geraniums, a wide low roof.
+## barn: one plain big timber hay barn instead.
+func _chalet(k: HouseKit, xf: Transform3D, sc: float, rng: RandomNumberGenerator, barn := false) -> void:
+	k.xf = xf * Transform3D(Basis().scaled(Vector3.ONE * sc), Vector3.ZERO)
+	var w := 9.0 if barn else 8.0
+	var d := 12.0 if barn else 9.0
+	var timber := Color("#5a3a22") if not barn else Color("#6e5038")
+	var stone := Color("#bdb6aa")
+	k.box("rock", Vector3(0, -1.4, 0), Vector3(w + 0.3, 2.9, d + 0.3), Color.WHITE.darkened(0.2))   # (a footing: the meadow slopes under it)
+	if not barn:
+		k.box("rock", Vector3(0, 1.4, 0), Vector3(w, 2.8, d), Color.WHITE)
+		k.box("planks", Vector3(0, 4.3, 0), Vector3(w - 0.1, 3.0, d - 0.1), timber)
+	else:
+		k.box("rock", Vector3(0, 0.5, 0), Vector3(w, 1.0, d), Color.WHITE.darkened(0.1))
+		k.box("planks", Vector3(0, 3.5, 0), Vector3(w - 0.1, 5.0, d - 0.1), timber)
+	var eave := 5.8 if not barn else 6.0
+	var ridge := eave + w * 0.42
+	var ow := w * 0.5 + 1.3
+	var od := d * 0.5 + 1.4
+	var roof := Color("#4a4440")
+	# gables (timber) and the two roof slopes
+	for s: float in [-1.0, 1.0]:
+		k.tri("planks", Vector3(-w * 0.5, eave, s * d * 0.5), Vector3(w * 0.5, eave, s * d * 0.5), Vector3(0, ridge, s * d * 0.5),
+			Vector3(0, 0, s), Vector3(0, 0, s), Vector3(0, 0, s), timber.lightened(0.05))
+		var n := Vector3(s * (ridge - eave), ow, 0).normalized()
+		var lo := eave - (ridge - eave) * (ow - w * 0.5) / (w * 0.5)
+		k.quad("paint", Vector3(s * ow, lo, -od), Vector3(s * ow, lo, od), Vector3(0, ridge + 0.05, od), Vector3(0, ridge + 0.05, -od), n, roof)
+		k.quad("paint", Vector3(s * ow, lo - 0.18, -od), Vector3(s * ow, lo - 0.18, od), Vector3(0, ridge - 0.13, od), Vector3(0, ridge - 0.13, -od), -n, timber.darkened(0.3))
+	if not barn:
+		# windows with red-and-white shutters, a balcony along the front gable
+		for fy: float in [1.4, 4.3]:
+			for fx: float in [-2.4, 0.0, 2.4]:
+				k.box("plain", Vector3(fx, fy, -d * 0.5 - 0.02), Vector3(0.9, 1.1, 0.04), Color("#20303a"))
+				k.box("paint", Vector3(fx, fy, -d * 0.5 - 0.04), Vector3(1.0, 0.08, 0.04), TRIM)
+				for s: float in [-1.0, 1.0]:
+					k.box("wood", Vector3(fx + s * 0.68, fy, -d * 0.5 - 0.05), Vector3(0.42, 1.12, 0.04), Color("#a8322a"))
+		k.box("wood", Vector3(0, 3.0, -d * 0.5 - 0.7), Vector3(w + 0.4, 0.12, 1.4), timber)
+		for i in 26:
+			k.box("wood", Vector3(-w * 0.5 + 0.1 + i * (w / 25.0), 3.5, -d * 0.5 - 1.35), Vector3(0.12, 0.9, 0.05), timber.lightened(0.1))
+		k.box("wood", Vector3(0, 3.98, -d * 0.5 - 1.35), Vector3(w + 0.4, 0.08, 0.1), timber)
+		for i in 22:
+			var fx := -w * 0.5 + 0.3 + i * (w - 0.6) / 21.0
+			k.ball("plain", Vector3(fx, 4.12, -d * 0.5 - 1.38), Vector3(0.18, 0.14, 0.16), Color("#d42a2a") if i % 4 else Color("#f07aa8"), 4, 6)
+		k.box("wood", Vector3(0, 1.1, -d * 0.5 - 0.03), Vector3(1.1, 2.2, 0.06), timber.darkened(0.2))
+		k.cyl("paint", Vector3(2.2, ridge - 1.0, d * 0.25), Vector3(2.2, ridge + 1.2, d * 0.25), 0.3, 0.3, stone, 8)
+		# a woodpile along the side
+		for i in 30:
+			k.cyl("wood", Vector3(w * 0.5 + 0.35, 0.15 + (i / 10) * 0.28, -3.0 + (i % 10) * 0.6), Vector3(w * 0.5 + 0.85, 0.15 + (i / 10) * 0.28, -3.0 + (i % 10) * 0.6),
+				0.13, 0.13, Color("#9a7450").darkened(rng.randf() * 0.2), 7)
+	else:
+		k.box("wood", Vector3(0, 2.2, -d * 0.5 - 0.04), Vector3(3.4, 3.4, 0.06), timber.darkened(0.25))
+		k.box("plain", Vector3(0, 5.6, -d * 0.5 - 0.04), Vector3(1.2, 0.9, 0.06), Color("#1e1a16"))
+		for i in 6:
+			k.ball("fabric", Vector3(-w * 0.5 - 1.2, 0.5, -4.0 + i * 1.6), Vector3(0.6, 0.55, 0.6), Color("#c9b56a").darkened(rng.randf() * 0.12), 5, 8)
+	k.xf = Transform3D()
 
 
 # ---------------------------------------------------------------- pictures, TV, light
@@ -1105,7 +1431,7 @@ func _pictures() -> void:
 	_add(k, "Frames", House.SMALL)
 	k = HouseKit.new()                          # ... and upstairs
 	for e: Array in [[at(-3.0, -4.90, 180, F), 1.6, 1, 1.0], [at(-0.69, -2.1, 90, F), 1.65, 2, 0.8], [at(-5.1, 0.91, 0, F), 1.5, 0, 1.1],
-			[at(0.0, 4.91, 0, F), 1.6, 3, 0.7]]:
+			[at(-0.25, 4.91, 0, F), 1.6, 3, 0.55]]:     # (left of the hall window: x 0.25 - 1.0)
 		var w: float = e[3]
 		k.xf = (e[0] as Transform3D) * Transform3D(Basis(), Vector3(0, e[1], 0))
 		k.box("wood", Vector3.ZERO, Vector3(w + 0.07, w * 0.6 + 0.07, 0.03), DARK)

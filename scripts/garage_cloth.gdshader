@@ -278,8 +278,11 @@ void fragment() {
 	}
 	float rough = roughness_value;
 	c = pants ? trouser_detail(c, p, UV2.y, rough) : shirt_detail(c, p, UV2.y, rough);
-	ALBEDO = c;
-	ROUGHNESS = rough;
+	// matte: no fabric is whiter than ~0.85 (pure white blows out in the sun and reads as gloss),
+	// and cloth hardly reflects (the default 0.5 specular is for hard surfaces)
+	ALBEDO = min(c, vec3(0.85));
+	ROUGHNESS = max(rough, 0.9);
+	SPECULAR = 0.12;
 	if (photo > 0.0) {
 		vec2 wuv = vec2(p.x + p.z * 0.8, p.y) * 16.0;
 		vec3 wn = (pants && fabric == 1) ? texture(weave_denim, wuv * 0.8).rgb : texture(weave_jersey, wuv).rgb;
@@ -287,6 +290,6 @@ void fragment() {
 		NORMAL_MAP_DEPTH = 0.9;
 	}
 	// cloth catches light softly at grazing angles
-	RIM = 0.35;
-	RIM_TINT = 0.6;
+	RIM = 0.12;
+	RIM_TINT = 0.8;
 }

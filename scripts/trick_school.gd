@@ -240,7 +240,7 @@ func needs(id: String) -> String:
 	match id:
 		"whip", "flat", "scrub", "table", "combo":
 			if c.beta and not c.qe:
-				return "Your whip control is off. Turn on Settings > Controls > Whip with Q / E or right stick."
+				return "Your whip control is off. Turn on Settings > Controls > Q / E whips."
 	match id:
 		"flat":
 			if _lay() < 67.0:
@@ -248,11 +248,11 @@ func needs(id: String) -> String:
 		"table":
 			if not c.beta and not c.steady:
 				if c.pad and not (c.loaded or c.thrown or c.classic):
-					return "With one-stick air control, whipping and steering together spins a 360. Turn on Settings > Riding > Consistent tricks (controller), or Separate front / rear air control."
-				return "With one-stick air control, whipping and steering together spins a 360. Turn on Settings > Riding > Separate front / rear air control."
+					return "With one-stick air control, whipping and steering together spins a 360. Turn on Settings > Controls > Steady tricks, or Settings > Riding > Air > Split air control."
+				return "With one-stick air control, whipping and steering together spins a 360. Turn on Settings > Riding > Air > Split air control."
 		"turndown":
 			if not c.td and not (c.beta and c.rear):
-				return "Turn on Settings > Controls > Turndown by steering."
+				return "Turn on Settings > Controls > Steer turndowns."
 		"barspin", "tailwhip", "crankflip", "superman", "seatgrab", "nacnac":
 			if _trick_button(id) == "":
 				return _trick_missing(id)
@@ -376,8 +376,8 @@ func how_text(id: String) -> String:
 					+ "\nThe faster the flick, the faster the flip. Let go once you're past upside down."
 			var also := ""
 			if beta:
-				also = "\nSeparate front / rear control: stay off %s in the air, it tips you forward. Holding %s helps you back." % [b.call("throttle"), b.call("brake")] if id == "back" \
-					else "\nSeparate front / rear control: hold %s as well, it tips you forward. Stay off %s." % [b.call("throttle"), b.call("brake")]
+				also = "\nSplit air control: stay off %s in the air, it tips you forward. Holding %s helps you back." % [b.call("throttle"), b.call("brake")] if id == "back" \
+					else "\nSplit air control: hold %s as well, it tips you forward. Stay off %s." % [b.call("throttle"), b.call("brake")]
 			if c.classic:
 				return "Off a big jump hold %s in the air." % lean + also \
 					+ "\nClassic air is on: it turns only while you hold it, so let go when you're nearly the right way up."

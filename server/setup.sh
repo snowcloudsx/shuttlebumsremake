@@ -21,7 +21,20 @@ fi
 
 id mtbshare >/dev/null 2>&1 || useradd --system --home /opt/mtbshare --shell /usr/sbin/nologin mtbshare
 mkdir -p /opt/mtbshare /srv/mtb/web
-install -m 644 share_server.py /opt/mtbshare/share_server.py
+install -m 644 share_server.py nsfw_check.py /opt/mtbshare/
+# nudity check for uploaded pictures (nsfw_check.py): its own Python with onnxruntime + the model.
+# Without them the servers still run, with the check off (GET /api/health says nsfw_check: false).
+apt-get install -y -q python3-venv
+[ -x /opt/mtbshare/venv/bin/python ] || python3 -m venv /opt/mtbshare/venv
+/opt/mtbshare/venv/bin/pip install -q --upgrade pip
+/opt/mtbshare/venv/bin/pip install -q onnxruntime numpy pillow
+NSFW_URL=https://huggingface.co/onnx-community/nsfw_image_detection-ONNX/resolve/main/onnx/model.onnx
+NSFW_SHA=a4316a4fb750169ac4fcabaabee1fcbd982b0ee8c0cc63fe3e944954bb9a7d9c
+if ! echo "$NSFW_SHA  /opt/mtbshare/nsfw_model.onnx" | sha256sum -c --status 2>/dev/null; then
+	curl -sSfL -o /opt/mtbshare/nsfw_model.onnx.part "$NSFW_URL"
+	echo "$NSFW_SHA  /opt/mtbshare/nsfw_model.onnx.part" | sha256sum -c --status
+	mv /opt/mtbshare/nsfw_model.onnx.part /opt/mtbshare/nsfw_model.onnx
+fi
 chown -R mtbshare: /opt/mtbshare
 
 # keep an existing admin token across redeploys

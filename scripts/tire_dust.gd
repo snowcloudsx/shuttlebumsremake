@@ -49,6 +49,9 @@ var _bursts: Array[CPUParticles3D] = []
 ## Settings > Graphics "Dust roosts": off = no rear-tyre spray or big roost cloud (the small
 ## rolling / landing dust stays).
 static var roost_enabled := true
+## The Dust setting: off, none of it shows (scrub, landings, roost, takeoff columns, crashes).
+static var enabled := true
+var _was_on := true
 var _spray: CPUParticles3D           # rear-tyre clods
 var _spray_dust: CPUParticles3D      # the dust cloud that goes with them
 var _cloud: CPUParticles3D           # big lingering roost cloud on hard fast carves (day2video4)
@@ -113,6 +116,12 @@ func warmup(point: Vector3) -> void:
 
 
 func show_contacts(contacts: Array[Sample], active := true) -> void:
+	if not enabled:
+		if _was_on:
+			_was_on = false
+			clear()
+		return
+	_was_on = true
 	for wheel in 2:
 		var sample := contacts[wheel]
 		var emitter := _roost[wheel]
@@ -131,7 +140,7 @@ func show_contacts(contacts: Array[Sample], active := true) -> void:
 
 
 func burst(wheel: int, sample: Sample) -> void:
-	if sample == null:
+	if sample == null or not enabled:
 		return
 	var strength := sample.strength * lerpf(0.22, 1.0, sample.dirt) * _dry()
 	if strength < 0.075:

@@ -23,7 +23,9 @@ Protocol (one WebSocket per rider):
     {"t":"welcome","you","room","map_name","players":[{"slot","name","look"}]}
     {"t":"join","slot","name","look"} / {"t":"leave","slot"} / {"t":"look","slot","look"}
     {"t":"chat","slot","name","text"} / {"t":"error","error"}
-    {"t":"art","slot","layer","h","d"}   relayed live, and stored ones sent to a newcomer
+    {"t":"art","slot","layer","h","d"}   relayed live, and stored ones sent to a newcomer, once
+                                         nsfw_check.py passes it (nudity: dropped, and the sender
+                                         gets a chat line from "Server")
   server -> client, binary: u8 sender slot + the sender's pose packet
 
 Trains (riding rooms only): a party inside a room that starts runs together. The leader picks
@@ -72,6 +74,8 @@ import re
 import sqlite3
 import struct
 import time
+
+import nsfw_check
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 ROOM_SIZE = 8
@@ -153,6 +157,7 @@ class Client:
         self.look = {}
         self.art = {}                     # layer -> {"h", "d"}: outfit artwork, for late joiners
         self.art_times = []
+        self.art_want = {}                # layer -> hash of the newest artwork sent (being checked)
         self.room = None
         self.slot = 0
         self.heard = time.monotonic()
@@ -686,6 +691,23 @@ def on_art(c: Client, msg: dict) -> None:
     if len(c.art_times) >= ART_RATE[0]:
         return
     c.art_times.append(now)
+    c.art_want[layer] = h
+    asyncio.get_running_loop().create_task(_art_checked(c, layer, h, d))
+
+
+async def _art_checked(c: Client, layer: str, h: str, d: str) -> None:
+    """Pass the artwork on once the nudity check (in a worker thread, ~1 s) says it's fine."""
+    try:
+        pic = base64.b64decode(d, validate=True)
+    except (ValueError, TypeError):
+        return
+    check = await asyncio.get_running_loop().run_in_executor(None, nsfw_check.verdict, [pic])
+    if c.closed or c.art_want.get(layer) != h:
+        return                  # gone, or the rider changed it again meanwhile
+    if check != "ok":
+        print("art held (%s): %s %s" % (check, c.name, layer), flush=True)
+        c.send_json({"t": "chat", "name": "Server", "text": "Your %s artwork isn't shown to other riders (it looks like nudity)." % layer})
+        return
     c.art[layer] = {"h": h, "d": d}
     out = {"t": "art", "slot": c.slot, "layer": layer, "h": h, "d": d}
     for o in c.room.players.values():

@@ -31,6 +31,9 @@ API (JSON; CORS is open so the web build can call it):
     POST /api/items/<id>/delete     (auth, owner)
     POST /api/items/<id>/like
     POST /api/items/<id>/report     {reason?}  (hidden automatically after REPORT_HIDE reports)
+                                    Pictures in an upload or update (the thumbnail, an outfit's
+                                    artwork) go through nsfw_check.py: clear nudity is refused (422),
+                                    borderline goes up hidden with one report, for an admin to look at
   friends (auth):
     GET  /api/live                  {rooms: [{key, room, map, map_id, riders: [name]}], riders}
                                     who rides online now (public; from mp_server.py)
@@ -67,6 +70,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
+
+import nsfw_check
 
 MAX_BODY = 6 * 1024 * 1024          # one upload, base64 included
 MAX_DATA = 4 * 1024 * 1024          # decoded payload
@@ -262,6 +267,23 @@ def allow(ip: str, bucket: str, limit: int, window: float) -> bool:
     return True
 
 
+NUDE_REFUSED = "That picture isn't allowed here (it looks like nudity). Change it and try again."
+
+
+def item_pictures(kind: str, data: bytes, thumb) -> list:
+    """The pictures an upload shows other players: its thumbnail and an outfit's artwork layers."""
+    out = [thumb] if thumb else []
+    if kind == "outfit" and data:
+        try:
+            tex = json.loads(data.decode("utf-8")).get("textures", {})
+            for v in (tex.values() if isinstance(tex, dict) else []):
+                if isinstance(v, str) and len(v) <= 4 * MAX_DATA // 3 + 4:
+                    out.append(base64.b64decode(v))
+        except (ValueError, AttributeError, binascii.Error, UnicodeDecodeError):
+            pass
+    return out
+
+
 def summary(row: sqlite3.Row) -> dict:
     return {"id": row["id"], "code": row["code"], "kind": row["kind"], "name": row["name"],
             "author": row["author"], "created": row["created"], "downloads": row["downloads"],
@@ -390,7 +412,7 @@ class Handler(BaseHTTPRequestHandler):
         parts = [p for p in url.path.split("/") if p]
         q = parse_qs(url.query)
         if parts == ["api", "health"]:
-            return self.reply(200, {"ok": True})
+            return self.reply(200, {"ok": True, "nsfw_check": nsfw_check.available()})
         if parts == ["api", "items"]:
             return self.list_items(q)
         if len(parts) == 3 and parts[:2] == ["api", "items"] and parts[2].isdigit():
@@ -592,15 +614,19 @@ class Handler(BaseHTTPRequestHandler):
         if thumb is not None and (len(thumb) > MAX_THUMB or not thumb.startswith(PNG_MAGIC)):
             thumb = None
         name = clean_text(body.get("name"), 40, "Untitled")
+        check = nsfw_check.verdict(item_pictures(kind, data, thumb))
+        if check == "block":
+            return self.error(422, NUDE_REFUSED)
+        held = 1 if check == "review" else 0      # hidden, with one report: in the admin list
         with _db_lock:
             for _ in range(10):
                 code = new_code()
                 try:
                     cur = _db.execute(
-                        "INSERT INTO items (code, kind, name, author, data, thumb, created, ip, owner, version) "
-                        "VALUES (?,?,?,?,?,?,?,?,?,1)",
+                        "INSERT INTO items (code, kind, name, author, data, thumb, created, ip, owner, version, "
+                        "hidden, reports) VALUES (?,?,?,?,?,?,?,?,?,1,?,?)",
                         (code, kind, name, u["name"] if u else clean_text(body.get("author"), 24, "anonymous"),
-                         data, thumb, time.time(), ip, u["id"] if u else None))
+                         data, thumb, time.time(), ip, u["id"] if u else None, held, held))
                     _db.commit()
                     return self.reply(201, {"id": cur.lastrowid, "code": code, "version": 1})
                 except sqlite3.IntegrityError:
@@ -843,9 +869,16 @@ class Handler(BaseHTTPRequestHandler):
                     thumb = t
         except (binascii.Error, ValueError, TypeError):
             return self.error(400, "bad base64")
+        held = 0
+        if data is not row["data"] or thumb is not row["thumb"]:
+            check = nsfw_check.verdict(item_pictures(row["kind"], data, thumb))
+            if check == "block":
+                return self.error(422, NUDE_REFUSED)
+            held = 1 if check == "review" and not admin else 0
         with _db_lock:
-            _db.execute("UPDATE items SET name = ?, data = ?, thumb = ?, version = ?, updated = ? WHERE id = ?",
-                        (name, data, thumb, version, time.time(), item_id))
+            _db.execute("UPDATE items SET name = ?, data = ?, thumb = ?, version = ?, updated = ?, "
+                        "hidden = MAX(hidden, ?), reports = reports + ? WHERE id = ?",
+                        (name, data, thumb, version, time.time(), held, held, item_id))
             if version != row["version"]:
                 # a different map now: old times and ghosts no longer fit it
                 _db.execute("DELETE FROM times WHERE track = ?", ("map-%d" % item_id,))
@@ -984,6 +1017,7 @@ def main():
     TRUST_PROXY = a.behind_proxy
     ALLOW_ANON_UPLOADS = a.allow_anonymous_uploads
     init_db(a.db)
+    threading.Thread(target=nsfw_check.available, daemon=True).start()     # load the model now
     if not ADMIN_TOKEN:
         print("note: ADMIN_TOKEN is not set, so the admin endpoints are disabled", flush=True)
     srv = ThreadingHTTPServer((a.host, a.port), Handler)

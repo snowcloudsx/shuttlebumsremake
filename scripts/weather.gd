@@ -124,6 +124,11 @@ var _flashlight: SpotLight3D
 var _flash_level := 0.0
 var covered := false        # the camera is under a roof (the house): no rain or snow in front of it
 var afoot := false          # off the bike: its light stays off
+## The house's own photographed sky (house.gd sets it while you're there, {} elsewhere):
+## {"tex", "u", "v", "lum"} like Graphics.REAL_SKIES. Shown in daylight whatever the graphics style.
+var house_sky := {}
+var _house_air := false
+const HOUSE_HAZE := Color("#9fa47a")    # the photo's valley floor in the haze (Alps Field)
 ## 0 = automatic (on when it gets dark), 1 = always on, 2 = off. L cycles it.
 var flashlight_mode := 0
 var darkness := 0.0
@@ -168,9 +173,19 @@ func setup(environment: Environment, light: DirectionalLight3D) -> void:
 ## strongest are blended; brightness matched to the sky the time of day and weather call for
 ## (so dusk and storms still darken it). Night stays the drawn sky (stars, moon).
 func _photo_sky(elev: float, dusk: float, clouds: float, rain: float, gloom: float, top: Color, horizon: Color) -> void:
-	var amt := smoothstep(-6.0, 2.0, elev) if Graphics.real_life else 0.0
+	var amt := smoothstep(-6.0, 2.0, elev) if Graphics.real_life or not house_sky.is_empty() else 0.0
 	_sky_mat.set_shader_parameter("hdri_amt", amt)
 	if amt <= 0.0:
+		return
+	if not house_sky.is_empty():
+		var hs: Dictionary = house_sky
+		var hwant := top.srgb_to_linear().lerp(horizon.srgb_to_linear(), 0.55).get_luminance()
+		var hinfo := Vector4(float(hs.u), float(hs.v), clampf(hwant / maxf(float(hs.lum), 0.01), 0.5, 2.5), float(hs.lum))
+		_sky_mat.set_shader_parameter("hdri_a", hs.tex)
+		_sky_mat.set_shader_parameter("hdri_b", hs.tex)
+		_sky_mat.set_shader_parameter("hdri_info_a", hinfo)
+		_sky_mat.set_shader_parameter("hdri_info_b", hinfo)
+		_sky_mat.set_shader_parameter("hdri_mix", 0.0)
 		return
 	var over := smoothstep(0.5, 0.85, maxf(clouds, maxf(rain * 1.3, gloom)))
 	var partly := smoothstep(0.12, 0.45, clouds) * (1.0 - over)
@@ -444,6 +459,23 @@ func _update(delta: float) -> void:
 		env.fog_height_density = 0.0
 		env.fog_depth_begin = _fog_begin
 		env.fog_depth_curve = 1.6
+	if not house_sky.is_empty():
+		# at the house: the meadow fades with distance into the hazy green of the photo's own valley
+		# floor, so the swell meets the photographed valley without a seam (scaled with the light,
+		# so it still darkens at dusk)
+		_house_air = true
+		env.fog_aerial_perspective = 0.0
+		env.fog_light_color = HOUSE_HAZE * clampf(lerpf(0.25, 1.0, day), 0.0, 1.0)
+		env.fog_depth_begin = 20.0
+		env.fog_depth_end = 190.0
+		env.fog_depth_curve = 1.5
+	elif _house_air:
+		_house_air = false
+		if not Graphics.real_life:
+			env.fog_aerial_perspective = 0.0
+			env.fog_depth_curve = 1.6
+		env.fog_depth_begin = _fog_begin
+		env.fog_depth_end = _fog_end
 	if map_mood == 2:
 		# (the web renderer's shade is far darker for the same light: it would go pure black)
 		var shade := 0.26 if RenderingServer.get_current_rendering_method() == "forward_plus" else 0.75

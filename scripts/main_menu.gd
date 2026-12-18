@@ -55,6 +55,8 @@ var _online_req := 0
 var _school_row: Button
 var _house_row: Button
 const EGG := "jivjibb the goat"         # hidden: click the title five times
+const EGG_BIG := "\"#ILOVEBIGFATSTINKYSWEATYMEN\"\n- WSA_IVY 2026"   # shown with it, big, in the middle
+const EGG_CORNER := "\"I <3 tel aviv\" - rkbcreeper 2026"   # shown with it, bottom left, the same size
 var _egg_clicks := 0
 
 func _ready() -> void:
@@ -486,6 +488,19 @@ func _show_egg() -> void:
 	var was := _sub.text
 	_sub.text = EGG
 	_sub.add_theme_color_override("font_color", ORANGE)
+	var corner := _text(EGG_CORNER, 18, ORANGE)
+	corner.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_KEEP_SIZE, 28)
+	corner.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	add_child(corner)
+	get_tree().create_timer(4.0).timeout.connect(corner.queue_free)
+	# (sized to the window: the long line fits across a small one too)
+	var big := _text(EGG_BIG, clampi(int(get_viewport_rect().size.x / 28.0), 24, 96), ORANGE)
+	big.add_theme_font_override("font", UiStyle.heavy_font())
+	big.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	big.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	big.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(big)
+	get_tree().create_timer(4.0).timeout.connect(big.queue_free)
 	await get_tree().create_timer(4.0).timeout
 	if _sub.text == EGG:           # (opening ONLINE etc. has already changed it)
 		_sub.text = was

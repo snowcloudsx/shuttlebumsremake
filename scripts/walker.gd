@@ -424,6 +424,25 @@ func _pose() -> Vector3:
 			feet[i] = feet[i].lerp(Vector3(side * 0.13, 0.11 + rest, -out - 0.03 * side), k)
 			tips[i] = lerpf(tips[i], 0.0, k)
 			hands[i] = hands[i].lerp(sp + Vector3(side * 0.15, 0.10 + breathe, -0.30), k)
+	# lying down (a seat with "lie"): flat on the back, head on the pillow, the left knee up, the left
+	# hand behind the head and the right one on the belly, toes up, looking at the ceiling
+	var lk := k if bool(seat.get("lie", false)) else 0.0
+	if lk > 0.0:
+		var sh := float(seat.get("h", 0.45))
+		var lp := Vector3(0, sh + 0.05 + breathe * 0.5, 0.05)
+		var ld := Vector3(0, sin(0.16), cos(0.16))
+		pel = pel.lerp(lp, lk)
+		tdir = tdir.slerp(ld, lk).normalized()
+		var lneck := lp + ld * Rider.L_TORSO
+		feet[0] = feet[0].lerp(Vector3(-0.16, sh + 0.04, -0.50), lk)
+		feet[1] = feet[1].lerp(Vector3(0.14, sh + 0.05, -0.93), lk)
+		tips[0] = lerpf(tips[0], 0.05, lk)
+		tips[1] = lerpf(tips[1], 1.25, lk)
+		hands[0] = hands[0].lerp(lneck + Vector3(-0.04, 0.06, 0.16), lk)
+		hands[1] = hands[1].lerp(lp + ld * 0.22 + Vector3(0.02, 0.13 + breathe, 0), lk)
+		var lie_head := Basis(Vector3.RIGHT, ld, Vector3.RIGHT.cross(ld)) * Basis(Vector3.RIGHT, -0.30) \
+			* Basis(Vector3.UP, clampf(_look_yaw, -0.6, 0.6) * 0.5)
+		head_b = head_b.slerp(lie_head, lk)
 	# at the bike: crouch to the part, one hand on it, the other holding the bike, eyes on the job
 	var wk := smoothstep(0.0, 1.0, work_k)
 	if wk > 0.0 and not _work_last.is_empty():
@@ -459,11 +478,11 @@ func _pose() -> Vector3:
 		var side := -1.0 if i == 0 else 1.0
 		var sn := "l" if i == 0 else "r"
 		var shoulder := neck - tdir * 0.06 + Vector3(side * 0.19, 0, 0)
-		var arm := U.ik(shoulder, hands[i], Rider.L_UA, Rider.L_FA, Vector3(0.35 * side, -0.4, 1.0))
+		var arm := U.ik(shoulder, hands[i], Rider.L_UA, Rider.L_FA, Vector3(0.35 * side, -0.4, 1.0).lerp(Vector3(side, 0.5, 0.1), lk))
 		seg["ua_" + sn] = [shoulder, arm[0]]
 		seg["fa_" + sn] = [arm[0], arm[1]]
 		var hip := pel + Vector3(0.1 * side, 0, 0)
-		var leg := U.ik(hip, feet[i], Rider.L_TH, Rider.L_SH, Vector3(0.1 * side, 0.15, -1.0))
+		var leg := U.ik(hip, feet[i], Rider.L_TH, Rider.L_SH, Vector3(0.1 * side, 0.15, -1.0).lerp(Vector3(0.15 * side, 1.0, -0.2), lk))
 		seg["th_" + sn] = [hip, leg[0]]
 		seg["sh_" + sn] = [leg[0], leg[1]]
 		feet[i] = leg[1]

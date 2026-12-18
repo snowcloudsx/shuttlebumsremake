@@ -4,6 +4,7 @@ extends Node3D
 ## Created by TireDust when its parent is a bike with a `crashed` signal; reads the bike, its
 ## terrain and the Ragdoll that main.gd spawns (read-only). clear() stops it (bike reset).
 
+const TireDust := preload("res://scripts/tire_dust.gd")
 const FOLLOW_TIME := 4.5        # s after the crash that sliding still throws dust
 const NEAR_GROUND := 0.45       # m: a body this close to the ground is sliding on it
 
@@ -51,6 +52,8 @@ func clear() -> void:
 
 
 func _on_crash(_reason: String) -> void:
+	if not TireDust.enabled:
+		return
 	_t = 0.0
 	_ragdoll = null
 	var p := _ground_point(_bike.global_position)
@@ -66,6 +69,9 @@ func _on_crash(_reason: String) -> void:
 
 func _process(delta: float) -> void:
 	if _t < 0.0:
+		return
+	if not TireDust.enabled:
+		clear()
 		return
 	_t += delta
 	if _t > FOLLOW_TIME + 2.5:

@@ -29,7 +29,7 @@ var settings := {
 	"steer_sens": 1.0, "whip_strength": 1.0, "whip_speed": 0.5, "steady_tricks": true, "pop_strength": 1.0,
 	"invert_lean": false, "show_controls": true, "show_telemetry": false, "show_inputs": true,
 	"qe_whips": true, "air_controls": true, "legacy_turning": false, "susp_preset": 1, "left_stick_lean": false, "steer_turndowns": false, "analog_whips": false, "build_whips": false, "invert_rear_stick": true, "music_app": false, "np_card": true, "xp_popups": true, "share_stats": true, "ghost": true, "online": true, "show_riders": true,
-	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true,
+	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true, "dust": true,
 	"pocket_pause": false, "misc_unlocked": false, "school_menu": false, "school_offered": false,
 	"ride_tweaks": 0, "preload_tricks": false, "classic_air": false, "body_throw": false, "air_assist": 1.0, "landing_assist": 1.0,
 	"weight_shift": false, "grip_assist": true, "combo_scoring": false, "side_weight": false,
@@ -58,6 +58,8 @@ const TWEAKS := [
 	{"name": "Sim", "desc": "As real as it gets: you set up whips and 360s on the lip and bring them back yourself, crooked landings and cases punish you, tyres wash out past their grip, pump the rollers, move your weight.",
 		"set": {"air_controls": true, "analog_whips": true, "build_whips": true, "preload_tricks": true, "air_assist": 0.25,
 			"landing_assist": 0.2, "weight_shift": true, "grip_assist": false, "side_weight": true, "susp_preset": 0}},
+	{"name": "Snow's controller", "desc": "Controller: one-stick air control, whips as far as you push, lean with the left stick, vibration, no steadying on tricks.",
+		"set": {"air_controls": false, "analog_whips": true, "left_stick_lean": true, "vibration": true, "steady_tricks": false}},
 	{"name": "Controller pro", "desc": "Every controller option on: lean with the left stick, whips as far as you push, turndown by steering, button whips, quicker steering.",
 		"set": {"steer_sens": 1.1, "button_whips": true, "left_stick_lean": true, "analog_whips": true, "steer_turndowns": true, "vibration": true}},
 ]
@@ -65,6 +67,8 @@ var _tweak_defaults := {}      # TWEAK_KEYS -> default value (taken before the s
 var _tweak_option: OptionButton
 var _toggles := {}             # settings key -> its On / Off Button
 var _applying_tweaks := false
+const FIRST_PICKS := [["KEYBOARD", "Snow's tweaks"], ["CONTROLLER", "Snow's controller"]]   # first launch -> TWEAKS
+var _input_ask: CanvasLayer    # first launch: "Keyboard or controller?" (gone once answered)
 
 ## True while the player is using a controller (last input came from a pad): the key hints
 ## show pad buttons. Starts true when a pad is plugged in.
@@ -126,7 +130,11 @@ func _ready() -> void:
 	settings.merge({"ed_fly_speed": 14.0, "ed_look_sens": 1.0, "ed_invert": false,
 		"ed_fov": 70.0, "ed_start_fly": false, "cam_mode": 0,
 		"start_house": true, "walk_look": 1.0, "walk_invert": false})
+	var first_launch := not FileAccess.file_exists("user://settings.cfg")
 	_load()
+	var cl := OS.get_cmdline_user_args()
+	if first_launch and not (cl.has("--autotest") or cl.has("--tour") or cl.has("--bench")):
+		_ask_input.call_deferred()
 	_impact_screen = ColorRect.new()
 	_impact_screen.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_impact_screen.hide()
@@ -323,7 +331,7 @@ func _pause_line() -> String:
 
 
 func is_menu_open() -> bool:
-	return _menu.visible or _settings_page.visible or is_main_menu_open()
+	return _input_ask != null or _menu.visible or _settings_page.visible or is_main_menu_open()
 
 
 func is_main_menu_open() -> bool:
@@ -572,6 +580,9 @@ func _refresh_pause_rows() -> void:
 	if _race_group:
 		_race_group.set_meta("avail", bool(_race_button.get_meta("avail", true)) if _race_button else false)
 	for c in _pause_rows.get_children():
+		if c.has_meta("gap"):
+			(c as Control).visible = _pause_page_name == "" and not bool(settings["pocket_pause"])
+			continue
 		var b := c as Button
 		if b == null:
 			continue
@@ -786,14 +797,18 @@ func _build_menu() -> void:
 	_watch_replay.disabled = true
 	_route_button = _menu_button(list, "", func() -> void: route_requested.emit())
 	_set_avail(_route_button, false)
+	# grouped: the run / places to go / settings / leaving (a gap between, main page only)
+	_pause_gap(list)
 	# RACE and ONLINE open their own rows in place (like the main menu's ONLINE)
+	_online_group = _menu_button(list, "Online", _open_pause_page.bind("online"))
 	_race_group = _menu_button(list, "Race", _open_pause_page.bind("race"))
 	_set_avail(_race_group, false)
-	_online_group = _menu_button(list, "Online", _open_pause_page.bind("online"))
 	_school_group = _menu_button(list, "Trick school", _open_pause_page.bind("school"))
-	_now_button = _menu_button(list, "Now playing", _show_now.bind(true))
 	_menu_button(list, "Trail Workshop", func() -> void: editor_requested.emit())
+	_pause_gap(list)
 	_settings_button = _menu_button(list, "Settings", _show_settings.bind(true))
+	_now_button = _menu_button(list, "Now playing", _show_now.bind(true))
+	_pause_gap(list)
 	_house_button = _menu_button(list, "Go to the house", func() -> void:
 		toggle_menu()
 		house_requested.emit())
@@ -838,6 +853,14 @@ func _build_menu() -> void:
 
 
 ## A list row on the player's screen: dark text, a clay bar across when selected, › on the right.
+func _pause_gap(parent: Control) -> void:
+	var g := Control.new()
+	g.custom_minimum_size.y = 18
+	g.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	g.set_meta("gap", true)
+	parent.add_child(g)
+
+
 func _menu_button(parent: Control, text: String, cb: Callable, page := "") -> Button:
 	var b := Button.new()
 	b.set_meta("label", text)
@@ -1485,7 +1508,7 @@ func _build_settings() -> void:
 	_set_scroll.anchor_bottom = 1.0
 	_set_scroll.offset_left = SET_LEFT
 	_set_scroll.offset_right = SET_LEFT + 640.0
-	_set_scroll.offset_bottom = -120.0
+	_set_scroll.offset_bottom = -228.0
 	_settings_page.add_child(_set_scroll)
 	var pages := VBoxContainer.new()
 	pages.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1507,51 +1530,56 @@ func _build_settings() -> void:
 	_set_hint.anchor_bottom = 1.0
 	_set_hint.offset_left = SET_LEFT + 18.0
 	_set_hint.offset_right = SET_LEFT + 640.0
-	_set_hint.offset_top = -104.0
-	_set_hint.offset_bottom = -48.0
+	_set_hint.offset_top = -214.0
+	_set_hint.offset_bottom = -24.0
+	_set_hint.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	_set_hint.clip_text = true
 	_settings_page.add_child(_set_hint)
 
+	# Groups and tabs. Names stay short; the explanation for the selected row shows at the bottom.
 	var gi := _group(list, "RIDING")
-	var p := _tab(pages, gi, "Bike", "How the bike handles")
+	var p := _tab(pages, gi, "Handling", "How the bike rides")
 	var tw: Array = TWEAKS.map(func(t: Dictionary) -> String: return t["name"])
 	tw.append("Custom")
 	settings["ride_tweaks"] = _match_tweaks()
-	_tweak_option = _option(p, "Riding preset", "ride_tweaks", tw, _apply_tweaks,
-		"Whole riding and controller setups in one pick (they change settings here and in Controls, Options).\n"
-		+ "\n".join(TWEAKS.map(func(t: Dictionary) -> String: return t["name"] + ": " + t["desc"])))
+	_tweak_option = _option(p, "Riding preset", "ride_tweaks", tw, _apply_tweaks)
+	for t in TWEAKS.size():
+		_tweak_option.get_popup().set_item_tooltip(t, TWEAKS[t]["desc"])
+	# its explanation: what the picked preset does (connected after the row's own, so it wins)
+	_tweak_option.focus_entered.connect(_preset_hint)
+	_tweak_option.item_selected.connect(func(_i: int) -> void: _preset_hint())
 	_slider(p, "Steering speed", "steer_sens", 0.4, 1.6, 0.05, false, _times)
-	_slider(p, "Whip strength", "whip_strength", 0.4, 1.6, 0.05, false, _times)
-	_slider(p, "Whip speed (controller)", "whip_speed", 0.3, 1.2, 0.05, false, _times,
-		"How fast the bike lays over when you whip with a controller. How far it goes stays the same. Keys and Classic air always use 100%.")
-	_toggle(p, "Consistent tricks (controller)", "steady_tricks",
-		"The same move gives the same trick even when your thumbs are a little off. While you whip, the left stick can't start a 360 or a flip. A 360 takes a firm sideways push, held for a moment. Pops come out more even. Off: every stick always counts, exactly as far as it's pushed. Preload, body throws and Classic air keep their own rules.")
-	_toggle(p, "Classic air", "classic_air",
-		"The air from December 13, on every jump: the old gravity, with more hang time and softer landings, and flips and 360s that go only as far as you hold them. On a controller the bumpers whip the back end again, so move any trick buttons you have there. Preload leaves whips, flips and 360s alone, and Throw flips & 360s with your body is off.")
-	_slider(p, "Jump (pop) strength", "pop_strength", 0.5, 1.6, 0.05, false, _times)
-	_toggle(p, "Separate front / rear air control", "air_controls",
-		"In the air, steering moves the front end and the rear whip moves the back end, so you can table, turn down and cross the bike up. Pedal and brake tip it forward and back. Off: one stick whips, steering spins.")
-	_toggle(p, "Classic steering", "legacy_turning", "The steadier handling from before December 11.")
 	_option(p, "Suspension", "susp_preset", Bike.SUSP_PRESETS.map(func(sp: Dictionary) -> String: return sp["name"]),
 		func(_i: int) -> void: pass,
-		"Firm: the default. Original: the softer setup from before December 12. Stiff: the least sag. Garage tuning still adjusts each.")
-	_toggle(p, "Move weight front / back", "weight_shift",
+		"Trail: the default. Original: the softer setup from before December 12. Stiff: the least sag. Firm: the old default. Garage tuning still adjusts each.")
+	_toggle(p, "Classic steering", "legacy_turning", "The steadier handling from before December 11.")
+	_toggle(p, "Weight shift", "weight_shift",
 		"On the ground, move your weight forward / back: left stick up / down on a controller, {key:lean_forward|Up} / {key:lean_back|Down} on keys. "
 		+ "Forward loads the front tyre: the rear steps out in hard turns and berms (shlarps), and a pop lifts the rear. Back lightens the front and makes manuals easier.")
-	_toggle(p, "Move hips side to side", "side_weight",
+	_toggle(p, "Hip shift", "side_weight",
 		"On the ground, move your hips side to side with the whip controls ({key:whip_q|Q} / {key:whip_e|E}, the arrows, or the right stick). "
-		+ "Hips out of a turn push the bike down under you: it lays over further and turns tighter on flat ground. With no steering, your hips alone lean it into a gentle carve. "
-		+ "(Hips into the turn with full steer is still a shlarp.)")
-	_toggle(p, "Preload tricks on the lip", "preload_tricks",
+		+ "Hips out of a turn push the bike down under you: it lays over further and turns tighter. With no steering, your hips alone lean it into a gentle carve.")
+
+	p = _tab(pages, gi, "Air", "Jumps, whips and tricks")
+	_slider(p, "Pop strength", "pop_strength", 0.5, 1.6, 0.05, false, _times, "How high a pop off the ground or a lip sends you.")
+	_slider(p, "Whip strength", "whip_strength", 0.4, 1.6, 0.05, false, _times, "How hard whips and 360s swing the bike.")
+	_toggle(p, "Split air control", "air_controls",
+		"In the air, steering moves the front end and the rear whip moves the back end, so you can table, turn down and cross the bike up. Pedal and brake tip it forward and back. Off: one stick whips, steering spins.")
+	_toggle(p, "Classic air", "classic_air",
+		"The air from December 13: the old gravity, more hang time, softer landings, and flips and 360s that go only as far as you hold them. On a controller the bumpers whip the back end again. Lip preload leaves whips, flips and 360s alone, and Body throws is off.")
+	_toggle(p, "Lip preload", "preload_tricks",
 		"Hold a whip going up the lip, or {pop|Space} with a 360, a flip or a trick button, to be thrown into it. Started in the air, whips are smaller and the rest are slower. Pops also load up on lips and pump rollers.")
-	_toggle(p, "Throw flips & 360s with your body", "body_throw",
+	_toggle(p, "Body throws", "body_throw",
 		"Flips and 360s only go if you throw them off the lip. Backflip: lean forward going up, then flick back as you leave. Front flip: the other way round. 360: steer away from the spin, then flick into it. "
-		+ "The faster the flick, the faster you go round. Takes over from Preload for flips and 360s; Preload still does whips, trick buttons and pops.")
-	_slider(p, "Straighten in the air", "air_assist", 0.0, 1.0, 0.05, false, _percent,
+		+ "The faster the flick, the faster you go round. Takes over from Lip preload for flips and 360s; it still does whips, trick buttons and pops.")
+
+	p = _tab(pages, gi, "Assists", "How much the game helps")
+	_slider(p, "Air straightening", "air_assist", 0.0, 1.0, 0.05, false, _percent,
 		"How much the bike sets itself straight in the air when you let go. Lower: it keeps turning the way you threw it, and you bring it back yourself.")
-	_toggle(p, "Stop me washing out", "grip_assist",
-		"Never lean further than the tyres can hold right now: wet ground, snow, puddles, and the grip pedalling or braking is using. Dry and coasting it changes nothing. Off: lean past the grip and you wash out.")
-	_slider(p, "Help with landings", "landing_assist", 0.0, 1.0, 0.05, false, _percent,
+	_slider(p, "Landing help", "landing_assist", 0.0, 1.0, 0.05, false, _percent,
 		"How much crooked landings are straightened for you, and held tricks brought back in time. Lower: land crossed up and it wobbles or washes out, case a landing and you lose speed.")
+	_toggle(p, "Grip help", "grip_assist",
+		"Never lean further than the tyres can hold right now: wet ground, snow, puddles, and the grip pedalling or braking is using. Dry and coasting it changes nothing. Off: lean past the grip and you wash out.")
 
 	p = _tab(pages, gi, "Camera", "What you see while riding")
 	_view_option = _option(p, "View", "cam_mode", ChaseCam.MODE_NAMES, func(_i: int) -> void: pass,
@@ -1559,40 +1587,39 @@ func _build_settings() -> void:
 	_slider(p, "Distance", "cam_distance", 2.5, 9.0, 0.1, false, func(v: float) -> String: return "%.1f m" % v)
 	_slider(p, "Height", "cam_height", 0.5, 4.0, 0.1, false, func(v: float) -> String: return "%.1f m" % v)
 	_slider(p, "Field of view", "fov", 50.0, 100.0, 1.0, false, _degrees)
-	_slider(p, "Camera motion", "ride_motion", 0.0, 1.0, 0.05, false, _percent,
+	_slider(p, "Camera shake", "ride_motion", 0.0, 1.0, 0.05, false, _percent,
 		"Shake and sway from bumps and landings.")
-	_slider(p, "Helmet cam fisheye", "fisheye", 0.0, 0.4, 0.05, false, _percent)
-	_slider(p, "Helmet cam angle", "gopro_angle", -15.0, 35.0, 1.0, false, _degrees,
-		"How far up the helmet camera is tilted. Lower shows more bars and trail, higher more of what's ahead.")
 	_option(p, "Head movement", "head_look", HeadCam.LOOK_MODES, func(_i: int) -> void: pass)
-
-	p = _tab(pages, gi, "HUD", "What shows on screen while riding")
-	_toggle(p, "Control hints", "show_controls", "The key hints at the start of a run.")
-	_toggle(p, "Input display", "show_inputs", "The steering and body dials and the F / R suspension bars at the bottom of the screen.")
-	_toggle(p, "Ghost in timed runs", "ghost")
-	_toggle(p, "Combos & run score", "combo_scoring",
-		"Chain tricks into one line for a multiplier: each trick ridden away clean joins the combo, which stays open a couple of seconds after each one. The same trick again pays less. Crash and the combo is lost and the run ends. Best run kept for each map. XP is unchanged.")
-	_toggle(p, "Telemetry", "show_telemetry", "Speed, lean and steering numbers. {key:telemetry|T} or {pad:telemetry|R3}.")
+	_controls_gap(p, "HELMET CAM")
+	_slider(p, "Fisheye", "fisheye", 0.0, 0.4, 0.05, false, _percent)
+	_slider(p, "Angle", "gopro_angle", -15.0, 35.0, 1.0, false, _degrees,
+		"How far up the helmet camera is tilted. Lower shows more bars and trail, higher more of what's ahead.")
 
 
 	gi = _group(list, "CONTROLS")
 	p = _tab(pages, gi, "Options", "How the inputs behave")
 	_toggle(p, "Invert lean", "invert_lean", "Push forward to lean back, pull back to lean forward.")
+	_toggle(p, "Q / E whips", "qe_whips", "Whip with {key:whip_q|Q} and {key:whip_e|E} ({pad:whip_q|R stick} left / right on a controller). A controller without Button whips always has this.")
+	_toggle(p, "Steer turndowns", "steer_turndowns",
+		"In the air, whip and steer hard the same way to turn the bars down into a TURNDOWN (no bumpers needed). Let go by the top of the jump. Off: steering the same way makes the whip deeper, or spins a 360 with one-stick air control.")
+	_controls_gap(p, "KEYBOARD")
+	_toggle(p, "Build-up whips", "build_whips",
+		"Keyboard: the longer you hold a whip key, the further the bike lays over. A tap is a small flick, a hold is a full whip, and it eases back when you let go. Controllers aren't affected.")
+	_controls_gap(p, "CONTROLLER")
+	_toggle(p, "Analog whips", "analog_whips",
+		"In the air, how far you push the right stick sets how far the bike lays over. Off: any push lays it all the way.")
+	_slider(p, "Whip speed", "whip_speed", 0.3, 1.2, 0.05, false, _times,
+		"How fast the bike lays over when you whip with a controller. How far it goes stays the same. Keys and Classic air always use 100%.")
+	_toggle(p, "Left-stick lean", "left_stick_lean",
+		"Controller: lean forward / back with the left stick's up / down instead of the right stick's. How far you push sets how far you lean.")
+	_toggle(p, "Steady tricks", "steady_tricks",
+		"Controller: the same move gives the same trick even when your thumbs are a little off. While you whip, the left stick can't start a 360 or a flip, and a 360 takes a firm sideways push. Pops come out more even. Off: every stick counts exactly as far as it's pushed.")
 	_toggle(p, "Button whips", "button_whips",
 		"Controller: {pad:whip_left|LB} and {pad:whip_right|RB} swing the back end out, and steering against them spins a 360. Off: those two are trick buttons, and steering all the way spins the 360.")
-	_toggle(p, "Whip with Q / E or right stick", "qe_whips", "Whip with {key:whip_q|Q} and {key:whip_e|E} ({pad:whip_q|R stick} left / right on a controller). A controller without Button whips always has this.")
-	_toggle(p, "Whip as far as I push", "analog_whips",
-		"In the air, how far you push the right stick sets how far the bike lays over. Off: any push lays it all the way.")
-	_toggle(p, "Hold keys longer to whip further", "build_whips",
-		"Keyboard: the longer you hold a whip key, the further the bike lays over. A tap is a small flick, a hold is a full whip, and it eases back when you let go. Controllers aren't affected.")
-	_toggle(p, "Lean with the left stick", "left_stick_lean",
-		"Controller: lean forward / back with the left stick's up / down instead of the right stick's. How far you push sets how far you lean.")
-	_toggle(p, "Turndown by steering", "steer_turndowns",
-		"In the air, whip and steer hard the same way to turn the bars down into a TURNDOWN (no bumpers needed). Let go by the top of the jump. Off: steering the same way makes the whip deeper, or spins a 360 with one-stick air control.")
-	var inv := _toggle(p, "Swap the whip buttons", "invert_rear_stick",
+	var inv := _toggle(p, "Swap whip buttons", "invert_rear_stick",
 		"Button whips: LB swings the bike left, the same way as pushing the right stick left. Off: LB moves the tail that way instead.")
 	_invert_rear_row = inv.get_parent().get_parent() as Control
-	_toggle(p, "Controller vibration", "vibration")
+	_toggle(p, "Vibration", "vibration", "Controller rumble on landings, crashes and rough ground.")
 	p = _tab(pages, gi, "Tricks", "Which trick is on which button")
 	for i in Tricks.BUTTONS:
 		_option(p, "Trick %d" % (i + 1), "trick_%d" % (i + 1), Tricks.names(), func(_i: int) -> void: pass,
@@ -1606,6 +1633,16 @@ func _build_settings() -> void:
 	_build_graphics(p)
 	p = _tab(pages, gi, "Weather", "Sky, light, weather and the ground")
 	_build_weather(p)
+	p = _tab(pages, gi, "HUD", "What shows on screen while riding")
+	_toggle(p, "Control hints", "show_controls", "The key hints at the start of a run.")
+	_toggle(p, "Input display", "show_inputs", "The steering and body dials and the F / R suspension bars at the bottom of the screen.")
+	_toggle(p, "Trick popups", "xp_popups", "The trick card at the right edge: the trick you're doing, then CLEAN or BAILED, metres and XP. Off: only the level-up sticker, silent.")
+	if not StoreBuild.steam():
+		_toggle(p, "Now playing", "np_card", "What's playing on Spotify or your music app, small in the top-left corner while you ride.")
+	_toggle(p, "Combo scoring", "combo_scoring",
+		"Chain tricks into one line for a multiplier: each trick ridden away clean joins the combo, which stays open a couple of seconds after each one. The same trick again pays less. Crash and the combo is lost and the run ends. Best run kept for each map. XP is unchanged.")
+	_toggle(p, "Ghost", "ghost", "Your best run's ghost rides with you in timed runs.")
+	_toggle(p, "Telemetry", "show_telemetry", "Speed, lean and steering numbers. {key:telemetry|T} or {pad:telemetry|R3}.")
 
 	gi = _group(list, "AUDIO")
 	p = _tab(pages, gi, "Sound", "Volume and music")
@@ -1614,29 +1651,27 @@ func _build_settings() -> void:
 	_slider(p, "Music", "music_volume", 0.0, 1.0, 0.05, false, _percent, "Plays in the menus.")
 	if not StoreBuild.steam():
 		_spotify_row(p)
-	_toggle(p, "Trick & XP popups", "xp_popups", "The trick card at the right edge: the trick you're doing, then CLEAN or BAILED, metres and XP. Off: only the level-up sticker, silent.")
-	if not StoreBuild.steam():
-		_toggle(p, "Now playing on screen", "np_card", "What's playing on Spotify or your music app, small in the top-left corner while you ride.")
 	if MediaControl.supported():
-		_toggle(p, "Use my music app", "music_app",
+		_toggle(p, "Music app", "music_app",
 			("Control Spotify or Apple Music" if OS.get_name() == "macOS" else "Control Spotify (or any music app on this computer)") + ": {key:music_prev|F7} / {key:music_play_pause|F8} / {key:music_next|F9} for previous, play / pause and next, and the pause menu's player. The game's own music stays off.")
 
 	gi = _group(list, "ONLINE")
-	p = _tab(pages, gi, "Multiplayer", "Riding with others and updates")
+	p = _tab(pages, gi, "Online", "Riding with others and updates")
 	_toggle(p, "Ride online", "online", "Ride with others while signed in.")
-	_toggle(p, "Show other riders", "show_riders")
-	_toggle(p, "Share anonymous stats", "share_stats",
+	_toggle(p, "Show riders", "show_riders", "Other riders on the map with you.")
+	_toggle(p, "Anonymous stats", "share_stats",
 		"Helps make Loam better: how long you play, what you spend the time on (riding, the Workshop, replays, the Garage), "
 		+ "which maps, keyboard or controller, and which options you use. No name, account, chat or IP address, just a random number for this install.")
 	if OS.has_feature("pc") and not OS.has_feature("web") and not StoreBuild.steam():
 		_toggle(p, "Auto-update", "auto_update", "New versions download in the background.")
 
+	gi = _group(list, "WORKSHOP")
 	p = _tab(pages, gi, "Workshop", "Trail editor camera and test park")
 	_slider(p, "Fly speed", "ed_fly_speed", 3.0, 60.0, 1.0, false, func(v: float) -> String: return "%d m/s" % roundi(v))
-	_slider(p, "Look sensitivity", "ed_look_sens", 0.3, 2.5, 0.05, false, _times)
+	_slider(p, "Look speed", "ed_look_sens", 0.3, 2.5, 0.05, false, _times)
 	_slider(p, "Field of view", "ed_fov", 40.0, 100.0, 1.0, false, _degrees)
-	_toggle(p, "Invert look up / down", "ed_invert")
-	_toggle(p, "Start in fly mode", "ed_start_fly")
+	_toggle(p, "Invert look", "ed_invert", "Mouse / stick up looks down.")
+	_toggle(p, "Start flying", "ed_start_fly", "Open the Workshop in fly mode.")
 	_build_park(p)
 
 	gi = _group(list, "ABOUT")
@@ -1648,12 +1683,12 @@ func _build_settings() -> void:
 	p = _tab(pages, gi, "Misc", "Odds and ends")
 	_misc_row = _cat_rows[_cat_rows.size() - 1]
 	_misc_row.visible = bool(settings["misc_unlocked"])
-	_toggle(p, "Start in the house", "start_house", "Where the game opens: walking around the house, or the main menu.")
-	_slider(p, "Walking: look speed", "walk_look", 0.2, 3.0, 0.05, false, _percent, "Mouse speed on foot in the house.")
-	_toggle(p, "Walking: invert up / down look", "walk_invert")
-	_toggle(p, "Pocket player pause menu", "pocket_pause",
+	_toggle(p, "Start in house", "start_house", "Where the game opens: walking around the house, or the main menu.")
+	_slider(p, "Walk look speed", "walk_look", 0.2, 3.0, 0.05, false, _percent, "Mouse speed on foot in the house.")
+	_toggle(p, "Walk invert look", "walk_invert", "On foot, mouse / stick up looks down.")
+	_toggle(p, "Pocket player", "pocket_pause",
 		"The pause menu as a click-wheel music player, with Now playing.", _apply_pause_style)
-	_toggle(p, "Trick school in the pause menu", "school_menu",
+	_toggle(p, "Trick school", "school_menu",
 		"Pause > Trick school: lessons for every trick, with your own controls, ticked off as you land them.",
 		func(_on: bool = false) -> void: _refresh_pause_rows())
 
@@ -2115,6 +2150,67 @@ func _apply_tweaks(i: int) -> void:
 	_apply_visibility()
 
 
+func _preset_hint() -> void:
+	var i := int(settings["ride_tweaks"])
+	_set_hint.text = "Whole riding and controller setups in one pick. " + (
+		"%s: %s" % [TWEAKS[i]["name"], TWEAKS[i]["desc"]] if i < TWEAKS.size() else "Custom: your own mix of settings.")
+
+
+## First launch: keyboard or controller? Sets the matching riding preset (TWEAKS) and saves.
+func _ask_input() -> void:
+	_input_ask = CanvasLayer.new()
+	_input_ask.layer = 120
+	_input_ask.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_input_ask)
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.6)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_input_ask.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_input_ask.add_child(center)
+	var box := PanelContainer.new()
+	box.add_theme_stylebox_override("panel", UiStyle.panel())
+	center.add_child(box)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 18)
+	box.add_child(col)
+	var title := UiStyle.heading("HOW DO YOU RIDE?", 40)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(title)
+	var sub := UiStyle.label("Sets up the controls for you. Change it any time in Settings > Riding > Riding preset.", 18, UiStyle.DIM)
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(sub)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 24)
+	col.add_child(row)
+	var first: Button
+	for pick: Array in FIRST_PICKS:
+		var b := Button.new()
+		b.text = pick[0]
+		b.custom_minimum_size = Vector2(260, 70)
+		UiStyle.style_button(b, 28)
+		var i: int = TWEAKS.map(func(t: Dictionary) -> String: return t["name"]).find(pick[1])
+		b.pressed.connect(func() -> void: _answer_input(i))
+		row.add_child(b)
+		if (pick[0] == "CONTROLLER") == pad_active or first == null:
+			first = b
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	first.grab_focus()
+
+
+func _answer_input(i: int) -> void:
+	_apply_tweaks(i)
+	settings["ride_tweaks"] = i
+	if _tweak_option:
+		_tweak_option.select(i)
+	_save()
+	settings_changed.emit()
+	_input_ask.queue_free()
+	_input_ask = null
+
+
 ## A riding / controller setting changed by hand: the Tweaks pick shows what it now matches.
 func _tweak_touched(key: String) -> void:
 	if _applying_tweaks or key not in TWEAK_KEYS or _tweak_option == null:
@@ -2228,8 +2324,8 @@ func _build_park(parent: Control) -> void:
 	ob.fit_to_longest_item = false
 	_value_style(ob)
 	ob.item_selected.connect(func(i: int) -> void: _park_station = i)
-	_setting_row(parent, "Test park station", "Physics test stations: flat pads, drops, steps and berms.", ob, ob)
-	_action(parent, "Ride the test park", "Ride it", func() -> void: _go_park(_park_station))
+	_setting_row(parent, "Test park", "Physics test stations: flat pads, drops, steps and berms.", ob, ob)
+	_action(parent, "Ride test park", "Ride it", func() -> void: _go_park(_park_station))
 
 
 ## Close whatever menu Settings was opened from and send the rider to a park station.
@@ -2279,6 +2375,7 @@ func _build_graphics(parent: Control) -> void:
 	if not web:
 		_option(parent, "Lighting", "gfx_light", Graphics.LIGHTING, _gfx_custom,
 			"Ultra: light that bounces off the ground, sun shafts through haze, soft shadows and a gentle bloom. Needs a strong graphics card.")
+	_toggle(parent, "Dust", "dust", "Dust from the tyres: scrubbing, landings, takeoffs, crashes. Off for none at all.")
 	_toggle(parent, "Dust roosts", "dust_roost", "Dirt sprays off the rear tyre in hard turns.")
 	if not web:
 		_toggle(parent, "Grass", "gfx_grass", "Real life style: real grass blades out to 40 m round you (20 m on Low). Off for more frames per second.")
@@ -2354,7 +2451,7 @@ func _build_weather(parent: Control) -> void:
 	_w_lightning = _toggle(parent, "Lightning", "w_lightning", "Only while it rains.", _weather_custom)
 	_option(parent, "Sky colour", "w_sky", Weather.SKY_COLOURS, func(_i: int) -> void: pass)
 	_gfx_options.erase("w_sky")
-	_slider(parent, "Sky colour strength", "w_sky_amt", 0.0, 1.0, 0.05, false, _percent)
+	_slider(parent, "Sky strength", "w_sky_amt", 0.0, 1.0, 0.05, false, _percent)
 	_w_changing = _toggle(parent, "Changing weather", "w_changing",
 		"Every few minutes the weather drifts to something nearby: clouds roll in, rain sets in and clears, the odd fog or snow.", _sync_cycle)
 	_sync_cycle()
@@ -2362,13 +2459,13 @@ func _build_weather(parent: Control) -> void:
 	_option(parent, "Ground", "w_ground", Weather.GROUND, func(_i: int) -> void: pass,
 		"Follows the weather: rain soaks it over a minute and it dries after, snow settles and melts. Or hold it dry, damp, soaked or snowy.")
 	_gfx_options.erase("w_ground")
-	_slider(parent, "Snow on the ground", "w_snow_lvl", Weather.SNOW_AUTO, 1.0, 0.05, false,
+	_slider(parent, "Ground snow", "w_snow_lvl", Weather.SNOW_AUTO, 1.0, 0.05, false,
 		func(v: float) -> String: return "Auto" if v < -0.001 else "%d%%" % roundi(v * 100.0),
 		"How deep the snow lies, right away: 100% is the deepest, 0% keeps the ground clear. Auto (all the way left): it builds up while it snows and melts after.")
 	_toggle(parent, "Puddles", "w_puddles", "Water collects in flat spots on the trail when it's wet. Ride through for a splash.")
 	_toggle(parent, "Snow settles", "w_settle", "Snow builds up on the ground, trees and rocks while it snows, and melts after.")
-	_toggle(parent, "Mud on bike and rider", "w_mud", "Wet dirt and puddles splash the bike and your legs. It dries off slowly.")
-	_toggle(parent, "Weather changes grip", "w_grip",
+	_toggle(parent, "Mud on bike", "w_mud", "Wet dirt and puddles splash the bike and your legs. It dries off slowly.")
+	_toggle(parent, "Wet grip", "w_grip",
 		"Wet ground, puddles and snow grip less, and snow slows you down. Off: the bike rides the same in any weather.")
 
 

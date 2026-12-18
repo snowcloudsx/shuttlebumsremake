@@ -308,7 +308,12 @@ func shots(m: Node) -> void:
 		["yard_3p", Vector3(-3.0, -0.3, 15.5), Vector3(-9.0, 0, 6.0), 0.15, false, -1, 0],
 		["fire_pit_3p", Vector3.ZERO, Vector3.ZERO, -0.1, false, "Sit by the fire", 0],
 	]
+	# -- --shots-only a,b: just those shots (names without "house_"), and skip the Garage ones
+	var args := OS.get_cmdline_user_args()
+	var only: PackedStringArray = args[args.find("--shots-only") + 1].split(",") if args.has("--shots-only") else PackedStringArray()
 	for e: Array in list:
+		if not only.is_empty() and not only.has(String(e[0])):
+			continue
 		w.first_person = e[4]
 		w.auto_move = Vector2.ZERO
 		if e[5] is String:
@@ -339,6 +344,9 @@ func shots(m: Node) -> void:
 		if w.seated():
 			w.seat = {}
 			w.sit_k = 0.0
+	if not only.is_empty():
+		main.get_tree().quit()
+		return
 	# the Garage at the workbench: each change, done to the bike
 	w.first_person = false
 	w.auto_move = Vector2.ZERO

@@ -142,3 +142,93 @@ func mesh(mats: Dictionary) -> ArrayMesh:
 		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 		m.surface_set_material(m.get_surface_count() - 1, mats[key])
 	return m
+
+
+## A flat cut-out with thickness (clothes on hangers, signs): `outline` in the X / Y plane of
+## `b` (counter-clockwise or not), `thick` along its Z. The edge normals lean out a little so cloth reads soft.
+func slab(key: String, at: Vector3, outline: PackedVector2Array, thick: float, col: Color, b := Basis()) -> void:
+	var tris := Geometry2D.triangulate_polygon(outline)
+	if tris.is_empty():
+		return
+	var h := thick * 0.5
+	for side: float in [-1.0, 1.0]:
+		var n := b * Vector3(0, 0, side)
+		for i in range(0, tris.size(), 3):
+			var p := [] as Array[Vector3]
+			for j in 3:
+				var q := outline[tris[i + j]]
+				p.append(at + b * Vector3(q.x, q.y, h * side))
+			tri(key, p[0], p[1], p[2], n, n, n, col)
+	var m := outline.size()
+	var c := Vector2.ZERO
+	for q in outline:
+		c += q / m
+	for i in m:
+		var a2 := outline[i]
+		var b2 := outline[(i + 1) % m]
+		var e := b2 - a2
+		var out2 := Vector2(e.y, -e.x).normalized()
+		if out2.dot((a2 + b2) * 0.5 - c) < 0.0:
+			out2 = -out2
+		var n := b * Vector3(out2.x, out2.y, 0)
+		quad(key, at + b * Vector3(a2.x, a2.y, -h), at + b * Vector3(b2.x, b2.y, -h),
+			at + b * Vector3(b2.x, b2.y, h), at + b * Vector3(a2.x, a2.y, h), n, col)
+
+
+## One piece of clothing on a hanger, hanging from `hook` (the top of the hanger's hook), its face
+## along the hanger's basis `b` (+Z out of the front). kind: tee / long / hoodie / jacket / jeans.
+func garment(kind: String, hook: Vector3, b: Basis, col: Color, trim: Color) -> void:
+	var y0 := -0.09                              # the shoulder line under the hook
+	var wire := Color("#9a9ea3")
+	if kind == "jeans":
+		# a clip hanger: the bar, two clips, the jeans folded at the waist
+		cyl("metal", hook, hook + b * Vector3(0, -0.07, 0), 0.004, 0.004, wire, 5)
+		box("metal", hook + b * Vector3(0, -0.075, 0), Vector3(0.36, 0.014, 0.012), wire, b)
+		for x: float in [-0.14, 0.14]:
+			box("plain", hook + b * Vector3(x, -0.095, 0), Vector3(0.035, 0.04, 0.03), Color("#2b2522"), b)
+		var w := 0.19
+		slab("fabric", hook + b * Vector3(0, -0.1, 0), PackedVector2Array([Vector2(-w, 0), Vector2(w, 0), Vector2(w + 0.012, -0.78),
+			Vector2(0.035, -0.78), Vector2(0, -0.30), Vector2(-0.035, -0.78), Vector2(-w - 0.012, -0.78)]), 0.035, col, b)
+		box("fabric", hook + b * Vector3(0, -0.125, 0.019), Vector3(w * 2.0, 0.05, 0.004), col.darkened(0.15), b)   # the waistband
+		return
+	# a wire hanger: the hook, then the triangle
+	cyl("metal", hook, hook + b * Vector3(0, -0.045, 0), 0.0035, 0.0035, wire, 5)
+	for s: float in [-1.0, 1.0]:
+		cyl("metal", hook + b * Vector3(0, -0.045, 0), hook + b * Vector3(s * 0.21, y0 + 0.005, 0), 0.0035, 0.0035, wire, 5)
+	cyl("metal", hook + b * Vector3(-0.21, y0 + 0.005, 0), hook + b * Vector3(0.21, y0 + 0.005, 0), 0.0035, 0.0035, wire, 5)
+	var top := hook + b * Vector3(0, y0, 0)
+	var long := kind != "tee"
+	var hem := -0.72 if kind != "jacket" else -0.78
+	var bw := 0.21 if kind == "tee" else 0.23
+	var body := PackedVector2Array([Vector2(-0.075, 0.0), Vector2(-0.2, -0.035), Vector2(-bw, -0.2), Vector2(-bw - 0.005, hem),
+		Vector2(bw + 0.005, hem), Vector2(bw, -0.2), Vector2(0.2, -0.035), Vector2(0.075, 0.0), Vector2(0, -0.055)])
+	if not long:
+		# short sleeves out to the sides, part of the same cut-out
+		body = PackedVector2Array([Vector2(-0.075, 0.0), Vector2(-0.2, -0.035), Vector2(-0.31, -0.13), Vector2(-0.27, -0.25),
+			Vector2(-0.205, -0.21), Vector2(-0.21, hem), Vector2(0.21, hem), Vector2(0.205, -0.21), Vector2(0.27, -0.25),
+			Vector2(0.31, -0.13), Vector2(0.2, -0.035), Vector2(0.075, 0.0), Vector2(0, -0.055)])
+	var thick := 0.03 if kind == "tee" else 0.045
+	slab("fabric", top, body, thick, col, b)
+	# neckline
+	box("fabric", top + b * Vector3(0, -0.035, thick * 0.5 + 0.002), Vector3(0.15, 0.02, 0.004), trim, b, {})
+	if long:
+		# sleeves hanging down the front of the body, a little apart, with cuffs
+		for s: float in [-1.0, 1.0]:
+			var sb := b * Basis(Vector3.BACK, s * 0.05)
+			var sl := PackedVector2Array([Vector2(-0.055, 0), Vector2(0.055, 0), Vector2(0.045, -0.56), Vector2(-0.045, -0.56)])
+			var at := top + b * Vector3(s * 0.205, -0.04, thick * 0.5 + 0.014)
+			slab("fabric", at, sl, 0.028, col.darkened(0.06), sb)
+			box("fabric", at + sb * Vector3(0, -0.545, 0), Vector3(0.095, 0.04, 0.032), trim, sb)
+		box("fabric", top + b * Vector3(0, hem + 0.025, 0), Vector3(bw * 2.0 + 0.012, 0.05, thick + 0.004), trim, b)   # waistband
+	match kind:
+		"hoodie":
+			# the hood hangs down the back; a front pocket
+			rbox("fabric", top + b * Vector3(0, -0.13, -thick * 0.5 - 0.035), Vector3(0.3, 0.26, 0.07), 0.03, col.darkened(0.04), b)
+			box("fabric", top + b * Vector3(0, hem + 0.17, thick * 0.5 + 0.003), Vector3(0.26, 0.14, 0.006), col.darkened(0.08), b)
+		"jacket":
+			box("plain", top + b * Vector3(0, (hem - 0.06) * 0.5, thick * 0.5 + 0.003), Vector3(0.012, -hem - 0.06, 0.006), trim, b)   # zip
+			for s: float in [-1.0, 1.0]:                                                     # collar
+				box("fabric", top + b * Vector3(s * 0.07, -0.02, thick * 0.5 + 0.006), Vector3(0.09, 0.07, 0.01), col.darkened(0.12), b * Basis(Vector3.BACK, s * 0.5))
+		"long":
+			# a riding jersey: a band across the chest
+			box("fabric", top + b * Vector3(0, -0.24, thick * 0.5 + 0.002), Vector3(bw * 2.0, 0.07, 0.004), trim, b)

@@ -29,7 +29,7 @@ const PROFILES := [
 	# No pitch shifting, so it sounds like the hub at every speed.
 	{"name": "Stock (54 POE)", "poe": 54, "modes": [], "burst": 0.00035, "jitter": 0.05, "weak": 0.05, "loud": 1.0,
 		"tone": false, "grains": "res://assets/audio/hub_real_clicks.wav", "grain_len": 832},
-	{"name": "High engagement (690 POE)", "poe": 690,
+	{"name": "Fart hub (690 POE)", "poe": 690,
 		"modes": [[3150.0, 0.007, 0.7], [4820.0, 0.006, 1.0], [6600.0, 0.005, 0.95], [8900.0, 0.004, 0.7],
 			[11300.0, 0.003, 0.45]],
 		"burst": 0.00022, "jitter": 0.02, "weak": 0.0, "loud": 0.52, "tone": true},
