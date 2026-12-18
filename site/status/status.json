@@ -1,20 +1,28 @@
 {
  "steps": [
   {
-   "text": "Web",
+   "text": "Finish the last changes",
    "state": "done"
+  },
+  {
+   "text": "Commit",
+   "state": "doing"
   },
   {
    "text": "Windows",
-   "state": "done"
+   "state": "todo"
   },
   {
    "text": "Linux",
-   "state": "done"
+   "state": "todo"
   },
   {
    "text": "Mac",
-   "state": "done"
+   "state": "todo"
+  },
+  {
+   "text": "Web",
+   "state": "todo"
   }
  ],
  "log": [
@@ -101,9 +109,17 @@
   {
    "t": 1797515411,
    "text": "Windows, Linux, Mac and web all live"
+  },
+  {
+   "t": 1797631271,
+   "text": "Rider now moves with the bike in corners, berms, steep bits and rollers. Dust can be turned off. House outside looks more real."
+  },
+  {
+   "t": 1797633063,
+   "text": "Corners and berms feel better: the bike lies under you and holds its speed."
   }
  ],
- "updated": 1797515411,
- "working": false,
- "now": "December 17 update is live on every platform"
+ "updated": 1797633063,
+ "working": true,
+ "now": "Testing the bike, then building every version."
 }

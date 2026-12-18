@@ -16,13 +16,13 @@ extends RefCounted
 ## on top of it.
 
 # linear spring per rider-frame axis (x side, y up, z back): natural frequency (Hz), damping
-const FREQ := Vector3(2.4, 2.0, 2.6)
+const FREQ := Vector3(2.4, 1.7, 2.6)        # (y 2.0 -> 1.7, user 2026-12-18: the arms and legs soak more, the chest stays stiller)
 const ZETA := 0.62
 # how far the pelvis may move from its riding position (m), rider frame
 const MIN_OFF := Vector3(-0.40, -0.48, -0.34)
 const MAX_OFF := Vector3(0.40, 0.14, 0.34)
 # orientation spring
-const ROT_FREQ := 2.3
+const ROT_FREQ := 2.0                        # (2.3 -> 2.0: the body flows a beat behind the bike)
 const ROT_ZETA := 0.72
 # how much of the bike's lean / pitch the body takes (0 = stays upright, 1 = rigid with bike)
 const LEAN_SHARE_GROUND := 0.5
