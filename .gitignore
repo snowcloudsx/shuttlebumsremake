@@ -19,3 +19,6 @@ core/
 
 # Other people's maps for tools/convert_mashbox_map.py (never committed)
 /MAPS/
+
+# reference clips (large, not part of the game)
+inspiration/
