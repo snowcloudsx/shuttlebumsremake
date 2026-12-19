@@ -166,18 +166,21 @@ func position(t: float) -> Vector3:
 	return _lerp3(_pos[int(at.x)], at.y)
 
 
-## Bike position averaged over ±window s (a drone's lazy follow).
+## Bike position averaged over ±window s (a drone's lazy follow). Triangle-weighted over every
+## recorded frame and sampled between frames, so it glides: the old version stepped every other
+## frame and snapped to whole frames, which made the drone and VX filmer judder.
 func smooth_position(t: float, window: float) -> Vector3:
 	var at := locate(t)
 	var pos: PackedVector3Array = _pos[int(at.x)]
-	var w := int(window / STEP)
-	var c := int(at.y)
+	var last := float(pos.size() - 1)
+	var w := maxi(int(window / STEP), 1)
 	var s := Vector3.ZERO
-	var count := 0
-	for k in range(maxi(c - w, 0), mini(c + w + 1, pos.size()), 2):
-		s += pos[k]
-		count += 1
-	return s / maxi(count, 1)
+	var wsum := 0.0
+	for k in range(-w, w + 1):
+		var wt := float(w + 1 - absi(k))
+		s += _lerp3(pos, clampf(at.y + k, 0.0, last)) * wt
+		wsum += wt
+	return s / wsum
 
 
 ## The jump (or crash) under t, or {}.
@@ -338,7 +341,8 @@ func low_filmer(t: float, subject: Vector3) -> Dictionary:
 ## VX filmer: the skate / BMX video shot. Right on your back wheel, low and a little off to
 ## the side, a fisheye nearly touching you, following every move (the handheld shake is added on top).
 func vx_filmer(t: float, subject: Vector3) -> Dictionary:
-	var h := heading(t)
+	# (the travel direction, not the bike's nose: whips and wobbles swung the camera round)
+	var h := steady_heading(t)
 	var side := h.cross(Vector3.UP)
 	var follow := smooth_position(t, 0.25) + Vector3.UP * 0.65
 	var eye := _clear(subject, follow - h * 1.7 + side * 0.55 - Vector3.UP * 0.15)
@@ -356,7 +360,7 @@ func side_track(t: float, subject: Vector3) -> Dictionary:
 func drone(t: float, subject: Vector3) -> Dictionary:
 	var at := locate(t)
 	var follow := smooth_position(t, 0.6) + Vector3.UP * 0.65
-	var h := heading(t)
+	var h := steady_heading(t)
 	var side := h.cross(Vector3.UP).normalized()
 	var drift := sin(t * 0.17) * 0.5
 	var eye := follow + (side * _drone_side[int(at.x)] * cos(drift) + h * sin(drift)) * 9.0 + Vector3.UP * 3.2

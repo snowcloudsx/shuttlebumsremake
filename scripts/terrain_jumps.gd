@@ -17,6 +17,7 @@ const SIDE_SLOPE := 38.0          # degrees: the shoulders
 ## steep their shoulders are. Older records have neither and stay exactly as they were built.
 const FINE_SNAP := 0.25
 const LANDING_RUNOUT_R := 7.0     # radius of the concave bottom of a landing
+const ROLL_MAX := 30.0            # degrees a lip / landing can lean sideways
 
 
 ## Height above the ground along the centreline, from u0 to u1 (u = metres along `forward` from
@@ -73,6 +74,13 @@ static func profile(item: Dictionary) -> Array:
 			return maxf(h - slope * u, 0.0))
 		smooth_r = 0.9           # knuckle and run-out are big, soft curves
 	return [u0, _blur(raw, smooth_r, item["role"] == "kicker", 0.2 if item.get("fine", false) else 1.0)]
+
+
+## Roll (degrees, + = the right side higher looking along `forward`): the riding surface leans
+## sideways, flush with the ground where the lip starts and fully rolled at its top, so it kicks
+## the rider a little to the low side. 0 on older records.
+static func roll(item: Dictionary) -> float:
+	return clampf(float(item.get("roll", 0.0)), -ROLL_MAX, ROLL_MAX)
 
 
 ## How steep the shoulders are (degrees).
@@ -141,7 +149,9 @@ static func _frame(item: Dictionary) -> Array:
 	var reach := core + 1.5 * h / side_tan + 2.0
 	var u0: float = prof[0]
 	var u1: float = u0 + (prof[1] as PackedFloat32Array).size() * STEP
-	return [prof, p, f, side, core, reach, u0, u1, side_tan, bool(item.get("fine", false))]
+	var roll_tan := tan(deg_to_rad(roll(item)))
+	reach += absf(roll_tan) * core * 1.5 / side_tan          # the high side is taller: wider shoulder
+	return [prof, p, f, side, core, reach, u0, u1, side_tan, bool(item.get("fine", false)), roll_tan, h]
 
 
 ## Height added over the ground at (x, z) and the dirt weight there: [add, dirt_w].
@@ -149,11 +159,17 @@ static func _add_at(fr: Array, x: float, z: float) -> Vector2:
 	var p: Vector3 = fr[1]
 	var d := Vector3(x - p.x, 0, z - p.z)
 	var u := d.dot(fr[2])
-	var l := absf(d.dot(fr[3]))
+	var ls := d.dot(fr[3])
+	var l := absf(ls)
 	if l > fr[5] or u < fr[6] or u > fr[7]:
 		return Vector2.ZERO
 	var core: float = fr[4]
 	var ph := _at(fr[0], u)
+	var roll_tan: float = fr[10]
+	if roll_tan != 0.0 and ph > 0.0:
+		# rolled: the height across the riding width tilts by the roll, scaled with how far up the
+		# lip this is (flush at its foot); the shoulder beyond the edge falls from the edge height
+		ph = maxf(ph * (1.0 + roll_tan * clampf(ls, -core, core) / maxf(float(fr[11]), 0.25)), 0.0)
 	# rounded shoulders: full height across the riding width, then one soft fall-off whose
 	# width grows with the local height (tall lips get wide, natural sides). A smoothstep is 1.5x
 	# its average slope at the middle, so the run is 1.5x height / tan: the steepest point of the

@@ -42,6 +42,14 @@ var look_spin := Vector3.ZERO
 var _bike_spin := Vector3.ZERO   # low-passed bike angular velocity (what the body damps against)
 var _primed := false
 var loose := 1.0                  # Movesets style: > 1 trails further behind the bike, < 1 sits tighter
+## Body movement beta (setting): the arms and legs get about twice the room, and the height spring
+## is stiff so the hips follow Bike's level-head target (which moves them against the bumps) closely
+## (reference clips: bike pitches 15-20 deg over rollers, the head barely moves).
+var beta := false
+var _sky_vel := Vector3.ZERO
+const BETA_FREQ_Y := 2.4          # (firmer than 1.7: the hips follow the level-head target from Bike, which is already smooth)
+const BETA_MIN_Y := -0.55
+const BETA_MAX_Y := 0.30
 
 
 ## Puts the body exactly in its riding position on the bike, moving with it.
@@ -53,6 +61,7 @@ func reset(frame: Transform3D, rest_local: Vector3, point_vel: Vector3, bike_spi
 	look_basis = basis
 	look_spin = bike_spin
 	_bike_spin = bike_spin
+	_sky_vel = point_vel
 	_primed = true
 
 
@@ -75,13 +84,20 @@ func step(dt: float, frame: Transform3D, rest_local: Vector3, point_vel: Vector3
 		reset(frame, rest_local, point_vel, bike_spin)
 		return
 	# ---- position: anisotropic spring-damper toward the riding position, in the rider frame
-	var w := FREQ * TAU / loose
+	var w := (Vector3(FREQ.x, BETA_FREQ_Y, FREQ.z) if beta else FREQ) * TAU / loose
 	# frame is where the bike will be after this tick and pos is where the body is before it:
 	# compare like with like (the target as of now), or at steady speed the body settles one
 	# tick of travel ahead of the bike (the rider - and the first-person eye - crept forward
 	# with speed)
 	var e := fb.transposed() * (frame * rest_local - point_vel * dt - pos)
 	var vr := fb.transposed() * (vel - point_vel)
+	if beta:
+		# skyhook: up/down is damped against the bike's *smoothed* speed, so quick bumps (a rough
+		# lane, roots) go into the arms and legs instead of through the damper into the body
+		_sky_vel = _sky_vel.lerp(point_vel, 1.0 - exp(-dt / 0.12))
+		vr.y = (fb.transposed() * (vel - _sky_vel)).y
+	else:
+		_sky_vel = point_vel
 	var a := Vector3(w.x * w.x * e.x - 2.0 * ZETA * w.x * vr.x,
 		w.y * w.y * e.y - 2.0 * ZETA * w.y * vr.y,
 		w.z * w.z * e.z - 2.0 * ZETA * w.z * vr.z)
@@ -198,14 +214,16 @@ func apply_reach(frame: Transform3D, pelvis_local: Vector3, point_vel: Vector3) 
 func _limit_offset(frame: Transform3D, rest_local: Vector3, point_vel: Vector3) -> void:
 	var fb := frame.basis.orthonormalized()
 	var off := frame.affine_inverse() * pos - rest_local
-	var clamped := off.clamp(MIN_OFF, MAX_OFF)
+	var lo := Vector3(MIN_OFF.x, BETA_MIN_Y, MIN_OFF.z) if beta else MIN_OFF
+	var hi := Vector3(MAX_OFF.x, BETA_MAX_Y, MAX_OFF.z) if beta else MAX_OFF
+	var clamped := off.clamp(lo, hi)
 	if clamped == off:
 		return
 	pos = frame * (rest_local + clamped)
 	# hitting a limit kills the relative speed into it (legs fully folded / arms straight)
 	var vr := fb.transposed() * (vel - point_vel)
 	for i in 3:
-		if (off[i] < MIN_OFF[i] and vr[i] < 0.0) or (off[i] > MAX_OFF[i] and vr[i] > 0.0):
+		if (off[i] < lo[i] and vr[i] < 0.0) or (off[i] > hi[i] and vr[i] > 0.0):
 			vr[i] = 0.0
 	vel = point_vel + fb * vr
 

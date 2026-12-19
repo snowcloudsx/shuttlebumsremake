@@ -1048,6 +1048,7 @@ func _apply_settings() -> void:
 	bike.classic_air = bool(s.get("classic_air", false)) and not _auto
 	bike.real_spins = bool(s.get("real_spins", true)) and not _auto
 	bike.lean_pump = bool(s.get("lean_pump", false)) and not _auto
+	bike.body_beta = bool(s.get("body_beta", false)) and not _auto
 	bike.body_throw = bool(s.get("body_throw", false)) and not _auto and not bike.classic_air
 	bike.air_assist = 1.0 if _auto else float(s.get("air_assist", 1.0))
 	bike.landing_assist = 1.0 if _auto else float(s.get("landing_assist", 1.0))

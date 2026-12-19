@@ -418,6 +418,7 @@ const REAL_OPEN_SLOW := 0.75       # spin speed with the body fully opened up (x
 ## let up (PUMP_RECOVER) before the next. A short lean only presses; held past PUMP_LIFT_DELAY it
 ## lifts into a manual / nose manual as always. Tuck doesn't pump while this is on.
 var lean_pump := false
+var body_beta := false        # Body movement beta (setting): see _body_beta_offset
 const PUMP_LEAN_FORCE := 1200.0    # N per unit of slope (sin) under a fully pressed wheel
 const PUMP_STROKE := 0.4           # s of push in a full arm / leg extension
 const PUMP_RECOVER := 0.3          # s to get it back, not pressing
@@ -604,6 +605,8 @@ var avg_normal := Vector3.UP
 ## against the ground. (Raw, a faceted berm / bowl wall's normal jumps tick to tick, and the lean
 ## target and the lay-over guard jerked the bike about with it.)
 var lean_normal := Vector3.UP
+var _on_wall := 0.0          # 0..1: tyres on a Workshop wallride (see the lean hold)
+const WALL_STICK := 7.0      # m/s^2 pressing into a steep Workshop wallride at speed
 const LEAN_NORMAL_TC := 0.08
 var peak_impact := 0.0     # highest suspension compression speed seen (m/s), for tests
 var bottom_outs := 0
@@ -993,6 +996,16 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		# so fast both tyres left the ground and it fell over (shlarp_flat)
 		lean_rate_max = minf(lean_rate_max, SLIDE_LAY_RATE)
 	var lean_want := steer_cmd * max_lean
+	if _on_wall > 0.0 and ctrl and flat_right.length_squared() > 0.01:
+		# a wallride: the rider holds the bike square to the wall (it doesn't stand up as soon as
+		# the steering eases off); steering leans it a little either side of that
+		# (the raw contact normal: a wallride's planks are flat, and the smoothed one lags coming on)
+		var hold := asin(clampf(avg_normal.dot(flat_right.normalized()), -1.0, 1.0))
+		var steep := smoothstep(deg_to_rad(25.0), deg_to_rad(45.0), absf(hold)) * _on_wall
+		if steep > 0.0:
+			var on_wall := clampf(hold + steer_cmd * deg_to_rad(15.0), -deg_to_rad(LEAN_MAX), deg_to_rad(LEAN_MAX))
+			lean_want = lerpf(lean_want, on_wall, steep)
+			max_lean = maxf(max_lean, absf(on_wall) * steep)
 	# (past the cap - the ground under it flattened out, a berm ending - it comes down at once: the
 	# cap is the tyres' limit, not something to ease toward)
 	if legacy_turning or slide > 0.0 or want_slide or LEAN_EASE_ACCEL <= 0.0 or absf(lean_target) > max_lean + 0.02:
@@ -1072,6 +1085,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 
 	# ---------------- wheels
 	var n_ground := 0
+	var n_wall := 0
 	var n_loaded := 0          # wheels carrying real load (not just a drooped tyre brushing the ground)
 	var nsum := Vector3.ZERO
 	var compression_speed := 0.0
@@ -1119,6 +1133,16 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		var hit := space.intersect_ray(_wheel_ray)
 		# contact direction (hub -> touch point) and the surface normal for the ground average
 		var cdir := down_w
+		if hit.is_empty() and gn == Vector3.UP and up.dot(Vector3.UP) < 0.8:
+			# coming onto a wallride from the air, laid over: straight down misses the wall, so
+			# feel along the bike's own down too (wallrides only: every other landing is unchanged)
+			_wheel_ray.to = origin - up * ray_len
+			var wh := space.intersect_ray(_wheel_ray)
+			var wc: Object = wh.get("collider")
+			if not wh.is_empty() and wc is Node and (wc as Node).has_meta("wallride"):
+				hit = wh
+				cdir = -up
+			_wheel_ray.to = origin + down_w * ray_len
 		var x_best := ray_len - origin.distance_to(hit.position) if not hit.is_empty() else -1.0
 		var ground_n: Vector3 = hit.normal if not hit.is_empty() else Vector3.ZERO
 		var edge_n := Vector3.ZERO
@@ -1167,6 +1191,9 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			n_ground -= 1
 			continue
 		nsum += ground_n if ground_n != Vector3.ZERO else n
+		var hc: Object = hit.get("collider")
+		if hc != null and hc is Node and (hc as Node).has_meta("wallride"):
+			n_wall += 1
 		contact_normal[wi] = ground_n if ground_n != Vector3.ZERO else n
 		var x := x_best
 		# (sliding: a tyre on the rail itself - the round top of it, at the rail's height - only rubs it)
@@ -1333,6 +1360,14 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 
 	contact_roughness = smoothstep(0.35, 3.0, compression_speed)
 	avg_normal = (nsum / float(n_ground)).normalized() if n_ground > 0 else Vector3.UP
+	# on a Workshop wallride (kept through a probe missing for a tick or two)
+	_on_wall = move_toward(_on_wall, 1.0 if n_wall > 0 else 0.0, dt * (8.0 if n_wall > 0 else 4.0))
+	if n_wall > 0 and ctrl:
+		# wallride stick: on a steep wall gravity barely presses the tyres in, and the suspension
+		# pushed the bike straight off it. A rider carving along it holds on; fades out below ~4 m/s
+		# (Workshop wallrides only)
+		var steep := 1.0 - smoothstep(0.55, 0.8, avg_normal.dot(Vector3.UP))
+		st.apply_central_force(-avg_normal * mass * WALL_STICK * steep * smoothstep(3.0, 7.0, spd))
 	if n_ground > 0 and since_ground < 0.25 and LEAN_NORMAL_TC > 0.0:
 		lean_normal = lean_normal.slerp(avg_normal, 1.0 - exp(-dt / LEAN_NORMAL_TC)).normalized()
 	else:
@@ -2386,7 +2421,14 @@ func _air_control(st: PhysicsDirectBodyState3D, fwd: Vector3, right: Vector3, up
 	var upright := smoothstep(-0.05, 0.35, up.y)
 	if spinning:
 		path *= cos(yaw_off)          # (going backwards, the flight's climb is the bike's descent)
-	var hold_pitch := clampf((path * 0.7 - pitch) * 4.5, -1.9, 1.9) * upright * air_assist
+	# body movement (beta): the rider steers the bike along the flight path, so it comes down nose
+	# first to meet the landing instead of staying nose-up (reference clips)
+	var path_follow := 0.7
+	var follow_gain := 4.5
+	if body_beta and not spinning:
+		path_follow = 1.1 if _pose_state == "air_land" else 1.0
+		follow_gain = 7.0
+	var hold_pitch := clampf((path * path_follow - pitch) * follow_gain, -2.4, 2.4) * upright * air_assist
 	# whip swinging back (input let go, bike still rolled / yawed off): keep the nose exactly where
 	# it was when the whip was let go: no lift from the swing, no pull toward the flight path (user)
 	var whip_in := maxf(absf(in_whip), absf(in_rear_whip))
@@ -2834,6 +2876,13 @@ func _physics_process(delta: float) -> void:
 	var pose_off := _pose_offset(body_pose, _rider_body.local_basis(frame) if _rider_body.is_primed() else Basis())
 	_last_pose_off = pose_off
 	var rest := rider.rest_pelvis() + pose_off
+	_rider_body.beta = body_beta
+	if body_beta:
+		rest += _body_beta_offset(delta, frame, absf(_pose_stick.x))
+	elif _bb_off != Vector3.ZERO:
+		_bb_off = Vector3.ZERO
+		_bb_off_v = Vector3.ZERO
+		_bb_seat_ok = false
 	var point := frame * rest
 	var point_vel := linear_velocity + angular_velocity.cross(point - next_com)
 	var travel := Vector3(linear_velocity.x, 0.0, linear_velocity.z)
@@ -2855,9 +2904,11 @@ func _physics_process(delta: float) -> void:
 		lead = _trick_side() * _trick_wind * deg_to_rad(Tricks.WIND_TWIST)
 		lead_w = _trick_wind
 	_rider_body.loose = Movesets.style_value("loose")
+	var prel := _pose_rel(body_pose, signf(lean) if absf(lean) > 0.02 else signf(_pose_stick.x))
+	if body_beta:
+		prel += _bb_sway
 	_rider_body.step(delta, frame, rest, point_vel, angular_velocity, travel, since_ground > 0.08,
-		_pose_rel(body_pose, signf(lean) if absf(lean) > 0.02 else signf(_pose_stick.x)), roll_w,
-		lead, lead_w)
+		prel, roll_w, lead, lead_w)
 	# the limbs set the limits: hands on the grips, feet on the pedals
 	var cb := _rider_body.local_basis(frame)
 	var pel := rest + _rider_body.local_offset(frame, rest)
@@ -2869,6 +2920,137 @@ func _physics_process(delta: float) -> void:
 	_ip_lp = [_ip_lp[1] if _ip_body_ok else lp, lp]
 	_ip_lb = [_ip_lb[1] if _ip_body_ok else lb, lb]
 	_ip_body_ok = true
+
+
+## Body movement beta: extra pelvis offset in the rider frame (x side, y up, z back) on top of the
+## riding position, from the reference clips:
+##  - looks at the ground ~0.3 s ahead: hips back (and a little lower) before a face, forward
+##    before a backside, so the weight moves before the bump, not after
+##  - jumps: crouch into the lip, stand up as the bike leaves it, pull the bike up into the body
+##    in the air, reach it down for the landing
+##  - level head: the hips aim for a smoothed path of the seat height (see below)
+##  - never frozen: small slow drifts of the hips and chest (_bb_sway)
+## Look only: the bike's handling doesn't read any of it.
+func _body_beta_offset(delta: float, frame: Transform3D, whip: float) -> Vector3:
+	var airborne := since_ground > 0.08
+	# knees and elbows a little more bent than the normal riding position, so the arms and legs
+	# have room to stretch when the bike drops away (otherwise they are straight and pull the body down)
+	var want := Vector3(0.0, -BB_SLACK, 0.0)
+	var v := Vector3(linear_velocity.x, 0.0, linear_velocity.z)
+	var speed := v.length()
+	# ---- looking ahead. The raw reading steps as the probes cross bumps, so it is smoothed on its
+	# own (~0.25 s) and held through short hops; it only fades out on a real jump.
+	var look := Vector2.ZERO          # x: hips back (+) / forward, y: sink
+	var look_ok := false
+	if not airborne and speed > 2.0 and trick == 0:
+		var dir := v / speed
+		var p := global_position
+		var ahead := clampf(speed * 0.3, 0.8, 6.0)
+		var y0 := p.y
+		var a0 := _bb_ground(p - dir * 0.7, y0)
+		var a1 := _bb_ground(p + dir * 0.7, y0)
+		var b0 := _bb_ground(p + dir * (ahead - 0.7), y0)
+		var b1 := _bb_ground(p + dir * (ahead + 0.7), y0)
+		if not (is_nan(a0) or is_nan(a1) or is_nan(b0) or is_nan(b1)):
+			var slope_now := (a1 - a0) / 1.4
+			var slope_ahead := (b1 - b0) / 1.4
+			var change := clampf(slope_ahead - slope_now, -0.6, 0.6)
+			# a lip: climbing now, the ground ahead falls away -> load up for the take-off
+			var lip := smoothstep(0.15, 0.45, slope_now) * smoothstep(0.3, 0.7, slope_now - slope_ahead)
+			look = Vector2(change * 0.20, maxf(change, 0.0) * 0.09 + 0.07 * lip)
+			look_ok = true
+	if look_ok:
+		_bb_look = _bb_look.lerp(look, 1.0 - exp(-delta / 0.25))
+	elif since_ground > 0.35 or speed <= 2.0 or trick != 0:
+		_bb_look = _bb_look.lerp(Vector2.ZERO, 1.0 - exp(-delta / 0.3))
+	want.z += _bb_look.x
+	want.y -= _bb_look.y
+	# ---- level head: the hips aim for a smoothed path of the seat's height (its up/down speed
+	# averaged over ~0.3 s, so slopes are followed and only the bumps are left out), within limb
+	# reach. The seat's speed comes from the rigid body (not differenced positions: those jitter).
+	# Short hops over crests keep the path going; a real jump starts it again on landing.
+	var seat_p := frame * rider.rest_pelvis()
+	var seat := seat_p.y
+	var seat_vy := (linear_velocity + angular_velocity.cross(seat_p - global_transform * center_of_mass)).y
+	if not _bb_seat_ok or absf(_bb_hs - seat) > 2.0:
+		_bb_hs = seat                  # first tick, respawn or teleport: start the path here
+		_bb_vs = 0.0
+	_bb_seat_ok = true
+	if since_ground < 0.35:
+		_bb_vs = lerpf(_bb_vs, clampf(seat_vy, -12.0, 12.0), 1.0 - exp(-delta / 0.3))
+		_bb_hs += _bb_vs * delta
+		_bb_hs = lerpf(_bb_hs, seat, 1.0 - exp(-delta / 1.2))    # no drift
+		# (soft limits: a hard clamp makes a visible stop)
+		var lv := (_bb_hs - seat) * BB_LEVEL
+		want.y += 0.16 * tanh(lv / 0.16) if lv > 0.0 else 0.14 * tanh(lv / 0.14)
+	else:
+		_bb_vs = 0.0                 # (not the falling speed: after landing the path would keep sinking)
+		_bb_hs = seat
+	# ---- jumps: stand up as the wheels leave, bike up in the air, reach it down to land
+	if airborne and not _bb_was_air and linear_velocity.y > 1.2:
+		_bb_lip = 0.22
+	_bb_was_air = airborne
+	_bb_lip = maxf(_bb_lip - delta, 0.0)
+	var calm := 1.0 - smoothstep(0.1, 0.4, whip)      # whips and tricks keep their own pose
+	if trick != 0 or spinning:
+		calm = 0.0
+	_bb_calm = lerpf(_bb_calm, calm, 1.0 - exp(-delta / 0.15))
+	var jump := Vector3.ZERO
+	if _bb_lip > 0.0:
+		jump.y = 0.10
+	elif airborne and since_ground > 0.25:
+		if _landing_soon():
+			jump = Vector3(0.0, 0.07, 0.03)           # reach the bike down to meet the ground
+		else:
+			jump.y = -0.09                            # bike pulled up, knees up
+	want += jump * _bb_calm
+	# ---- small drifts (a few slow sines each, so it never repeats visibly)
+	_bb_t += delta
+	var t := _bb_t
+	var live := 0.6 + 0.4 * smoothstep(1.0, 8.0, speed)
+	want += Vector3(sin(t * 1.3) * 0.005 + sin(t * 2.3 + 1.0) * 0.003,
+		sin(t * 1.7 + 2.0) * 0.006 + sin(t * 2.9) * 0.003,
+		sin(t * 1.1 + 0.5) * 0.007 + sin(t * 2.1 + 2.5) * 0.003) * live
+	# ---- the hips follow `want` through a critically damped spring (a plain lerp starts every move
+	# at full speed: that reads as a twitch), quicker for the stand-up off a lip
+	var w := TAU * (3.2 if _bb_lip > 0.0 else 2.2)
+	var acc := (want - _bb_off) * w * w - _bb_off_v * 2.0 * w
+	_bb_off_v += acc * delta
+	_bb_off += _bb_off_v * delta
+	# ---- the chest goes with the legs: folding down tips it forward over the bars, stretching
+	# out lifts it, hips back lowers it toward the bars (a body that only slides up and down reads as a piston),
+	# plus a slow drift of its own
+	var lowered := _bb_off.y + BB_SLACK               # relative to the beta stance
+	_bb_sway = Vector3(lowered * 0.9 - (_bb_off.z) * 0.6,
+		sin(t * 0.9 + 1.9) * 0.025 + sin(t * 1.7) * 0.01,
+		sin(t * 1.3 + 0.3) * 0.012) 
+	_bb_sway.y *= live * _bb_calm
+	_bb_sway.z *= live * _bb_calm
+	_bb_sway.x = clampf(_bb_sway.x, -0.28, 0.2) * _bb_calm + (sin(t * 1.0 + 0.7) * 0.02 + sin(t * 2.3) * 0.008) * live * _bb_calm
+	return _bb_off
+
+## Ground height under a point (ray down from above y; NAN if nothing there).
+func _bb_ground(at: Vector3, y: float) -> float:
+	_bb_ray.from = Vector3(at.x, y + 2.5, at.z)
+	_bb_ray.to = Vector3(at.x, y - 6.0, at.z)
+	_bb_ray.exclude = [get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(_bb_ray)
+	return NAN if hit.is_empty() else float((hit["position"] as Vector3).y)
+
+var _bb_ray := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.DOWN, 1)
+const BB_SLACK := 0.12
+const BB_LEVEL := 0.75         # how much of a bump the arms and legs soak up (0..1)
+var _bb_vs := 0.0
+var _bb_seat_ok := false
+var _bb_hs := 0.0
+var _bb_off := Vector3.ZERO
+var _bb_off_v := Vector3.ZERO
+var _bb_look := Vector2.ZERO
+var _bb_calm := 1.0
+var _bb_sway := Vector3.ZERO
+var _bb_t := 0.0
+var _bb_lip := 0.0
+var _bb_was_air := false
 
 
 ## Pose rotation relative to the bike (euler YXZ: x chest, y hip twist, z lay-over roll).
@@ -2967,9 +3149,44 @@ func _update_pose_target(delta: float) -> void:
 			"knee_out_l": 34.0 if _spin_dir > 0.0 else 4.0, "knee_out_r": 4.0 if _spin_dir > 0.0 else 34.0}
 		for key: String in tuck:
 			target[key] = lerpf(float(target.get(key, 0.0)), float(tuck[key]), _spin_vis)
+	if body_beta and not state.begins_with("fp_") and trick_pose_free():
+		target = _beta_pose_layer(target, state)
 	var k := 1.0 - exp(-9.0 * Movesets.style_value("snap") * delta)
 	for key: String in target:
 		body_pose[key] = lerpf(float(body_pose.get(key, 0.0)), float(target[key]), k)
+
+
+## Body movement (beta), from the reference clips side by side with ours (2026-12-19): the rider
+## rides LOW and FORWARD (hips down, chest flat over the bars, head out past the stem, elbows and
+## knees wide), tucks the bike right up under them in the air and reaches it down to land with long
+## legs. Added on top of the pose (stick, carve, berm layers keep working).
+const BETA_POSE := {
+	"ground": {"lower": 0.12, "fwd": -0.06, "chest": -10.0, "elbow_out": 16.0, "knee_out": 12.0},
+	"preload": {"lower": 0.08, "fwd": -0.03, "chest": -8.0, "elbow_out": 14.0, "knee_out": 10.0},
+	"landing": {"lower": 0.08, "fwd": -0.04, "chest": -8.0, "elbow_out": 14.0, "knee_out": 10.0},
+	"air": {"lower": 0.20, "fwd": -0.02, "chest": 6.0, "elbow_out": 14.0, "knee_out": 20.0},
+	"tuck": {"lower": 0.12, "chest": 4.0, "elbow_out": 10.0, "knee_out": 18.0},
+	"air_land": {"lower": -0.10, "fwd": -0.02, "chest": 0.0, "elbow_out": 6.0, "knee_out": 2.0},
+}
+func _beta_pose_layer(target: Dictionary, state: String) -> Dictionary:
+	var add: Dictionary = BETA_POSE.get(state, {})
+	if add.is_empty():
+		return target
+	var out := target.duplicate()
+	# whips / tables already have their own body: the tuck stays out of them
+	var plain := 1.0 - smoothstep(0.15, 0.5, absf(_pose_stick.x))
+	for key: String in add:
+		var v: float = float(add[key]) * (plain if state in ["air", "tuck", "air_land"] else 1.0)
+		if key == "elbow_out" or key == "knee_out":
+			for side: String in ["_l", "_r"]:
+				out[key + side] = float(out.get(key + side, 0.0)) + v
+		else:
+			out[key] = float(out.get(key, 0.0)) + v
+	return out
+
+
+func trick_pose_free() -> bool:
+	return _spin_vis < 0.05
 
 
 ## Reference clips (findings 11, 13, 14, 17, 18, user 2026-12-18): how the rider's body works the
@@ -3017,7 +3234,9 @@ func head_lead(delta: float) -> float:
 	if since_ground > 0.08 or spinning:
 		rate = 0.0
 	_lead_rate = lerpf(_lead_rate, clampf(rate, -3.0, 3.0), 1.0 - exp(-delta / 0.25))
-	var want := clampf(_lead_rate * HEAD_LEAD, -0.7, 0.7) * smoothstep(2.0, 5.0, fwd_speed)
+	# (body beta: looks further round the turn, earlier)
+	var want := clampf(_lead_rate * HEAD_LEAD * (1.35 if body_beta else 1.0), -0.9 if body_beta else -0.7,
+		0.9 if body_beta else 0.7) * smoothstep(2.0, 5.0, fwd_speed)
 	_lead = lerpf(_lead, want, 1.0 - exp(-8.0 * delta))
 	return _lead
 var _exit_rise := 0.0

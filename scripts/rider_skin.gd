@@ -196,7 +196,27 @@ static func _add_hands(am: ArrayMesh) -> void:
 
 
 static func has_helmet_model() -> bool:
-	return int(style.get("helmet", 0)) == 0 and ResourceLoader.exists(HELMET_PATH)
+	return int(style.get("helmet", 0)) == 0 and _helmet_loads()
+
+
+## The full-face model is there AND actually loads with meshes in it (a playtester got no helmet
+## at all: the file existing is not enough; if it fails, riders get the built half shell instead).
+static func _helmet_loads() -> bool:
+	if _helmet_ok == -1:
+		_helmet_ok = 0
+		if ResourceLoader.exists(HELMET_PATH):
+			var scene := load(HELMET_PATH) as PackedScene
+			if scene != null:
+				var model := scene.instantiate()
+				if model != null:
+					if not model.find_children("*", "MeshInstance3D", true, false).is_empty():
+						_helmet_ok = 1
+					model.free()
+		if _helmet_ok == 0:
+			push_warning("Full-face helmet model did not load: riders wear the half shell")
+	return _helmet_ok == 1
+
+static var _helmet_ok := -1
 
 
 ## Garage changed the geometry (sleeves / helmet): rebuild the shared mesh and refresh

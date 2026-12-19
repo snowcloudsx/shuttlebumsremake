@@ -101,7 +101,7 @@ func press(hit: Vector3, box_only: bool) -> void:
 		if Input.is_key_pressed(KEY_ALT) and TrailRecords.pick(terrain, hit) == sel.id:
 			editor.begin_edit()
 			trail_handle = TrailRecords.insert_point(terrain, sel.id, hit)
-			editor.finish_edit()
+			editor.finish_edit("Trail: added a point")
 			editor.after_change(false)
 			editor.say("Point added: drag it to reshape the trail.")
 			_press = Vector3.INF
@@ -115,6 +115,23 @@ func press(hit: Vector3, box_only: bool) -> void:
 				if trail_section >= 0 else TrailRecords.describe(terrain, sel.id))
 			editor.ui_sync()
 			return
+	if not box_only and _points_editable():
+		var ipts := record_points(sel.key, _get_record(sel.key, sel.index))
+		var ib := -1
+		var ibd := maxf(1.2, editor.cam.global_position.distance_to(hit) * 0.025)
+		for k in ipts.size():
+			var d := Vector2(ipts[k].x - hit.x, ipts[k].z - hit.z).length()
+			if d < ibd:
+				ibd = d
+				ib = k
+		if ib >= 0:
+			trail_handle = ib
+			_handle_drag = true
+			handle_to = Vector3.INF
+			editor.say(("Point %d of %d: drag it or type its X / Z / height on the right%s." % [ib + 1, ipts.size(),
+				", Backspace removes it" if ipts.size() > 2 else ""]) if ipts.size() > 1 else "Drag it, or type its X / Z / height on the right.")
+			editor.ui_sync()
+			return
 	if not box_only and _inside_selection(hit):
 		_moving = true
 		return
@@ -125,6 +142,8 @@ func press(hit: Vector3, box_only: bool) -> void:
 			trail_handle = -1
 		sel = picked
 		_moving = true
+		if _points_editable() and record_points(sel.key, _get_record(sel.key, sel.index)).size() == 1:
+			trail_handle = 0               # one point: its X / Z / height show straight away
 		editor.say(_describe())
 		editor.ui_sync()
 		return
@@ -157,9 +176,14 @@ func release(hit: Vector3) -> void:
 		if handle_to != Vector3.INF and sel.get("kind", "") == "trail":
 			editor.begin_edit()
 			TrailRecords.move_point(terrain, sel.id, trail_handle, handle_to)
-			editor.finish_edit()
+			editor.finish_edit("Trail: moved a point")
 			editor.after_change(false)
 			editor.say("Trail reshaped.")
+		elif handle_to != Vector3.INF and _points_editable():
+			var old := handle_point()
+			var p := Vector3(handle_to.x, 0.0, handle_to.z)
+			p.y = terrain.get_height(p.x, p.z) + (old.y - terrain.get_height(old.x, old.z))
+			_set_item_point(trail_handle, p)
 		handle_to = Vector3.INF
 		editor.ui_sync()
 		return
@@ -642,7 +666,7 @@ func transform_selection(shift: Vector2, turn: float, mirror: bool) -> void:
 	if sel.kind == "trail":
 		editor.begin_edit()
 		TrailRecords.transform(self, sel.id, shift, turn, mirror)
-		editor.finish_edit()
+		editor.finish_edit("Moved a trail" if turn == 0.0 and not mirror else ("Mirrored a trail" if mirror else "Turned a trail"))
 		editor.say("Trail moved." if turn == 0.0 and not mirror else "Trail turned.")
 		return
 	var cl := _capture_for_move()
@@ -655,7 +679,8 @@ func transform_selection(shift: Vector2, turn: float, mirror: bool) -> void:
 	var to := c + shift
 	var placed_angle := angle + turn
 	var count := place(cl, to, placed_angle, mirror)
-	editor.finish_edit()
+	var what := "the area" if sel.kind == "area" else "a placed thing"
+	editor.finish_edit(("Moved %s %.0f m" % [what, shift.length()]) if shift != Vector2.ZERO else ("Mirrored " + what if mirror else "Turned " + what))
 	if sel.kind == "area":
 		sel = {"kind": "area", "c": to, "size": sel.size, "angle": placed_angle}
 	else:
@@ -730,10 +755,27 @@ func mirror() -> void:
 func delete_selection() -> void:
 	if sel.is_empty():
 		return
+	if _points_editable() and trail_handle >= 0:
+		var rec := _get_record(sel.key, sel.index).duplicate(true)
+		var pts: PackedVector3Array = rec.get("points", PackedVector3Array())
+		if pts.size() > 2 and trail_handle < pts.size():
+			pts.remove_at(trail_handle)
+			rec["points"] = pts
+			var pb: Variant = rec.get("point_banks")
+			if pb is PackedFloat32Array and (pb as PackedFloat32Array).size() == pts.size() + 1:
+				(pb as PackedFloat32Array).remove_at(trail_handle)
+				rec["point_banks"] = pb
+			editor.begin_edit()
+			_write_record(sel.key, sel.index, rec)
+			editor.finish_edit("Removed a point of the " + _item_name())
+			editor.after_change(true)
+			trail_handle = -1
+			editor.say("Point removed.")
+			return
 	if sel.kind == "trail" and trail_handle >= 0:
 		editor.begin_edit()
 		var ok := TrailRecords.remove_point(terrain, sel.id, trail_handle)
-		editor.finish_edit()
+		editor.finish_edit("Trail: removed a point")
 		editor.after_change(false)
 		trail_handle = -1
 		editor.say("Point removed." if ok else "A trail needs at least two points.")
@@ -741,7 +783,7 @@ func delete_selection() -> void:
 	var what := _describe()
 	editor.begin_edit()
 	remove(sel)
-	editor.finish_edit()
+	editor.finish_edit("Deleted " + (("the " + _item_name()) if sel.get("kind", "") == "item" else ("an area" if sel.get("kind", "") == "area" else "a trail")))
 	sel = {}
 	editor.after_change(true)
 	editor.say("Deleted %s (Ctrl+Z brings it back)." % what.trim_suffix(".").to_lower())
@@ -778,7 +820,7 @@ func paste_at(hit: Vector3) -> void:
 	var c := Vector2(roundf(hit.x), roundf(hit.z))
 	editor.begin_edit()
 	var n := place(clip, c, paste_angle, paste_mirror)
-	editor.finish_edit()
+	editor.finish_edit("Pasted")
 	editor.after_change(true)
 	var size: Vector2 = clip.get("size", Vector2.ZERO)
 	if size.x > 0.0:
@@ -947,18 +989,25 @@ func _describe() -> String:
 				sel.size.x, sel.size.y, "" if n == 0 else " (%d placed thing%s)" % [n, "" if n == 1 else "s"]]
 		"trail":
 			return TrailRecords.describe(terrain, sel.id)
+	return "The %s is selected. Drag it to move; R turns, M mirrors, Delete removes, Ctrl+C copies." % _item_name()
+
+
+## A short name for the picked placed thing ("North Shore section", "wallride", "landing").
+func _item_name() -> String:
 	var names := {"objects": "object", "spawns": "start flag", "jumps": "jump", "checkpoint": "checkpoint",
 		"start": "race start", "finish": "race finish"}
-	var what: String = names.get(sel.key, "thing")
-	var rec := _get_record(sel.key, sel.index)
-	if sel.key == "objects":
+	var what: String = names.get(sel.get("key", ""), "thing")
+	var rec := _get_record(sel.get("key", ""), int(sel.get("index", -1)))
+	if sel.get("key", "") == "objects":
 		match str(rec.get("kind", "")):
 			"prop": what = String(Features.PROP_NAMES[clampi(int(rec.get("type", 0)), 0, Features.PROP_NAMES.size() - 1)]).to_lower()
-			"wood": what = "North Shore section"
+			"wood": what = ["North Shore section", "ladder bridge", "wallride", "skinny", "drop deck"][clampi(int(rec.get("style", 0)), 0, 4)]
+			"teeter": what = "teeter-totter"
+			"garden": what = "rock garden" if int(rec.get("style", 0)) == 0 else "roots"
 			"bankfence": what = "bank fence"
-	elif sel.key == "jumps":
+	elif sel.get("key", "") == "jumps":
 		what = "lip" if rec.get("role", "") == "kicker" else "landing"
-	return "The %s is selected. Drag it to move; R turns, M mirrors, Delete removes, Ctrl+C copies." % what
+	return what
 
 
 func describe() -> String:
@@ -966,6 +1015,75 @@ func describe() -> String:
 
 
 ## The selection outline, the box being dragged, the paste ghost; outlines on picked things.
+## With Select: a placed thing whose points can be moved one by one (decks, wallrides, rock
+## gardens, teeter-totters, props, start flags, gates; not jumps: those move whole).
+func _points_editable() -> bool:
+	return sel.get("kind", "") == "item" and str(sel.key) != "jumps" and not _get_record(sel.key, sel.index).is_empty()
+
+
+## The picked point (trail or placed thing) in world space, or INF.
+func handle_point() -> Vector3:
+	if trail_handle < 0:
+		return Vector3.INF
+	if sel.get("kind", "") == "trail":
+		var pts: PackedVector3Array = TrailRecords.get_rec(terrain, sel.id).get("points", PackedVector3Array())
+		if trail_handle < pts.size():
+			var q := pts[trail_handle]
+			return Vector3(q.x, terrain.get_height(q.x, q.z), q.z)
+	elif _points_editable():
+		var pts := record_points(sel.key, _get_record(sel.key, sel.index))
+		if trail_handle < pts.size():
+			return pts[trail_handle]
+	return Vector3.INF
+
+
+## Moves the picked point to p (world): one undo step.
+func move_handle(p: Vector3) -> void:
+	if sel.get("kind", "") == "trail" and trail_handle >= 0:
+		editor.begin_edit()
+		TrailRecords.move_point(terrain, sel.id, trail_handle, Vector3(p.x, 0.0, p.z))
+		editor.finish_edit("Trail: moved a point")
+		editor.after_change(false)
+	elif _points_editable() and trail_handle >= 0:
+		_set_item_point(trail_handle, p)
+
+
+func _set_item_point(k: int, p: Vector3) -> void:
+	var rec := _get_record(sel.key, sel.index).duplicate(true)
+	if rec.has("points"):
+		var pts: PackedVector3Array = rec["points"]
+		if k >= pts.size():
+			return
+		pts[k] = p
+		rec["points"] = pts
+	else:
+		rec["point"] = p
+	editor.begin_edit()
+	_write_record(sel.key, sel.index, rec)
+	editor.finish_edit("Moved a point of the " + _item_name())
+	editor.after_change(true)
+
+
+func _write_record(key: String, index: int, rec: Dictionary) -> void:
+	match key:
+		"objects", "spawns":
+			var arr: Array = (terrain.editor_data.get(key, []) as Array).duplicate()
+			if index >= 0 and index < arr.size():
+				arr[index] = rec
+				terrain.editor_data[key] = arr
+		"checkpoint":
+			var race: Dictionary = terrain.editor_data.get("race", {}).duplicate(true)
+			var cps: Array = race.get("checkpoints", [])
+			if index >= 0 and index < cps.size():
+				cps[index] = rec
+				race["checkpoints"] = cps
+				terrain.editor_data["race"] = race
+		"start", "finish":
+			var race: Dictionary = terrain.editor_data.get("race", {}).duplicate(true)
+			race[key] = rec
+			terrain.editor_data["race"] = race
+
+
 func draw(hit: Variant) -> void:
 	_im.clear_surfaces()
 	var cyan := Color("#5fe3ff")
@@ -1006,10 +1124,17 @@ func draw(hit: Variant) -> void:
 			"item":
 				hl.append({"key": sel.key, "index": sel.index})
 				var rec := _get_record(sel.key, sel.index)
-				for p in record_points(sel.key, rec):
-					_ring(p, 1.2, cyan)
+				var rp := record_points(sel.key, rec)
+				for k in rp.size():
+					var p := rp[k]
+					_ring(p, 1.2, Color("#ffd166") if k == trail_handle else cyan)
+					if _points_editable():
+						_ring(p, 0.45, Color.WHITE)          # a handle: drag it
 					if shift != Vector2.ZERO:
 						_ring(p + Vector3(shift.x, 0.0, shift.y), 1.2, Color("#ffd166"))
+				if trail_handle >= 0 and trail_handle < rp.size() and handle_to != Vector3.INF:
+					_ring(handle_to, 1.2, Color("#ffd166"))
+					line(rp[trail_handle], handle_to, Color("#ffd166"))
 			"trail":
 				TrailRecords.draw_selected(self, sel.id, shift)
 	_highlight(hl)

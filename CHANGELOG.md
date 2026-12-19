@@ -2,6 +2,37 @@
 
 ## Not released yet
 
+- **Body movement (beta) setting** (Settings, off by default). A livelier rider, from studying
+  riding clips frame by frame: the arms and legs soak up bumps so the body keeps a flatter line
+  (on a rough lane it moves about 0.8× as much as the bike, against 1.35× before), the weight
+  shifts back before a bump face and forward before its backside, the rider crouches into a lip,
+  pulls the bike up in the air and reaches it down to land, looks further round corners and is
+  never frozen still. Matched side by side against riding clips on the same kind of rollers and
+  jump: the rider rides low and forward (hips down, chest and head over the bars, elbows and knees
+  wide), tucks the bike up under them in the air and reaches it down with long legs to land. With
+  the setting on, the bike also follows its flight path in the air when you aren't leaning, so it
+  comes down nose-first to meet the landing instead of staying nose-up.
+- **Edit history in the Workshop.** HISTORY ▾ next to UNDO / REDO opens a list of every edit this
+  visit (newest first, with what it was and how long ago). TAKE BACK on any one undoes just that
+  edit and keeps everything you did after it: ground you shaped later stays, things it placed go,
+  things it deleted come back. Taking one back is itself an edit, so UNDO brings it back.
+- **Move single points.** With a draft open, or with Select on a placed deck, wallride, rock
+  garden, prop, flag or gate, the picked point shows Point X / Point Z / Point height on the right
+  to type exact values. Placed things show white handles on their points: drag one to move just
+  that point; Backspace removes it (when three or more are left). Each move is one undo step.
+- **Roll (tilt) for lips and landings.** A new setting on Lip and Gap jump, also on a built jump
+  you've picked: up to 30° either way. The riding surface leans sideways (flush with the ground at
+  the foot, full roll at the top), with a wider shoulder on the high side.
+- **Wallrides hold you.** Riding a wallride keeps the bike leaned onto the wall and pressed
+  against it at speed, and the ends no longer flatten out (the deck stays at its bank to the end).
+- **Follow cameras steadier.** The drone no longer flips sides every frame at speed (a cut now
+  waits at least 1.5 s), and the replay drone and VX filmer follow a smoothed heading, so there's
+  no jitter on bumps.
+- **Full-face helmet fallback.** If the full-face helmet fails to load on a computer, the rider
+  now wears the half shell instead of riding bare-headed, and the game logs a warning.
+
+## December 19, afternoon: Trail Builder update (every platform; community server not updated yet)
+
 - **Danfeng Mountain is gone** from the map board and main menu.
 - **Tabletop and Turndown lessons removed** from Trick school (their tricks still count anywhere you land them).
 - **Workshop builds ride smooth.** Trails, berms, lines and other built ground now follow a smooth curve

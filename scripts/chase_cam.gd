@@ -22,6 +22,8 @@ var _fisheye: MeshInstance3D
 var _drone_pos := Vector3.ZERO
 var _drone_look := Vector3.ZERO
 var _drone_side := 1.0
+var _drone_dir := Vector3.ZERO
+var _drone_since_cut := 99.0
 var _drone_t := 0.0
 var _drone_ready := false
 var _toast: Label
@@ -390,9 +392,19 @@ func _drone(delta: float) -> void:
 		target = _target()
 	var vel := _subject_velocity()
 	var hv := Vector3(vel.x, 0, vel.z)
-	var dir := hv.normalized() if hv.length() > 1.0 else _bike_fwd()
+	var raw := hv.normalized() if hv.length() > 1.0 else _bike_fwd()
+	raw.y = 0.0
+	# the direction of travel, smoothed (raw, it jumped with every wobble and at low speed)
+	if _drone_dir == Vector3.ZERO or not _drone_ready:
+		_drone_dir = raw.normalized()
+	else:
+		var d := _drone_dir.lerp(raw.normalized(), 1.0 - exp(-1.8 * delta))
+		if d.length() > 0.05:
+			_drone_dir = d.normalized()
+	var dir := _drone_dir
 	var side := dir.cross(Vector3.UP).normalized() * _drone_side
 	_drone_t += delta
+	_drone_since_cut += delta
 	if not _drone_ready:
 		_drone_cut(target, dir, side, hv)
 	# hold a slowly drifting framing beside the rider: the drone glides toward its mark
@@ -403,11 +415,16 @@ func _drone(delta: float) -> void:
 		mark.y = maxf(mark.y, terrain.get_height(mark.x, mark.z) + 2.5)
 	_drone_pos = _drone_pos.lerp(mark, 1.0 - exp(-0.9 * delta))
 	if terrain:
-		_drone_pos.y = maxf(_drone_pos.y, terrain.get_height(_drone_pos.x, _drone_pos.z) + 1.5)
+		# climb over rising ground quickly but smoothly (a hard snap read as a jolt)
+		var floor_y := terrain.get_height(_drone_pos.x, _drone_pos.z) + 1.5
+		if _drone_pos.y < floor_y:
+			_drone_pos.y = lerpf(_drone_pos.y, floor_y, 1.0 - exp(-12.0 * delta))
 	_drone_look = _drone_look.lerp(target, 1.0 - exp(-5.0 * delta))
 	var dist := _drone_pos.distance_to(target)
 	# cut to a fresh angle when the rider has outrun the drone or the ground blocks the view
-	if dist > 24.0 or _drone_t > 9.0 and _blocked(_drone_pos, target):
+	# (never twice within 1.5 s: at speed a fresh cut used to land past 24 m already and the
+	# drone flipped sides every frame)
+	if _drone_since_cut > 1.5 and (dist > 24.0 or _drone_t > 9.0 and _blocked(_drone_pos, target)):
 		_drone_side = -_drone_side
 		_drone_cut(target, dir, -side, hv)
 		dist = _drone_pos.distance_to(target)
@@ -422,12 +439,13 @@ func _drone(delta: float) -> void:
 
 func _drone_cut(target: Vector3, dir: Vector3, side: Vector3, hv: Vector3) -> void:
 	# place the drone ahead of the rider on one side, so they ride into and past the shot
-	var lead := hv * 1.6
+	var lead := (hv * 1.6).limit_length(12.0)     # (stays well inside the 24 m re-cut distance)
 	_drone_pos = target + lead + side * 8.0 + dir * 4.0 + Vector3.UP * 3.0
 	if terrain:
 		_drone_pos.y = maxf(_drone_pos.y, terrain.get_height(_drone_pos.x, _drone_pos.z) + 2.5)
 	_drone_look = target
 	_drone_t = 0.0
+	_drone_since_cut = 0.0
 	_drone_ready = true
 	global_position = _drone_pos
 	look_at(target)

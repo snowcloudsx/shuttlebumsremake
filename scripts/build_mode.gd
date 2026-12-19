@@ -95,6 +95,8 @@ var _metadata_before := {}
 var _editing := false
 var _undo: Array[Dictionary] = []
 var _redo: Array[Dictionary] = []
+var _edit_label := ""             # a name for the step _finish_edit records ("" = from the tool)
+var _edit_reverts := {}           # the history step the edit being recorded takes back
 var _field := {
 	"edge": 0.95, "width": 4.0, "depth": 0.0, "smoothing": 4.0, "max_grade": 0.0,
 	"berm": 0.8, "rise": 2.5, "top": 0.75, "cut": 2.0, "lift": 0.8, "bank": 0.0,
@@ -112,6 +114,7 @@ var _field := {
 	"fr_shape": 0, "fr_h": 3.0, "fr_top": 1.2, "fr_side": 50.0, "fr_depth": 2.0,
 	"hip_angle": 35.0, "hip_gap": 6.0, "drop_landing": true,
 	"side": 50.0,                     # how steep a built jump's shoulders are
+	"roll": 0.0,                      # degrees a built lip / landing leans sideways
 	# Jump line tool: a whole line of dirt jumps along a drawn route; Plants brush
 	"line_jumps": 3.0, "line_gap": 6.0, "dress": true, "plant": 0,
 	# Naturalize brush; Rock garden tool (rock garden / roots)
@@ -507,7 +510,8 @@ func begin_edit() -> void:
 	_begin_edit()
 
 
-func finish_edit() -> void:
+func finish_edit(label := "") -> void:
+	_edit_label = label
 	_finish_edit()
 
 
@@ -633,11 +637,23 @@ func tool_help() -> String:
 	return "Hold LMB or RT to brush. Shift or LT reverses height and paint tools."
 
 
+## The settings rows for the current tool, plus Point X / Z / height when one point is picked:
+## a draft point (any tool that places points) or, with Select, a point of a placed thing or trail.
 func visible_fields() -> Array:
+	var out: Array = _tool_fields().duplicate()
+	if tool == Terrain.Tool.SELECT:
+		if sel.trail_handle >= 0 and sel.sel.get("kind", "") in ["item", "trail"]:
+			out += ["pt_x", "pt_z"] + (["pt_h"] if sel.sel.kind == "item" else [])
+	elif is_drafting() and selected_point >= 0 and selected_point < points.size():
+		out += ["pt_x", "pt_z"] + ([] if tool == Terrain.Tool.WOOD else ["pt_h"])     # (wood: Point lift)
+	return out
+
+
+func _tool_fields() -> Array:
 	match tool:
 		Terrain.Tool.PATH: return ["width", "depth", "smoothing", "max_grade", "berm", "roller_h", "roller_gap", "polish", "surface"]
-		Terrain.Tool.LIP: return ["lip_drag", "width", "rise", "lip_angle", "top", "side", "run_len", "surface", "kicker"]
-		Terrain.Tool.JUMP: return ["gap_shape", "width", "rise", "lip_angle", "top", "side", "fit_speed", "run_len", "polish", "surface"]
+		Terrain.Tool.LIP: return ["lip_drag", "width", "rise", "lip_angle", "roll", "top", "side", "run_len", "surface", "kicker"]
+		Terrain.Tool.JUMP: return ["gap_shape", "width", "rise", "lip_angle", "roll", "top", "side", "fit_speed", "run_len", "polish", "surface"]
 		Terrain.Tool.BERM: return ["wall", "fence", "run_len", "polish", "surface"] if bool(_field["bowl"]) else ["width", "wall", "run_len", "polish", "surface"]
 		Terrain.Tool.WOOD: return ["width", "lift", "bank", "gap", "wood_style", "supports", "blend_ends", "run_len", "point_lift", "point_bank"]
 		Terrain.Tool.OBJECT: return ["prop_type", "scale", "rotation"]
@@ -666,6 +682,14 @@ func visible_fields() -> Array:
 
 
 func field_value(key: String) -> Variant:
+	if key.begins_with("pt_"):
+		var p := _picked_point()
+		if p == Vector3.INF:
+			return 0.0
+		match key:
+			"pt_x": return p.x
+			"pt_z": return p.z
+			_: return p.y - terrain.get_height(p.x, p.z)
 	if key.begins_with("tr_") and sel.sel.get("kind", "") == "trail":
 		var k := key.substr(3)
 		if k in ["diff", "timed", "name"]:
@@ -679,6 +703,7 @@ func field_value(key: String) -> Variant:
 			"top": return rec.get("deck", 0.0)
 			"width": return rec["width"]
 			"side": return TerrainJumps.side_slope(rec)
+			"roll": return TerrainJumps.roll(rec)
 	match key:
 		"radius": return radius
 		"strength": return strength
@@ -693,6 +718,25 @@ func field_value(key: String) -> Variant:
 
 
 func set_field(key: String, value: Variant) -> void:
+	if key.begins_with("pt_"):
+		var p := _picked_point()
+		if p == Vector3.INF:
+			return
+		var h := p.y - terrain.get_height(p.x, p.z)
+		match key:
+			"pt_x": p.x = clampf(float(value), -Terrain.HALF + 1.0, Terrain.HALF - 1.0)
+			"pt_z": p.z = clampf(float(value), -Terrain.HALF + 1.0, Terrain.HALF - 1.0)
+			_: h = float(value)
+		p.y = terrain.get_height(p.x, p.z) + h          # (keeps its height above the ground)
+		if tool == Terrain.Tool.SELECT:
+			sel.move_handle(p)
+		else:
+			_begin_edit()
+			points[selected_point] = p
+			_finish_edit()
+			_dirty_preview = true
+		_ui.sync()
+		return
 	if key.begins_with("tr_"):
 		if sel.sel.get("kind", "") != "trail":
 			return
@@ -702,7 +746,7 @@ func set_field(key: String, value: Variant) -> void:
 		finish_edit()
 		after_change(k in ["diff", "name", "timed"])
 		return
-	if selected_jump >= 0 and key in ["rise", "lip_angle", "top", "width", "side"]:
+	if selected_jump >= 0 and key in ["rise", "lip_angle", "top", "width", "side", "roll"]:
 		_edit_jump(key, value)
 		return
 	match key:
@@ -811,8 +855,18 @@ func _finish_edit() -> void:
 	_store_draft()
 	var patch := terrain.end_edit()
 	if patch.is_empty() and _metadata_before == terrain.editor_data:
+		_edit_label = ""
+		_edit_reverts = {}
 		return
-	_undo.append({"patch": patch, "data": _data_diff(_metadata_before, terrain.editor_data)})
+	var diff := _data_diff(_metadata_before, terrain.editor_data)
+	var entry := {"patch": patch, "data": diff, "label": _edit_label if _edit_label != "" else _auto_label(diff),
+		"time": Time.get_unix_time_from_system()}
+	if not _edit_reverts.is_empty():
+		entry["reverts"] = _edit_reverts
+		_edit_reverts["reverted"] = true
+	_edit_label = ""
+	_edit_reverts = {}
+	_undo.append(entry)
 	_metadata_before = {}
 	tracer.refresh()
 	if _undo.size() > UNDO_STEPS:
@@ -849,6 +903,110 @@ func cancel_autosave() -> void:
 ## Where the brush is (for collaborators' view), or INF.
 func cursor_point() -> Vector3:
 	return _hit if _hit != null and active else Vector3.INF
+
+
+## The point the X / Y / Z fields edit (world), or INF.
+func _picked_point() -> Vector3:
+	if tool == Terrain.Tool.SELECT:
+		return sel.handle_point()
+	if is_drafting() and selected_point >= 0 and selected_point < points.size():
+		return points[selected_point]
+	return Vector3.INF
+
+
+## The edit history, oldest first: {label, time, reverted?} per step (the Workshop's history list).
+func history() -> Array[Dictionary]:
+	return _undo
+
+
+## A name for a history step from the tool and what it changed ("Raise ground", "Gap jump · 2
+## jumps", "Objects & riding: +1 object").
+func _auto_label(diff: Dictionary) -> String:
+	var name: String = TOOL_NAMES[tool] if tool >= 0 and tool < TOOL_NAMES.size() else "Edit"
+	var bits: Array[String] = []
+	for key: String in ["jumps", "objects", "spawns", "checkpoints"]:
+		if diff.has(key) and (diff[key] as Array).size() == 2:
+			var b: Variant = diff[key][0]
+			var a: Variant = diff[key][1]
+			var nb := (b as Array).size() if b is Array else 0
+			var na := (a as Array).size() if a is Array else 0
+			if na != nb:
+				bits.append("%+d %s" % [na - nb, key.trim_suffix("s") if absi(na - nb) == 1 else key])
+	if diff.has(TrailRecords.KEY):
+		bits.append("trail")
+	return name + (" · " + ", ".join(bits) if not bits.is_empty() else "")
+
+
+## Takes back ONE step from anywhere in the history and leaves everything done since on top:
+## the ground goes back by what that step changed (heights as a difference, so later digging
+## or building there stays), the things it placed are taken out and the things it removed come
+## back. The revert is itself a new step (undo it to bring the edit back).
+func revert_step(entry: Dictionary) -> void:
+	_finish_edit()
+	if entry.get("reverted", false) or not _undo.has(entry):
+		return
+	_begin_edit()
+	var patch: Dictionary = entry["patch"]
+	for index: int in patch:
+		var c: Vector4 = patch[index]
+		var h := terrain.heights[index] - (c.z - c.x)
+		var d: float = terrain.dirt[index]
+		d = c.y if is_equal_approx(d, c.w) else d - (c.w - c.y)
+		terrain.set_cell(index, h, d)
+	var features_changed := false
+	var diff: Dictionary = entry["data"]
+	for key: Variant in diff:
+		var d: Array = diff[key]
+		features_changed = features_changed or str(key) in ["objects", "spawns", "race", "jumps", TrailRecords.KEY]
+		if d.size() == 3:
+			# a dictionary: entries this step changed go back if nothing changed them since
+			var cur: Dictionary = (terrain.editor_data.get(key, {}) as Dictionary).duplicate()
+			var bd: Dictionary = d[1]
+			var ad: Dictionary = d[2]
+			for k: Variant in ad:
+				var now: Variant = cur.get(k, MISSING)
+				if typeof(now) != typeof(ad[k]) or now != ad[k]:
+					continue
+				if typeof(bd[k]) == TYPE_STRING and bd[k] == MISSING:
+					cur.erase(k)
+				else:
+					cur[k] = _copy(bd[k])
+			terrain.editor_data[key] = cur
+			continue
+		var before: Variant = d[0]
+		var after: Variant = d[1]
+		var now: Variant = terrain.editor_data.get(key, MISSING)
+		if before is Array or after is Array:
+			# a list (jumps, objects, flags): out with what it added, back with what it removed
+			var b: Array = before if before is Array else []
+			var a: Array = after if after is Array else []
+			var cur: Array = (now as Array).duplicate(true) if now is Array else []
+			for item: Variant in a:
+				if not b.has(item):
+					var at := cur.find(item)
+					if at >= 0:
+						cur.remove_at(at)
+			for item: Variant in b:
+				if not a.has(item) and not cur.has(item):
+					cur.append(_copy(item))
+			if cur.is_empty() and not (now is Array):
+				terrain.editor_data.erase(key)
+			else:
+				terrain.editor_data[key] = cur
+		elif typeof(now) == typeof(after) and now == after:
+			if typeof(before) == TYPE_STRING and before == MISSING:
+				terrain.editor_data.erase(key)
+			else:
+				terrain.editor_data[key] = _copy(before)
+	if features_changed:
+		features.rebuild()
+	_edit_reverts = entry
+	_edit_label = "Took back: " + str(entry.get("label", "edit"))
+	_finish_edit()
+	terrain.sync_fine()
+	_load_draft()
+	_message = "Took back \"%s\". Everything since stays." % str(entry.get("label", "edit"))
+	_ui.sync()
 
 
 func can_undo() -> bool: return not _undo.is_empty()
@@ -908,6 +1066,8 @@ static func _copy(v: Variant) -> Variant:
 
 func _restore_history(edit: Dictionary, redo: bool) -> void:
 	sel.clear()
+	if edit.has("reverts"):
+		(edit["reverts"] as Dictionary)["reverted"] = redo
 	terrain.restore_patch(edit.patch, redo)
 	var changed := false
 	# only the entries this edit changed go back: a collaborator's changes to the rest stay
@@ -1172,6 +1332,8 @@ func _dirt_items() -> Array:
 func _fine(item: Dictionary) -> Dictionary:
 	item["fine"] = true
 	item["side"] = float(_field["side"])
+	if absf(float(_field["roll"])) > 0.01:
+		item["roll"] = float(_field["roll"])
 	return item
 
 
@@ -1546,8 +1708,8 @@ func _commit_draft() -> void:
 			anchors = _kicker_anchors()
 			bank = 0.0
 			style = 0
-		elif style == 5:
-			pass                             # a teeter-totter stands on its own pivot
+		elif style == 5 or style == 2:
+			pass                             # a teeter-totter stands on its own pivot; a wallride is ridden onto from the side
 		elif bool(_field["blend_ends"]):
 			_build_deck_approach(anchors[0], _flat(anchors[0] - anchors[1]).normalized())
 			if style != 4:                   # a drop deck ends in a sharp edge: you drop off it
@@ -2315,6 +2477,9 @@ func _edit_jump(key: String, value: Variant) -> void:
 		"side":
 			rec["side"] = float(value)
 			rec["fine"] = true
+		"roll":
+			rec["roll"] = clampf(float(value), -TerrainJumps.ROLL_MAX, TerrainJumps.ROLL_MAX)
+			rec["fine"] = true
 	_begin_edit()
 	_replace_jump(selected_jump, rec)
 	_finish_edit()
@@ -2378,7 +2543,7 @@ func _drag_lip(hit: Vector3) -> void:
 		return
 	var ang := deg_to_rad(clampf(float(_field["lip_angle"]), 8.0, 65.0))
 	var height := clampf(length * tan(ang * 0.5), 0.3, 8.0)
-	_lip_item = {"kind": "dirt", "role": "kicker", "fine": true, "side": float(_field["side"]), "point": TerrainJumps.snap_point(hit, true), "forward": run / length,
+	_lip_item = {"kind": "dirt", "role": "kicker", "fine": true, "side": float(_field["side"]), "roll": float(_field["roll"]), "point": TerrainJumps.snap_point(hit, true), "forward": run / length,
 		"height": height, "angle": float(_field["lip_angle"]), "width": float(_field["width"]), "deck": float(_field["top"])}
 	_message = "Lip %.1f m high at %.0f° (%.1f m transition). Release to shape it." % [height, _field["lip_angle"], length]
 	_update_ghost()

@@ -352,6 +352,8 @@ func _wood_path(item: Dictionary) -> void:
 	body.collision_layer = 1
 	body.collision_mask = 0
 	_objects.add_child(body)
+	if style == 2:
+		body.set_meta("wallride", true)          # Bike holds its lean square to it
 	var plank_depth := 0.12
 	var planks := MultiMesh.new()
 	planks.transform_format = MultiMesh.TRANSFORM_3D
@@ -368,9 +370,12 @@ func _wood_path(item: Dictionary) -> void:
 		var p := line[i]
 		var heading := (line[mini(i + 1, line.size() - 1)] - line[maxi(i - 1, 0)]).normalized()
 		var right := heading.cross(Vector3.UP).normalized()
-		var taper := minf(1.0, minf(i, line.size() - 1 - i) / 5.0)
+		# (a banked deck eases flat at its ends to meet the ground; a wallride is a wall to its very
+		# ends: tapered, its ends twisted flat)
+		var taper := 1.0 if style == 2 else minf(1.0, minf(i, line.size() - 1 - i) / 5.0)
 		var local_bank := bank + (point_banks[i] if i < point_banks.size() else 0.0)
-		right = right.rotated(heading, deg_to_rad(clampf(local_bank, -65.0, 65.0)) * taper)
+		var bank_cap := 85.0 if style == 2 else 65.0
+		right = right.rotated(heading, deg_to_rad(clampf(local_bank, -bank_cap, bank_cap)) * taper)
 		edges.append(p - right * width * 0.5)
 		edges.append(p + right * width * 0.5)
 		if i == 0:

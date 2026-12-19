@@ -32,7 +32,7 @@ var settings := {
 	"qe_whips": true, "air_controls": true, "legacy_turning": false, "susp_preset": 1, "left_stick_lean": false, "steer_turndowns": false, "analog_whips": false, "build_whips": false, "invert_rear_stick": true, "music_app": false, "np_card": true, "xp_popups": true, "share_stats": true, "ghost": true, "online": true, "show_riders": true,
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true, "dust": true,
 	"pocket_pause": false, "misc_unlocked": false, "school_menu": false, "school_offered": false,
-	"ride_tweaks": 0, "preload_tricks": false, "classic_air": false, "real_spins": true, "lean_pump": false, "body_throw": false, "air_assist": 1.0, "landing_assist": 1.0,
+	"ride_tweaks": 0, "preload_tricks": false, "classic_air": false, "real_spins": true, "lean_pump": false, "body_beta": false, "body_throw": false, "air_assist": 1.0, "landing_assist": 1.0,
 	"weight_shift": false, "grip_assist": true, "combo_scoring": false, "side_weight": false,
 	"button_whips": false, "trick_1": 1, "trick_2": 3, "trick_3": 4, "trick_4": 6,
 }
@@ -1557,6 +1557,8 @@ func _build_settings() -> void:
 	_toggle(p, "Classic steering", "legacy_turning", "The steadier handling from before December 11.")
 	_toggle(p, "Lean pumping", "lean_pump",
 		"Pump like on a real pump track: lean forward to press the front wheel into the back of a roller, then lean back to press the rear as it goes over. Pressing into the face slows you down, and each push lasts as long as your arms and legs reach. A short lean only pumps; hold it to manual. Tuck doesn't pump while this is on.")
+	_toggle(p, "Body movement (beta)", "body_beta",
+		"A more alive rider: the arms and legs soak up bumps so the head stays level, the weight shifts before a bump instead of after, the rider crouches into a lip, stands up off it, pulls the bike up in the air and reaches it down to land, and looks further round corners. Only changes how the rider looks, not how the bike rides.")
 	_toggle(p, "Weight shift", "weight_shift",
 		"On the ground, move your weight forward / back: left stick up / down on a controller, {key:lean_forward|Up} / {key:lean_back|Down} on keys. "
 		+ "Forward loads the front tyre: the rear steps out in hard turns and berms (shlarps), and a pop lifts the rear. Back lightens the front and makes manuals easier.")

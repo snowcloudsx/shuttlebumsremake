@@ -103,6 +103,9 @@ const NUMBERS := {
 	"scale": ["Scale", 0.5, 5.0, 0.1, "%.1f×"],
 	"rotation": ["Rotation", -180.0, 180.0, 5.0, "%.0f°"],
 	"point_lift": ["Point lift", -3.0, 14.0, 0.2, "%.1f m"],
+	"pt_x": ["Point X", -256.0, 256.0, 0.5, "%.1f m"],
+	"pt_z": ["Point Z", -256.0, 256.0, 0.5, "%.1f m"],
+	"pt_h": ["Point height", -4.0, 20.0, 0.1, "%.1f m above ground"],
 	"point_bank": ["Point bank", -65.0, 65.0, 1.0, "%.0f°"],
 	"run_in": ["Run-in speed", 0.0, 90.0, 1.0, "%.0f km/h"],
 	"run_len": ["Run-in length", 0.0, 60.0, 1.0, "%.0f m"],
@@ -114,6 +117,7 @@ const NUMBERS := {
 	"fr_side": ["Side steepness", 25.0, 80.0, 1.0, "%.0f°"],
 	"fr_depth": ["Depth", 0.5, 10.0, 0.25, "%.2f m"],
 	"side": ["Side steepness", 25.0, 65.0, 1.0, "%.0f°"],
+	"roll": ["Roll (tilt)", -30.0, 30.0, 1.0, "%+.0f°"],
 	"line_jumps": ["Jumps", 1.0, 10.0, 1.0, "%.0f"],
 	"line_gap": ["Gap", 2.0, 16.0, 0.5, "%.1f m"],
 	"hip_angle": ["Turn", -90.0, 90.0, 5.0, "%.0f°"],
@@ -148,9 +152,9 @@ const CHECKS := {
 }
 const EDGES := [0.9, 0.55, 0.2]
 const EDGE_NAMES := ["soft", "medium", "hard"]
-const ROW_ORDER := ["tr_diff", "tr_width", "tr_berm", "tr_roller_h", "tr_roller_gap", "tr_surface", "tr_polish", "tr_timed",
+const ROW_ORDER := ["pt_x", "pt_z", "pt_h", "tr_diff", "tr_width", "tr_berm", "tr_roller_h", "tr_roller_gap", "tr_surface", "tr_polish", "tr_timed",
 	"rock_kind", "gap_shape", "lip_drag", "plant", "line_jumps", "block_mode", "block_brush", "block_h", "block_smooth", "radius", "strength", "mode", "edge", "surface", "kicker", "width", "depth",
-	"smoothing", "max_grade", "berm", "roller_h", "roller_gap", "polish", "dress", "wall", "fence", "fr_h", "fr_depth", "fr_top", "fr_side", "drop_landing", "rise", "lip_angle", "line_gap", "side", "hip_angle", "hip_gap", "top", "cut", "lift", "bank",
+	"smoothing", "max_grade", "berm", "roller_h", "roller_gap", "polish", "dress", "wall", "fence", "fr_h", "fr_depth", "fr_top", "fr_side", "drop_landing", "rise", "lip_angle", "roll", "line_gap", "side", "hip_angle", "hip_gap", "top", "cut", "lift", "bank",
 	"gap", "wood_style", "supports", "blend_ends", "prop_type", "scale", "rotation",
 	"point_lift", "point_bank", "run_len", "fit_speed", "run_in", "gate", "gate_width", "nat_rocks", "nat_roots", "rock_size", "rock_density",
 	"show_profile", "show_grade", "contours"]
@@ -202,6 +206,10 @@ var _next: Button
 var _clear: Button
 var _undo: Button
 var _redo: Button
+var _history_btn: Button
+var _history_panel: PanelContainer
+var _history_rows: VBoxContainer
+var _history_shown := -1           # history size the list was last built for
 var _last: Button
 var _trace: Button
 var _trace_clear: Button
@@ -292,6 +300,8 @@ func _build_tool_panel() -> void:
 	top.add_child(fill)
 	_undo = _pill_button(top, "UNDO", 17, editor.undo_edit)
 	_redo = _pill_button(top, "REDO", 17, editor.redo_edit)
+	_history_btn = _pill_button(top, "HISTORY ▾", 17, _toggle_history)
+	_history_btn.tooltip_text = "Every edit you've made, newest first: take back any one of them"
 	_camera = _pill_button(top, "CAMERA", 17, editor.switch_camera)
 	_pill_button(top, "SAVE", 17, editor.save_now)
 	_map_button = _pill_button(top, "MAP ▾", 17, _open_map_menu)
@@ -773,6 +783,8 @@ func sync() -> void:
 		_draft_note.text = "%d column%s of blocks" % [cols, "" if cols == 1 else "s"]
 	_undo.disabled = not editor.can_undo()
 	_redo.disabled = not editor.can_redo()
+	if _history_panel and _history_panel.visible:
+		_fill_history()
 	_last.disabled = editor.last_start.is_empty()
 	_trace.text = "TRACE: %s" % ("ON" if editor.trace_on else "OFF")
 	_trace_clear.visible = editor.tracer.has_kept()
@@ -864,7 +876,7 @@ func _sync_select(show: bool) -> void:
 			_small(sec, "CLEAR SECTION CHANGES", func() -> void:
 				editor.begin_edit()
 				TrailRecords.clear_section(editor.terrain, id, editor.sel.trail_section)
-				editor.finish_edit()
+				editor.finish_edit("Trail: cleared a section's changes")
 				editor.after_change(false))
 	var row := _flow(_select_box)
 	if s.pasting:
@@ -1279,6 +1291,92 @@ func _step(key: String, direction: int) -> void:
 	else:
 		editor.set_field(key, not v)
 	sync()
+
+
+# ------------------------------------------------------------------ edit history
+
+## HISTORY ▾: a list under the top bar of every edit this visit (up to the 100 undo keeps),
+## newest first, each with TAKE BACK: that one edit is undone and everything since stays.
+func _toggle_history() -> void:
+	if _history_panel == null:
+		_history_panel = _panel()
+		_history_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+		_history_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+		_history_panel.offset_top = 112
+		_history_panel.offset_right = -16
+		_history_panel.custom_minimum_size = Vector2(470, 0)
+		var col := VBoxContainer.new()
+		col.add_theme_constant_override("separation", 6)
+		_history_panel.add_child(col)
+		var head := HBoxContainer.new()
+		var title := _label("EDIT HISTORY", 18, TEXT)
+		title.add_theme_font_override("font", UiStyle.bold_font())
+		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		head.add_child(title)
+		_small(head, "CLOSE", _toggle_history)
+		col.add_child(head)
+		var note := _label("Newest first. TAKE BACK undoes just that edit; everything you did after it stays. Taking one back is itself an edit you can undo.", 12, DIM)
+		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		note.custom_minimum_size.x = 440
+		col.add_child(note)
+		var scroll := ScrollContainer.new()
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.custom_minimum_size = Vector2(450, 380)
+		_history_rows = VBoxContainer.new()
+		_history_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_history_rows.add_theme_constant_override("separation", 4)
+		scroll.add_child(_history_rows)
+		col.add_child(scroll)
+		_history_panel.visible = false
+	_history_panel.visible = not _history_panel.visible
+	_history_btn.text = "HISTORY ▴" if _history_panel.visible else "HISTORY ▾"
+	if _history_panel.visible:
+		_history_shown = -1
+		_fill_history()
+
+
+func _fill_history() -> void:
+	var list: Array[Dictionary] = editor.history()
+	var stamp := list.size() * 1000 + list.filter(func(e: Dictionary) -> bool: return e.get("reverted", false)).size()
+	if stamp == _history_shown:
+		return
+	_history_shown = stamp
+	for c in _history_rows.get_children():
+		c.queue_free()
+	if list.is_empty():
+		_history_rows.add_child(_label("Nothing yet: every change you make shows up here.", 14, TEXT))
+		return
+	var now := Time.get_unix_time_from_system()
+	for k in range(list.size() - 1, -1, -1):
+		var e: Dictionary = list[k]
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var gone := bool(e.get("reverted", false))
+		var num := _label("%d" % (k + 1), 13, DIM)
+		num.custom_minimum_size.x = 28
+		row.add_child(num)
+		var text := _label(str(e.get("label", "Edit")), 14, DIM if gone else TEXT)
+		text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		text.clip_text = true
+		text.tooltip_text = str(e.get("label", "Edit"))
+		row.add_child(text)
+		row.add_child(_label(_ago(now - float(e.get("time", now))), 12, DIM))
+		if gone:
+			row.add_child(_label("taken back", 12, DIM))
+		else:
+			_small(row, "TAKE BACK", func() -> void:
+				editor.revert_step(e)
+				_history_shown = -1
+				_fill_history())
+		_history_rows.add_child(row)
+
+
+static func _ago(sec: float) -> String:
+	if sec < 60.0:
+		return "just now"
+	if sec < 3600.0:
+		return "%d min ago" % int(sec / 60.0)
+	return "%d h ago" % int(sec / 3600.0)
 
 
 # ------------------------------------------------------------------ widgets
