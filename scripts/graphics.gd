@@ -86,13 +86,74 @@ const PRESET_VALUES := [
 ]
 
 
+static func integrated_gpu() -> bool:
+	return RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_INTEGRATED_GPU
+
+
+# ------------------------------------------------------------------ render scale + dynamic resolution
+## Below 100 % the frame is upscaled with AMD FSR 1 (edge-aware, sharpened): on an HD 620 at 77 %
+## it gave +18-27 % frames over full size and looks close to it; plain stretching looked blurrier.
+## Dynamic resolution (Settings > Graphics, on by default): when the graphics card can't keep up,
+## the render scale steps down a little (to 70 % at the least, never above the player's Render
+## scale) and back up when there's room, so the frame rate stays even instead of dipping.
+const DYN_MIN := 0.7
+const DYN_STEP := 0.05
+const DYN_EVERY := 0.75             # s between changes (each one re-makes the render buffers)
+static var dyn_on := true
+static var dyn_max := 1.0
+static var dyn_scale := 1.0
+static var _dyn_fps := 0
+static var _dyn_gpu := 0.0
+static var _dyn_wait := 0.0
+
+
+static func _set_scale(vp: Viewport, scale: float) -> void:
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if scale < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
+	vp.scaling_3d_scale = scale
+
+
+## Called every frame by main (desktop, not while rendering a replay video).
+static func dyn_tick(vp: Viewport, delta: float) -> void:
+	if not dyn_on or delta <= 0.0:
+		return
+	var gpu := RenderingServer.viewport_get_measured_render_time_gpu(vp.get_viewport_rid())
+	if gpu <= 0.0:
+		return
+	_dyn_gpu = lerpf(_dyn_gpu, gpu, 1.0 - exp(-delta / 0.2)) if _dyn_gpu > 0.0 else gpu
+	_dyn_wait -= delta
+	if _dyn_wait > 0.0:
+		return
+	# aim for the FPS limit if one is set, else 60 (a 144 Hz screen doesn't drag the picture down)
+	var fps := float(_dyn_fps) if _dyn_fps > 0 else 60.0
+	var budget := 1000.0 / minf(fps, 60.0)
+	var low := minf(DYN_MIN, dyn_max)
+	var want := dyn_scale
+	if _dyn_gpu > budget * 0.92 and dyn_scale > low:
+		# pixels go with scale squared: step straight to about what would fit, at most 2 steps
+		var fit := dyn_scale * sqrt(budget * 0.85 / _dyn_gpu)
+		want = maxf(maxf(fit, dyn_scale - DYN_STEP * 2.0), low)
+		want = maxf(snappedf(want, DYN_STEP), low)
+		if want >= dyn_scale:
+			want = maxf(dyn_scale - DYN_STEP, low)
+	elif _dyn_gpu < budget * 0.68 and dyn_scale < dyn_max:
+		want = minf(dyn_scale + DYN_STEP, dyn_max)
+	if not is_equal_approx(want, dyn_scale):
+		dyn_scale = want
+		_set_scale(vp, dyn_scale)
+		_dyn_wait = DYN_EVERY
+
+
 static func defaults(web: bool) -> Dictionary:
-	var d: Dictionary = PRESET_VALUES[0 if web else 2].duplicate()
-	d["gfx_preset"] = 0 if web else 2
+	# a first start on built-in (laptop) graphics gets Medium: High's shadows and detailed trees
+	# ran at ~16 fps on an Intel HD 620. A player's own choice is saved and wins over this.
+	var p := 0 if web else (1 if integrated_gpu() else 2)
+	var d: Dictionary = PRESET_VALUES[p].duplicate()
+	d["gfx_preset"] = p
 	d["gfx_style"] = 0 if web else 1
 	d["gfx_vsync"] = true
 	d["gfx_grass"] = true
 	d["gfx_fps"] = 0
+	d["gfx_dynres"] = true
 	return d
 
 
@@ -132,8 +193,13 @@ static func apply(root: Node, settings: Dictionary, cam: Camera3D, terrain: Node
 		else (Viewport.SCREEN_SPACE_AA_SMAA if aa == 4 and smaa_ok else Viewport.SCREEN_SPACE_AA_FXAA)
 	# render scale (desktop; the web build keeps its own resolution budget option)
 	if not web:
-		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-		vp.scaling_3d_scale = clampf(float(settings["gfx_scale"]), 0.5, SCALE_MAX)
+		dyn_max = clampf(float(settings["gfx_scale"]), 0.5, SCALE_MAX)
+		dyn_on = bool(settings.get("gfx_dynres", true))
+		if not dyn_on or dyn_scale > dyn_max:
+			dyn_scale = dyn_max
+		_set_scale(vp, dyn_scale)
+		RenderingServer.viewport_set_measure_render_time(vp.get_viewport_rid(), dyn_on)
+		_dyn_fps = FPS_VAL[clampi(int(settings["gfx_fps"]), 0, FPS_VAL.size() - 1)]
 	# LOD: terrain tiles and imported models switch detail by on-screen error
 	vp.mesh_lod_threshold = LOD_THRESHOLD[clampi(int(settings["gfx_lod"]), 0, 3)]
 	# view distance: far plane, fog to hide the cut-off, and distance culling
@@ -540,8 +606,10 @@ static func _apply_shadows(sun: DirectionalLight3D, level: int, web := false) ->
 	sun.shadow_enabled = level > 0
 	if level > 0:
 		sun.directional_shadow_max_distance = SHADOW_DIST[level]
+		# (doubled on Forward+ for crisp shadows, but not on built-in graphics: the 4096 map alone
+		# cost ~30 % of the frame on an Intel HD 620 on High; 2048 looks a touch softer)
 		RenderingServer.directional_shadow_atlas_set_size(
-			SHADOW_ATLAS[level] * (2 if fwd and level >= 2 else 1), true)
+			SHADOW_ATLAS[level] * (2 if fwd and level >= 2 and not integrated_gpu() else 1), true)
 		# cascades: the first one covers just the rider and bike (a few metres), so their
 		# shadow is sharp instead of the blocky stairs one big orthographic map gives
 		if level == 1:

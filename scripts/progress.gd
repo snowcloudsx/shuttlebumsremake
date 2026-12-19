@@ -6,7 +6,8 @@ extends CanvasLayer
 ## by how far the bike is laid over, 360s, flips; several in one air multiply), airtime, finishing a
 ## race (FINISH_XP) and medals (the first time you reach each one on a track). A trick only pays once
 ## the landing is ridden away (LAND_CHECK s without a crash); crash it and it shows BAILED. Levels need a little more XP each time (xp_for_level). New
-## levels and medals unlock stock kits in the Garage (UNLOCKS); nothing you had is ever taken away.
+## levels show how much you've ridden; they unlock nothing (2026-12-19, user: "remove rewards just have the levels
+## be a marking of how much you played": any picture can go on the rider and bike anyway).
 ##
 ## Medals are per race track, measured against its record (the fastest time by someone other than
 ## you): gold within 10%, silver 25%, bronze 50% (MEDAL_STEPS); with no one else's time yet,
@@ -73,10 +74,9 @@ const MEDAL_STEPS := [0.0, 1.5, 1.25, 1.10]  # × the record: at or under this f
 
 ## What unlocks: [kind ("kit" rider, "bike" paint), index in GarageLook.KITS / BIKE_KITS, needs].
 ## needs: a level (int), or "gold" (a gold medal on any track). Kits not listed are always open.
-const UNLOCKS := [
-	["kit", 13, 2], ["bike", 8, 3], ["kit", 14, 4], ["bike", 9, 5], ["kit", 15, 7],
-	["bike", 10, 8], ["kit", 16, 10], ["bike", 11, 10], ["kit", 17, "gold"], ["bike", 12, "gold"],
-]
+## [kind ("kit" rider, "bike" paint), index, needs: a level or "gold"]: empty, everything is open.
+## (Was 5 kits and 5 paints up to level 10 and a gold medal.)
+const UNLOCKS := []
 
 static var xp := 0
 static var medals := {}           # track id -> 1 bronze, 2 silver, 3 gold
@@ -102,8 +102,13 @@ static func ensure_loaded() -> void:
 		school_done = cf.get_value("rider", "school", {})
 		account = str(cf.get_value("account", "key", ""))
 		xp_elsewhere = int(cf.get_value("account", "xp_elsewhere", 0))
+		map_xp_seen = cf.get_value("account", "map_xp_seen", {})
+		_base = cf.get_value("rider", "curve_base", [])
 		device = str(cf.get_value("account", "device", ""))
 		_others_here = cf.get_value("account", "others_here", {})
+		if _base.is_empty() and xp > 0:
+			_set_base()            # first start with the slower curve: keep the level this save has
+			_write()
 	if device == "":
 		device = Crypto.new().generate_random_bytes(12).hex_encode()
 
@@ -111,10 +116,12 @@ static func ensure_loaded() -> void:
 static func _write() -> void:
 	var cf := ConfigFile.new()
 	cf.set_value("rider", "xp", xp)
+	cf.set_value("rider", "curve_base", _base)
 	cf.set_value("rider", "medals", medals)
 	cf.set_value("rider", "school", school_done)
 	cf.set_value("account", "key", account)
 	cf.set_value("account", "xp_elsewhere", xp_elsewhere)
+	cf.set_value("account", "map_xp_seen", map_xp_seen)
 	cf.set_value("account", "device", device)
 	cf.set_value("account", "others_here", _others_here)
 	cf.save(SAVE)
@@ -156,9 +163,33 @@ static func merge_account(total: int, from_here: int, their_medals: Dictionary, 
 	_write()
 
 
-## XP needed to go from level n to n + 1 (200, 300, 400, …).
+## XP needed to go from level n to n + 1: 200, 300, 400 … up to level 10, then half as much again
+## each level (1650 for 10 -> 11, 1800, 1950 …; 2026-12-19, user: people levelled too fast).
+const SLOW_FROM := 10
+const SLOW_BY := 1.5
+
+
 static func xp_for_level(n: int) -> int:
+	var base := 200 + 100 * (n - 1)
+	return base if n < SLOW_FROM else roundi(base * SLOW_BY)
+
+
+static func _old_xp_for_level(n: int) -> int:
 	return 200 + 100 * (n - 1)
+
+
+## Nobody lost a level to the slower curve: the XP a save had when it came in is counted on the old
+## curve (_base = [xp, level, XP into it]), and only what comes after on the new one.
+static var _base := []
+
+
+static func _set_base() -> void:
+	var n := 1
+	var left := xp
+	while left >= _old_xp_for_level(n):
+		left -= _old_xp_for_level(n)
+		n += 1
+	_base = [xp, n, left]
 
 
 static func level() -> int:
@@ -177,6 +208,9 @@ static func level_progress() -> Vector2i:
 static func level_of(total: int) -> Vector3i:
 	var n := 1
 	var left := total
+	if _base.size() == 3 and total >= int(_base[0]):
+		n = int(_base[1])
+		left = int(_base[2]) + total - int(_base[0])
 	while left >= xp_for_level(n):
 		left -= xp_for_level(n)
 		n += 1
@@ -301,8 +335,8 @@ func race_finished(track_id: String, ms: int, record_ms: int) -> int:
 	if m > had:
 		medals[track_id] = m
 		var gain: int = MEDAL_XP[m] - MEDAL_XP[had] + FINISH_XP
-		_card_land("%s MEDAL" % MEDAL_NAMES[m].to_upper(), "PODIUM SET UNLOCKED" if m == 3 and not gold_before else "FINISH",
-			GREEN if m == 3 and not gold_before else Color.WHITE, "", gain, 2 + m, MEDAL_COLORS[m])
+		_card_land("%s MEDAL" % MEDAL_NAMES[m].to_upper(), "FINISH", GREEN if m == 3 and not gold_before else Color.WHITE,
+			"", gain, 2 + m, MEDAL_COLORS[m])
 		add_xp(gain, "medal")
 	else:
 		_card_land("FINISHED", "RACE", Color.WHITE, "", FINISH_XP, 1)
@@ -311,6 +345,26 @@ func race_finished(track_id: String, ms: int, record_ms: int) -> int:
 	_save_in = 0.0
 	changed.emit()
 	return m
+
+
+## Your maps' download XP (the server pays it into the account; it comes in with the account's
+## total). Shows a card for what's new since last time; returns the new XP.
+static var map_xp_seen := {}           # account -> the map XP already shown
+
+
+func maps_paid(key: String, total: int) -> int:
+	ensure_loaded()
+	if key == "":
+		return 0
+	var had := int(map_xp_seen.get(key, -1))
+	map_xp_seen[key] = total
+	_write()
+	if had < 0 or total <= had:
+		return 0                       # (the first sync on this device just learns it)
+	var gain := total - had
+	var n := maxi(gain / 50, 1)
+	_card_land("YOUR MAP WAS DOWNLOADED" if n == 1 else "YOUR MAPS: %d DOWNLOADS" % n, "COMMUNITY", GREEN, "", gain, 2)
+	return gain
 
 
 func add_xp(amount: int, _why: String) -> void:
@@ -326,7 +380,7 @@ func add_xp(amount: int, _why: String) -> void:
 			if typeof(u[2]) == TYPE_INT and int(u[2]) == n:
 				var kits: Array = GarageLook.KITS if u[0] == "kit" else GarageLook.BIKE_KITS
 				got.append("%s %s" % [kits[int(u[1])][0], "kit" if u[0] == "kit" else "paint"])
-		_queue.append([n, ("Unlocked: " + ", ".join(got) + " in the Garage") if not got.is_empty() else "Keep riding for the next unlock"])
+		_queue.append([n, ("Unlocked: " + ", ".join(got) + " in the Garage") if not got.is_empty() else ""])
 	if after > before and main and main.get("net"):
 		main.net.look_changed()              # your level rides along with your outfit
 	changed.emit()
@@ -1034,7 +1088,7 @@ func _animate(delta: float) -> void:
 			unlocked.append(str(q[1]).trim_prefix("Unlocked: ").trim_suffix(" in the Garage"))
 	_queue.clear()
 	_banner_num.text = str(top_level)
-	_banner_sub.text = ("UNLOCKED  " + ", ".join(unlocked)).to_upper() if not unlocked.is_empty() else "KEEP RIDING"
+	_banner_sub.text = ("UNLOCKED  " + ", ".join(unlocked)).to_upper() if not unlocked.is_empty() else "LEVEL UP"
 	_banner_card.reset_size()
 	_banner_card.position = Vector2(-_banner_card.size.x, -_banner_card.size.y / 2.0)
 	_banner_tag.reset_size()

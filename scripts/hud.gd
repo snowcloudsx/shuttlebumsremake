@@ -31,9 +31,9 @@ var settings := {
 	"qe_whips": true, "air_controls": true, "legacy_turning": false, "susp_preset": 1, "left_stick_lean": false, "steer_turndowns": false, "analog_whips": false, "build_whips": false, "invert_rear_stick": true, "music_app": false, "np_card": true, "xp_popups": true, "share_stats": true, "ghost": true, "online": true, "show_riders": true,
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true, "dust": true,
 	"pocket_pause": false, "misc_unlocked": false, "school_menu": false, "school_offered": false,
-	"ride_tweaks": 0, "preload_tricks": false, "classic_air": false, "body_throw": false, "air_assist": 1.0, "landing_assist": 1.0,
+	"ride_tweaks": 0, "preload_tricks": false, "classic_air": false, "real_spins": true, "lean_pump": false, "body_throw": false, "air_assist": 1.0, "landing_assist": 1.0,
 	"weight_shift": false, "grip_assist": true, "combo_scoring": false, "side_weight": false,
-	"button_whips": false, "trick_1": 1, "trick_2": 2, "trick_3": 4, "trick_4": 6,
+	"button_whips": false, "trick_1": 1, "trick_2": 3, "trick_3": 4, "trick_4": 6,
 }
 
 ## Riding > Bike > Tweaks: whole riding + controller setups in one pick. Each sets every key in
@@ -1553,6 +1553,8 @@ func _build_settings() -> void:
 		func(_i: int) -> void: pass,
 		"Trail: the default. Original: the softer setup from before December 12. Stiff: the least sag. Firm: the old default. Garage tuning still adjusts each.")
 	_toggle(p, "Classic steering", "legacy_turning", "The steadier handling from before December 11.")
+	_toggle(p, "Lean pumping", "lean_pump",
+		"Pump like on a real pump track: lean forward to press the front wheel into the back of a roller, then lean back to press the rear as it goes over. Pressing into the face slows you down, and each push lasts as long as your arms and legs reach. A short lean only pumps; hold it to manual. Tuck doesn't pump while this is on.")
 	_toggle(p, "Weight shift", "weight_shift",
 		"On the ground, move your weight forward / back: left stick up / down on a controller, {key:lean_forward|Up} / {key:lean_back|Down} on keys. "
 		+ "Forward loads the front tyre: the rear steps out in hard turns and berms (shlarps), and a pop lifts the rear. Back lightens the front and makes manuals easier.")
@@ -1567,6 +1569,8 @@ func _build_settings() -> void:
 		"In the air, steering moves the front end and the rear whip moves the back end, so you can table, turn down and cross the bike up. Pedal and brake tip it forward and back. Off: one stick whips, steering spins.")
 	_toggle(p, "Classic air", "classic_air",
 		"The air from December 13: the old gravity, more hang time, softer landings, and flips and 360s that go only as far as you hold them. On a controller the bumpers whip the back end again. Lip preload leaves whips, flips and 360s alone, and Body throws is off.")
+	_toggle(p, "Realistic spins", "real_spins",
+		"Like real life: the spin you leave the lip with is the spin you have. Start a 360 at takeoff and it keeps its direction; push the other way to open up and slow it, not to turn it round. Without a 360, steering just nudges the bike a little. Off: swap direction or start a 360 any time in the air.")
 	_toggle(p, "Lip preload", "preload_tricks",
 		"Hold a whip going up the lip, or {pop|Space} with a 360, a flip or a trick button, to be thrown into it. Started in the air, whips are smaller and the rest are slower. Pops also load up on lips and pump rollers.")
 	_toggle(p, "Body throws", "body_throw",
@@ -1622,8 +1626,9 @@ func _build_settings() -> void:
 	_toggle(p, "Vibration", "vibration", "Controller rumble on landings, crashes and rough ground.")
 	p = _tab(pages, gi, "Tricks", "Which trick is on which button")
 	for i in Tricks.BUTTONS:
-		_option(p, "Trick %d" % (i + 1), "trick_%d" % (i + 1), Tricks.names(), func(_i: int) -> void: pass,
-			"{key:trick_%d|%d} on the keyboard, {pad:trick_%d|a button} on a controller. Tap or hold it in the air. How tricks look is in Garage > Moves." % [i + 1, i + 1, i + 1])
+		_option(p, "Trick %d" % (i + 1), "trick_%d" % (i + 1), Tricks.shown_names(), func(_i: int) -> void: pass,
+			"{key:trick_%d|%d} on the keyboard, {pad:trick_%d|a button} on a controller. Tap or hold it in the air. How tricks look is in Garage > Moves." % [i + 1, i + 1, i + 1],
+			Tricks.shown())
 	p = _tab(pages, gi, "Keys & buttons", "Pick one, then press the new key or button")
 	_build_controls(p)
 
@@ -2094,18 +2099,23 @@ func _value_style(c: Control, size_px := 22) -> void:
 		c.add_theme_stylebox_override(st, plain)
 
 
-func _option(parent: Control, text: String, key: String, items: Array, on_change: Callable, hint := "") -> OptionButton:
+## ids: the value saved for each item, when it isn't simply the item's place (a list with gaps).
+func _option(parent: Control, text: String, key: String, items: Array, on_change: Callable, hint := "", ids: Array = []) -> OptionButton:
 	var ob := OptionButton.new()
 	for it: String in items:
 		ob.add_item(it)
-	ob.select(clampi(int(settings[key]), 0, items.size() - 1))
+	if ids.is_empty():
+		ob.select(clampi(int(settings[key]), 0, items.size() - 1))
+	else:
+		ob.select(maxi(ids.find(int(settings[key])), 0))
 	ob.alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	ob.fit_to_longest_item = false
 	_value_style(ob)
 	ob.item_selected.connect(func(i: int) -> void:
-		settings[key] = i
+		var v: int = i if ids.is_empty() else int(ids[i])
+		settings[key] = v
 		_tweak_touched(key)
-		on_change.call(i)
+		on_change.call(v)
 		settings_changed.emit())
 	_setting_row(parent, text, hint, ob, ob)
 	_gfx_options[key] = ob
@@ -2368,6 +2378,8 @@ func _build_graphics(parent: Control) -> void:
 			_refresh_graphics())
 	if not web:
 		_gfx_scale = _slider(parent, "Render scale", "gfx_scale", 0.5, Graphics.SCALE_MAX, 0.05, true, _percent)
+		_toggle(parent, "Dynamic resolution", "gfx_dynres",
+			"When the graphics card can't keep up, the picture is drawn a little smaller for a moment (never below 70 % or above your Render scale), so the frame rate stays smooth.")
 	_option(parent, "Anti-aliasing", "gfx_aa", Graphics.AA, _gfx_custom)
 	_option(parent, "View distance", "gfx_view", Graphics.VIEW, _gfx_custom)
 	_option(parent, "Level of detail", "gfx_lod", Graphics.LOD, _gfx_custom)
@@ -2652,6 +2664,11 @@ func _load() -> void:
 	if not cf.has_section_key("settings", "preload_tricks"):
 		# was two settings (Lip-loaded whips, Pump & pop): on if either was
 		settings["preload_tricks"] = bool(cf.get_value("settings", "lip_whips", false)) or bool(cf.get_value("settings", "pump_pop", false))
+	# the tailwhip was removed (2026-12-19): its buttons get the crankflip, or nothing if that's taken
+	for i in Tricks.BUTTONS:
+		if Tricks.removed(int(settings.get("trick_%d" % (i + 1), 0))):
+			var taken := range(Tricks.BUTTONS).any(func(j: int) -> bool: return int(settings.get("trick_%d" % (j + 1), 0)) == 3)
+			settings["trick_%d" % (i + 1)] = 0 if taken else 3
 	if bool(cf.get_value("settings", "classic_whips", false)) and not cf.has_section_key("settings", "classic_air"):
 		settings["classic_air"] = true      # (Classic whips, one build long, grew into this)
 	# saved on Ultra before Lighting existed: Ultra now includes it

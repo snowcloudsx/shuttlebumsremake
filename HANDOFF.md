@@ -10,6 +10,32 @@ online multiplayer server, a Trail Workshop map editor, community maps, a Garage
 look, and a replay editor that exports photos and videos. The user has the original inspiration
 game's developer's permission to copy it 1:1. The V10 model's brand logos were replaced with "SANTAS SHOES" on 2026-12-13 for trademark reasons (tools/rebrand_v10.*); keep the model's CC-BY credit in CREDITS.md.
 
+## Deploy 2026-12-19 05:44 UTC (Linux laptop): build 202612190544 is on production (web 202612190548)
+- Live for Windows, Linux, Mac and web from UNCOMMITTED laptop code (vps-beta at 562c885 + working tree):
+  commit and push it. Contents in CHANGELOG.md, December 19.
+- Community server updated 05:49 UTC: prod `mtbshare` runs server/share_server.py from this tree (movesets,
+  account sync /api/me/sync, map-download XP; new tables map_downloads/saves made on start). Backups in
+  /opt/mtbshare: share_server.py.bak-202612190549 and share.db.bak-202612190549. Beta `mtbshare-beta` not updated.
+- New built-in map Danfeng Mountain: Sketchfab CC BY 4.0 scan (credits.gd, CREDITS.md), converted by
+  tools/convert_scan_map.py into assets/maps/danfeng/ (map.glb imported as "keep", fill.bin, map.json, card.jpg),
+  loaded by custom_map.gd from res://. Left out of the web build (export exclude + CustomMap.built_in()).
+- Levels unlock nothing (Progress.UNLOCKS empty); curve x1.5 past level 10, old saves keep their level
+  (progress.cfg rider/curve_base). Lean pumping (bike.lean_pump, setting lean_pump, off). Name tags depth tested.
+- A spawn-pad test that's first in an --only list doesn't run (runner quits); put cruise first.
+- Still waiting for the user's OK: custom map upload (TS Trails, Broad Street), download page.
+
+## Deploy 2026-12-19 04:16 UTC (Linux laptop): build 202612190416 is on production (web 202612190421)
+- Live for Windows, Linux, Mac and web, built from vps-beta 562c885 plus uncommitted laptop work (commit it
+  before the next deploy from anywhere, or it is lost). Contents in CHANGELOG.md, "December 18, night":
+  laptop performance (integrated GPUs start on Medium, Forest pine shadows from 48-tri stand-ins, 2048 shadow
+  map on integrated GPUs, dynamic resolution + FSR 1 below 100 %), Realistic spins (setting `real_spins`, on),
+  front tyre grip memory (FRONT_GRIP_MEMORY), damper sideways part measured on the smoothed slope
+  (lean_normal), head lead fixed (head_lead(), + = left; carve poses' head_turn signs flipped).
+- New tests: angled_rough(_fast/_lean/_lean_l/_weave), real_spin_takeoff/_reverse/_late, old_spin_reverse,
+  carve_brake; test lines print front_slip=%.
+- Download page NOT updated (still at December 15): waiting for the user's OK.
+- Still open: CPU stutter while riding (1 % low ~10-13 fps in the Forest on an HD 620; not shader compiles).
+
 ## Deploy 2026-12-17 13:31 UTC: build 202612171331 is on production (web 202612171330)
 - Live for Windows, Linux, Mac and web from commit b387a01 (pushed to vps-beta). Contents in CHANGELOG.md, December 17.
 - Waiting for the user's OK: community server update (moveset sharing, account saves), custom map upload, download page.

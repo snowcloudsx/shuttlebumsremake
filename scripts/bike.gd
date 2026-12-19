@@ -400,6 +400,32 @@ var analog_whips := false
 ## nose down with the lay-over (a turndown) instead of making the whip deeper. Works with both
 ## air control schemes (simple: the steer spin then only comes from steering the other way).
 var steer_turndowns := false
+var front_sat := 0      # (tests) ticks the front tyre was past its grip above 15 km/h
+var front_ticks := 0
+## Realistic spins (Settings > Riding > Air, on by default): in the air there's nothing to push
+## against, so the spin you leave the lip with is the spin you have. A 360 starts at takeoff (or
+## from a wind-up on the lip) and keeps its direction; pushing the other way opens the body up and
+## slows it (to about half), it never turns it round; otherwise steering only nudges the bike
+## (up to REAL_NUDGE). Off: the older controls (swap direction or start a 360 any time).
+var real_spins := true
+const REAL_SPIN_COMMIT := 0.3      # s after leaving the ground a 360 can still start without a wind-up
+const REAL_NUDGE := 35.0           # deg: how far steering turns the bike in the air without a 360
+const REAL_OPEN_SLOW := 0.75       # spin speed with the body fully opened up (x the held speed)
+## Lean pumping (Settings > Riding, off by default): pumping comes from leaning, as on a real pump
+## track. Leaning forward presses the front wheel into the ground, back the rear: pressed into a
+## backside (ground falling away ahead of it) the ground's push has a forward part and drives the
+## bike on; into a face it slows it. A push lasts as long as arms / legs reach (PUMP_STROKE), then
+## let up (PUMP_RECOVER) before the next. A short lean only presses; held past PUMP_LIFT_DELAY it
+## lifts into a manual / nose manual as always. Tuck doesn't pump while this is on.
+var lean_pump := false
+const PUMP_LEAN_FORCE := 1200.0    # N per unit of slope (sin) under a fully pressed wheel
+const PUMP_STROKE := 0.4           # s of push in a full arm / leg extension
+const PUMP_RECOVER := 0.3          # s to get it back, not pressing
+const PUMP_LIFT_DELAY := 0.5       # s of lean before it starts lifting a wheel
+var contact_normal := [Vector3.UP, Vector3.UP]
+var _pump_reach := [1.0, 1.0]      # rear (legs), front (arms): what's left of this push
+var _pump_p := [0.0, 0.0]          # how hard the last push pressed
+var _lean_hold := 0.0              # s the lean has been held one way (+ back, - forward)
 const TURNDOWN_ROLL := 85.0      # deg laid over in a turndown
 # flips: once thrown they're set. Leaning the other way (or pedalling, with the front / rear air
 # controls) can't pull you out of one: hold it to keep it quick, let go to open up and slow down
@@ -641,7 +667,7 @@ var _vis_pitch := 0.0
 # ---- button tricks (Tricks): Trick 1-4 in Settings > Controls, the motion is only the rider's
 # and the bike's parts; the flight isn't changed by it
 var in_trick := 0                   # which trick button is held (1-4, 0 = none)
-var trick_slots: Array[int] = [1, 2, 4, 6]      # Tricks.LIST index on each button
+var trick_slots: Array[int] = [1, 3, 4, 6]      # Tricks.LIST index on each button
 var trick := 0                      # the one going on (Tricks.LIST index)
 var trick_p := 0.0                  # how far through a spin, 0..1
 var trick_e := 0.0                  # how far out a hold is, 0..1
@@ -707,6 +733,13 @@ var _dust_contacts: Array[TireDust.Sample] = [TireDust.Sample.new(), TireDust.Sa
 var _dust_landings: Array[TireDust.Sample] = [null, null]
 var _dust_recorded_landings: Array[TireDust.Sample] = [null, null]
 var _wheel_air := Vector2.ZERO
+## The front tyre's grip follows its load with a short memory (rubber and casing take a moment to
+## let go): a fork rebounding through a quick left-right flick, or a skip over a bump, unloaded it
+## for a few hundredths of a second and the front washed out (user's playtesters: "the front slides
+## out too easy"; carve: front past its grip 10.8 % of the time, at 1/6 of its usual load).
+const FRONT_GRIP_MEMORY := 0.12    # s for the remembered load to fall away (0 = off)
+const FRONT_GRIP_HOLD := 0.85      # of the remembered load the grip may lean on
+var _front_grip_fs := 0.0
 var _wheel_ray := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.DOWN, 1)
 
 # ---- rail slides (crankslide / frame slide): the chainring or the frame between the tyres sits
@@ -1110,6 +1143,8 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		if hit.is_empty():
 			grounded[wi] = false
 			_wheel_air[wi] += dt
+			if wi == 1:
+				_front_grip_fs = 0.0      # off the ground: nothing to remember
 			_hub_y[wi] = move_toward(_hub_y[wi], -susp_down, dt * 1.5)
 			_omega[wi] *= 0.998
 			if wheel_brake(front) > 0.2 and ctrl and (not beta_whip or since_ground <= 0.08):
@@ -1132,6 +1167,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			n_ground -= 1
 			continue
 		nsum += ground_n if ground_n != Vector3.ZERO else n
+		contact_normal[wi] = ground_n if ground_n != Vector3.ZERO else n
 		var x := x_best
 		# (sliding: a tyre on the rail itself - the round top of it, at the rail's height - only rubs it)
 		if x > 0.05 and not (grinding and (edge_n != Vector3.ZERO or absf(p.y - _g_top.y) < 0.06)):
@@ -1153,8 +1189,13 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		# turn the ray is tilted, and the tyres' sideways travel - the yaw swinging the wheels round,
 		# any slip - read as stroke: the dampers jacked the rear up off the ground and the front
 		# down. Flat carve: rear tyre light 137 ticks, back stepped out 45 deg, 23 -> 13 km/h.)
-		var side_g := fwd.cross(n)
+		# Sideways is measured on the ground's smoothed slope, not on the normal of the spot the tyre
+		# touches: on a log or rock edge hit at an angle that normal is steeply tilted, so its
+		# "sideways" held part of the real hit and the damper let off-angle bumps kick the bike over.
+		var side_g := fwd.cross(lean_normal)
 		side_g = side_g.normalized() if side_g.length_squared() > 0.01 else Vector3.ZERO
+		# (with the tyre's contact normal here, angled_rough_fast knocked the bike over 6.5 deg vs 2.0
+		# before the change; on the smoothed slope 2.6-3.1 deg, and the carve keeps both tyres down)
 		var x_dot := (vc - side_g * vc.dot(side_g)).dot(cdir)
 		compression_speed = maxf(compression_speed, x_dot)
 		var normal_speed := maxf(-vc.dot(n), 0.0)
@@ -1237,9 +1278,17 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		var assist := _land_k * (1.0 - carve_in) * landing_assist * (1.0 - smoothstep(deg_to_rad(lerpf(12.0, 40.0, landing_assist)),
 			deg_to_rad(lerpf(30.0, 60.0, landing_assist)), crossed))
 		var fv := Vector2(f_lat * lerpf(1.0, LAND_SCRUB, assist), f_long)
-		var fmax := MU * fs * w_grip
+		var grip_fs := fs
+		if front and ctrl and FRONT_GRIP_MEMORY > 0.0:
+			_front_grip_fs = maxf(fs, lerpf(_front_grip_fs, fs, 1.0 - exp(-dt / FRONT_GRIP_MEMORY)))
+			grip_fs = maxf(fs, _front_grip_fs * FRONT_GRIP_HOLD)
+		var fmax := MU * grip_fs * w_grip
 		var cg := lerpf(_corner_grip(), 1.0, sl)
 		var fe := Vector2(fv.x / cg, fv.y)
+		if front and ctrl and absf(v_long) > 4.0:
+			front_ticks += 1
+			if fe.length() > fmax:
+				front_sat += 1
 		if fe.length() > fmax:
 			fe = fe.normalized() * fmax
 		fv = Vector2(fe.x * cg, fe.y)
@@ -1539,6 +1588,16 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			elif on_back and in_wheelie():
 				_lean_wait = true
 			var lean_in := lean_input()
+			# lean pumping: how long this lean has been held, and what that lets lift a wheel
+			if absf(lean_in) > 0.05 and signf(lean_in) == signf(_lean_hold):
+				_lean_hold += dt * signf(lean_in)
+			else:
+				_lean_hold = signf(lean_in) * dt if absf(lean_in) > 0.05 else 0.0
+			var lift_k := 1.0
+			if lean_pump and n_ground == 2:
+				lift_k = smoothstep(PUMP_LIFT_DELAY * 0.7, PUMP_LIFT_DELAY * 1.4, absf(_lean_hold))
+			if lean_pump:
+				_lean_pump(st, dt, fwd, lean_in)
 			if on_nose:
 				# on the front wheel alone the mass trails the only contact (a trolley pushed backwards):
 				# the rider steers the bars to keep it pointing where it's going
@@ -1558,7 +1617,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 				var near := smoothstep(0.0, balance, pitch_g)
 				var want_rate := in_pitch * lerpf(MANUAL_LIFT_RATE, MANUAL_TOP_RATE, near)
 				var tp := clampf(MANUAL_RATE_GAIN * (want_rate - pitch_rate), -MANUAL_SAVE_TQ, 950.0)
-				st.apply_torque(right * tp)
+				st.apply_torque(right * tp * (lift_k if tp > 0.0 else 1.0))
 			elif lean_in < -0.05 and grounded[1] and fwd_speed > 0.5:
 				# nose manual: the mirror of the manual, about the front axle. Weight forward lifts
 				# the rear at a rate, quick at first and slow near the balance point so it can be
@@ -1567,7 +1626,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 				var near_n := smoothstep(0.0, nose_balance, nd)
 				var want_n := in_pitch * lerpf(NOSE_LIFT_RATE, NOSE_TOP_RATE, near_n)    # (negative: nose down)
 				var tn := clampf(MANUAL_RATE_GAIN * (want_n - pitch_rate), -NOSE_TQ, NOSE_SAVE_TQ)
-				st.apply_torque(right * tn)
+				st.apply_torque(right * tn * (lift_k if tn < 0.0 else 1.0))
 			elif lean_in < -0.05:
 				st.apply_torque(right * lean_in * 380.0)
 			# pop load_t: rider drives the bike into the ground (tuck too)
@@ -1580,7 +1639,9 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 					# ridden without pedalling); letting go of tuck doesn't pop.
 					# (how steeply the ground falls the way the bike points: the bike pitches with
 					# the ground, so the normal against its own nose always read ~0)
-					if in_tuck:
+					if in_tuck and lean_pump:
+						pass                  # (pumping comes from leaning instead)
+					elif in_tuck:
 						var slope := clampf(-fwd.y, -0.5, 0.5)
 						st.apply_central_force(fwd * PUMP_FORCE * slope * (1.0 if slope > 0.0 else 0.35))
 					else:
@@ -2120,10 +2181,18 @@ func _spin_plan(st: PhysicsDirectBodyState3D, ask: float, up: Vector3, lv: Vecto
 	var dt := st.step
 	if body_throw and ask * _thr_spin <= 0.0:
 		ask = 0.0                     # not thrown off the lip (or not that way)
+	var opening := 0.0
+	if real_spins and spinning and ask * _spin_dir < 0.0:
+		# no swapping direction mid-air: pushing the other way opens the body up, which only slows it
+		opening = smoothstep(0.2, 1.0, absf(ask))
+		ask = _spin_dir * 0.25
 	if not spinning or (ask * _spin_dir < -0.35):
 		_spin_shape = 0.0
 		if absf(ask) < 0.35 or up.y < 0.35:
 			spinning = false
+			return 0.0
+		if real_spins and since_ground > REAL_SPIN_COMMIT and _air_wind * signf(ask) < 0.3:
+			spinning = false          # too late to start one: nothing to push off in the air
 			return 0.0
 		spinning = true
 		_spin_done = false
@@ -2182,7 +2251,35 @@ func _spin_plan(st: PhysicsDirectBodyState3D, ask: float, up: Vector3, lv: Vecto
 			_spin_done = true
 	_spin_left = left
 	_spin_shape = smoothstep(0.0, deg_to_rad(70.0), turned) * (smoothstep(deg_to_rad(10.0), deg_to_rad(110.0), left) if last else 1.0)
+	rate *= lerpf(1.0, REAL_OPEN_SLOW, opening)
 	return rate * _spin_dir
+
+
+## Lean pumping: press the wheel the rider leans over into the ground (forward: front, back: rear).
+## The ground pushes back along its normal; on a backside that normal leans forward, so the push
+## drives the bike on (into a face it holds it back). Each push lasts PUMP_STROKE.
+func _lean_pump(st: PhysicsDirectBodyState3D, dt: float, fwd: Vector3, lean_in: float) -> void:
+	var flat := Vector3(fwd.x, 0.0, fwd.z)
+	if flat.length_squared() < 0.04 or fwd_speed < 1.0:
+		return
+	flat = flat.normalized()
+	var press := [maxf(lean_in, 0.0), maxf(-lean_in, 0.0)]        # [rear, front]
+	for wi in 2:
+		var p: float = press[wi]
+		var reach: float = _pump_reach[wi]
+		var slope := clampf((contact_normal[wi] as Vector3).dot(flat), -0.5, 0.5)
+		if p < 0.15 or not grounded[wi]:
+			# coming back up unweights the wheel: on the same slope it takes back what the push gave
+			# (pressing and rising on a steady hill gains nothing; the gain is pushing on a backside
+			# and rising over a crest or a face). In the air it costs nothing: that's a pump jump.
+			if reach < 1.0 and grounded[wi]:
+				st.apply_central_force(-fwd * PUMP_LEAN_FORCE * float(_pump_p[wi]) * slope
+					* (PUMP_STROKE / PUMP_RECOVER) * smoothstep(0.0, 0.25, 1.0 - reach))
+			_pump_reach[wi] = minf(reach + dt / PUMP_RECOVER, 1.0)
+			continue
+		_pump_p[wi] = p
+		_pump_reach[wi] = maxf(reach - dt / PUMP_STROKE, 0.0)
+		st.apply_central_force(fwd * PUMP_LEAN_FORCE * p * slope * smoothstep(0.0, 0.25, reach))
 
 
 ## Seconds until this flight meets something (3 = not soon): short rays along the arc.
@@ -2351,7 +2448,11 @@ func _air_control(st: PhysicsDirectBodyState3D, fwd: Vector3, right: Vector3, up
 		var yaw_out := 3.0 * (1.0 if _td_air else whip_speed)
 		var yaw_rate := yaw_out if absf(wanted_yaw) >= absf(yaw_off) - 0.02 or _td_air else AIR_YAW_RETURN_RATE
 		yaw_goal = clampf((wanted_yaw - yaw_off) * yaw_gain * whip_strength, -yaw_rate, yaw_rate) * whip_assist
-	yaw_goal = spin_rate if spinning else lerpf(yaw_goal, -spin_input * AIR_SPIN_RATE * h_air[1], spin_mix)
+	var free_yaw := -spin_input * AIR_SPIN_RATE * h_air[1]
+	if real_spins and not classic_air:
+		# no 360 going: steering nudges the bike round a little and holds it there, it doesn't spin it
+		free_yaw = clampf((-spin_input * deg_to_rad(REAL_NUDGE) - yaw_off) * 6.0, -AIR_SPIN_RATE, AIR_SPIN_RATE) * h_air[1]
+	yaw_goal = spin_rate if spinning else lerpf(yaw_goal, free_yaw, spin_mix)
 
 	var goal := Vector3(pitch_goal, yaw_goal, roll_goal).limit_length(7.0 if spinning else (6.5 if flipping != 0.0 else 4.7))
 	if _td_k > 0.0:
@@ -2556,7 +2657,7 @@ func _trick_step(dt: float) -> void:
 			return
 		var want := trick_slots[in_trick - 1] if in_trick <= trick_slots.size() else 0
 		_trick_press = 99.0
-		if want <= 0 or want >= Tricks.LIST.size():
+		if want <= 0 or want >= Tricks.LIST.size() or Tricks.removed(want):
 			return
 		_trick_clear()
 		trick = want
@@ -2887,6 +2988,38 @@ const BODY_FLAT_FWD := 0.03        # m forward on the flat
 const BODY_PUMP := 0.07            # m down into the back side of a roller (up on its face)
 const HEAD_LEAD := 0.55            # s ahead the head looks round a turn
 var _turn_vis := 0.0
+var _lead_frame := -1
+var _lead := 0.0
+var _lead_heading := 0.0
+var _lead_rate := 0.0
+
+
+## How far (rad, + = left) the eyes lead round the turn: from how fast the path itself is curving
+## (the heading of the bike's travel), smoothed over ~0.25 s. The bike's own yaw rate and the raw
+## steer key jumped on every bump and every key tap, and the old code turned the head pose to the
+## outside of the turn while the eyes went inside (2026-12-18 user: "weird and wrong").
+func head_lead(delta: float) -> float:
+	var frame := Engine.get_process_frames()
+	if frame == _lead_frame:
+		return _lead
+	_lead_frame = frame
+	var v := linear_velocity
+	var flat := Vector2(-v.x, -v.z)
+	if flat.length() < 1.5 or delta <= 0.0:
+		_lead_rate = 0.0
+		_lead = lerpf(_lead, 0.0, 1.0 - exp(-4.0 * delta))
+		if flat.length() > 0.1:
+			_lead_heading = atan2(flat.x, flat.y)
+		return _lead
+	var h := atan2(flat.x, flat.y)        # grows turning left
+	var rate := wrapf(h - _lead_heading, -PI, PI) / delta
+	_lead_heading = h
+	if since_ground > 0.08 or spinning:
+		rate = 0.0
+	_lead_rate = lerpf(_lead_rate, clampf(rate, -3.0, 3.0), 1.0 - exp(-delta / 0.25))
+	var want := clampf(_lead_rate * HEAD_LEAD, -0.7, 0.7) * smoothstep(2.0, 5.0, fwd_speed)
+	_lead = lerpf(_lead, want, 1.0 - exp(-8.0 * delta))
+	return _lead
 var _exit_rise := 0.0
 var _pump_vis := 0.0
 
@@ -2919,8 +3052,8 @@ func _ride_body_layers(target: Dictionary, delta: float) -> Dictionary:
 	_pump_vis = lerpf(_pump_vis, pump, 1.0 - exp(-10.0 * delta))
 	t["lower"] = lower + BODY_PUMP * _pump_vis
 	# head round the turn (when the head isn't aimed by the gaze: see _update_gaze)
-	var ahead := clampf(-angular_velocity.y * HEAD_LEAD + in_steer * 0.3, -0.9, 0.9) * smoothstep(2.0, 5.0, fwd_speed)
-	t["head_turn"] = float(t.get("head_turn", 0.0)) + rad_to_deg(ahead) * 0.7
+	# head_turn: + = left (RiderSkin), as is head_lead()
+	t["head_turn"] = float(t.get("head_turn", 0.0)) + rad_to_deg(head_lead(delta)) * 0.5
 	return t
 
 
@@ -3121,10 +3254,10 @@ func _update_gaze(delta: float) -> void:
 		# eyes on the bars until they're caught
 		var bars := get_global_transform_interpolated() * (rig["grip"] as Vector3) - head
 		want = want.normalized().slerp(bars.normalized(), 0.7 * float(_trick_vis.get("w", 0.0)))
+	var lead := head_lead(delta)          # (every frame, so its heading never goes stale)
 	if since_ground < 0.08 and not spinning:
 		# finding 13: the eyes go round the turn early, toward the exit, before the bike gets there
-		var ahead := clampf(-angular_velocity.y * HEAD_LEAD + in_steer * 0.3, -0.9, 0.9) * smoothstep(2.0, 5.0, fwd_speed)
-		want = Basis(Vector3.UP, -ahead) * want
+		want = Basis(Vector3.UP, lead) * want
 	want = want.normalized()
 	if _gaze_dir == Vector3.ZERO:
 		_gaze_dir = want

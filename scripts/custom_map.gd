@@ -35,9 +35,23 @@ var _active := false
 var spawn_ready := false
 
 
-## [[folder, title]] of the converted maps found in user://maps/.
+## Maps that come with the game: [folder (res:// path), title, blurb]. Photo scans turned into maps by
+## tools/convert_scan_map.py (credits in credits.gd / CREDITS.md).
+const BUILT_IN := [
+	["res://assets/maps/danfeng", "Danfeng Mountain", "A real trail, photo-scanned in Taiwan"],
+]
+
+
+## BUILT_IN as this build has them: not on the web (each is tens of MB: the web build leaves them out).
+static func built_in() -> Array:
+	return [] if OS.has_feature("web") else BUILT_IN
+
+
+## [[folder, title]] of the maps that come with the game, then the converted ones in user://maps/.
 static func list() -> Array:
 	var out := []
+	for b: Array in built_in():
+		out.append([b[0], b[1]])
 	var d := DirAccess.open(DIR)
 	if d == null:
 		return out
@@ -48,8 +62,9 @@ static func list() -> Array:
 		var j: Variant = JSON.parse_string(FileAccess.get_file_as_string(p))
 		if j is Dictionary:
 			out.append([f, str((j as Dictionary).get("title", f))])
-	out.sort_custom(func(a: Array, b: Array) -> bool: return str(a[1]) < str(b[1]))
-	return out
+	var mine := out.slice(built_in().size())
+	mine.sort_custom(func(a: Array, b: Array) -> bool: return str(a[1]) < str(b[1]))
+	return out.slice(0, built_in().size()) + mine
 
 
 static func maps_folder() -> String:
@@ -60,7 +75,7 @@ func build(name_: String) -> bool:
 	var t0 := Time.get_ticks_msec()
 	folder = name_
 	name = "CustomMap"
-	var base := DIR + folder + "/"
+	var base := (folder.trim_suffix("/") + "/") if folder.begins_with("res://") else DIR + folder + "/"
 	var j: Variant = JSON.parse_string(FileAccess.get_file_as_string(base + "map.json"))
 	if not (j is Dictionary):
 		push_warning("custom map %s: no map.json" % folder)
@@ -328,10 +343,14 @@ func _terrain(base: String, t: Dictionary, body: StaticBody3D) -> void:
 	var ox := float(pos[0])
 	var oy := float(pos[1])
 	var oz := float(pos[2])          # Unity z of row 0; Godot z = -(oz + r dz)
+	var stock := bool(t.get("stock", false))
 	var mat := ShaderMaterial.new()
+	if stock:
+		mat = _stock_material()
 	var sh := Shader.new()
 	sh.code = TERRAIN_SHADER
-	mat.shader = sh
+	if not stock:
+		mat.shader = sh
 	var splats: Array = t["splats"]
 	for i in mini(splats.size(), 2):
 		var img := Image.load_from_file(base + str(splats[i]))
@@ -360,6 +379,7 @@ func _terrain(base: String, t: Dictionary, body: StaticBody3D) -> void:
 			var verts := PackedVector3Array()
 			var norms := PackedVector3Array()
 			var uvs := PackedVector2Array()
+			var cols := PackedColorArray()
 			var idx := PackedInt32Array()
 			var w := c1 - c0 + 1
 			for r in range(r0, r1 + 1):
@@ -371,7 +391,16 @@ func _terrain(base: String, t: Dictionary, body: StaticBody3D) -> void:
 					var hd := h[maxi(r - 1, 0) * res + c]
 					var hu := h[mini(r + 1, res - 1) * res + c]
 					norms.append(Vector3((hl - hr) / (2.0 * dx), 1.0, -(hd - hu) / (2.0 * dz)).normalized())
-					uvs.append(Vector2(float(c) / (res - 1), 1.0 - float(r) / (res - 1)))
+					if stock:
+						# the trail world's ground: grass colour per vertex, UV = (dirt, colour noise)
+						var wx := ox + c * dx
+						var wz := -(oz + r * dz)
+						var n := _noise.get_noise_2d(wx, wz)
+						var steep := 1.0 - norms[norms.size() - 1].y
+						cols.append(Terrain.GRASS.lerp(Terrain.GRASS_DARK, clampf(0.5 + n, 0.0, 1.0)))
+						uvs.append(Vector2(clampf(steep * 1.6 - 0.2 + n * 0.25, 0.0, 0.42), 0.5 + 0.5 * _noise.get_noise_2d(wx * 3.1, wz * 3.1)))
+					else:
+						uvs.append(Vector2(float(c) / (res - 1), 1.0 - float(r) / (res - 1)))
 			for r in range(r1 - r0):
 				for c in range(c1 - c0):
 					var i0 := r * w + c
@@ -382,6 +411,8 @@ func _terrain(base: String, t: Dictionary, body: StaticBody3D) -> void:
 			arr[Mesh.ARRAY_VERTEX] = verts
 			arr[Mesh.ARRAY_NORMAL] = norms
 			arr[Mesh.ARRAY_TEX_UV] = uvs
+			if stock:
+				arr[Mesh.ARRAY_COLOR] = cols
 			arr[Mesh.ARRAY_INDEX] = idx
 			var am := ArrayMesh.new()
 			am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
@@ -392,6 +423,26 @@ func _terrain(base: String, t: Dictionary, body: StaticBody3D) -> void:
 			_trimesh(body, am.get_faces())
 			c0 = c1
 		r0 = mini(r0 + step, res - 1)
+
+
+## Built-in scan maps fill the air round the scan with hills (tools/convert_scan_map.py): drawn
+## like the trail world's own ground (Terrain._mat), Green Hills colours.
+var _noise: FastNoiseLite
+
+
+func _stock_material() -> ShaderMaterial:
+	_noise = FastNoiseLite.new()
+	_noise.frequency = 0.03
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://scripts/terrain_ground.gdshader")
+	Graphics.style_material(mat)
+	mat.set_shader_parameter("noise_table", Graphics.noise_table())
+	mat.set_shader_parameter("dirt_color", Terrain.DIRT)
+	mat.set_shader_parameter("dirt_dark", Terrain.DIRT_DARK)
+	mat.set_shader_parameter("loam_color", Terrain.LOAM)
+	mat.set_shader_parameter("ground_kind", 0)
+	Graphics.style_material(mat)
+	return mat
 
 
 # ------------------------------------------------------------------ start, hint

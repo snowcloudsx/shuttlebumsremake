@@ -61,8 +61,8 @@ const DEFAULTS := {
 	"preload": {"lower": 0.10, "fwd": 0.03, "chest": -4.0},
 	"landing": {"lower": 0.24, "fwd": 0.12},
 	# day2video4 0.4-2 s: hips dropped into the turn, inside knee out, outside leg long, chest low
-	"carve_left": {"lower": 0.14, "hang": -0.16, "hip_twist": -12.0, "chest": -34.0, "fwd": 0.12, "knee_out_l": 42.0, "knee_out_r": 0.0, "head_turn": -14.0},
-	"carve_right": {"lower": 0.14, "hang": 0.16, "hip_twist": 12.0, "chest": -34.0, "fwd": 0.12, "knee_out_r": 42.0, "knee_out_l": 0.0, "head_turn": 14.0},
+	"carve_left": {"lower": 0.14, "hang": -0.16, "hip_twist": -12.0, "chest": -34.0, "fwd": 0.12, "knee_out_l": 42.0, "knee_out_r": 0.0, "head_turn": 14.0},
+	"carve_right": {"lower": 0.14, "hang": 0.16, "hip_twist": 12.0, "chest": -34.0, "fwd": 0.12, "knee_out_r": 42.0, "knee_out_l": 0.0, "head_turn": -14.0},
 	# inspiration clips (downlaod8, day2video3, Download(14)): on the way down the chest is low over
 	# the bars, hips back over the rear wheel, elbows and knees out wide
 	"air": {"chest": -34.0, "fwd": 0.12, "lower": 0.08, "elbow_out_l": 40.0, "elbow_out_r": 40.0,

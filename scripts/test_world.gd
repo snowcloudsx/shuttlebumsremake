@@ -81,6 +81,25 @@ func build() -> void:
 		body.transform = Transform3D(Basis(Vector3.BACK, PI * 0.5), Vector3(-30, Y - 0.1, z))
 		add_child(body)
 	spawns["rough"] = _t(Vector3(-30, Y, 140))
+	# angled rough lane: half-buried logs laid 35 deg across the lane, alternating left / right,
+	# so each tyre hits them one side first (the off-angle bumps that tipped the bike over)
+	for k in 30:
+		var az := 110.0 - k * 3.0
+		var tilt := deg_to_rad(35.0) * (1.0 if k % 2 == 0 else -1.0)
+		var acs := CylinderShape3D.new()
+		acs.radius = 0.18
+		acs.height = 9.0
+		var abody := StaticBody3D.new()
+		abody.collision_layer = 1
+		var acol := CollisionShape3D.new()
+		acol.shape = acs
+		abody.add_child(acol)
+		var ami := U.cyl(0.18, _mat2, 8)
+		ami.scale = Vector3(1, 9, 1)
+		abody.add_child(ami)
+		abody.transform = Transform3D(Basis(Vector3.UP, tilt) * Basis(Vector3.BACK, PI * 0.5), Vector3(-75, Y - 0.06, az))
+		add_child(abody)
+	spawns["angled"] = _t(Vector3(-75, Y, 135))
 	# rock steps: square-edged ledges 10 / 16 / 22 cm high (tyre meets the face, not the hub)
 	for k in 3:
 		var sh: float = [0.10, 0.16, 0.22][k]

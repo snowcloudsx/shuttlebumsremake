@@ -6,6 +6,7 @@ extends CanvasLayer
 
 signal ride_here                     # picked the map you're already on: go riding
 signal more_maps                     # the last card: the main menu's other maps (custom, urban)
+signal built_in_map(folder: String)  # a map that comes with the game (CustomMap.built_in()): cards after the worlds
 signal closed
 
 const BLURB := ["Rolling grass and fast flow", "Long ridges, big views", "Clay spines and drops", "Roots, ferns and granite slabs"]
@@ -28,6 +29,9 @@ func _init() -> void:
 	visible = false
 	for key: String in Terrain.STYLE_KEYS:
 		var path := "res://assets/loading/%s.jpg" % key
+		_pics.append(load(path) if ResourceLoader.exists(path) else null)
+	for b: Array in CustomMap.built_in():
+		var path := String(b[0]) + "/card.jpg"
 		_pics.append(load(path) if ResourceLoader.exists(path) else null)
 	var root := Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -80,8 +84,8 @@ func _init() -> void:
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 26)
 	root.add_child(row)
-	for i in Terrain.STYLE_NAMES.size() + 1:
-		var more := i == Terrain.STYLE_NAMES.size()
+	for i in _names().size() + 1:
+		var more := i == _names().size()
 		var b := Button.new()
 		b.custom_minimum_size = Vector2(300, 220)
 		b.focus_mode = Control.FOCUS_ALL
@@ -100,7 +104,7 @@ func _init() -> void:
 			pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 			pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			b.add_child(pic)
-		var name_l := UiStyle.label("MORE MAPS" if more else String(Terrain.STYLE_NAMES[i]).to_upper(), 22)
+		var name_l := UiStyle.label("MORE MAPS" if more else String(_names()[i]).to_upper(), 22)
 		name_l.add_theme_font_override("font", UiStyle.bold_font())
 		name_l.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 		name_l.offset_top = -46
@@ -108,6 +112,8 @@ func _init() -> void:
 		name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		name_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		name_l.name = "Name"
+		name_l.clip_text = true
 		b.add_child(name_l)
 		if more:
 			var plus := UiStyle.label("+", 90, UiStyle.DIM)
@@ -144,7 +150,23 @@ func open() -> void:
 	_black.color.a = 0.0
 	_hi = -1
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_fit_cards()
 	_cards[Terrain.saved_style()].grab_focus.call_deferred()
+
+
+## Six cards don't fit 300 px wide on a 1280 screen: share the width out (the picked one grows 14%).
+func _fit_cards() -> void:
+	var vw := get_viewport().get_visible_rect().size.x
+	var n := _cards.size()
+	var w := clampf((vw - 120.0 - 26.0 * (n - 1)) / n, 170.0, 300.0)
+	for b in _cards:
+		b.custom_minimum_size = Vector2(w, 220.0 * clampf(w / 300.0, 0.8, 1.0))
+		(b.get_node("Name") as Label).add_theme_font_size_override("font_size", 22 if w >= 260.0 else 17)
+
+
+## Card titles: the four worlds, then the maps that come with the game.
+func _names() -> Array:
+	return Terrain.STYLE_NAMES + CustomMap.built_in().map(func(b: Array) -> String: return b[1])
 
 
 func close() -> void:
@@ -157,9 +179,15 @@ func _highlight(i: int) -> void:
 		return
 	_hi = i
 	var here := i == Terrain.saved_style()
-	var more := i >= Terrain.STYLE_NAMES.size()
-	_title.text = "MORE MAPS" if more else String(Terrain.STYLE_NAMES[i]).to_upper()
-	_sub.text = "Custom maps and the street spot" if more else BLURB[i] + ("   ·   YOU'RE HERE" if here else "   ·   your trails here are kept")
+	var more := i >= _names().size()
+	var world := i < Terrain.STYLE_NAMES.size()
+	_title.text = "MORE MAPS" if more else String(_names()[i]).to_upper()
+	if more:
+		_sub.text = "Custom maps and the street spot"
+	elif world:
+		_sub.text = BLURB[i] + ("   ·   YOU'RE HERE" if here else "   ·   your trails here are kept")
+	else:
+		_sub.text = String(CustomMap.built_in()[i - Terrain.STYLE_NAMES.size()][2])
 	# the old picture goes underneath; the new one fades in over it and starts pushing in
 	_bg[0].texture = _bg[1].texture
 	_bg[0].scale = _bg[1].scale
@@ -207,9 +235,12 @@ func _process(dt: float) -> void:
 func _pick(i: int) -> void:
 	if _going:
 		return
-	if i >= Terrain.STYLE_NAMES.size():
+	if i >= _names().size():
 		visible = false
 		more_maps.emit()
+	elif i >= Terrain.STYLE_NAMES.size():
+		visible = false
+		built_in_map.emit(String(CustomMap.built_in()[i - Terrain.STYLE_NAMES.size()][0]))
 	elif i == Terrain.saved_style():
 		visible = false
 		ride_here.emit()

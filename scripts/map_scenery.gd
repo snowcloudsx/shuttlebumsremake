@@ -344,8 +344,14 @@ func _show_rich(c: Dictionary, trees: Dictionary) -> void:
 			continue
 		all.append_array(trees[v][0])
 		tints.append_array(trees[v][1])
-		nodes.append(_rich_node(ForestPlants.multimesh(ForestPlants.pine(v), trees[v][0], trees[v][1], PackedColorArray()), 0.0, RICH_NEAR[_rich_detail], true))
+		# the detailed pine casts no shadow itself: drawing its ~640 triangles again into every
+		# shadow cascade was half the Forest's frame (HD 620, High: 32 ms). The stand-in below does.
+		nodes.append(_rich_node(ForestPlants.multimesh(ForestPlants.pine(v), trees[v][0], trees[v][1], PackedColorArray()), 0.0, RICH_NEAR[_rich_detail], false))
 	if not all.is_empty():
+		# shadow stand-in for the detailed pines: the 48-triangle far pine, invisible, shadow only
+		var proxy := _rich_node(ForestPlants.multimesh(ForestPlants.far_pine(), all, tints, PackedColorArray()), 0.0, RICH_NEAR[_rich_detail], true)
+		proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		nodes.append(proxy)
 		nodes.append(_rich_node(ForestPlants.multimesh(ForestPlants.far_pine(), all, tints, PackedColorArray()), RICH_NEAR[_rich_detail], FAR, true))
 	c["rich"] = nodes
 

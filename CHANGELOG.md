@@ -2,6 +2,54 @@
 
 ## Not released yet
 
+Waiting for the map upload:
+
+- **Custom maps** (main menu > CUSTOM MAPS, desktop): TS Trails and Broad Street Skatepark. Each
+  downloads once from the game server (about 55 MB, with progress; press it again to stop), then
+  it's yours. Models, textures, terrain, colliders and a start inside the park.
+
+## December 19 (every platform, community server updated)
+
+- **New map: Danfeng Mountain** (desktop). A real trail in Taiwan, photo-scanned, set in rolling hills
+  that run on in every direction. Pick it from the House map board or main menu > CHANGE MAP. Scan by
+  CuteDmd-MocapLab (CC BY 4.0, see Settings > About).
+- **Levels just show how much you've ridden.** They no longer unlock anything: every kit and paint in the Garage
+  is open to everyone. Past level 10 each level takes half as much XP again as before; nobody loses a level.
+- **Lean pumping (setting, off by default).** Settings > Riding > Handling: pump the way you would on a real
+  pump track. Lean forward to press the front wheel into the back of a roller, then lean back to press the rear
+  as it goes over. Pressing into the front of a roller slows you down, and pumping on a plain slope gains
+  nothing. A short lean pumps; hold it to manual.
+- **Cleaner name tags.** Smaller and a little see-through, hidden behind walls and hills, faded out in the
+  distance, and gone when a rider is right next to you.
+- **XP when people download your maps.** Every signed-in player who downloads a map of yours gives you 50 XP
+  (once per player, up to 20 players a map a day). A card tells you when it comes in.
+- **The tailwhip is gone** from the trick buttons, the Garage and Trick school. A button that had it now does
+  the crankflip (or nothing, if the crankflip is already on another button). Old replays with one still play.
+- **Share movesets online**, and search, like and use other riders' sets.
+- **Your account keeps your outfit, level and XP.** Signed in, your Garage look (drawings, bike and
+  setup too), rider level, XP, medals and Trick school progress are saved to your account and follow
+  you to any device. XP from different devices adds up. If signing in replaces another outfit, the
+  old one is still under Garage > Outfits.
+
+## December 18, night (every platform)
+
+- **Smoother on laptops.** Built-in (laptop) graphics now start on Medium, the Forest's trees draw their
+  shadows far more cheaply, and laptops use a lighter shadow map on High. On an Intel HD 620 the Forest went
+  from about 12 to about 26 frames per second, the other maps from about 30 to 40-48.
+- **Dynamic resolution** (Settings > Graphics, on): when the graphics card can't keep up, the picture is drawn a
+  little smaller for a moment (never below 70 % or above your Render scale) so the frame rate stays even.
+  Below 100 % the picture is now sharpened with AMD FSR instead of just stretched. Replay videos always render
+  at full size.
+- **Realistic spins** (Settings > Riding > Air, on): the spin you leave the lip with is the spin you have.
+  Start a 360 at takeoff and it keeps its direction; push the other way to open up and slow it, not to turn
+  it round. Steering late in the air only nudges the bike. Turn it off for the old controls.
+- **The front doesn't wash out as easily.** The front tyre no longer loses its grip the moment it goes light in
+  a quick left-right flick or a skip over a bump.
+- **Steadier over off-angle bumps.** Roots and rocks hit at an angle knock the bike over far less.
+- **The rider looks into turns** smoothly, instead of to the outside and twitching on bumps.
+
+## December 18 (every platform)
+
 - **A house to start in.** The game now opens in a house: a living room with a fireplace and TV, a kitchen, a
   workshop with your bike on its stand, a porch and a yard with a fire pit. Walk around in first or third person
   (V / D-pad up), run, jump, and sit on the sofa, chairs, stools, bean bag or by the fire. Walk up to your bike to
@@ -15,17 +63,6 @@
 - **The workbench is a real workshop.** Your bike sits in a repair stand, and changing something walks you up to
   it and does the job: pumping the fork, turning a wrench on the shock, squeezing the brake levers, spinning the
   rear wheel for a new hub, or spraying the paint, with the camera on the part.
-
-In the game already, waiting for the community server update (sharing, account saves) or the map upload:
-
-- **Share movesets online**, and search, like and use other riders' sets.
-- **Your account keeps your outfit, level and XP.** Signed in, your Garage look (drawings, bike and
-  setup too), rider level, XP, medals and Trick school progress are saved to your account and follow
-  you to any device. XP from different devices adds up. If signing in replaces another outfit, the
-  old one is still under Garage > Outfits.
-- **Custom maps** (main menu > CUSTOM MAPS, desktop): TS Trails and Broad Street Skatepark. Each
-  downloads once from the game server (about 55 MB, with progress; press it again to stop), then
-  it's yours. Models, textures, terrain, colliders and a start inside the park.
 
 ## December 17 (every platform)
 

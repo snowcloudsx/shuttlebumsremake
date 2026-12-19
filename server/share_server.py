@@ -16,10 +16,13 @@ API (JSON; CORS is open so the web build can call it):
     GET  /api/me             (auth)            {user, friends_pending}; also marks you online
     POST /api/me/password    (auth) {old, new} ends your other sessions
     POST /api/me/sync        (auth) {device, xp, medals: {track: 1-3}, school: [id], look_rev?, look?, force?}
-                             -> {xp, xp_here, medals, school, look_rev, look?}. xp is what was earned on that
+                             -> {xp, xp_here, map_xp, medals, school, look_rev, look?}. xp is what was earned on that
                              device (the account's total is the sum over devices); the look comes back only
                              when the account's is newer than look_rev. Private to the account.
     GET  /api/users/<name>                     {user: {name, created, online}, maps: [...]}
+                             map_xp: the XP the account's maps have earned from downloads (in xp already).
+  map download XP: the first time a signed-in player (not its owner) downloads a map, its owner gets
+    MAP_DOWNLOAD_XP (at most MAP_XP_PER_DAY players per map a day), kept in saves.xp under "maps".
   community items (maps posted before accounts have no owner; only admin can change those):
     GET  /api/items?kind=map|outfit|moveset&sort=new|top|downloads&q=text&owner=<name>&offset=0&limit=30
     GET  /api/items/<id>            full item with its data payload (counts a download)
@@ -98,6 +101,8 @@ STATS_ID = re.compile(r"[0-9a-f]{16,40}")
 MAX_LOOK = 5 * 1024 * 1024         # a saved Garage look, JSON with its drawings
 MAX_DEVICE_XP = 5_000_000
 MAX_DEVICES = 100                  # per account; past it the oldest are added together
+MAP_DOWNLOAD_XP = 50               # to a map's owner, once per signed-in player who downloads it
+MAP_XP_PER_DAY = 20                # most players a day a map pays for (no farming with new accounts)
 DEVICE_ID = re.compile(r"[0-9a-f]{16,40}")
 PROGRESS_ID = re.compile(r"[A-Za-z0-9_.:\-]{1,64}")
 
@@ -170,6 +175,10 @@ def init_db(path: str) -> None:
             PRIMARY KEY (a, b)
         );
         CREATE INDEX IF NOT EXISTS friends_b ON friends(b);
+        CREATE TABLE IF NOT EXISTS map_downloads (
+            item INTEGER NOT NULL, user INTEGER NOT NULL, created REAL NOT NULL,
+            PRIMARY KEY (item, user)
+        );
         CREATE TABLE IF NOT EXISTS saves (
             user INTEGER PRIMARY KEY,
             xp TEXT NOT NULL DEFAULT '{}',     -- {device: [xp earned there, last change]}
@@ -222,6 +231,24 @@ def check_password(pw: str, stored: str) -> bool:
     except (ValueError, TypeError):
         return False
     return secrets.compare_digest(h.hex(), want)
+
+
+def pay_map_download(item: int, owner: int, user: int) -> bool:
+    """A signed-in player downloaded someone's map: the first time, its owner gets MAP_DOWNLOAD_XP
+    (into saves.xp["maps"], which the account's total adds up). Call holding _db_lock."""
+    now = time.time()
+    if _db.execute("INSERT OR IGNORE INTO map_downloads (item, user, created) VALUES (?,?,?)",
+                   (item, user, now)).rowcount != 1:
+        return False                   # this player has had it before
+    today = _db.execute("SELECT COUNT(*) FROM map_downloads WHERE item = ? AND created > ?",
+                        (item, now - 86400)).fetchone()[0]
+    if today > MAP_XP_PER_DAY:
+        return False
+    _db.execute("INSERT OR IGNORE INTO saves (user, updated) VALUES (?,?)", (owner, now))
+    per = json.loads(_db.execute("SELECT xp FROM saves WHERE user = ?", (owner,)).fetchone()["xp"])
+    per["maps"] = [min(per.get("maps", [0])[0] + MAP_DOWNLOAD_XP, MAX_DEVICE_XP), now]
+    _db.execute("UPDATE saves SET xp = ?, updated = ? WHERE user = ?", (json.dumps(per), now, owner))
+    return True
 
 
 def token_hash(token: str) -> str:
@@ -470,11 +497,14 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, {"items": [summary(r) for r in rows[:limit]], "more": len(rows) > limit})
 
     def get_item(self, field: str, value):
+        u = self.user()
         with _db_lock:
             row = _db.execute("SELECT * FROM items WHERE %s = ? AND hidden = 0" % field, (value,)).fetchone()
             if row is None:
                 return self.error(404, "not found")
             _db.execute("UPDATE items SET downloads = downloads + 1 WHERE id = ?", (row["id"],))
+            if u is not None and row["kind"] == "map" and row["owner"] is not None and row["owner"] != u["id"]:
+                pay_map_download(row["id"], row["owner"], u["id"])
             _db.commit()
         out = summary(row)
         out["data"] = base64.b64encode(row["data"]).decode()
@@ -798,7 +828,7 @@ class Handler(BaseHTTPRequestHandler):
             if xp > per.get(device, [0])[0]:
                 per[device] = [xp, now]
             while len(per) > MAX_DEVICES:
-                old = sorted((k for k in per if k != device and k != "older"), key=lambda k: per[k][1])[0]
+                old = sorted((k for k in per if k not in (device, "older", "maps")), key=lambda k: per[k][1])[0]
                 per["older"] = [per.get("older", [0])[0] + per.pop(old)[0], now]
             for k, v in list(medals.items())[:5000]:
                 if PROGRESS_ID.fullmatch(k) and whole(v) and 1 <= v <= 3 and (k in have or len(have) < 5000):
@@ -816,7 +846,8 @@ class Handler(BaseHTTPRequestHandler):
             _db.execute("UPDATE saves SET xp = ?, medals = ?, school = ?, updated = ? WHERE user = ?",
                         (json.dumps(per), json.dumps(have), json.dumps(done), now, u["id"]))
             _db.commit()
-        out.update(xp=sum(v[0] for v in per.values()), xp_here=per.get(device, [0])[0], medals=have, school=done, look_rev=cur)
+        out.update(xp=sum(v[0] for v in per.values()), xp_here=per.get(device, [0])[0], map_xp=per.get("maps", [0])[0],
+                   medals=have, school=done, look_rev=cur)
         self.reply(200, out)
 
     def profile(self, name: str):

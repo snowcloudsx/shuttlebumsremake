@@ -47,7 +47,6 @@ static func lessons() -> Array:
 		["nose", "Nose manual", "Ride on the front wheel for 0.8 s or more. The hardest one.", "NOSE MANUAL"],
 		["slide", "Rail slide", "Hop onto a rail or a ledge's edge at an angle and slide it on the chainring (Urban).", "SLIDE"],
 		["barspin", "Barspin", "Throw the bars round and catch them before you land.", "BARSPIN"],
-		["tailwhip", "Tailwhip", "Kick the bike round under you and land back on the pedals.", "TAILWHIP"],
 		["crankflip", "Crankflip", "Flick the cranks backwards once round.", "CRANKFLIP"],
 		["superman", "Superman", "Stretch out behind the bike, then get back on.", "SUPERMAN"],
 		["seatgrab", "Seat grab", "A superman with a hand on the saddle.", "SEAT GRAB"],
@@ -253,7 +252,7 @@ func needs(id: String) -> String:
 		"turndown":
 			if not c.td and not (c.beta and c.rear):
 				return "Turn on Settings > Controls > Steer turndowns."
-		"barspin", "tailwhip", "crankflip", "superman", "seatgrab", "nacnac":
+		"barspin", "crankflip", "superman", "seatgrab", "nacnac":
 			if _trick_button(id) == "":
 				return _trick_missing(id)
 	if how_text(id).contains("unbound"):
@@ -395,7 +394,7 @@ func how_text(id: String) -> String:
 				+ "\nHold %s and let go just before it so the bike hops up and the chainring lands on top: a CRANKSLIDE (side on, ~90°: a BASH SLIDE)." \
 				+ "\nOn the rail, %s / %s and %s / %s move your weight to stay over it. Tap %s again to hop off the side your front wheel points to.") \
 				% [pop, sl, sr, back, fwd, pop]
-		"barspin", "tailwhip", "crankflip", "superman", "seatgrab", "nacnac":
+		"barspin", "crankflip", "superman", "seatgrab", "nacnac":
 			var on := _trick_button(id)
 			if on == "":
 				return _trick_missing(id)

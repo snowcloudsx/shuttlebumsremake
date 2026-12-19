@@ -9,7 +9,13 @@ extends Node3D
 
 const FAR := 300.0
 const LIMBS := 60.0
-const TAG_FAR := 120.0
+## Name tags (2026-12-19, user: "way cleaner and less in the way", not through walls): smaller and a
+## little see-through, hidden behind walls and hills (depth tested), faded out past TAG_FAR and
+## when the rider is right next to you (riding together it covered the screen).
+const TAG_FAR := 70.0
+const TAG_FADE := 20.0             # m the far fade takes
+const TAG_NEAR := 3.0              # closer than this: no tag
+const TAG_HEIGHT := 2.05           # m above the rider's feet (clear of the helmet)
 const SHADOW_NEAR := 35.0         # shadows only this close to the camera
 const WHEEL_NEAR := 30.0          # spoked wheels this close; a plain tyre and hub beyond
 
@@ -40,12 +46,12 @@ func build(_src: Bike, look: Dictionary, who: String) -> void:
 	_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_tag.fixed_size = true
 	_tag.pixel_size = 0.0011
-	_tag.font_size = 30
-	_tag.outline_size = 10
-	_tag.outline_modulate = Color(0, 0, 0, 0.7)
-	_tag.no_depth_test = true
+	_tag.font_size = 21
+	_tag.outline_size = 6
+	_tag.modulate = Color(1, 1, 1, 0.88)
+	_tag.outline_modulate = Color(0, 0, 0, 0.55)
 	_tag.render_priority = Material.RENDER_PRIORITY_MAX    # after the helmet cam's fisheye (head_cam.gd), like rain
-	_tag.visibility_range_end = TAG_FAR
+	_fade_tag(_tag)
 	_tag.text = who
 	add_child(_tag)
 	# their rider level (Progress), small above the name
@@ -53,14 +59,13 @@ func build(_src: Bike, look: Dictionary, who: String) -> void:
 	_lvl_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_lvl_tag.fixed_size = true
 	_lvl_tag.pixel_size = 0.0011
-	_lvl_tag.font_size = 19
-	_lvl_tag.outline_size = 8
-	_lvl_tag.outline_modulate = Color(0, 0, 0, 0.7)
-	_lvl_tag.modulate = UiStyle.ORANGE
-	_lvl_tag.no_depth_test = true
+	_lvl_tag.font_size = 14
+	_lvl_tag.outline_size = 5
+	_lvl_tag.outline_modulate = Color(0, 0, 0, 0.55)
+	_lvl_tag.modulate = Color(UiStyle.ORANGE, 0.85)
 	_lvl_tag.render_priority = Material.RENDER_PRIORITY_MAX    # after the helmet cam's fisheye (head_cam.gd), like rain
-	_lvl_tag.visibility_range_end = TAG_FAR
-	_lvl_tag.offset = Vector2(0, 30)
+	_fade_tag(_lvl_tag)
+	_lvl_tag.offset = Vector2(0, 20)
 	_tag.add_child(_lvl_tag)
 	set_look(look)
 
@@ -124,7 +129,7 @@ func pose(fr: Array, eye: Vector3) -> void:
 	var bike_pose: Transform3D = fr[0]
 	_bike.global_transform = bike_pose
 	_rider.global_transform = fr[1]
-	_tag.global_position = (fr[1] as Transform3D).origin + Vector3.UP * 1.75
+	_tag.global_position = (fr[1] as Transform3D).origin + Vector3.UP * TAG_HEIGHT
 	var d2 := bike_pose.origin.distance_squared_to(eye) if eye != Vector3.INF else 0.0
 	var near := d2 < SHADOW_NEAR * SHADOW_NEAR
 	if near != _shadows:
@@ -138,6 +143,16 @@ func pose(fr: Array, eye: Vector3) -> void:
 	var sk := _rider.skeleton
 	for k in mini(sk.get_bone_count(), (fr[3] as Array).size()):
 		sk.set_bone_pose(k, fr[3][k])
+
+
+## Depth tested (walls and hills hide it), faded in a few metres out and out towards TAG_FAR.
+static func _fade_tag(l: Label3D) -> void:
+	l.no_depth_test = false
+	l.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	l.visibility_range_begin = TAG_NEAR
+	l.visibility_range_begin_margin = 1.5
+	l.visibility_range_end = TAG_FAR
+	l.visibility_range_end_margin = TAG_FADE
 
 
 ## Replays: no floating name in the shot.

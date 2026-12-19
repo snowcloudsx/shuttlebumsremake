@@ -136,6 +136,10 @@ func _ready() -> void:
 				return
 			Terrain.switch_style(st)
 			get_tree().reload_current_scene(), _maps_list)
+	for b: Array in CustomMap.built_in():
+		var folder: String = b[0]
+		var r := _row(String(b[1]).to_upper(), func() -> void: custom_map_pressed.emit(folder), _maps_list)
+		r.tooltip_text = String(b[2])
 	_row("BACK", _show_maps.bind(false), _maps_list)
 	_urban_row = _row("URBAN", _show_urban.bind(true))
 	_urban_row.tooltip_text = "Street riding: your own spot, or a real city"

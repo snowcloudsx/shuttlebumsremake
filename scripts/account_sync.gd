@@ -107,6 +107,8 @@ func _sync() -> bool:
 	var d: Dictionary = r[2]
 	var level_was := Progress.level()
 	Progress.merge_account(int(d.get("xp", 0)), int(d.get("xp_here", 0)), d.get("medals", {}), d.get("school", []))
+	if d.has("map_xp") and main and main.get("progress"):
+		main.progress.maps_paid(key, int(d.map_xp))
 	_sent_progress = state if _same_progress(body, d) else ""
 	if Progress.level() != level_was and main and main.get("net"):
 		main.net.look_changed()

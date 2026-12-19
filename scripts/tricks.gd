@@ -20,7 +20,9 @@ const LIST := [
 	{"id": "", "name": "None", "kind": SPIN, "time": 1.0, "xp": 0, "desc": "Nothing on this button."},
 	{"id": "barspin", "name": "Barspin", "kind": SPIN, "time": 0.74, "xp": 60,
 		"desc": "Throw the bars all the way round and catch them."},
-	{"id": "tailwhip", "name": "Tailwhip", "kind": SPIN, "time": 0.95, "xp": 110,
+	# removed 2026-12-19 (user): kept here so the saved indices after it don't move, and so old
+	# replays / riders on older builds still draw it; it can't be picked or done
+	{"id": "tailwhip", "name": "Tailwhip", "kind": SPIN, "time": 0.95, "xp": 110, "removed": true,
 		"desc": "Kick the bike round under you while you hold the bars."},
 	{"id": "crankflip", "name": "Crankflip", "kind": SPIN, "time": 0.60, "xp": 50,
 		"desc": "Flick the cranks backwards once round and land back on the pedals."},
@@ -38,7 +40,7 @@ const LOADED := 1.1
 const WIND_TIME := 0.3
 const WIND_TWIST := 20.0                     # deg the shoulders turn back, ready to throw it
 const BUTTONS := 4
-const DEFAULT_BUTTONS := [1, 2, 4, 6]        # barspin, tailwhip, superman, nac nac
+const DEFAULT_BUTTONS := [1, 3, 4, 6]        # barspin, crankflip, superman, nac nac
 
 ## Landing with this much of a spin still to go (degrees), or a hold this far out, is a crash.
 const SAFE_DEG := 45.0
@@ -59,6 +61,20 @@ static func index_of(id: String) -> int:
 
 static func names() -> Array:
 	return LIST.map(func(t: Dictionary) -> String: return t["name"])
+
+
+static func removed(i: int) -> bool:
+	return bool(info(i).get("removed", false))
+
+
+## The tricks a player can pick, as LIST indices (None first), without removed ones.
+static func shown() -> Array:
+	return range(LIST.size()).filter(func(i: int) -> bool: return not removed(i))
+
+
+## Names for a picker built from shown().
+static func shown_names() -> Array:
+	return shown().map(func(i: int) -> String: return String(LIST[i]["name"]))
 
 
 ## How far round a spin is (0..TAU) at p (0..1): off quickly, settling into the catch.

@@ -504,7 +504,7 @@ func _link(text: String, cb: Callable) -> void:
 
 # ------------------------------------------------------------------ moves tab (Movesets, Tricks)
 
-var _trick_shown := 2              # Tricks.LIST index playing on the bike while the tab is open
+var _trick_shown := 1              # Tricks.LIST index playing on the bike while the tab is open
 var _move_search := ""
 var _move_sort := "new"
 
@@ -563,7 +563,9 @@ func _build_moves() -> void:
 			var key := "trick_%d" % (i + 1)
 			var on := Keybinds.live(key, Pad.using_pad)
 			var label := "Trick %d  (%s)" % [i + 1, Keybinds.name_of(on) if on else "no button"]
-			_drop(label, Tricks.names(), int(hud.settings[key]), func(k: int) -> void:
+			var ids := Tricks.shown()
+			_drop(label, Tricks.shown_names(), maxi(ids.find(int(hud.settings[key])), 0), func(pick: int) -> void:
+				var k: int = ids[pick]
 				hud.settings[key] = k
 				hud.call("sync_tricks")
 				if k > 0:
@@ -573,10 +575,11 @@ func _build_moves() -> void:
 
 	_section("HOW TRICKS LOOK")
 	var id: String = Tricks.info(_trick_shown)["id"]
-	var names := Tricks.names()
-	names.remove_at(0)
-	_drop("Trick", names, _trick_shown - 1, func(i: int) -> void:
-		_trick_shown = i + 1
+	var look_ids := Tricks.shown()
+	look_ids.remove_at(0)
+	var names := look_ids.map(func(i: int) -> String: return String(Tricks.info(i)["name"]))
+	_drop("Trick", names, maxi(look_ids.find(_trick_shown), 0), func(i: int) -> void:
+		_trick_shown = look_ids[i]
 		_show_tab_here())
 	_list.add_child(_wrap(Tricks.info(_trick_shown)["desc"]))
 	var look := Movesets.trick_look(id)
