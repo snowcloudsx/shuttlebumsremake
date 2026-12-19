@@ -10,7 +10,12 @@ online multiplayer server, a Trail Workshop map editor, community maps, a Garage
 look, and a replay editor that exports photos and videos. The user has the original inspiration
 game's developer's permission to copy it 1:1. The V10 model's brand logos were replaced with "SANTAS SHOES" on 2026-12-13 for trademark reasons (tools/rebrand_v10.*); keep the model's CC-BY credit in CREDITS.md.
 
-## Workshop "Trail Builder" update, Stages 1-4 (2026-12-19, Linux laptop, NOT committed, NOT deployed)
+## Deploy 2026-12-19 15:47 UTC: build 202612191547 on production (web 202612191550)
+- Windows, Linux, Mac and web, from commit 05c32c2 (vps-beta, NOT pushed). Contents: CHANGELOG "Not released yet"
+  (the Trail Builder update). The community server was NOT updated: description / difficulty / remix credit and
+  per-trail leaderboards need server/share_server.py deployed (user's OK first).
+
+## Workshop "Trail Builder" update, Stages 1-4 (2026-12-19, Linux laptop, commit 05c32c2)
 Player-facing list: CHANGELOG "Not released yet". Code map:
 - Stage 1: smooth builds (Terrain SMOOTH, _cell_grid, fine meshes in 16 m pieces), 100 diff-undo steps,
   snapshots (Terrain.take_snapshot...), projects (scripts/projects.gd), MAP ▾ menu, tool search,
