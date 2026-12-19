@@ -10,15 +10,41 @@ online multiplayer server, a Trail Workshop map editor, community maps, a Garage
 look, and a replay editor that exports photos and videos. The user has the original inspiration
 game's developer's permission to copy it 1:1. The V10 model's brand logos were replaced with "SANTAS SHOES" on 2026-12-13 for trademark reasons (tools/rebrand_v10.*); keep the model's CC-BY credit in CREDITS.md.
 
+## Workshop "Trail Builder" update, Stages 1-4 (2026-12-19, Linux laptop, NOT committed, NOT deployed)
+Player-facing list: CHANGELOG "Not released yet". Code map:
+- Stage 1: smooth builds (Terrain SMOOTH, _cell_grid, fine meshes in 16 m pieces), 100 diff-undo steps,
+  snapshots (Terrain.take_snapshot...), projects (scripts/projects.gd), MAP ▾ menu, tool search,
+  Select tool (scripts/editor_select.gd, Tool.SELECT, key V; areas capture height/dirt deltas against
+  _original_heights + records + smooth marks; saved builds in user://builds/*.build, share codes
+  "LOAMBUILD1:" = zstd var_to_bytes with heights quantized), Workshop tutorial (workshop_tutorial.gd,
+  user://workshop_tutorial.cfg; offered on first visit, MAP ▾ > Tutorial).
+- Stage 2: trail records (scripts/trail_records.gd, editor_data["trails"] id -> {name, diff, timed, points,
+  settings, sections, line, idx/before/after}). The Trail tool's build is captured (Terrain.capture) so a
+  trail can be taken out (before + changes made on top since) and relaid; jump records near it are lifted
+  and put back. Per-section width/berm/rollers/surface (build_corridor `per` arrays). Signs + finish posts
+  (editor_features _trail_sign). Race: `choice` picks the track ("" = race gates, else a trail id;
+  track ids "<map id>-t-<trail id>"), riding through a timed trail's start in free ride starts an `auto`
+  run. Trail map: scripts/trail_map.gd (pause > Trail map, house computer "trails" app).
+- Stage 3: Gap jump shapes (gap_shape: tabletop / step-up / step-down / road gap), jump helper (fit_speed
+  -> _fit_knuckle), North Shore styles 3 skinny / 4 drop deck / 5 teeter (object kind "teeter",
+  TeeterBody), Rock garden tool (Tool.ROCKS, object kind "garden"), Naturalize brush (Tool.NATURE,
+  one "scatter" object per map).
+- Stage 4: server/share_server.py: items get description / difficulty / remix_of / remix_name /
+  remix_author (columns added on start), track_item accepts map-<id>-t-<trail>. Client: share form
+  description + difficulty, Remix button (download as a project, open the Workshop; Projects "origin"
+  field -> remix_of on share). THE SERVER CHANGE IS NOT ON THE VPS: needs the user's OK to deploy.
+- Tests in the session scratchpad (sel.gd, st3.gd, undo.gd, look2.gd); regression set unchanged.
+
 ## Deploy 2026-12-19 05:44 UTC (Linux laptop): build 202612190544 is on production (web 202612190548)
 - Live for Windows, Linux, Mac and web from UNCOMMITTED laptop code (vps-beta at 562c885 + working tree):
   commit and push it. Contents in CHANGELOG.md, December 19.
 - Community server updated 05:49 UTC: prod `mtbshare` runs server/share_server.py from this tree (movesets,
   account sync /api/me/sync, map-download XP; new tables map_downloads/saves made on start). Backups in
   /opt/mtbshare: share_server.py.bak-202612190549 and share.db.bak-202612190549. Beta `mtbshare-beta` not updated.
-- New built-in map Danfeng Mountain: Sketchfab CC BY 4.0 scan (credits.gd, CREDITS.md), converted by
-  tools/convert_scan_map.py into assets/maps/danfeng/ (map.glb imported as "keep", fill.bin, map.json, card.jpg),
-  loaded by custom_map.gd from res://. Left out of the web build (export exclude + CustomMap.built_in()).
+- Danfeng Mountain (built-in scan map) shipped in this build, then removed at the user's request (not released
+  yet). The loader support stays: CustomMap.BUILT_IN (empty), res:// folders, terrain.stock fill;
+  tools/convert_scan_map.py makes one from a scan .glb.
+- Trick school: Tabletop and Turndown lessons removed (their detection broke with the corner changes).
 - Levels unlock nothing (Progress.UNLOCKS empty); curve x1.5 past level 10, old saves keep their level
   (progress.cfg rider/curve_base). Lean pumping (bike.lean_pump, setting lean_pump, off). Name tags depth tested.
 - A spawn-pad test that's first in an --only list doesn't run (runner quits); put cruise first.

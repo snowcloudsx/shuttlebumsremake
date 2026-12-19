@@ -15,9 +15,6 @@ const CREDITS := [
 		+ ". Changed: smaller textures, reshaped, recoloured."],
 	["BMX freewheel sound", "\"BMX bike pedaling and wheel hub spinning or fishing reel\" by byjoshberry, freesound.org/s/460345. " + CC
 		+ ". Changed: cut, filtered and looped."],
-	["Danfeng Mountain map", "\"3D掃描習作：丹鳳山三連坡全段\" (3D scan practice: Danfeng Mountain triple slope, full section) by "
-		+ "中國科大數媒系─表演捕捉與動畫科技研究室 (CuteDmd-MocapLab), sketchfab.com/CuteDmd-MocapLab. " + CC
-		+ ". Changed: placed upright and centred, made rideable, set in generated hills."],
 	["Other sounds", "_stubb, ChemiCatz and jodybruchon on freesound.org (CC0)"],
 	["Rider body", "Made with MakeHuman (CC0)"],
 	["Ground, rock, bark, leaves, cloth and skies", "Poly Haven, polyhaven.com (CC0)"],

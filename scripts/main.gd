@@ -236,6 +236,7 @@ func _ready() -> void:
 	race.setup(terrain, bike, hud)
 	_mark("race")
 	hud.leaderboard_requested.connect(race.open_leaderboard)
+	hud.trail_map_requested.connect(open_trail_map)
 	hud.race_requested.connect(_set_race_mode)
 	await _load_step("Connecting", 0.95)
 	net = Net.new()
@@ -1247,11 +1248,42 @@ func reset_bike() -> void:
 		train.on_free_reset()
 
 
+var trail_map: TrailMap
+
+
+## Pause menu > Trail map, the house computer's Trail Map app.
+func open_trail_map() -> void:
+	if trail_map == null:
+		trail_map = TrailMap.new()
+		trail_map.terrain = terrain
+		trail_map.race = race
+		trail_map.bike = bike
+		add_child(trail_map)
+		trail_map.ride_to.connect(func(xf: Transform3D) -> void:
+			if hud.is_menu_open():
+				hud.toggle_menu()
+			race.leave()
+			_editor_start.clear()
+			_use_pad = false
+			_leave_house()
+			_place_bike(xf, Vector3.ZERO))
+		trail_map.race_trail.connect(func(id: String) -> void:
+			if hud.is_menu_open():
+				hud.toggle_menu()
+			race.choose(id)
+			_set_race_mode(true))
+		trail_map.board_trail.connect(func(id: String) -> void:
+			race.choose(id)
+			_sync_race_menu()
+			race.open_leaderboard())
+	trail_map.open()
+
+
 ## Where R puts you: [spawn Transform3D, starting velocity]. A train's leader sends this.
 func train_start_spec() -> Array:
 	if _use_pad:
 		return [_test_pad, Vector3.ZERO]
-	if race != null and race.active:
+	if race != null and race.active and not race.auto:
 		return [race.spawn(), Vector3.ZERO]
 	if not _editor_start.is_empty():
 		return [_editor_start.spawn, _editor_start.velocity]
@@ -1411,6 +1443,8 @@ func _desktop_app(what: String) -> void:
 			_use_in_house("garage")
 		"maps":
 			_use_in_house("maps")
+		"trails":
+			open_trail_map()
 		"radio":
 			house.toggle_radio()
 
@@ -1708,18 +1742,6 @@ func _scenarios() -> Array:
 			_throw_up(t, 8.5)
 			return {"throttle": pedal.call(t, 2.9), "pitch": 0.85 if t > 2.95 else 0.0, "steer": 0.4 if t > 2.95 else 0.0}},
 		# the lessons in Trick school, done the way they say (TrickSchool.how_text), and what they're scored as
-		{"name": "school_table", "sticks": true, "set": {"whip_speed": 0.5, "steer_spins": true}, "dur": 6.0, "crash": false, "trick": "TABLE", "f": func(t: float) -> Dictionary:
-			_throw_up(t, 7.0)
-			var on := t > 3.12 and t < 3.6
-			return {"throttle": pedal.call(t, 2.6), "steer": -1.0 if on else 0.0, "whip": 1.0 if on else 0.0}},
-		{"name": "school_table_fast", "sticks": true, "set": {"whip_speed": 1.2, "steer_spins": true}, "dur": 6.0, "crash": false, "trick": "TABLE", "f": func(t: float) -> Dictionary:
-			_throw_up(t, 7.0)
-			var on := t > 3.12 and t < 3.6
-			return {"throttle": pedal.call(t, 2.6), "steer": -1.0 if on else 0.0, "whip": 1.0 if on else 0.0}},
-		{"name": "school_turndown", "sticks": true, "set": {"whip_speed": 0.5, "steer_turndowns": true}, "dur": 6.0, "crash": false, "trick": "TURNDOWN", "f": func(t: float) -> Dictionary:
-			_throw_up(t, 7.0)
-			var on := t > 3.12 and t < 3.6
-			return {"throttle": pedal.call(t, 2.6), "steer": 1.0 if on else 0.0, "whip": 1.0 if on else 0.0}},
 		{"name": "school_backflip", "set": {}, "dur": 6.5, "crash": false, "trick": "BACKFLIP", "f": func(t: float) -> Dictionary:
 			_throw_up(t, 9.0)
 			return {"throttle": pedal.call(t, 2.6), "pitch": 1.0 if t > 3.0 and bike._flip_turn < 3.5 and t < 4.2 else 0.0}},

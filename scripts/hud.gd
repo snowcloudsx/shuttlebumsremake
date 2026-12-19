@@ -17,6 +17,7 @@ signal leaderboard_requested            # race.gd
 signal race_requested(on: bool)         # race mode on / off (main.gd)
 signal look_changed                     # the Garage closed: outfit / paint may be new (Net)
 signal train_menu_requested             # pause menu > Train (main opens TrainMenu)
+signal trail_map_requested                # pause menu > Trail map (main opens TrailMap)
 signal house_requested                  # to the house, or back to it from the menu (house.gd)
 
 const LANDING_EDGE := preload("res://scripts/landing_edge.gdshader")
@@ -803,6 +804,7 @@ func _build_menu() -> void:
 	_online_group = _menu_button(list, "Online", _open_pause_page.bind("online"))
 	_race_group = _menu_button(list, "Race", _open_pause_page.bind("race"))
 	_set_avail(_race_group, false)
+	_menu_button(list, "Trail map", func() -> void: trail_map_requested.emit())
 	_school_group = _menu_button(list, "Trick school", _open_pause_page.bind("school"))
 	_menu_button(list, "Trail Workshop", func() -> void: editor_requested.emit())
 	_pause_gap(list)

@@ -49,7 +49,7 @@ const DIRT := Color(0.66, 0.50, 0.38)
 const DIRT_DARK := Color(0.50, 0.37, 0.25)
 const LOAM := Color(0.27, 0.23, 0.18)       # dark grey-brown loam round the trail (day2video3 #9)
 
-enum Tool { RAISE, LOWER, SMOOTH, FLATTEN, TRAIL, ERASE, ROUGHEN, PAINT, CLEAR, RESTORE, PATH, LIP, JUMP, OBJECT, WOOD, SPAWN, BERM, GATE, BLOCKS, FREERIDE, DELETE, PLANTS, LINE }
+enum Tool { RAISE, LOWER, SMOOTH, FLATTEN, TRAIL, ERASE, ROUGHEN, PAINT, CLEAR, RESTORE, PATH, LIP, JUMP, OBJECT, WOOD, SPAWN, BERM, GATE, BLOCKS, FREERIDE, DELETE, PLANTS, LINE, SELECT, NATURE, ROCKS }
 ## How far Clear sinks untouched ground. The map's own scenery (trees, shrubs, rocks, ferns) hides
 ## wherever the ground moved more than 3 cm from the generated height, so this clears it: undo,
 ## saving, co-editing and Restore (which brings it back) all come for free. 5 cm is not felt riding.
@@ -233,6 +233,15 @@ func generate(sd: int) -> void:
 		_original_dirt = dirt
 		heights = live_heights
 		dirt = live_dirt
+	if editor_data.has(TEMPLATE):
+		# a flat / hillside project: that is its untouched ground (Restore brings it back), and the
+		# generated trail, its jumps and the scenery along them aren't there
+		var base := template_ground(str(editor_data[TEMPLATE]))
+		_original_heights = base[0]
+		_original_dirt = base[1]
+		_trail = PackedVector2Array()
+		_jumps = []
+		_has_ridge = false
 	if _loaded_dense:
 		_index_saved_changes()
 	_fine_sig = 0
@@ -1026,7 +1035,7 @@ func get_height(x: float, z: float) -> float:
 	var j := int(fz)
 	var tx := fx - i
 	var tz := fz - j
-	if not _fine.is_empty() and _fine.has(j * N + i):
+	if not _fine_ring.is_empty() and (_fine.has(j * N + i) or _smooth_c.has(j * N + i)):
 		var c := j * N + i
 		var p := mini(int(tx * 4.0), 3)
 		var q := mini(int(tz * 4.0), 3)
@@ -1059,7 +1068,7 @@ func get_height(x: float, z: float) -> float:
 ## version. Where a brush reshapes the ground afterwards, the detail there wears off
 ## (editor_data "worn"), so Smooth and Flatten do what they say.
 const WORN := "worn"
-const FINE_BLOCK := 16                 # metres: collision is rebuilt in blocks this big
+const FINE_BLOCK := 8                  # metres: fine collision and meshes are remade in blocks this big
 const FINE_SINK := 1.5                 # the 1 m collision ducks this far under the fine one
 var keep_fine := false                 # set while something moves the ground without reshaping it
 var _fine := {}                        # cell -> 25 heights over the 1 m triangles
@@ -1071,6 +1080,28 @@ var _fine_geo := {}                    # cell -> [key, verts, normals]
 var _fine_blocks := {}                 # Vector2i -> CollisionShape3D
 var _fine_block_cells := {}            # Vector2i -> cells
 var _fine_block_dirty := {}
+var _fine_mesh_dirty := {}             # Vector2i -> true: blocks whose fine mesh is out of date
+var _fine_meshes := {}                 # Vector2i -> MeshInstance3D (fine cells drawn apart from the chunks,
+                                       # 16 m a mesh: a brush then remakes only the pieces it touched)
+## Smooth builds (user, 2026-12-19: "make all generated like builds as smooth as possible like 0
+## bumps"): the 1 m grid is flat triangles, so a trail, berm or freeride shape crossing it at an
+## angle rides over creases. Every grid point a Workshop build moves is remembered
+## (editor_data "smooth": point -> true; mark_smooth is on while a build runs), and the cells
+## round those points are drawn and collided at 25 cm as a Catmull-Rom surface through the grid
+## (it passes through every grid point and its slope runs on smoothly from cell to cell). The
+## smoothing fades to none at the edge of the built ground (a point counts only when it's marked
+## and touches no jump cell), so it meets plain cells and jumps' exact shapes without a seam.
+## Brushes keep working: the surface is worked out from the grid each time.
+const SMOOTH := "smooth"
+const TEMPLATE := "template"           # editor_data: "flat" / "hillside", the ground a project started from
+                                       # (kept in the save, so shared and co-edited copies get it too)
+const SMOOTH_PAINT := 0.3              # a build's point is smoothed when it's painted at least this much dirt
+var mark_smooth := false
+var capture: Variant = null            # a Dictionary: every point a build changes -> its value before (TrailRecords)
+var _smooth_src: Variant = null        # the editor_data dictionary the sets below came from
+var _smooth_n := -1
+var _smooth_v := {}                    # grid point -> weight 1 (marked, and next to no jump cell)
+var _smooth_c := {}                    # cells with a smoothed corner
 
 
 func has_fine() -> bool:
@@ -1084,8 +1115,10 @@ func sync_fine() -> void:
 		if r is Dictionary and r.get("fine", false) and r.has("point") and r.has("forward"):
 			recs.append(r)
 	var worn: Dictionary = editor_data.get(WORN, {})
+	var smooth: Dictionary = editor_data.get(SMOOTH, {})
+	var smooth_changed := not is_same(smooth, _smooth_src) or smooth.size() != _smooth_n
 	var sig := 0 if recs.is_empty() else hash([recs, worn])
-	if sig == _fine_sig:
+	if sig == _fine_sig and not smooth_changed:
 		return
 	_fine_sig = sig
 	var keep := {}
@@ -1116,8 +1149,38 @@ func sync_fine() -> void:
 			for k in 25:
 				a[k] *= lerpf(lerpf(w00, w10, (k % 5) * 0.25), lerpf(w01, w11, (k % 5) * 0.25), (k / 5) * 0.25)
 			now[c] = a
+	# smoothed points: weight 1 unless a jump cell touches them (the jump's own shape rules there)
+	var old_c := _smooth_c
+	var sv := {}
+	var sc := {}
+	for v: int in smooth:
+		if now.has(v) or now.has(v - 1) or now.has(v - N) or now.has(v - N - 1):
+			continue
+		if v % N == 0 or v % N >= N - 1 or v / N == 0 or v / N >= N - 1:
+			continue
+		sv[v] = true
+		for q in [0, -1, -N, -N - 1]:
+			sc[v + q] = true
+	if smooth_changed:
+		# the surface in and round every cell whose smoothing changed is worked out again
+		for set: Dictionary in [old_c, sc]:
+			for c: int in set:
+				if old_c.has(c) != sc.has(c) or _smooth_v.has(c) != sv.has(c):
+					for dj in range(-2, 3):
+						for di in range(-2, 3):
+							var cc: int = c + dj * N + di
+							_fine_geo.erase(cc)
+							_fine_dirty(_fine_block(cc))
+							_dirty[Vector2i((cc % N) / _chunk_size, (cc / N) / _chunk_size)] = true
+	_smooth_src = smooth
+	_smooth_n = smooth.size()
+	_smooth_v = sv
+	_smooth_c = sc
 	var ring := {}
 	for c: int in now:
+		for q in [-N - 1, -N, -N + 1, -1, 0, 1, N - 1, N, N + 1]:
+			ring[c + q] = true
+	for c: int in sc:
 		for q in [-N - 1, -N, -N + 1, -1, 0, 1, N - 1, N, N + 1]:
 			ring[c + q] = true
 	# redraw and re-collide what changed
@@ -1126,7 +1189,7 @@ func sync_fine() -> void:
 			if _fine.get(c) != now.get(c) or _fine_ring.has(c) != ring.has(c):
 				_fine_geo.erase(c)
 				_dirty[Vector2i((c % N) / _chunk_size, (c / N) / _chunk_size)] = true
-				_fine_block_dirty[_fine_block(c)] = true
+				_fine_dirty(_fine_block(c))
 				# the normals next door lean on this cell
 				for q in [-N, -1, 1, N]:
 					if _fine_ring.has(c + q) or ring.has(c + q):
@@ -1150,6 +1213,12 @@ func sync_fine() -> void:
 	_collision_dirty = true
 
 
+## An 8 m block of fine ground changed: its collision and its mesh are made again.
+func _fine_dirty(b: Vector2i) -> void:
+	_fine_block_dirty[b] = true
+	_fine_mesh_dirty[b / 2] = true       # (meshes are drawn in 2 x 2 collision blocks: fewer draw calls)
+
+
 static func _fine_block(c: int) -> Vector2i:
 	return Vector2i((c % N) / FINE_BLOCK, (c / N) / FINE_BLOCK)
 
@@ -1160,8 +1229,16 @@ func _touch_fine(index: int, moved: bool) -> void:
 	for q in [-N - 1, -N, -1, 0]:
 		var c: int = index + q
 		if _fine_ring.has(c):
-			_fine_block_dirty[_fine_block(c)] = true
+			_fine_dirty(_fine_block(c))
 			on = on or _fine.has(c)
+	if not _smooth_c.is_empty():
+		# a smoothed surface leans on the grid two points round it
+		for dj in range(-2, 2):
+			for di in range(-2, 2):
+				var c: int = index + dj * N + di
+				if _smooth_c.has(c):
+					_fine_dirty(_fine_block(c))
+					_dirty[Vector2i((c % N) / _chunk_size, (c / N) / _chunk_size)] = true
 	if on and moved and not keep_fine and not _remote:
 		var worn: Dictionary = editor_data.get(WORN, {})
 		if not worn.has(index):
@@ -1181,39 +1258,185 @@ func _fine_point(c: int, p: int, q: int) -> float:
 		var h11 := heights[c + N + 1]
 		h = h11 + (h01 - h11) * (1.0 - p * 0.25) + (h10 - h11) * (1.0 - q * 0.25)
 	var d: Variant = _fine.get(c)
-	return h + (d as PackedFloat32Array)[q * 5 + p] if d != null else h
+	if d != null:
+		return h + (d as PackedFloat32Array)[q * 5 + p]
+	if _smooth_c.has(c):
+		var u := p * 0.25
+		var t := q * 0.25
+		var w00 := 1.0 if _smooth_v.has(c) else 0.0
+		var w10 := 1.0 if _smooth_v.has(c + 1) else 0.0
+		var w01 := 1.0 if _smooth_v.has(c + N) else 0.0
+		var w11 := 1.0 if _smooth_v.has(c + N + 1) else 0.0
+		var w := lerpf(lerpf(w00, w10, u), lerpf(w01, w11, u), t)
+		if w > 0.0:
+			h += (_cubic(c, u, t) - h) * w
+	return h
+
+
+## The Catmull-Rom surface through the grid at (u, t) in cell c (0..1 across it). (Written out:
+## it runs for every 25 cm point of every smoothed cell when they're drawn.)
+func _cubic(c: int, u: float, t: float) -> float:
+	var i := c % N
+	var j := c / N
+	var u2 := u * u
+	var u3 := u2 * u
+	var a0 := 0.5 * (-u3 + 2.0 * u2 - u)
+	var a1 := 0.5 * (3.0 * u3 - 5.0 * u2 + 2.0)
+	var a2 := 0.5 * (-3.0 * u3 + 4.0 * u2 + u)
+	var a3 := 0.5 * (u3 - u2)
+	var t2 := t * t
+	var t3 := t2 * t
+	var b0 := 0.5 * (-t3 + 2.0 * t2 - t)
+	var b1 := 0.5 * (3.0 * t3 - 5.0 * t2 + 2.0)
+	var b2 := 0.5 * (-3.0 * t3 + 4.0 * t2 + t)
+	var b3 := 0.5 * (t3 - t2)
+	var x0 := maxi(i - 1, 0)
+	var x2 := mini(i + 1, N - 1)
+	var x3 := mini(i + 2, N - 1)
+	var out := 0.0
+	var bs := [b0, b1, b2, b3]
+	for b in 4:
+		var row := clampi(j + b - 1, 0, N - 1) * N
+		out += (heights[row + x0] * a0 + heights[row + i] * a1 + heights[row + x2] * a2 + heights[row + x3] * a3) * float(bs[b])
+	return out
+
+
+## The 7 x 7 ground heights round cell c (rows of q, -0.25 .. 1.25 of it), the same as
+## _fine_point at each, worked out together: the smooth surface over the whole patch at once, then
+## per point the plain triangle height, the smoothing weight and any jump's own shape. The nine
+## cells' weights and jump shapes are looked up once, not for every point.
+func _cell_grid(c: int) -> PackedFloat32Array:
+	if _smooth_inside(c):
+		return _smooth_grid(c)
+	var cub := _smooth_grid(c) if not _smooth_c.is_empty() else PackedFloat32Array()
+	# per neighbour cell (dx, dy in -1..1): [w00, w10, w01, w11, smooth?, jump delta or null]
+	var info := []
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			var cc := c + dy * N + dx
+			info.append([1.0 if _smooth_v.has(cc) else 0.0, 1.0 if _smooth_v.has(cc + 1) else 0.0,
+				1.0 if _smooth_v.has(cc + N) else 0.0, 1.0 if _smooth_v.has(cc + N + 1) else 0.0,
+				_smooth_c.has(cc), _fine.get(cc)])
+	var g := PackedFloat32Array()
+	g.resize(49)
+	for q in range(-1, 6):
+		var dy := -1 if q < 0 else (1 if q > 4 else 0)
+		var qq := 3 if q < 0 else (1 if q > 4 else q)
+		for p in range(-1, 6):
+			var dx := -1 if p < 0 else (1 if p > 4 else 0)
+			var pp := 3 if p < 0 else (1 if p > 4 else p)
+			var cc := c + dy * N + dx
+			var h10 := heights[cc + 1]
+			var h01 := heights[cc + N]
+			var h := 0.0
+			if pp + qq <= 4:
+				var h00 := heights[cc]
+				h = h00 + (h10 - h00) * pp * 0.25 + (h01 - h00) * qq * 0.25
+			else:
+				var h11 := heights[cc + N + 1]
+				h = h11 + (h01 - h11) * (1.0 - pp * 0.25) + (h10 - h11) * (1.0 - qq * 0.25)
+			var e: Array = info[(dy + 1) * 3 + dx + 1]
+			if e[5] != null:
+				h += (e[5] as PackedFloat32Array)[qq * 5 + pp]
+			elif e[4]:
+				var u := pp * 0.25
+				var t := qq * 0.25
+				var w := lerpf(lerpf(e[0], e[1], u), lerpf(e[2], e[3], u), t)
+				if w > 0.0:
+					h += (cub[(q + 1) * 7 + p + 1] - h) * w
+			g[(q + 1) * 7 + p + 1] = h
+	return g
+
+
+## Is cell c deep in smoothed ground (it and its 8 neighbours wholly smoothed, no jump)? Then its
+## 7 x 7 points are the plain Catmull-Rom surface and _smooth_grid works them out in one go.
+func _smooth_inside(c: int) -> bool:
+	if _smooth_v.is_empty():
+		return false
+	for dj in range(-1, 3):
+		for di in range(-1, 3):
+			if not _smooth_v.has(c + dj * N + di):
+				return false
+	for dj in range(-1, 2):
+		for di in range(-1, 2):
+			if _fine.has(c + dj * N + di):
+				return false
+	return true
+
+
+## Sub-point k (0..6, at -0.25 .. 1.25 of the cell): [first grid offset, its 4 Catmull-Rom weights].
+static var _SUB := _sub_table()
+
+
+static func _sub_table() -> Array:
+	var out := []
+	for k in 7:
+		var s := -0.25 + 0.25 * k
+		var first := -1
+		var u := s
+		if s < 0.0:
+			first = -2
+			u = s + 1.0
+		elif s > 1.0:
+			first = 0
+			u = s - 1.0
+		var u2 := u * u
+		var u3 := u2 * u
+		out.append([first, 0.5 * (-u3 + 2.0 * u2 - u), 0.5 * (3.0 * u3 - 5.0 * u2 + 2.0),
+			0.5 * (-3.0 * u3 + 4.0 * u2 + u), 0.5 * (u3 - u2)])
+	return out
+
+
+## The 7 x 7 surface heights round cell c (rows of q, -0.25 .. 1.25), straight from the 6 x 6 grid.
+func _smooth_grid(c: int) -> PackedFloat32Array:
+	var i := c % N
+	var j := c / N
+	# along x first, for the six grid rows j-2 .. j+3
+	var rows := []
+	for r in range(-2, 4):
+		var base := clampi(j + r, 0, N - 1) * N
+		var vals := PackedFloat32Array()
+		vals.resize(7)
+		for k in 7:
+			var e: Array = _SUB[k]
+			var x0: int = i + int(e[0])
+			vals[k] = heights[base + clampi(x0, 0, N - 1)] * e[1] + heights[base + clampi(x0 + 1, 0, N - 1)] * e[2] \
+				+ heights[base + clampi(x0 + 2, 0, N - 1)] * e[3] + heights[base + clampi(x0 + 3, 0, N - 1)] * e[4]
+		rows.append(vals)
+	var g := PackedFloat32Array()
+	g.resize(49)
+	for q in 7:
+		var e: Array = _SUB[q]
+		var r0: int = int(e[0]) + 2
+		var a: PackedFloat32Array = rows[r0]
+		var b: PackedFloat32Array = rows[r0 + 1]
+		var cc: PackedFloat32Array = rows[r0 + 2]
+		var d: PackedFloat32Array = rows[r0 + 3]
+		for k in 7:
+			g[q * 7 + k] = a[k] * e[1] + b[k] * e[2] + cc[k] * e[3] + d[k] * e[4]
+	return g
 
 
 ## [key, 25 positions, 25 normals] of a fine cell, kept until the ground round it changes.
 func _fine_cell(c: int) -> Array:
-	var key := hash([heights[c - N], heights[c - N + 1], heights[c - 1], heights[c], heights[c + 1], heights[c + 2],
-		heights[c + N - 1], heights[c + N], heights[c + N + 1], heights[c + N + 2], heights[c + 2 * N], heights[c + 2 * N + 1]])
+	var key := 0
+	if _smooth_c.is_empty():
+		key = hash([heights[c - N], heights[c - N + 1], heights[c - 1], heights[c], heights[c + 1], heights[c + 2],
+			heights[c + N - 1], heights[c + N], heights[c + N + 1], heights[c + N + 2], heights[c + 2 * N], heights[c + 2 * N + 1]])
+	else:
+		var near := PackedFloat32Array()
+		for dj in range(-2, 4):
+			var row := clampi(c / N + dj, 0, N - 1) * N
+			for di in range(-2, 4):
+				near.append(heights[row + clampi(c % N + di, 0, N - 1)])
+		key = hash(near)
 	var was: Variant = _fine_geo.get(c)
 	if was != null and was[0] == key:
 		return was
 	var i := c % N
 	var j := c / N
 	# 7 x 7 heights: the cell and one step round it
-	var g := PackedFloat32Array()
-	g.resize(49)
-	for q in range(-1, 6):
-		for p in range(-1, 6):
-			var cc := c
-			var pp := p
-			var qq := q
-			if p < 0:
-				cc -= 1
-				pp = 3
-			elif p > 4:
-				cc += 1
-				pp = 1
-			if q < 0:
-				cc -= N
-				qq = 3
-			elif q > 4:
-				cc += N
-				qq = 1
-			g[(q + 1) * 7 + p + 1] = _fine_point(cc, pp, qq)
+	var g := _cell_grid(c)
 	var v := PackedVector3Array()
 	var n := PackedVector3Array()
 	v.resize(25)
@@ -1697,6 +1920,8 @@ func _set_vertex(index: int, value: Vector2) -> void:
 		heights[index] = value.x
 		dirt[index] = value.y
 		return
+	if capture != null and not capture.has(index):
+		capture[index] = before
 	if net_collect and not _remote:
 		net_changes[index] = true
 	if _editing and not _remote:     # a collaborator's change is not part of your undo step
@@ -1711,6 +1936,12 @@ func _set_vertex(index: int, value: Vector2) -> void:
 		else:
 			_track_modified(index, Vector2(heights[index], dirt[index]))
 	_collision_dirty = _collision_dirty or not is_equal_approx(before.x, value.x)
+	# (only the ridden part: what the build paints as its tread; the long blended shoulders stay 1 m)
+	if mark_smooth and not _remote and absf(before.x - value.x) > 0.0005 and value.y > SMOOTH_PAINT:
+		var sm: Dictionary = editor_data.get(SMOOTH, {})
+		if not sm.has(index):
+			sm[index] = true
+			editor_data[SMOOTH] = sm
 	if not _fine_ring.is_empty():
 		_touch_fine(index, absf(before.x - value.x) > 0.001)
 	var row := index / N
@@ -1720,11 +1951,31 @@ func _set_vertex(index: int, value: Vector2) -> void:
 			_dirty[Vector2i(ci, cj)] = true
 
 
-func build_corridor(line: PackedVector3Array, width: float, surface: float, bank: float) -> void:
+## `per` (optional, a saved trail's sections): "width", "bank", "surface" arrays, one value per
+## point of `line`; `width` and `bank` are then the largest of them.
+func build_corridor(line: PackedVector3Array, width: float, surface: float, bank: float, per := {}) -> void:
+	var n0 := line.size()
+	var first := line[0] if n0 > 0 else Vector3.ZERO
 	line = _ease_ends(line)
 	var count := line.size()
 	if count < 2:
 		return
+	var pre := 0                          # points the eased start added in front
+	while pre < count and line[pre] != first:
+		pre += 1
+	if pre >= count:
+		pre = 0
+	var per_w := PackedFloat32Array()
+	var per_b := PackedFloat32Array()
+	var per_s := PackedFloat32Array()
+	for k in count:
+		var src := clampi(k - pre, 0, maxi(n0 - 1, 0))
+		if per.has("width"):
+			per_w.append(float(per.width[src]) * 0.5)
+		if per.has("bank"):
+			per_b.append(float(per.bank[src]))
+		if per.has("surface"):
+			per_s.append(float(per.surface[src]))
 	var core := width * 0.5
 	var pts := PackedVector2Array()
 	var tops := PackedFloat32Array()
@@ -1764,10 +2015,12 @@ func build_corridor(line: PackedVector3Array, width: float, surface: float, bank
 		var k := int(v.y)
 		var u := v.z
 		var h := lerpf(line[k - 1].y, line[k].y, u)
+		var core_k := lerpf(per_w[k - 1], per_w[k], u) if not per_w.is_empty() else core
+		var bank_k := lerpf(per_b[k - 1], per_b[k], u) if not per_b.is_empty() else bank
 		if bank > 0.0:
 			var tn := lerpf(turn[k - 1], turn[k], u)
 			var outer := maxf(0.0, -v.w * signf(tn))
-			h += pow(clampf(outer / core, 0.0, 1.0), 2.0) * bank * absf(tn)
+			h += pow(clampf(outer / core_k, 0.0, 1.0), 2.0) * bank_k * absf(tn)
 		# how far past the very start / end of the whole line this cell lies
 		var cell := Vector2(index % N - HALF, index / N - HALF)
 		var beyond := 0.0
@@ -1776,14 +2029,19 @@ func build_corridor(line: PackedVector3Array, width: float, surface: float, bank
 		if k == count - 1:
 			beyond = maxf(beyond, (cell - pts[count - 1]).dot(end_dir))
 		var shoulder := lerpf(shoulders[k - 1], shoulders[k], u)
-		var blend := 1.0 - smoothstep(core * 0.75, core + shoulder, v.x)
+		var blend := 1.0 - smoothstep(core_k * 0.75, core_k + shoulder, v.x)
 		# no flat round cap past the ends: it cut a wall into rising ground (a ledge to ride off).
 		# The eased end ramp already meets the ground, so just fade out (wider where it's higher).
 		if beyond > 0.0:
 			blend *= 1.0 - smoothstep(0.0, fade0 if k == 1 else fade1, beyond)
 		# soft ~2.5-3 m ramp: the ground shader cuts a crisp edge at dirt ~0.56 (a steep ramp follows the 1 m triangles)
-		var paint_blend := 1.0 - smoothstep(core - 0.9, core + 1.6, v.x)
-		var paint := lerpf(dirt[index], surface, paint_blend) if surface >= 0.0 else dirt[index]
+		var paint_blend := 1.0 - smoothstep(core_k - 0.9, core_k + 1.6, v.x)
+		var surf := surface
+		if not per_s.is_empty():
+			surf = per_s[k - 1] if u < 0.5 else per_s[k]
+			if per_s[k - 1] >= 0.0 and per_s[k] >= 0.0:
+				surf = lerpf(per_s[k - 1], per_s[k], u)
+		var paint := lerpf(dirt[index], surf, paint_blend) if surf >= 0.0 else dirt[index]
 		_set_vertex(index, Vector2(lerpf(heights[index], h, blend), paint))
 
 
@@ -2079,10 +2337,13 @@ func build_berm(line: PackedVector3Array, width: float, wall: float, turn: float
 
 
 func has_dirty() -> bool:
-	return not _dirty.is_empty()
+	return not _dirty.is_empty() or not _fine_mesh_dirty.is_empty()
 
 
-func rebuild_dirty(limit := 0) -> void:
+## limit: at most this many chunks (0 = all). fine_budget_ms: stop remaking fine blocks after
+## this long (0 = all); the rest are left for the next call (a brush over built ground spreads
+## its 25 cm work over a few redraws instead of stalling one).
+func rebuild_dirty(limit := 0, fine_budget_ms := 0.0) -> void:
 	sync_fine()
 	var keys := _dirty.keys()
 	var count := mini(limit, keys.size()) if limit > 0 else keys.size()
@@ -2091,6 +2352,7 @@ func rebuild_dirty(limit := 0) -> void:
 		var mi: MeshInstance3D = _chunks[key]
 		mi.mesh = _chunk_mesh(key.x * _chunk_size, key.y * _chunk_size)
 		_dirty.erase(key)
+	_rebuild_fine_meshes(fine_budget_ms)
 
 
 func commit_collision() -> void:
@@ -2199,6 +2461,10 @@ func _load_sparse(f: FileAccess, flags: int, green_heights: PackedFloat32Array,
 		_carve_rollers()
 	if data is Dictionary:
 		editor_data = data
+	if editor_data.has(TEMPLATE):
+		var base := template_ground(str(editor_data[TEMPLATE]))
+		heights = base[0]
+		dirt = base[1]
 	if style == Style.RIDGELANDS and (flags & RIDGE_GEN2_FLAG) == 0 and not changes.is_empty():
 		_migrate_ridge_edits(changes)
 	for index: int in changes:
@@ -2276,9 +2542,14 @@ func map_title() -> String:
 
 ## Which ground the current save is for (no save = Green Hills).
 static func saved_style() -> int:
-	if not FileAccess.file_exists(SAVE_PATH):
+	return style_of_file(SAVE_PATH)
+
+
+## Which ground a map save file is for.
+static func style_of_file(path: String) -> int:
+	if not FileAccess.file_exists(path):
 		return default_style
-	var f := FileAccess.open_compressed(SAVE_PATH, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
+	var f := FileAccess.open_compressed(path, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
 	if f == null or f.get_length() < 9:
 		return default_style
 	var version := f.get_32()
@@ -2309,8 +2580,80 @@ static func switch_style(to: int) -> void:
 		_write_blank(to)         # no file at all means the default map
 
 
+## Snapshots: copies of the live save the Workshop takes as you build (when you start changing a
+## map, then every few minutes), per project, newest kept. Restoring one first snapshots what's there.
+const SNAP_DIR := "user://snapshots/%s"
+const SNAP_KEEP := 20
+
+
+static func _snap_dir() -> String:
+	var st := saved_style()
+	return (SNAP_DIR % STYLE_KEYS[st]) + "/" + Projects.active_id(st)      # (each project keeps its own)
+
+
+## Copies the live save aside. why: "open" (as it was when you started), "auto", "restore".
+static func take_snapshot(why: String) -> bool:
+	if not FileAccess.file_exists(SAVE_PATH):
+		return false
+	var dir := _snap_dir()
+	DirAccess.make_dir_recursive_absolute(dir)
+	var to := "%s/%d_%s.bin" % [dir, int(Time.get_unix_time_from_system() * 1000.0), why]
+	if DirAccess.copy_absolute(ProjectSettings.globalize_path(SAVE_PATH), ProjectSettings.globalize_path(to)) != OK:
+		return false
+	var all := snapshots()
+	for k in range(SNAP_KEEP, all.size()):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(all[k].path))
+	return true
+
+
+## This world's snapshots, newest first: [{path, time (unix s), why}].
+static func snapshots() -> Array:
+	var out := []
+	var dir := _snap_dir()
+	for f: String in DirAccess.get_files_at(dir):
+		var parts := f.get_basename().split("_", true, 1)
+		if f.get_extension() != "bin" or parts.size() != 2 or not parts[0].is_valid_int():
+			continue
+		out.append({"path": dir + "/" + f, "time": int(parts[0]) / 1000.0, "why": parts[1]})
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.time > b.time)
+	return out
+
+
+## Puts a snapshot back as the live save (after snapshotting the live one). Reload the scene after.
+static func restore_snapshot(path: String) -> bool:
+	var bytes := FileAccess.get_file_as_bytes(path)      # (read first: snapshotting may prune it)
+	if bytes.is_empty():
+		return false
+	take_snapshot("restore")
+	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_buffer(bytes)
+	f.close()
+	return true
+
+
+## [heights, dirt] of a project template's ground. "flat": level at 0 m. "hillside": a long
+## smooth slope falling to the north (the way a rider faces at the start) with a broad gully down
+## the middle and slow rolls: about 5-10° down the middle, up to 16° far out on the sides. Room for a
+## line from top to bottom.
+static func template_ground(kind: String) -> Array:
+	var h := PackedFloat32Array()
+	h.resize(N * N)
+	var d := PackedFloat32Array()
+	d.resize(N * N)
+	if kind == "hillside":
+		for j in N:
+			var z := float(j) - HALF
+			for i in N:
+				var x := float(i) - HALF
+				h[j * N + i] = 0.14 * (z + HALF) + 0.00035 * x * x \
+					+ 3.0 * sin(x * 0.021 + 0.7) * cos(z * 0.017) + 1.5 * sin(z * 0.031 + x * 0.006)
+	return [h, d]
+
+
 ## An empty (no edits) save that only says which ground it's on.
-static func _write_blank(st: int) -> void:
+static func _write_blank(st: int, data := {}) -> void:
 	var f := FileAccess.open_compressed(SAVE_PATH, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
 	if f == null:
 		return
@@ -2318,7 +2661,7 @@ static func _write_blank(st: int) -> void:
 	f.store_32(N)
 	f.store_8((st << 3) | RIDGE_GEN2_FLAG)
 	f.store_32(0)
-	f.store_var({})
+	f.store_var(data)
 	f.close()
 
 
@@ -2405,20 +2748,7 @@ func _chunk_mesh(ci: int, cj: int) -> ArrayMesh:
 					continue
 				var s := j * side + i
 				index.append_array([s, s + 1, s + side, s + 1, s + side + 1, s + side])
-		for c in fine:
-			var geo := _fine_cell(c)
-			var first := verts.size()
-			verts.append_array(geo[1])
-			norms.append_array(geo[2])
-			var s := (c / N - cj) * side + c % N - ci
-			for q in 5:
-				for p in 5:
-					cols.append(cols[s].lerp(cols[s + 1], p * 0.25).lerp(cols[s + side].lerp(cols[s + side + 1], p * 0.25), q * 0.25))
-					uvs.append(uvs[s].lerp(uvs[s + 1], p * 0.25).lerp(uvs[s + side].lerp(uvs[s + side + 1], p * 0.25), q * 0.25))
-					if clay:
-						paint.append(paint[s].lerp(paint[s + 1], p * 0.25).lerp(paint[s + side].lerp(paint[s + side + 1], p * 0.25), q * 0.25))
-			for k: int in FINE_TRIS:
-				index.append(first + k)
+		# (the fine cells themselves are drawn by _fine_block_mesh)
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = verts
@@ -2430,6 +2760,86 @@ func _chunk_mesh(ci: int, cj: int) -> ArrayMesh:
 	arr[Mesh.ARRAY_INDEX] = index
 	var am := ArrayMesh.new()
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], lods)
+	am.surface_set_material(0, _mat)
+	return am
+
+
+## Remakes the meshes of the fine blocks that changed.
+func _rebuild_fine_meshes(budget_ms := 0.0) -> void:
+	var until := Time.get_ticks_usec() + int(budget_ms * 1000.0)
+	for b: Vector2i in _fine_mesh_dirty.keys():
+		if budget_ms > 0.0 and Time.get_ticks_usec() > until:
+			return
+		_fine_mesh_dirty.erase(b)
+		var mi: MeshInstance3D = _fine_meshes.get(b)
+		var am := _fine_block_mesh(b)
+		if am == null:
+			if mi:
+				mi.queue_free()
+				_fine_meshes.erase(b)
+			continue
+		if mi == null:
+			mi = MeshInstance3D.new()
+			add_child(mi)
+			_fine_meshes[b] = mi
+		mi.mesh = am
+
+
+## One 16 m piece's fine cells at 25 cm (its four 8 m blocks), coloured like the chunk under them.
+func _fine_block_mesh(b: Vector2i) -> ArrayMesh:
+	var cells := PackedInt32Array()
+	for sub: Vector2i in [b * 2, b * 2 + Vector2i(1, 0), b * 2 + Vector2i(0, 1), b * 2 + Vector2i(1, 1)]:
+		if _fine_block_cells.has(sub):
+			cells.append_array(_fine_block_cells[sub])
+	if cells.is_empty():
+		return null
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var cols := PackedColorArray()
+	var uvs := PackedVector2Array()
+	var index := PackedInt32Array()
+	var clay := style == Style.BADLANDS and not (editor_data.get("clay", []) as Array).is_empty()
+	var paint := PackedVector2Array()
+	var corner_col := {}
+	for c: int in cells:
+		var geo := _fine_cell(c)
+		var first := verts.size()
+		verts.append_array(geo[1])
+		norms.append_array(geo[2])
+		var cc := []
+		var cu := []
+		var cp := []
+		for k: int in [c, c + 1, c + N, c + N + 1]:
+			if not corner_col.has(k):
+				var nrm := _normal_at(k % N, k / N)
+				var pos := Vector2(float(k % N) - HALF, float(k / N) - HALF)
+				corner_col[k] = [_vertex_color(k, nrm), Vector2(dirt[k], _coln[k]), _clay_at(pos.x, pos.y) if clay else Vector2.ZERO]
+			cc.append(corner_col[k][0])
+			cu.append(corner_col[k][1])
+			cp.append(corner_col[k][2])
+		for q in 5:
+			for p in 5:
+				var u := p * 0.25
+				var t := q * 0.25
+				cols.append((cc[0] as Color).lerp(cc[1], u).lerp((cc[2] as Color).lerp(cc[3], u), t))
+				uvs.append((cu[0] as Vector2).lerp(cu[1], u).lerp((cu[2] as Vector2).lerp(cu[3], u), t))
+				if clay:
+					paint.append((cp[0] as Vector2).lerp(cp[1], u).lerp((cp[2] as Vector2).lerp(cp[3], u), t))
+		for k: int in FINE_TRIS:
+			index.append(first + k)
+	if verts.is_empty():
+		return null
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = norms
+	arr[Mesh.ARRAY_COLOR] = cols
+	arr[Mesh.ARRAY_TEX_UV] = uvs
+	if clay:
+		arr[Mesh.ARRAY_TEX_UV2] = paint
+	arr[Mesh.ARRAY_INDEX] = index
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	am.surface_set_material(0, _mat)
 	return am
 
@@ -2476,6 +2886,9 @@ func _build_mesh() -> void:
 			mi.mesh = _chunk_mesh(ci, cj)
 			add_child(mi)
 			_chunks[Vector2i(ci / _chunk_size, cj / _chunk_size)] = mi
+	for b: Vector2i in _fine_block_cells:
+		_fine_mesh_dirty[b / 2] = true
+	_rebuild_fine_meshes()
 
 
 ## Keep the original 1 m vertices around every tile boundary. A neighboring

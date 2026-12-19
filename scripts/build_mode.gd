@@ -12,8 +12,9 @@ const WorkshopPanel := preload("res://scripts/editor_panel.gd")
 const Features := preload("res://scripts/editor_features.gd")
 const TOOL_NAMES := ["Raise", "Lower", "Smooth", "Flatten", "Grade brush", "Erase paint",
 	"Roughen", "Paint", "Clear area", "Restore", "Draw trail", "Shape lip", "Build gap",
-	"Place object", "Timber deck", "Save start", "Berm", "Race gate", "Blocks", "Freeride", "Delete", "Plants", "Jump line"]
-const TOOL_CATEGORIES := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 1, 2, 1, 1, 2, 2, 1]
+	"Place object", "Timber deck", "Save start", "Berm", "Race gate", "Blocks", "Freeride", "Delete", "Plants", "Jump line",
+	"Select", "Naturalize", "Rock garden"]
+const TOOL_CATEGORIES := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 1, 2, 1, 1, 2, 2, 1, 2, 0, 1]
 const Shapes := preload("res://scripts/freeride_shapes.gd")
 const BlockSculpt := preload("res://scripts/block_sculpt.gd")
 
@@ -113,6 +114,10 @@ var _field := {
 	"side": 50.0,                     # how steep a built jump's shoulders are
 	# Jump line tool: a whole line of dirt jumps along a drawn route; Plants brush
 	"line_jumps": 3.0, "line_gap": 6.0, "dress": true, "plant": 0,
+	# Naturalize brush; Rock garden tool (rock garden / roots)
+	"nat_rocks": true, "nat_roots": true, "rock_kind": 0, "rock_size": 1.0, "rock_density": 1.0,
+	# Gap jump shapes (gap, tabletop, step-up, step-down, road gap) and the jump helper's speed
+	"gap_shape": 0, "fit_speed": 0.0,
 }
 var blocks: BlockSculpt
 var _block_target := {}
@@ -125,6 +130,8 @@ var _brush_im := ImmediateMesh.new()
 var _route: MeshInstance3D
 var _route_im := ImmediateMesh.new()
 var _ui: WorkshopPanel
+var sel: EditorSelect                # Select tool (editor_select.gd)
+var test_count := 0                  # test rides started (the tutorial watches it)
 const TraceLine := preload("res://scripts/trace_line.gd")
 ## "Trace rides": each test ride draws its line; K / D-pad left keeps the one you like (trace_line.gd)
 var trace_on := false
@@ -158,6 +165,10 @@ func _ready() -> void:
 	blocks.terrain = terrain
 	blocks.step = _field["block_h"]
 	add_child(blocks)
+	sel = EditorSelect.new()
+	sel.editor = self
+	sel.terrain = terrain
+	add_child(sel)
 	_load_draft()
 	_ui = WorkshopPanel.new()
 	_ui.editor = self
@@ -235,6 +246,7 @@ func _setup_input() -> void:
 
 
 func enter(at: Vector3, heading: Vector3, guide := PackedVector3Array()) -> void:
+	_snap_open = false                 # each visit snapshots the map once before it first changes it
 	focus = at
 	yaw = atan2(-heading.x, -heading.z)
 	if not _entered_once:
@@ -267,6 +279,9 @@ func enter(at: Vector3, heading: Vector3, guide := PackedVector3Array()) -> void
 		_message = "Traced line: %s" % tracer.kept_info
 	_set_active(true)
 	cam.make_current()
+	if WorkshopTutorial.should_offer() and not (CoEdit.instance and CoEdit.instance.in_session()) \
+			and not DisplayServer.get_name() == "headless":
+		_ui.start_tutorial(0)
 	# coming back from a test ride: drop any hover left over from riding / the button that started
 	# it, and redraw the cursor and previews from scratch
 	var vp := get_viewport()
@@ -279,6 +294,8 @@ func enter(at: Vector3, heading: Vector3, guide := PackedVector3Array()) -> void
 
 func exit() -> void:
 	if active:
+		if not (CoEdit.instance and CoEdit.instance.in_session()):
+			capture_thumb()                # (the project list shows each map as you left it)
 		_close()
 		exited.emit()
 
@@ -298,6 +315,7 @@ func _set_active(on: bool) -> void:
 	terrain.set_contours(0.55 if on and bool(_field["contours"]) else 0.0)
 	_route.visible = on
 	blocks.visible = on
+	sel.visible = on
 	if _ghost:
 		_ghost.visible = on
 	_ui.visible = on
@@ -320,7 +338,8 @@ func _input(event: InputEvent) -> void:
 	if pad_node and pad_node.is_keyboard_open():
 		return                                   # the on-screen keyboard has the controller
 	if event is InputEventKey and event.is_pressed() and not event.is_echo() \
-			and (event as InputEventKey).physical_keycode == KEY_TAB:
+			and (event as InputEventKey).physical_keycode == KEY_TAB \
+			and get_viewport().gui_get_focus_owner() is not LineEdit:
 		switch_camera()
 		get_viewport().set_input_as_handled()
 		return
@@ -368,6 +387,8 @@ func _input(event: InputEvent) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
+		if event.pressed and get_viewport().gui_get_focus_owner() is LineEdit:
+			get_viewport().gui_release_focus()      # (a click on the ground ends typing)
 		match event.button_index:
 			MOUSE_BUTTON_LEFT:
 				_painting = event.pressed
@@ -407,6 +428,9 @@ func _unhandled_input(event: InputEvent) -> void:
 					deg_to_rad(-85.0 if fly else 5.0), deg_to_rad(88.0))
 	elif event is InputEventKey and event.is_pressed() and not event.is_echo():
 		var code: Key = event.physical_keycode
+		if tool == Terrain.Tool.SELECT and _select_key(event):
+			get_viewport().set_input_as_handled()
+			return
 		if (event.ctrl_pressed or event.meta_pressed) and code == KEY_Z:
 			if event.shift_pressed:
 				redo_edit()
@@ -414,6 +438,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				undo_edit()
 		elif (event.ctrl_pressed or event.meta_pressed) and code == KEY_Y:
 			redo_edit()
+		elif code == KEY_SLASH or ((event.ctrl_pressed or event.meta_pressed) and code == KEY_F):
+			_ui.focus_search()
+			get_viewport().set_input_as_handled()
 		elif not (event.ctrl_pressed or event.meta_pressed) and _ui.hotkey(code):
 			pass  # tool hotkeys use the video's numbering (editor_panel.gd ITEM_KEYS)
 		else:
@@ -431,6 +458,66 @@ func _unhandled_input(event: InputEvent) -> void:
 						exit()
 				_: return
 		get_viewport().set_input_as_handled()
+
+
+## Select tool keys: R / Shift+R turn, M mirror, Delete / Backspace remove, Ctrl+C / Ctrl+V / Ctrl+D
+## copy, paste, duplicate, Esc stops pasting or lets go.
+func _select_key(event: InputEventKey) -> bool:
+	var code: Key = event.physical_keycode
+	var ctrl := event.ctrl_pressed or event.meta_pressed
+	if ctrl and code == KEY_C:
+		sel.copy()
+	elif ctrl and code == KEY_V:
+		sel.start_paste()
+	elif ctrl and code == KEY_D:
+		sel.duplicate_selection()
+	elif ctrl:
+		return false
+	elif code == KEY_R and (sel.has_selection() or sel.pasting):
+		sel.turn(-1.0 if event.shift_pressed else 1.0)
+	elif code == KEY_M and (sel.has_selection() or sel.pasting):
+		sel.mirror()
+	elif code in [KEY_DELETE, KEY_BACKSPACE] and sel.has_selection():
+		sel.delete_selection()
+	elif code == KEY_ESCAPE and (sel.pasting or sel.has_selection()):
+		if sel.pasting:
+			sel.pasting = false
+			say("Stopped pasting.")
+		else:
+			sel.clear()
+			say("")
+	else:
+		return false
+	_ui.sync()
+	return true
+
+
+## For the Select tool (and other helpers): the message line, the panel, one undo step.
+func say(text: String) -> void:
+	_message = text
+	_readout_t = 0.0
+
+
+func ui_sync() -> void:
+	_ui.sync()
+
+
+func begin_edit() -> void:
+	_finish_edit()
+	_begin_edit()
+
+
+func finish_edit() -> void:
+	_finish_edit()
+
+
+## After the Select tool changed the world: redraw placed things, the fine ground, the previews.
+func after_change(features_changed: bool) -> void:
+	if features_changed:
+		features.rebuild()
+	terrain.sync_fine()
+	_dirty_preview = true
+	_ui.sync()
 
 
 ## Controller Y: take back the last route point, else let go of a selected jump, else pick a
@@ -454,6 +541,8 @@ func select_tool(index: int) -> void:
 	if tool != index:
 		_message = ""                   # the last tool's hint (e.g. a gap's speed) isn't about this one
 	tool = index as Terrain.Tool
+	if tool != Terrain.Tool.SELECT:
+		sel.clear()
 	if not _jump_tool():
 		selected_jump = -1
 	strength = _tool_strength.get(_strength_key(tool), 1.2 if _strength_key(tool) == Terrain.Tool.RAISE else 5.0)
@@ -478,7 +567,7 @@ func category() -> int:
 
 
 func is_drafting() -> bool:
-	return tool in [Terrain.Tool.PATH, Terrain.Tool.LIP, Terrain.Tool.JUMP, Terrain.Tool.WOOD, Terrain.Tool.BERM, Terrain.Tool.FREERIDE, Terrain.Tool.LINE]
+	return tool in [Terrain.Tool.PATH, Terrain.Tool.LIP, Terrain.Tool.JUMP, Terrain.Tool.WOOD, Terrain.Tool.BERM, Terrain.Tool.FREERIDE, Terrain.Tool.LINE, Terrain.Tool.ROCKS]
 
 
 func fr_shape() -> int:
@@ -516,7 +605,9 @@ func tool_help() -> String:
 		Terrain.Tool.LINE: return "Click along the way you want to ride, bends too, then Build. It packs a sand trail, spaces the jumps out on the straights and puts a berm in every bend. " + _line_note()
 		Terrain.Tool.PLANTS: return "Brush plants onto the ground on any map. Pick None to clear a patch. Shift or LT puts the map's own plants back."
 		Terrain.Tool.LIP: return "Click where you ride in from, then where the lip goes. Set height and lip angle; the transition is sized for you."
-		Terrain.Tool.JUMP: return "Click the run-in, the lip, then the landing knuckle. Check the predicted flight (orange) before building."
+		Terrain.Tool.JUMP:
+			var shape: String = ["gap jump", "tabletop (the gap filled in)", "step-up (landing higher)", "step-down (landing lower)", "road gap (a gravel road through the gap)"][clampi(int(_field["gap_shape"]), 0, 4)]
+			return "Click the run-in, the lip, then the landing knuckle: a %s. Check the predicted flight (orange). Jump helper: set Ride-in speed and the landing moves to where that speed lands." % shape
 		Terrain.Tool.BERM:
 			if bool(_field["bowl"]):
 				return "Click along the bottom of the bank: start, middle, end. It rises on the outside of the curve (right side if straight)."
@@ -531,6 +622,14 @@ func tool_help() -> String:
 		Terrain.Tool.DELETE: return "Point at anything (it gets a red outline) and click or press RT to delete it: the map's own rocks, roots, plants and trees, or things you placed (objects, North Shore, kickers, bank fences, start flags and race gates). Ctrl+Z brings it back; the Restore brush brings the map's own pieces back too."
 		Terrain.Tool.RESTORE: return "Restore the original ground shape and surface under the brush."
 		Terrain.Tool.ROUGHEN: return "Add texture to the ground. Shift or LT smooths it."
+		Terrain.Tool.SELECT:
+			if sel.pasting:
+				return "Click to place the copy. R turns it (Shift+R the other way), M mirrors it, Esc stops."
+			if sel.has_selection():
+				return sel.describe()
+			return "Click anything you built to pick it: an object, a jump, a start flag, a race gate or a trail. Drag over open ground to box an area: its shaped ground and everything in it. Shift+drag always boxes."
+		Terrain.Tool.NATURE: return "Brush along a trail to make it look ridden: small bumps and ruts, darker wear, a few rocks and roots at the sides. Shift or LT wears it smooth again."
+		Terrain.Tool.ROCKS: return "Click along the trail (2 or more points), then Build. A rock garden scatters rocks across the line; roots lay root ridges across it. They're solid: ride them."
 	return "Hold LMB or RT to brush. Shift or LT reverses height and paint tools."
 
 
@@ -538,7 +637,7 @@ func visible_fields() -> Array:
 	match tool:
 		Terrain.Tool.PATH: return ["width", "depth", "smoothing", "max_grade", "berm", "roller_h", "roller_gap", "polish", "surface"]
 		Terrain.Tool.LIP: return ["lip_drag", "width", "rise", "lip_angle", "top", "side", "run_len", "surface", "kicker"]
-		Terrain.Tool.JUMP: return ["width", "rise", "lip_angle", "top", "side", "run_len", "polish", "surface"]
+		Terrain.Tool.JUMP: return ["gap_shape", "width", "rise", "lip_angle", "top", "side", "fit_speed", "run_len", "polish", "surface"]
 		Terrain.Tool.BERM: return ["wall", "fence", "run_len", "polish", "surface"] if bool(_field["bowl"]) else ["width", "wall", "run_len", "polish", "surface"]
 		Terrain.Tool.WOOD: return ["width", "lift", "bank", "gap", "wood_style", "supports", "blend_ends", "run_len", "point_lift", "point_bank"]
 		Terrain.Tool.OBJECT: return ["prop_type", "scale", "rotation"]
@@ -555,11 +654,23 @@ func visible_fields() -> Array:
 				Shapes.Shape.HIP: return ["width", "rise", "lip_angle", "side", "hip_angle", "hip_gap", "run_len", "surface"]
 		Terrain.Tool.LINE: return ["line_jumps", "rise", "lip_angle", "line_gap", "width", "side", "wall", "dress", "polish", "surface"]
 		Terrain.Tool.PLANTS: return ["plant", "radius"]
+		Terrain.Tool.SELECT:
+			if sel.sel.get("kind", "") == "trail":
+				return ["tr_diff", "tr_width", "tr_berm", "tr_roller_h", "tr_roller_gap", "tr_surface", "tr_polish", "tr_timed"] \
+					if sel.trail_section < 0 else ["tr_width", "tr_berm", "tr_roller_h", "tr_surface"]
+			return []
+		Terrain.Tool.NATURE: return ["radius", "strength", "nat_rocks", "nat_roots"]
+		Terrain.Tool.ROCKS: return ["rock_kind", "width", "rock_size", "rock_density", "polish"]
 		Terrain.Tool.PAINT: return ["radius", "strength", "edge", "surface", "contours"]
 	return ["radius", "strength", "edge", "contours"]
 
 
 func field_value(key: String) -> Variant:
+	if key.begins_with("tr_") and sel.sel.get("kind", "") == "trail":
+		var k := key.substr(3)
+		if k in ["diff", "timed", "name"]:
+			return TrailRecords.get_rec(terrain, sel.sel.id).get(k, 0 if k == "diff" else (true if k == "timed" else ""))
+		return TrailRecords.value(terrain, sel.sel.id, sel.trail_section, k)
 	var rec := _selected_rec()
 	if not rec.is_empty():
 		match key:
@@ -582,6 +693,15 @@ func field_value(key: String) -> Variant:
 
 
 func set_field(key: String, value: Variant) -> void:
+	if key.begins_with("tr_"):
+		if sel.sel.get("kind", "") != "trail":
+			return
+		var k := key.substr(3)
+		begin_edit()
+		TrailRecords.set_value(terrain, sel.sel.id, sel.trail_section if k in TrailRecords.SECTION_KEYS else -1, k, value)
+		finish_edit()
+		after_change(k in ["diff", "name", "timed"])
+		return
 	if selected_jump >= 0 and key in ["rise", "lip_angle", "top", "width", "side"]:
 		_edit_jump(key, value)
 		return
@@ -692,9 +812,10 @@ func _finish_edit() -> void:
 	var patch := terrain.end_edit()
 	if patch.is_empty() and _metadata_before == terrain.editor_data:
 		return
-	_undo.append({"patch": patch, "before": _metadata_before, "after": terrain.editor_data.duplicate(true)})
+	_undo.append({"patch": patch, "data": _data_diff(_metadata_before, terrain.editor_data)})
+	_metadata_before = {}
 	tracer.refresh()
-	if _undo.size() > 20:
+	if _undo.size() > UNDO_STEPS:
 		_undo.pop_front()
 	_redo.clear()
 	_dirty_preview = true
@@ -748,18 +869,67 @@ func redo_edit() -> void:
 		_restore_history(_undo[-1], true)
 
 
+## What one edit changed in the editor data, both ways: {key: [before, after]}, a value MISSING
+## where the key wasn't there. A dictionary that stayed one (the smoothing marks: thousands of
+## points, a build adds a few hundred) keeps only its changed entries: {key: [DICT, before, after]}.
+## (100 steps of whole copies would be hundreds of MB on a big map.)
+const MISSING := "@@undo:missing@@"
+const DICT := "@@undo:dict@@"
+const UNDO_STEPS := 100
+
+
+static func _data_diff(before: Dictionary, after: Dictionary) -> Dictionary:
+	var out := {}
+	for key: Variant in before.keys() + after.keys():
+		if out.has(key):
+			continue
+		var b: Variant = before.get(key, MISSING)
+		var a: Variant = after.get(key, MISSING)
+		if typeof(a) == typeof(b) and a == b:
+			continue
+		if b is Dictionary and a is Dictionary:
+			var bd := {}
+			var ad := {}
+			for k: Variant in (b as Dictionary).keys() + (a as Dictionary).keys():
+				var bv: Variant = b.get(k, MISSING)
+				var av: Variant = a.get(k, MISSING)
+				if typeof(av) != typeof(bv) or av != bv:
+					bd[k] = _copy(bv)
+					ad[k] = _copy(av)
+			out[key] = [DICT, bd, ad]
+		else:
+			out[key] = [_copy(b), _copy(a)]
+	return out
+
+
+static func _copy(v: Variant) -> Variant:
+	return v.duplicate(true) if v is Array or v is Dictionary else v
+
+
 func _restore_history(edit: Dictionary, redo: bool) -> void:
+	sel.clear()
 	terrain.restore_patch(edit.patch, redo)
-	var data: Dictionary = edit.after if redo else edit.before
-	var other: Dictionary = edit.before if redo else edit.after
-	var changed: bool = terrain.editor_data.get("objects", []) != data.get("objects", []) or terrain.editor_data.get("spawns", []) != data.get("spawns", [])
+	var changed := false
 	# only the entries this edit changed go back: a collaborator's changes to the rest stay
-	for key: Variant in data.keys() + other.keys():
-		if data.get(key) != other.get(key):
-			if data.has(key):
-				terrain.editor_data[key] = data[key].duplicate(true) if data[key] is Array or data[key] is Dictionary else data[key]
-			else:
-				terrain.editor_data.erase(key)
+	var diff: Dictionary = edit.data
+	for key: Variant in diff:
+		var d: Array = diff[key]
+		changed = changed or str(key) in ["objects", "spawns", "race", TrailRecords.KEY]
+		if d.size() == 3:
+			var to: Dictionary = d[2] if redo else d[1]
+			var cur: Dictionary = (terrain.editor_data.get(key, {}) as Dictionary).duplicate()
+			for k: Variant in to:
+				if typeof(to[k]) == TYPE_STRING and to[k] == MISSING:
+					cur.erase(k)
+				else:
+					cur[k] = _copy(to[k])
+			terrain.editor_data[key] = cur
+			continue
+		var v: Variant = d[1] if redo else d[0]
+		if typeof(v) == TYPE_STRING and v == MISSING:
+			terrain.editor_data.erase(key)
+		else:
+			terrain.editor_data[key] = _copy(v)
 	if changed:
 		features.rebuild()
 	terrain.sync_fine()
@@ -776,16 +946,111 @@ func _flush_geometry() -> void:
 	terrain.commit_collision()
 
 
+const SNAP_EVERY := 300.0              # seconds between automatic snapshots while you build
+var _snap_open := false                # this Workshop visit's "as it was" snapshot is taken
+var _snap_last := 0.0
+
+
 func save_now() -> void:
 	_finish_edit()
+	# snapshots (not in a build-together session: the map there is the group's, and yours is kept
+	# aside by CoEdit): the map as it was before this visit's first save, then every few minutes
+	var solo := not (CoEdit.instance and CoEdit.instance.in_session())
+	if solo and not _snap_open:
+		_snap_open = true
+		if Terrain.take_snapshot("open"):
+			_snap_last = Time.get_unix_time_from_system()
 	var saved := terrain.save_edits()
+	if saved and solo:
+		Projects.touch(terrain.style)
+	if saved and solo and Time.get_unix_time_from_system() - _snap_last >= SNAP_EVERY:
+		if Terrain.take_snapshot("auto"):
+			_snap_last = Time.get_unix_time_from_system()
 	_save_t = -1.0 if saved else 4.0
 	_message = "Terrain and features saved." if saved else "Save failed. The editor will retry."
 
 
 func reset_map() -> void:
+	_finish_edit()
+	terrain.save_edits()
+	Terrain.take_snapshot("reset")       # (a reset can be taken back from MAP > Snapshots)
+	var tpl := str(terrain.editor_data.get(Terrain.TEMPLATE, ""))
 	Terrain.clear_saved_edits()
+	if tpl != "":
+		Terrain._write_blank(terrain.style, {Terrain.TEMPLATE: tpl})     # a flat / hillside project stays one
 	get_tree().reload_current_scene()
+
+
+## The open project's thumbnail: what the Workshop camera sees now, small.
+func capture_thumb() -> void:
+	if cam == null or not is_instance_valid(cam):
+		return
+	var vp := SubViewport.new()
+	vp.size = Vector2i(320, 180)
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var c := Camera3D.new()
+	c.fov = cam.fov
+	c.far = cam.far
+	vp.add_child(c)
+	add_child(vp)                       # (shares this world)
+	c.global_transform = cam.global_transform
+	c.make_current()
+	await RenderingServer.frame_post_draw
+	var img := vp.get_texture().get_image()
+	vp.queue_free()
+	if img and not img.is_empty():
+		var st := terrain.style
+		DirAccess.make_dir_recursive_absolute(Projects.DIR % Terrain.STYLE_KEYS[st])
+		img.save_png(Projects.thumb_path(st, Projects.active_id(st)))
+
+
+## MAP > Projects: open another of this world's maps (yours is saved and kept), or start a new one.
+func open_project(id: String) -> void:
+	await _leave_project()
+	Projects.open(id)
+	_reload_into_workshop(false)
+
+
+func new_project(name: String, template: String) -> void:
+	await _leave_project()
+	Projects.create(name, template)
+	_reload_into_workshop(true)
+
+
+func duplicate_project(id: String) -> void:
+	if id == Projects.active_id(terrain.style):
+		save_now()
+		await capture_thumb()
+	Projects.duplicate_project(terrain.style, id)
+
+
+func _leave_project() -> void:
+	save_now()
+	await capture_thumb()
+	_save_t = -1.0
+
+
+## Reloads the scene and comes back into the Workshop: where you were, or at a new map's start.
+func _reload_into_workshop(at_start: bool) -> void:
+	CoEdit.instance.resume = true
+	CoEdit.instance.resume_at = focus
+	CoEdit.instance.resume_dir = Vector3(-sin(yaw), 0, -cos(yaw))
+	if at_start:
+		CoEdit.instance.resume_at = Vector3(Terrain.SPAWN.x, 0.0, Terrain.SPAWN.y)
+		CoEdit.instance.resume_dir = Vector3.FORWARD
+	get_tree().reload_current_scene()
+
+
+## MAP > Snapshots: put an older copy of this map back, and come back into the Workshop where you are.
+func restore_snapshot(path: String) -> void:
+	_finish_edit()
+	terrain.save_edits()
+	if not Terrain.restore_snapshot(path):
+		_message = "Couldn't restore that snapshot."
+		_ui.sync()
+		return
+	_save_t = -1.0
+	_reload_into_workshop(false)
 
 
 func clear_draft() -> void:
@@ -858,7 +1123,7 @@ func _make_sketch() -> PackedVector3Array:
 			return Lines.trail(terrain, points, 0.0, 6, 0.0)
 		Terrain.Tool.BERM:
 			return _berm_line()
-		Terrain.Tool.WOOD:
+		Terrain.Tool.WOOD, Terrain.Tool.ROCKS:
 			return Lines.spline(points)
 		Terrain.Tool.FREERIDE:
 			if _is_hip():
@@ -931,10 +1196,70 @@ func _raw_dirt_items() -> Array:
 		"height": float(_field["rise"]), "angle": angle, "width": float(_field["width"]), "deck": float(_field["top"])}]
 	if _draft_tool == Terrain.Tool.JUMP and points.size() >= 3:
 		var land_dir := (_flat(points[2]) - _flat(points[1])).normalized()
-		items.append({"kind": "dirt", "role": "landing", "point": TerrainJumps.snap_point(points[2], true), "forward": land_dir,
-			"height": float(_field["rise"]) * 0.85, "angle": minf(angle + 4.0, 50.0),
-			"width": float(_field["width"]) + 0.8, "deck": 1.5})
+		var knuckle := points[2]
+		if float(_field["fit_speed"]) > 0.0:
+			knuckle = _fit_knuckle(items[0], land_dir, float(_field["fit_speed"]) / 3.6)
+		var shape := int(_field["gap_shape"])
+		var rise := float(_field["rise"])
+		var land := {"kind": "dirt", "role": "landing", "point": TerrainJumps.snap_point(knuckle, true), "forward": land_dir,
+			"height": rise * 0.85, "angle": minf(angle + 4.0, 50.0), "width": float(_field["width"]) + 0.8, "deck": 1.5}
+		match shape:
+			1:   # tabletop: the top filled in from the lip to the knuckle, the landing meeting it
+				var lip: Vector3 = items[0].point
+				items[0]["deck"] = maxf(float(_field["top"]), _flat(knuckle - lip).length())
+				land["height"] = rise
+				land["deck"] = 0.5
+			2:   # step-up: the landing higher than the lip
+				land["height"] = rise * 1.7
+				land["deck"] = 3.0
+				land["angle"] = minf(angle, 40.0)
+			3:   # step-down: the landing well below the lip, steeper
+				land["height"] = maxf(rise * 0.3, 0.3)
+				land["angle"] = minf(angle + 8.0, 55.0)
+		items.append(land)
 	return items
+
+
+## Jump helper: where a lip ridden at `v` m/s lands (the knuckle a little short of the flight's
+## end on flat ground: the landing's slope catches the rest).
+func _fit_knuckle(kicker: Dictionary, dir: Vector3, v: float) -> Vector3:
+	var lip: Vector3 = kicker.point
+	var th := deg_to_rad(float(kicker.angle))
+	var y0 := terrain.get_height(lip.x, lip.z) + float(kicker.height)
+	var land_h := float(_field["rise"]) * 0.85
+	var vx := v * cos(th)
+	var vy := v * sin(th)
+	var y := y0
+	var x := 0.0
+	var dt := 0.01
+	for i in 600:
+		var g := Bike.air_gravity(vy)
+		y += (vy - g * dt * 0.5) * dt
+		vy -= g * dt
+		x += vx * dt
+		var p := lip + dir * x
+		if vy < 0.0 and y <= terrain.get_height(p.x, p.z) + land_h:
+			break
+	var at := lip + dir * maxf(x * 0.92, 2.0)
+	at.y = terrain.get_height(at.x, at.z)
+	return at
+
+
+## Road gap: a level gravel strip across the gap between the lip and the landing.
+func _build_road(kicker: Dictionary, landing: Dictionary) -> void:
+	var a: Vector3 = kicker.point
+	var b: Vector3 = landing.point
+	var mid := (a + b) * 0.5
+	var f := _flat(b - a).normalized()
+	var side := Vector3(-f.z, 0.0, f.x)
+	var half := float(_field["width"]) * 0.5 + 6.0
+	var h := terrain.get_height(mid.x, mid.z)
+	var road := PackedVector3Array()
+	for k in 13:
+		var p := mid + side * lerpf(-half, half, k / 12.0)
+		road.append(Vector3(p.x, h, p.z))
+	var gap := _flat(b - a).length()
+	terrain.build_corridor(road, clampf(gap - 4.0, 2.0, 5.0), 0.58, 0.0)
 
 
 ## Ride line over the draft's dirt shapes: run-in on the ground, the kicker profile, the gap on
@@ -1137,7 +1462,16 @@ func _build_run_in() -> void:
 		terrain.polish_line(path, width, 1.0, _jump_points())
 
 
+## Build the draft. The ground it moves is remembered as built (Terrain.SMOOTH): drawn and
+## ridden as a smooth surface instead of 1 m flat triangles.
 func commit_draft() -> void:
+	terrain.mark_smooth = OS.get_environment("LOAM_NO_SMOOTH") != "1"     # (tests compare without)
+	_commit_draft()
+	terrain.mark_smooth = false
+	terrain.sync_fine()
+
+
+func _commit_draft() -> void:
 	if tool == Terrain.Tool.BLOCKS:
 		_bake_blocks()
 		return
@@ -1147,6 +1481,7 @@ func commit_draft() -> void:
 		return
 	_finish_edit()
 	_begin_edit()
+	var built_note := ""
 	# the run-in first: the feature is then built onto the end of it
 	if tool in [Terrain.Tool.JUMP, Terrain.Tool.LIP, Terrain.Tool.BERM, Terrain.Tool.WOOD, Terrain.Tool.FREERIDE]:
 		_build_run_in()
@@ -1176,6 +1511,8 @@ func commit_draft() -> void:
 		for item: Dictionary in items:
 			recs.append(TerrainJumps.stamp(terrain, item, _surface()))
 		terrain.editor_data["jumps"] = recs
+		if tool == Terrain.Tool.JUMP and int(_field["gap_shape"]) == 4 and items.size() >= 2:
+			_build_road(items[0], items[1])
 	elif tool == Terrain.Tool.BERM and bool(_field["bowl"]):
 		var fence := _build_line_ground(line, true)
 		if bool(_field["fence"]) and fence.size() >= 2:
@@ -1185,6 +1522,17 @@ func commit_draft() -> void:
 			features.rebuild()
 	elif tool == Terrain.Tool.BERM:
 		_build_line_ground(line, true)
+	elif tool == Terrain.Tool.ROCKS:
+		var objects: Array = terrain.editor_data.get("objects", [])
+		if objects.size() >= 150:
+			_finish_edit()
+			_message = "Placement limit reached."
+			return
+		objects.append({"kind": "garden", "style": int(_field["rock_kind"]), "points": points.duplicate(),
+			"width": float(_field["width"]), "size": float(_field["rock_size"]), "density": float(_field["rock_density"]),
+			"seed": randi() % 1000000})
+		terrain.editor_data["objects"] = objects
+		features.rebuild()
 	elif tool == Terrain.Tool.WOOD or kicker:
 		var objects: Array = terrain.editor_data.get("objects", [])
 		if objects.size() >= 150:
@@ -1198,17 +1546,39 @@ func commit_draft() -> void:
 			anchors = _kicker_anchors()
 			bank = 0.0
 			style = 0
+		elif style == 5:
+			pass                             # a teeter-totter stands on its own pivot
 		elif bool(_field["blend_ends"]):
 			_build_deck_approach(anchors[0], _flat(anchors[0] - anchors[1]).normalized())
-			_build_deck_approach(anchors[-1], _flat(anchors[-1] - anchors[-2]).normalized())
+			if style != 4:                   # a drop deck ends in a sharp edge: you drop off it
+				_build_deck_approach(anchors[-1], _flat(anchors[-1] - anchors[-2]).normalized())
 		var point_banks := _deck_banks.duplicate() if not kicker else PackedFloat32Array()
-		objects.append({"kind": "wood", "points": anchors, "width": _field["width"], "bank": bank, "point_banks": point_banks,
-			"style": style, "gap": float(_field["gap"]) * 0.01, "supports": _field["supports"]})
+		var width := float(_field["width"])
+		if style == 3:
+			width = 0.45                     # a skinny
+		if style == 5:
+			var a := anchors[0]
+			var b := anchors[anchors.size() - 1]
+			objects.append({"kind": "teeter", "points": PackedVector3Array([a, b]), "width": 0.6, "lift": float(_field["lift"])})
+		else:
+			objects.append({"kind": "wood", "points": anchors, "width": width, "bank": bank, "point_banks": point_banks,
+				"style": style, "gap": float(_field["gap"]) * 0.01, "supports": _field["supports"]})
 		terrain.editor_data["objects"] = objects
 		features.rebuild()
 	else:
 		_line_recs = []
+		var trail := tool == Terrain.Tool.PATH
+		if trail:
+			terrain.capture = {}           # (what the trail moves: so it can be taken out and relaid)
 		_build_line_ground(line, true)
+		if trail:
+			var changes: Dictionary = terrain.capture
+			terrain.capture = null
+			var settings := {}
+			for k: String in TrailRecords.DEFAULTS:
+				settings[k] = _field[k]
+			var id := TrailRecords.remember(terrain, points, settings, changes, line)
+			built_note = "Built \"%s\". The Select tool (V) picks it again: name it, set its difficulty, drag its points." % TrailRecords.get_rec(terrain, id).name
 		if tool == Terrain.Tool.LINE:
 			var recs: Array = terrain.editor_data.get("jumps", [])
 			recs.append_array(_line_recs)
@@ -1224,7 +1594,9 @@ func commit_draft() -> void:
 	_deck_banks.clear()
 	selected_point = -1
 	_finish_edit()
-	_message = "Feature built. F6 tests the run-in."
+	_message = built_note if built_note != "" else "Feature built. F6 tests the run-in."
+	if built_note != "":
+		features.rebuild()                 # (the trail's sign)
 
 
 ## The ground part of a Draw trail / Berm / Bank wall build (shared by Build and the preview,
@@ -2169,6 +2541,7 @@ func ride_from(start: Dictionary) -> void:
 
 
 func _test_ride(start: Dictionary) -> void:
+	test_count += 1
 	if not active:
 		return
 	var spawn := start_xf(terrain, start)
@@ -2265,7 +2638,12 @@ func _process(delta: float) -> void:
 				_place_object(hit, reverse)
 			elif tool == Terrain.Tool.DELETE:
 				_delete_at(hit)
-		if _moving_jump:
+			elif tool == Terrain.Tool.SELECT:
+				_finish_edit()                # (Select makes its own undo steps)
+				sel.press(hit, Input.is_key_pressed(KEY_SHIFT))
+		if tool == Terrain.Tool.SELECT:
+			sel.drag(hit)
+		elif _moving_jump:
 			_drag_jump(hit)
 		elif _lip_from != Vector3.INF:
 			_drag_lip(hit)
@@ -2279,9 +2657,11 @@ func _process(delta: float) -> void:
 				_dirty_preview = true
 		elif tool == Terrain.Tool.BLOCKS:
 			_block_stroke(reverse)
-		elif tool not in [Terrain.Tool.OBJECT, Terrain.Tool.SPAWN, Terrain.Tool.GATE, Terrain.Tool.DELETE]:
+		elif tool not in [Terrain.Tool.OBJECT, Terrain.Tool.SPAWN, Terrain.Tool.GATE, Terrain.Tool.DELETE, Terrain.Tool.ROCKS]:
 			_paint(hit, reverse, delta)
 	elif _was_painting:
+		if tool == Terrain.Tool.SELECT:
+			sel.release(_hit if _hit != null else Vector3.ZERO)
 		if _lip_from != Vector3.INF:
 			_release_lip()
 		_moving_jump = false
@@ -2289,7 +2669,7 @@ func _process(delta: float) -> void:
 	_was_painting = painting
 	_rebuild_t -= delta
 	if terrain.has_dirty() and _rebuild_t <= 0.0:
-		terrain.rebuild_dirty(1 if terrain.web_rendering else 0)
+		terrain.rebuild_dirty(1 if terrain.web_rendering else 0, 12.0)    # (smooth built ground: a few blocks a time)
 		_rebuild_t = 0.030 if terrain.web_rendering else 0.065
 	_analysis_t -= delta
 	if _dirty_preview and _analysis_t <= 0.0:
@@ -2377,6 +2757,9 @@ func _paint(hit: Vector3, reverse: bool, delta: float) -> void:
 	if tool == Terrain.Tool.PLANTS:
 		_paint_plants(hit, reverse)
 		return
+	if tool == Terrain.Tool.NATURE:
+		_naturalize(hit, reverse, delta)
+		return
 	var paint_tool := tool
 	if reverse:
 		match tool:
@@ -2398,6 +2781,78 @@ func _paint(hit: Vector3, reverse: bool, delta: float) -> void:
 			_flat_h, _field["edge"], maxf(_surface(), 0.0), reverse)
 	_last_brush = hit
 	_dirty_preview = true
+
+
+## Naturalize brush: a light roughen (small bumps and ruts) on the tread, and now and then a small
+## rock or root at the trail's sides (one "scatter" record per map). Shift wears it smooth and
+## takes the scattered pieces under the brush away.
+const SCATTER_MAX := 600
+var _nat_t := 0.0
+
+func _naturalize(hit: Vector3, reverse: bool, delta: float) -> void:
+	var power := strength * 0.25 * (FINE if Input.is_key_pressed(KEY_ALT) else 1.0)
+	terrain.apply_brush(hit, radius, power, Terrain.Tool.SMOOTH if reverse else Terrain.Tool.ROUGHEN,
+		minf(delta, 0.05), _flat_h, _field["edge"], 0.0, reverse)
+	_dirty_preview = true
+	var objects: Array = (terrain.editor_data.get("objects", []) as Array).duplicate()
+	var k := -1
+	for i in objects.size():
+		if objects[i].get("kind", "") == "scatter":
+			k = i
+	if reverse:
+		if k < 0:
+			return
+		var rec: Dictionary = (objects[k] as Dictionary).duplicate(true)
+		var pts: PackedVector3Array = rec.points
+		var kinds: PackedByteArray = rec.kinds
+		var keep := PackedVector3Array()
+		var keep_k := PackedByteArray()
+		for i in pts.size():
+			if _flat(pts[i] - hit).length() > radius:
+				keep.append(pts[i])
+				keep_k.append(kinds[i])
+		if keep.size() != pts.size():
+			rec["points"] = keep
+			rec["kinds"] = keep_k
+			objects[k] = rec
+			terrain.editor_data["objects"] = objects
+			features.rebuild()
+		return
+	_nat_t -= delta
+	if _nat_t > 0.0 or not (bool(_field["nat_rocks"]) or bool(_field["nat_roots"])):
+		return
+	_nat_t = 0.35
+	var rec: Dictionary = {"kind": "scatter", "points": PackedVector3Array(), "kinds": PackedByteArray()} if k < 0 \
+		else (objects[k] as Dictionary).duplicate(true)
+	var pts: PackedVector3Array = rec.points
+	if pts.size() >= SCATTER_MAX:
+		_message = "Naturalize: the map has as many scattered rocks and roots as it can take."
+		return
+	# the sides of the tread: where the dirt fades into the ground (or anywhere, off a trail)
+	for attempt in 6:
+		var a := randf() * TAU
+		var r := sqrt(randf()) * radius
+		var p := hit + Vector3(cos(a) * r, 0.0, sin(a) * r)
+		var idx := int(roundf(p.z + Terrain.HALF)) * Terrain.N + int(roundf(p.x + Terrain.HALF))
+		if idx < 0 or idx >= terrain.dirt.size():
+			continue
+		var d := terrain.dirt[idx]
+		if d > 0.75 and randf() < 0.8:
+			continue                          # keep the middle of the tread mostly clean
+		var root := bool(_field["nat_roots"]) and (not bool(_field["nat_rocks"]) or randf() < 0.4)
+		p.y = terrain.get_height(p.x, p.z)
+		pts.append(p)
+		(rec.kinds as PackedByteArray).append(1 if root else 0)
+		break
+	rec["points"] = pts
+	if k < 0:
+		if objects.size() >= 150:
+			return
+		objects.append(rec)
+	else:
+		objects[k] = rec
+	terrain.editor_data["objects"] = objects
+	features.rebuild()
 
 
 func _move_camera(delta: float) -> void:
@@ -2497,6 +2952,13 @@ func _draw_cursor(visible_cursor: bool) -> void:
 		visible_cursor = false               # the block outline (BlockSculpt.show_target) is the cursor
 	if tool == Terrain.Tool.DELETE and visible_cursor:
 		_draw_delete_cursor()
+		return
+	if tool == Terrain.Tool.SELECT:
+		_set_highlight({})
+		if _brush_im.get_surface_count() > 0:
+			_brush_im.clear_surfaces()
+			_cursor_point = Vector3.INF
+		sel.draw(_hit if visible_cursor else null)
 		return
 	_set_highlight({})
 	if not visible_cursor or _hit == null:

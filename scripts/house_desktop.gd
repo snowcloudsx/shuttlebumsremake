@@ -19,6 +19,7 @@ const APPS := [
 	["outfits", "Outfit Browser", "#7b4b6b", "👕"],
 	["garage", "Bike Workshop", "#d9b36a", "⚙"],
 	["maps", "Map Board", "#5a6f8a", "◈"],
+	["trails", "Trail Map", "#4f7a3a", "⌇"],
 	["multiplayer", "Ride Online", "#2f4d5c", "⇄"],
 	["profile", "Profile", "#8c4a35", "ID"],
 	["radio", "Record Player", "#a7713a", "♪"],

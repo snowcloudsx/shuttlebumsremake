@@ -56,7 +56,16 @@ func rebuild() -> void:
 				_objects.add_child(DirtShapes.from_item(terrain, item))
 			"bankfence":
 				_objects.add_child(BankWall.fence_node(item["points"]))
+			"garden":
+				_garden(item)
+			"scatter":
+				_scatter(item)
+			"teeter":
+				_teeter(item)
 		_tag(_objects, before, "objects:%d" % i)
+	var trails: Dictionary = terrain.editor_data.get(TrailRecords.KEY, {})
+	for id: String in trails:
+		_trail_sign(trails[id])
 	var spawns: Array = terrain.editor_data.get("spawns", [])
 	for i in spawns.size():
 		var before := _markers.get_child_count()
@@ -426,6 +435,265 @@ func _start_flag(spawns: Array, i: int) -> void:
 	tag.no_depth_test = true
 	tag.position = p + Vector3.UP * 1.65
 	_markers.add_child(tag)
+
+
+## A saved trail's sign at its top (name and difficulty: green circle, blue square, black diamond,
+## two black diamonds) and, for a timed trail, a finish post at the bottom. Scenery: no collision.
+func _trail_sign(rec: Dictionary) -> void:
+	var line: PackedVector3Array = rec.get("line", PackedVector3Array())
+	if line.size() < 2:
+		return
+	var w := float(rec.get("settings", {}).get("width", 4.0))
+	var a := line[0]
+	var dir := Vector3(line[1].x - a.x, 0.0, line[1].z - a.z).normalized()
+	if dir.length_squared() < 0.5:
+		return
+	var right := dir.cross(Vector3.UP).normalized()
+	var p := a + right * (w * 0.5 + 1.6) - dir * 1.0
+	p.y = terrain.get_height(p.x, p.z)
+	var root := Node3D.new()
+	root.transform = Transform3D(Basis.looking_at(dir, Vector3.UP), p)    # the board faces riders coming up to it
+	_objects.add_child(root)
+	for x: float in [-0.55, 0.55]:
+		var post := U.box(Vector3(0.1, 2.2, 0.1), _support)
+		post.position = Vector3(x, 1.1, 0.0)
+		root.add_child(post)
+	var board := U.box(Vector3(1.5, 0.95, 0.06), _pale)
+	board.position = Vector3(0.0, 1.75, 0.0)
+	root.add_child(board)
+	var diff := clampi(int(rec.get("diff", 0)), 0, 3)
+	var sym := StandardMaterial3D.new()
+	sym.albedo_color = TrailRecords.DIFF_COLORS[diff]
+	var shapes: Array = []
+	match diff:
+		0:
+			var disc := CylinderMesh.new()
+			disc.top_radius = 0.22
+			disc.bottom_radius = 0.22
+			disc.height = 0.02
+			var m := MeshInstance3D.new()
+			m.mesh = disc
+			m.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+			shapes.append(m)
+		1:
+			shapes.append(U.box(Vector3(0.38, 0.38, 0.02), sym))
+		_:
+			for k in (1 if diff == 2 else 2):
+				var d := U.box(Vector3(0.3, 0.3, 0.02), sym)
+				d.rotation = Vector3(0.0, 0.0, PI * 0.25)
+				d.position.x = 0.0 if diff == 2 else (-0.24 + 0.48 * k)
+				shapes.append(d)
+	for m: MeshInstance3D in shapes:
+		m.material_override = sym
+		m.position += Vector3(0.0, 2.0, 0.04)
+		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(m)
+	var label := Label3D.new()
+	label.text = str(rec.get("name", "Trail"))
+	label.font_size = 40
+	label.pixel_size = 0.004
+	label.outline_size = 0
+	label.modulate = Color("#2a2119")
+	label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	label.position = Vector3(0.0, 1.76, 0.04)
+	label.width = 340.0
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.visibility_range_end = 90.0
+	root.add_child(label)
+	if bool(rec.get("timed", true)):
+		var e := line[line.size() - 1]
+		var ed := Vector3(e.x - line[line.size() - 2].x, 0.0, e.z - line[line.size() - 2].z).normalized()
+		var er := ed.cross(Vector3.UP).normalized()
+		var f := e + er * (w * 0.5 + 1.2)
+		f.y = terrain.get_height(f.x, f.z)
+		var fin := Node3D.new()
+		fin.transform = Transform3D(Basis.looking_at(ed, Vector3.UP), f)
+		_objects.add_child(fin)
+		var post := U.box(Vector3(0.1, 2.0, 0.1), _support)
+		post.position = Vector3(0.0, 1.0, 0.0)
+		fin.add_child(post)
+		var chk := StandardMaterial3D.new()
+		chk.albedo_color = Color("#1b1d22")
+		var flag := U.box(Vector3(0.7, 0.4, 0.03), chk)
+		flag.position = Vector3(-0.38, 1.75, 0.0)
+		fin.add_child(flag)
+		var fl := Label3D.new()
+		fl.text = "FINISH"
+		fl.font_size = 48
+		fl.pixel_size = 0.004
+		fl.modulate = Color.WHITE
+		fl.position = Vector3(-0.38, 1.75, 0.02)
+		fl.visibility_range_end = 70.0
+		fin.add_child(fl)
+
+
+## Rock garden (style 0: rocks scattered across the line) or root section (style 1: roots lying
+## across it), from a seed so it comes out the same every time. Solid: ridden over.
+func _garden(item: Dictionary) -> void:
+	var pts: PackedVector3Array = item.get("points", PackedVector3Array())
+	if pts.size() < 2:
+		return
+	var line := Lines.spline(pts, 0.5)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(item.get("seed", 1))
+	var width := float(item.get("width", 4.0))
+	var size := float(item.get("size", 1.0))
+	var density := float(item.get("density", 1.0))
+	var body := StaticBody3D.new()
+	body.collision_layer = 1
+	body.collision_mask = 0
+	_objects.add_child(body)
+	var length := 0.0
+	for k in range(1, line.size()):
+		length += line[k - 1].distance_to(line[k])
+	if int(item.get("style", 0)) == 0:
+		body.set_meta("surface", "rock")
+		var n := clampi(roundi(length * 1.1 * density), 1, 300)
+		for i in n:
+			var at := _along(line, rng.randf() * length)
+			var p: Vector3 = at[0] + (at[1] as Vector3) * rng.randf_range(-0.5, 0.5) * width
+			_rock(body, p, size * rng.randf_range(0.2, 0.55), rng)
+	else:
+		body.set_meta("surface", "wood")
+		var s := rng.randf_range(0.4, 1.0)
+		while s < length:
+			var at := _along(line, s)
+			var side: Vector3 = (at[1] as Vector3).rotated(Vector3.UP, deg_to_rad(rng.randf_range(-28.0, 28.0)))
+			var half := width * 0.5 + rng.randf_range(0.3, 1.2)
+			var c: Vector3 = at[0] + (at[1] as Vector3) * rng.randf_range(-0.4, 0.4)
+			_root(body, c - side * half, c + side * half, size * rng.randf_range(0.07, 0.12))
+			s += rng.randf_range(1.0, 2.4) / density
+
+
+## [point, sideways] at `s` metres along a line.
+static func _along(line: PackedVector3Array, s: float) -> Array:
+	for k in range(1, line.size()):
+		var d := line[k - 1].distance_to(line[k])
+		if s <= d or k == line.size() - 1:
+			var p := line[k - 1].lerp(line[k], clampf(s / maxf(d, 0.001), 0.0, 1.0))
+			var f := Vector3(line[k].x - line[k - 1].x, 0.0, line[k].z - line[k - 1].z).normalized()
+			return [p, Vector3(-f.z, 0.0, f.x)]
+		s -= d
+	return [line[0], Vector3.RIGHT]
+
+
+## A half-buried rock: a lumpy low shape, collided as a sphere sunk into the ground.
+func _rock(body: StaticBody3D, p: Vector3, r: float, rng: RandomNumberGenerator) -> void:
+	p.y = terrain.get_height(p.x, p.z)
+	var mesh := SphereMesh.new()
+	mesh.radius = r
+	mesh.height = r * 1.3
+	mesh.radial_segments = 7
+	mesh.rings = 4
+	var m := MeshInstance3D.new()
+	m.mesh = mesh
+	m.material_override = _stone
+	m.rotation = Vector3(rng.randf_range(-0.3, 0.3), rng.randf() * TAU, rng.randf_range(-0.3, 0.3))
+	m.scale = Vector3(rng.randf_range(0.8, 1.3), 1.0, rng.randf_range(0.8, 1.3))
+	m.position = p + Vector3.UP * (r * 0.05)
+	body.add_child(m)
+	var shape := SphereShape3D.new()
+	shape.radius = r * 0.85
+	_collision(body, shape, p - Vector3.UP * r * 0.35)
+
+
+## A root lying across the trail, its middle a little proud of the ground.
+func _root(body: StaticBody3D, a: Vector3, b: Vector3, r: float) -> void:
+	var steps := 4
+	var prev := Vector3.INF
+	for k in steps + 1:
+		var p := a.lerp(b, float(k) / steps)
+		p.y = terrain.get_height(p.x, p.z) + r * 0.35
+		if prev != Vector3.INF:
+			_beam(body, prev, p, r * 2.0, _support)
+			var cap := CapsuleShape3D.new()
+			cap.radius = r
+			cap.height = prev.distance_to(p) + r * 2.0
+			var node := CollisionShape3D.new()
+			node.shape = cap
+			body.add_child(node)
+			U.place(node, prev, p)
+		prev = p
+
+
+## Naturalize: the small rocks and roots it scattered (kinds: 0 rock, 1 root).
+func _scatter(item: Dictionary) -> void:
+	var pts: PackedVector3Array = item.get("points", PackedVector3Array())
+	var kinds: PackedByteArray = item.get("kinds", PackedByteArray())
+	var body := StaticBody3D.new()
+	body.collision_layer = 1
+	body.collision_mask = 0
+	body.set_meta("surface", "rock")
+	_objects.add_child(body)
+	for i in pts.size():
+		var rng := RandomNumberGenerator.new()
+		rng.seed = hash(Vector2i(roundi(pts[i].x * 10.0), roundi(pts[i].z * 10.0)))
+		if i < kinds.size() and kinds[i] == 1:
+			var side := Vector3.RIGHT.rotated(Vector3.UP, rng.randf() * TAU) * rng.randf_range(0.6, 1.3)
+			_root(body, pts[i] - side, pts[i] + side, rng.randf_range(0.05, 0.08))
+		else:
+			_rock(body, pts[i], rng.randf_range(0.12, 0.3), rng)
+
+
+## Teeter-totter: a plank on a pivot. It tips the way the rider's weight is (TeeterBody).
+func _teeter(item: Dictionary) -> void:
+	var pts: PackedVector3Array = item.get("points", PackedVector3Array())
+	if pts.size() < 2:
+		return
+	var a := pts[0]
+	var b := pts[pts.size() - 1]
+	var mid := (a + b) * 0.5
+	var lift := float(item.get("lift", 0.6))
+	mid.y = terrain.get_height(mid.x, mid.z) + lift
+	var f := Vector3(b.x - a.x, 0.0, b.z - a.z)
+	var half := f.length() * 0.5
+	if half < 1.0:
+		return
+	f = f.normalized()
+	var stand := Node3D.new()
+	_objects.add_child(stand)
+	var g := Vector3(mid.x, terrain.get_height(mid.x, mid.z), mid.z)
+	var side := Vector3(-f.z, 0.0, f.x)
+	for s: float in [-0.45, 0.45]:
+		_beam(stand, g + side * s, mid + side * s - Vector3.UP * 0.08, 0.14, _support)
+	var plank := TeeterBody.new()
+	plank.collision_layer = 1
+	plank.collision_mask = 0
+	plank.set_meta("surface", "wood")
+	plank.pivot = Transform3D(Basis.looking_at(f, Vector3.UP), mid)
+	plank.half = half
+	plank.max_tilt = atan2(lift - 0.05, half)
+	plank.transform = plank.pivot.rotated_local(Vector3.RIGHT, plank.max_tilt)
+	var width := float(item.get("width", 0.6))
+	var board := U.box(Vector3(width, 0.1, half * 2.0), _wood)
+	plank.add_child(board)
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(width, 0.1, half * 2.0)
+	_collision(plank, shape, Vector3.ZERO)
+	_objects.add_child(plank)
+
+
+class TeeterBody extends AnimatableBody3D:
+	var pivot: Transform3D
+	var half := 3.0
+	var max_tilt := 0.2
+	var tilt := 0.0
+
+	func _ready() -> void:
+		tilt = max_tilt
+		sync_to_physics = true
+
+	func _physics_process(delta: float) -> void:
+		var scene := get_tree().current_scene
+		var bike: Node3D = scene.get("bike") as Node3D if scene else null
+		var goal := tilt
+		if bike and is_instance_valid(bike):
+			var local := pivot.affine_inverse() * bike.global_position
+			# on the plank: its far end goes down once the rider is past the pivot
+			if absf(local.x) < 1.2 and absf(local.z) < half + 0.3 and local.y > -0.6 and local.y < 2.0:
+				goal = max_tilt if local.z > 0.0 else -max_tilt
+		tilt = move_toward(tilt, goal, delta * 1.6)
+		transform = pivot.rotated_local(Vector3.RIGHT, tilt)
 
 
 func _marker(parent: Node3D, p: Vector3) -> void:

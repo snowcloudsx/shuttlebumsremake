@@ -45,6 +45,8 @@ var _status: Label
 var _search: LineEdit
 var _code_edit: LineEdit
 var _name_edit: LineEdit
+var _desc_edit: LineEdit                # map description (optional)
+var _diff_pick: OptionButton            # map difficulty (none, green .. double black)
 var _tab_buttons := {}
 var _sort_option: OptionButton
 var _share_row: HBoxContainer
@@ -280,6 +282,24 @@ func _item_card(it: Dictionary) -> Control:
 		meta.add_child(UiStyle.label("by %s" % it.author, 15, UiStyle.DIM))
 	meta.add_child(Icons.stats([["heart", str(int(it.likes))], ["download", str(int(it.downloads))],
 		["", "code %s" % it.code]], 14, UiStyle.DIM))
+	var diff := int(it.get("difficulty", -1))
+	if diff >= 0 or str(it.get("description", "")) != "":
+		var line := HBoxContainer.new()
+		line.add_theme_constant_override("separation", 8)
+		if diff >= 0:
+			var chip := UiStyle.label(["● GREEN", "■ BLUE", "◆ BLACK", "◆◆ DOUBLE BLACK"][clampi(diff, 0, 3)], 13,
+				TrailRecords.DIFF_COLORS[diff] if diff < 2 else Color(0.85, 0.85, 0.85))
+			chip.add_theme_font_override("font", UiStyle.bold_font())
+			line.add_child(chip)
+		var desc := UiStyle.label(str(it.get("description", "")), 14, UiStyle.TEXT)
+		desc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		desc.clip_text = true
+		desc.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		desc.tooltip_text = desc.text
+		line.add_child(desc)
+		body.add_child(line)
+	if it.get("remix_of") != null and str(it.get("remix_name", "")) != "":
+		body.add_child(UiStyle.label("Remix of “%s” by %s" % [it.remix_name, it.get("remix_author", "?")], 13, UiStyle.DIM))
 	var acts := HBoxContainer.new()
 	acts.add_theme_constant_override("separation", 6)
 	body.add_child(acts)
@@ -287,6 +307,11 @@ func _item_card(it: Dictionary) -> Control:
 	ride.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ride.pressed.connect(func() -> void: _download(int(it.id), str(it.name)))
 	acts.add_child(ride)
+	if it.kind == "map":
+		var remix := _button("Remix")
+		remix.tooltip_text = "Make it your own: it opens in the Workshop as a new project. Sharing it credits %s." % it.author
+		remix.pressed.connect(func() -> void: _remix(int(it.id), str(it.name)))
+		acts.add_child(remix)
 	var like := _button("")
 	Icons.on_button(like, "heart", 16)
 	like.tooltip_text = "Like"
@@ -398,6 +423,16 @@ func _load_thumb(id: int, target: TextureRect) -> void:
 		target.texture = _thumbs[id]
 
 
+var _remix_next := false
+
+
+## Remix: download a map as a project of your own and open the Workshop on it.
+func _remix(id: int, item_name: String) -> void:
+	_remix_next = true
+	await _download(id, item_name)
+	_remix_next = false
+
+
 func _download(id: int, item_name: String) -> void:
 	_set_status("Downloading “%s”…" % item_name)
 	var r := await _request(HTTPClient.METHOD_GET, "/api/items/%d" % id)
@@ -449,12 +484,31 @@ func _apply_item(it: Dictionary) -> void:
 			_set_status("That map could not be read.")
 			return
 		_backup_current_map()
+		# it comes in as a new Workshop project on its own world: your maps stay as they are
+		var tmp := "user://share_in.bin"
+		var t := FileAccess.open(tmp, FileAccess.WRITE)
+		t.store_buffer(bytes)
+		t.close()
+		var st := Terrain.style_of_file(tmp)
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp))
+		if st != Terrain.saved_style():
+			Terrain.switch_style(st)
+		Projects.create(str(it.get("name", "Community map")), "")
+		# where it came from: sharing it (changed or not) credits the original as a remix
+		Projects._set_field(st, Projects.active_id(st), "origin",
+			{"id": int(it.get("id", 0)), "name": str(it.get("name", "")), "author": str(it.get("author", ""))})
+		if _remix_next:
+			_remix_next = false
+			if CoEdit.instance:
+				CoEdit.instance.resume = true          # straight into the Workshop on it
+				CoEdit.instance.resume_at = Vector3(Terrain.SPAWN.x, 0.0, Terrain.SPAWN.y)
+				CoEdit.instance.resume_dir = Vector3.FORWARD
 		var f := FileAccess.open(Terrain.SAVE_PATH, FileAccess.WRITE)
 		f.store_buffer(bytes)
 		f.close()
 		# its leaderboard: this exact version of the map
 		Race.remember_map(int(it.get("id", 0)), str(it.get("name", "")), "", int(it.get("version", 1)))
-		_set_status("Loading “%s”… (your old map is saved in Maps backup)" % it.get("name", "map"))
+		_set_status("Loading “%s”… (it's a new Workshop project: your own maps are in MAP > Projects)" % it.get("name", "map"))
 		hide()
 		map_loading.emit()
 
@@ -540,7 +594,12 @@ func _share() -> void:
 	if item_name == "":
 		item_name = "My trails" if kind == "map" else str(GarageLook.export_outfit().name)
 	_set_status("Uploading…")
-	var body := {"kind": kind, "name": item_name, "data": Marshalls.raw_to_base64(data)}
+	var body := {"kind": kind, "name": item_name, "data": Marshalls.raw_to_base64(data),
+		"description": _desc_edit.text.strip_edges(), "difficulty": _diff_pick.selected - 1}
+	# a map that started as someone else's download is published as a remix of it (credit to them)
+	var origin: Dictionary = Projects.active(Terrain.saved_style()).get("origin", {})
+	if int(origin.get("id", 0)) > 0:
+		body["remix_of"] = int(origin.id)
 	if not (cur[1] as PackedByteArray).is_empty():
 		body["thumb"] = Marshalls.raw_to_base64(cur[1])
 	var r := await _request(HTTPClient.METHOD_POST, "/api/items", body)
@@ -553,6 +612,7 @@ func _share() -> void:
 		Race.remember_map(int(r[2].get("id", 0)), item_name, Race.signature(terrain), int(r[2].get("version", 1)))
 	DisplayServer.clipboard_set(code)
 	_name_edit.text = ""
+	_desc_edit.text = ""
 	await _refresh()
 	_set_status("Shared! Code %s (copied). Change or delete it any time under My maps." % code)
 
@@ -1284,6 +1344,17 @@ func _build() -> void:
 	_name_edit.max_length = 40
 	_name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_share_row.add_child(_name_edit)
+	_desc_edit = LineEdit.new()
+	_desc_edit.max_length = 300
+	_desc_edit.placeholder_text = "Description (optional)"
+	_desc_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_desc_edit.size_flags_stretch_ratio = 1.6
+	_share_row.add_child(_desc_edit)
+	_diff_pick = OptionButton.new()
+	for d in ["No difficulty", "Green", "Blue", "Black", "Double black"]:
+		_diff_pick.add_item(d)
+	_diff_pick.tooltip_text = "How hard your map rides"
+	_share_row.add_child(_diff_pick)
 	var share_b := _button("Share mine")
 	share_b.pressed.connect(_share)
 	_share_row.add_child(share_b)

@@ -26,13 +26,6 @@
   `assets/goggles/goggles.glb`; frame flattened and scaled to the rider's face, strap stretched
   round the helmet, recoloured from the Garage.
 
-- **"3D掃描習作：丹鳳山三連坡全段"** (3D scan practice: Danfeng Mountain triple slope, full section) by
-  [中國科大數媒系─表演捕捉與動畫科技研究室 (CuteDmd-MocapLab)](https://sketchfab.com/CuteDmd-MocapLab), from
-  [Sketchfab](https://sketchfab.com/3d-models/3d-7ee491ac986c4d52a78353e3cdbff164),
-  licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-  Changes: turned upright and centred, nodes renamed and given collision, and set in a 400 m square of
-  generated hills that continue its slope (`tools/convert_scan_map.py`, `assets/maps/danfeng/`, 2026-12-19).
-
 ## Audio
 
 - **Background music** (`assets/audio/loam bg music.mp3`) by **cobbomusic**, made for Loam

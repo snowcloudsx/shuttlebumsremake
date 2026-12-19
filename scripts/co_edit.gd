@@ -62,6 +62,7 @@ var _rebuild_t := 0.0
 var _next_id := 1
 var _ui: PanelContainer
 var _ui_box: VBoxContainer
+var panel_open := false                # the Workshop's MAP ▾ > Build together… opened the panel
 var _code_edit: LineEdit
 var _markers: Node3D
 
@@ -226,7 +227,8 @@ func _server_url() -> String:
 
 func _process(delta: float) -> void:
 	var editing := is_instance_valid(build) and build.active
-	_ui.visible = editing
+	# (out of the way until asked for: Workshop MAP ▾ > Build together…; always up in a session)
+	_ui.visible = editing and (panel_open or state != State.OFF or guest)
 	_markers.visible = editing
 	if _ws == null:
 		return
@@ -637,7 +639,19 @@ func _refresh_ui() -> void:
 		_ui_box.remove_child(c)
 		c.queue_free()
 	_code_edit = null
-	_ui_box.add_child(UiStyle.label("BUILD TOGETHER", 15, Color("#f08a3c")))
+	var top := HBoxContainer.new()
+	var title := UiStyle.label("BUILD TOGETHER", 15, Color("#f08a3c"))
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(title)
+	if state == State.OFF and not guest:
+		var x := Button.new()
+		x.text = "×"
+		x.flat = true
+		x.focus_mode = Control.FOCUS_NONE
+		x.tooltip_text = "Close (MAP ▾ > Build together… opens it again)"
+		x.pressed.connect(func() -> void: panel_open = false)
+		top.add_child(x)
+	_ui_box.add_child(top)
 	if state == State.OFF:
 		if guest:
 			_note("You left session %s. You're on the shared map." % code)

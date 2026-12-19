@@ -28,8 +28,8 @@ API (JSON; CORS is open so the web build can call it):
     GET  /api/items/<id>            full item with its data payload (counts a download)
     GET  /api/items/<id>/thumb      PNG thumbnail
     GET  /api/code/<CODE>           same as /api/items/<id>, looked up by share code
-    POST /api/items                 (auth) {kind, name, data, thumb?} -> {id, code, version}
-    POST /api/items/<id>/update     (auth, owner) {name?, data?, thumb?} -> {id, code, version}
+    POST /api/items                 (auth) {kind, name, data, thumb?, description?, difficulty?, remix_of?} -> {id, code, version}
+    POST /api/items/<id>/update     (auth, owner) {name?, data?, thumb?, description?, difficulty?} -> {id, code, version}
                                     new data bumps the version and clears the map's leaderboard
     POST /api/items/<id>/delete     (auth, owner)
     POST /api/items/<id>/like
@@ -45,7 +45,8 @@ API (JSON; CORS is open so the web build can call it):
     POST /api/friends/request {name}   (accepts if they already asked you)
     POST /api/friends/accept  {name}
     POST /api/friends/remove  {name}   unfriend, decline or cancel
-  time trials on community maps (one best time per account per map; track = map-<item id>):
+  time trials on community maps (one best time per account per track; track = map-<item id>, or
+  map-<item id>-t-<trail id> for one of the map's saved trails):
     GET  /api/times?track=<id>&limit=20      {times: [{id, rank, name, ms, splits, created}], total, version}
     GET  /api/times/<id>/ghost               the run's ghost (binary, see GHOST_MAGIC)
     POST /api/times  (auth) {track, version, ms, splits, ghost}  -> {id, rank, total, best, improved}
@@ -206,7 +207,13 @@ def init_db(path: str) -> None:
     for table, col, decl in (("items", "owner", "INTEGER"), ("items", "version", "INTEGER NOT NULL DEFAULT 1"),
                              ("items", "updated", "REAL"), ("times", "user", "INTEGER"),
                              ("users", "riding", "TEXT"),    # riding: set by mp_server.py while connected
-                             ("users", "admin", "INTEGER NOT NULL DEFAULT 0")):  # moderator: may delete / hide anything
+                             ("users", "admin", "INTEGER NOT NULL DEFAULT 0"),  # moderator: may delete / hide anything
+                             # maps (2026-12-19): a description, a difficulty (-1 none, 0 green .. 3 double black)
+                             # and the map it was remixed from (its id, name and maker, kept if it's deleted)
+                             ("items", "description", "TEXT NOT NULL DEFAULT ''"),
+                             ("items", "difficulty", "INTEGER NOT NULL DEFAULT -1"),
+                             ("items", "remix_of", "INTEGER"), ("items", "remix_name", "TEXT"),
+                             ("items", "remix_author", "TEXT")):
         have = [r["name"] for r in _db.execute("PRAGMA table_info(%s)" % table)]
         if col not in have:
             _db.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, col, decl))
@@ -316,7 +323,19 @@ def summary(row: sqlite3.Row) -> dict:
             "author": row["author"], "created": row["created"], "downloads": row["downloads"],
             "likes": row["likes"], "size": len(row["data"]), "has_thumb": row["thumb"] is not None,
             "owned": row["owner"] is not None, "owner": row["owner"], "version": row["version"],
-            "updated": row["updated"]}
+            "updated": row["updated"], "description": row["description"] or "",
+            "difficulty": row["difficulty"] if row["difficulty"] is not None else -1,
+            "remix_of": row["remix_of"], "remix_name": row["remix_name"], "remix_author": row["remix_author"]}
+
+
+def map_meta(body: dict, old=None) -> tuple:
+    """Description and difficulty from an upload / update body (an update keeps what it leaves out)."""
+    desc = clean_text(body.get("description"), 300, "") if "description" in body else (old["description"] if old else "")
+    try:
+        diff = int(body.get("difficulty", old["difficulty"] if old else -1))
+    except (TypeError, ValueError):
+        diff = -1
+    return desc, max(-1, min(3, diff))
 
 
 def check_ghost(ghost: bytes, ms: int) -> str:
@@ -335,7 +354,8 @@ def check_ghost(ghost: bytes, ms: int) -> str:
 
 def track_item(track: str):
     """The map item a track id names (None when unknown or hidden). Call under _db_lock."""
-    m = re.fullmatch(r"map-(\d{1,9})", track)
+    # a map's own race track, or one of its saved trails: map-<id>-t-<trail id>
+    m = re.fullmatch(r"map-(\d{1,9})(?:-t-[a-z0-9]{1,12})?", track)
     if not m:
         return None
     return _db.execute("SELECT id, version FROM items WHERE id = ? AND kind = 'map' AND hidden = 0",
@@ -644,6 +664,17 @@ class Handler(BaseHTTPRequestHandler):
         if thumb is not None and (len(thumb) > MAX_THUMB or not thumb.startswith(PNG_MAGIC)):
             thumb = None
         name = clean_text(body.get("name"), 40, "Untitled")
+        desc, diff = map_meta(body)
+        remix = (None, None, None)
+        try:
+            parent_id = int(body.get("remix_of") or 0)
+        except (TypeError, ValueError):
+            parent_id = 0
+        if parent_id > 0 and kind == "map":
+            with _db_lock:
+                parent = _db.execute("SELECT id, name, author FROM items WHERE id = ? AND kind = 'map'", (parent_id,)).fetchone()
+            if parent is not None:
+                remix = (parent["id"], parent["name"], parent["author"])
         check = nsfw_check.verdict(item_pictures(kind, data, thumb))
         if check == "block":
             return self.error(422, NUDE_REFUSED)
@@ -654,9 +685,10 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     cur = _db.execute(
                         "INSERT INTO items (code, kind, name, author, data, thumb, created, ip, owner, version, "
-                        "hidden, reports) VALUES (?,?,?,?,?,?,?,?,?,1,?,?)",
+                        "hidden, reports, description, difficulty, remix_of, remix_name, remix_author) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,?)",
                         (code, kind, name, u["name"] if u else clean_text(body.get("author"), 24, "anonymous"),
-                         data, thumb, time.time(), ip, u["id"] if u else None, held, held))
+                         data, thumb, time.time(), ip, u["id"] if u else None, held, held, desc, diff) + remix)
                     _db.commit()
                     return self.reply(201, {"id": cur.lastrowid, "code": code, "version": 1})
                 except sqlite3.IntegrityError:
@@ -875,7 +907,7 @@ class Handler(BaseHTTPRequestHandler):
         if action == "delete":
             with _db_lock:
                 _db.execute("DELETE FROM items WHERE id = ?", (item_id,))
-                _db.execute("DELETE FROM times WHERE track = ?", ("map-%d" % item_id,))
+                _db.execute("DELETE FROM times WHERE track = ? OR track LIKE ?", ("map-%d" % item_id, "map-%d-t-%%" % item_id))
                 _db.execute("DELETE FROM votes WHERE item = ?", (item_id,))
                 _db.commit()
             return self.reply(200, {"ok": True})
@@ -885,6 +917,7 @@ class Handler(BaseHTTPRequestHandler):
         if err:
             return self.error(413 if err == "too large" else 400, err)
         name = clean_text(body.get("name"), 40, row["name"]) if "name" in body else row["name"]
+        desc, diff = map_meta(body, row)
         data = row["data"]
         thumb = row["thumb"]
         version = row["version"]
@@ -908,11 +941,11 @@ class Handler(BaseHTTPRequestHandler):
             held = 1 if check == "review" and not admin else 0
         with _db_lock:
             _db.execute("UPDATE items SET name = ?, data = ?, thumb = ?, version = ?, updated = ?, "
-                        "hidden = MAX(hidden, ?), reports = reports + ? WHERE id = ?",
-                        (name, data, thumb, version, time.time(), held, held, item_id))
+                        "hidden = MAX(hidden, ?), reports = reports + ?, description = ?, difficulty = ? WHERE id = ?",
+                        (name, data, thumb, version, time.time(), held, held, desc, diff, item_id))
             if version != row["version"]:
                 # a different map now: old times and ghosts no longer fit it
-                _db.execute("DELETE FROM times WHERE track = ?", ("map-%d" % item_id,))
+                _db.execute("DELETE FROM times WHERE track = ? OR track LIKE ?", ("map-%d" % item_id, "map-%d-t-%%" % item_id))
             _db.commit()
         self.reply(200, {"id": item_id, "code": row["code"], "version": version})
 
@@ -1029,7 +1062,7 @@ class Handler(BaseHTTPRequestHandler):
         with _db_lock:
             _db.execute(sql, (item_id,))
             if action == "delete":
-                _db.execute("DELETE FROM times WHERE track = ?", ("map-%d" % item_id,))
+                _db.execute("DELETE FROM times WHERE track = ? OR track LIKE ?", ("map-%d" % item_id, "map-%d-t-%%" % item_id))
             _db.commit()
         self.reply(200, {"ok": True})
 

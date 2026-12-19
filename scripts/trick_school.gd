@@ -36,8 +36,6 @@ static func lessons() -> Array:
 		["air", "Get some air", "Hit a jump (or pop off a bump) and land it with 0.6 s of air or more.", "air"],
 		["whip", "Whip", "Lay the bike over in the air, then bring it back straight before you land.", "WHIP"],
 		["flat", "Flat whip", "Lay it over 65° or more: a FLAT or PANCAKE WHIP.", "FLAT WHIP|PANCAKE WHIP"],
-		["table", "Tabletop", "Lay the bike flat but keep it pointing where you're flying.", "TABLETOP|FULL TABLE"],
-		["turndown", "Turndown", "Lay it over with the bars turned down toward the ground.", "TURNDOWN"],
 		["scrub", "Scrub", "Soak up the lip and lay the bike over, so you fly out low and fast.", "SCRUB"],
 		["spin", "360", "Spin all the way round in one jump.", "360|720|1080"],
 		["back", "Backflip", "Flip all the way round backwards.", "BACKFLIP"],

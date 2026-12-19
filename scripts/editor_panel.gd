@@ -48,19 +48,36 @@ const ITEMS := [
 	["", "Delete objects", T.DELETE],
 	["", "Jump line", T.LINE],
 	["", "Plants", T.PLANTS],
+	["V", "Select", T.SELECT],
+	["", "Naturalize", T.NATURE],
+	["", "Rock garden", T.ROCKS],
+	["", "Roots", T.ROCKS],
+	["", "Tabletop", T.JUMP],
+	["", "Step-up", T.JUMP],
+	["", "Step-down", T.JUMP],
+	["", "Road gap", T.JUMP],
+	["", "Skinny", T.WOOD],
+	["", "Drop deck", T.WOOD],
+	["", "Teeter-totter", T.WOOD],
+	["", "Wallride", T.WOOD],
+	["", "Ladder bridge", T.WOOD],
 ]
 ## Freeride item captions -> FreerideShapes.Shape (ITEMS share the FREERIDE tool).
 const FREERIDE_ITEMS := {"Spine": 0, "Chute": 1, "Drop": 2, "Bench": 3, "Hip": 4}
 ## The tool list in groups (ITEMS indices): what each tool is for reads at a glance.
 const GROUPS := [
-	["GROUND", [0, 1, 2, 6, 9, 10]],
-	["TRAILS & JUMPS", [3, 28, 4, 5, 21, 13, 14, 15, 12]],
-	["FREERIDE", [22, 23, 24, 25, 26]],
+	["GROUND", [0, 1, 2, 6, 9, 10, 31]],
+	["TRAILS & JUMPS", [3, 28, 4, 5, 21, 13, 34, 35, 36, 37, 14, 15, 32, 33]],
+	["FREERIDE", [22, 23, 24, 25, 26, 12, 38, 39, 40, 41, 42]],
 	["PAINT", [7, 8, 16]],
 	["OBJECTS & RIDING", [11, 29, 27, 17, 18, 19, 20]],
 ]
+const SELECT_ITEM := 30                 # Select: beside the search box, whichever group is open
 const ITEM_KEYS := {KEY_1: 0, KEY_2: 1, KEY_3: 2, KEY_4: 3, KEY_5: 4, KEY_6: 5, KEY_7: 6,
-	KEY_8: 7, KEY_9: 8, KEY_0: 9, KEY_R: 10, KEY_I: 11, KEY_N: 12}
+	KEY_8: 7, KEY_9: 8, KEY_0: 9, KEY_R: 10, KEY_I: 11, KEY_N: 12, KEY_V: 30}
+## Gap jump items -> its shape (BuildMode "gap_shape"); North Shore items -> its style.
+const GAP_ITEMS := {"Gap jump": 0, "Tabletop": 1, "Step-up": 2, "Step-down": 3, "Road gap": 4}
+const WOOD_ITEMS := {"North Shore": 0, "Ladder bridge": 1, "Wallride": 2, "Skinny": 3, "Drop deck": 4, "Teeter-totter": 5}
 ## Tools that are one list entry with a mode row (Raise / lower; Flatten: level / slope).
 const ALIASES := {T.LOWER: T.RAISE, T.TRAIL: T.FLATTEN}
 
@@ -101,11 +118,22 @@ const NUMBERS := {
 	"line_gap": ["Gap", 2.0, 16.0, 0.5, "%.1f m"],
 	"hip_angle": ["Turn", -90.0, 90.0, 5.0, "%.0f°"],
 	"hip_gap": ["Gap", 2.0, 20.0, 0.5, "%.1f m"],
+	"tr_width": ["Width", 1.0, 14.0, 0.25, "%.2f m"],
+	"tr_berm": ["Berms", 0.0, 4.0, 0.1, "%.1f m"],
+	"tr_roller_h": ["Rollers", 0.0, 2.5, 0.1, "%.1f m"],
+	"tr_roller_gap": ["Roller spacing", 3.0, 16.0, 0.5, "%.1f m"],
+	"rock_size": ["Rock size", 0.3, 3.0, 0.1, "%.1f×"],
+	"rock_density": ["How many", 0.25, 3.0, 0.25, "%.2f×"],
+	"fit_speed": ["Ride-in speed", 0.0, 90.0, 1.0, "%.0f km/h"],
 }
 const PICKS := {
 	"surface": ["Surface", ["packed sand", "packed dirt", "loose dirt", "grass", "keep"]],
 	"kicker": ["Material", ["dirt", "wood"]],
-	"wood_style": ["Style", ["deck", "ladder", "wall ride"]],
+	"wood_style": ["Style", ["deck", "ladder bridge", "wall ride", "skinny", "drop deck", "teeter-totter"]],
+	"tr_surface": ["Surface", ["packed sand", "packed dirt", "loose dirt", "grass", "keep"]],
+	"tr_diff": ["Difficulty", ["green", "blue", "black", "double black"]],
+	"rock_kind": ["Kind", ["rock garden", "roots"]],
+	"gap_shape": ["Shape", ["gap", "tabletop", "step-up", "step-down", "road gap"]],
 	"prop_type": ["Object", ["boulder", "pine", "log", "marker", "picnic table", "rope line", "white post", "fallen trunk", "limestone rocks", "tall pine", "juniper", "granite rollover", "granite drop"]],
 	"plant": ["Grow", ["mixed", "bushes", "little pines", "grass", "none"]],
 	"gate": ["Gate", ["start", "checkpoint", "finish"]],
@@ -116,13 +144,16 @@ const CHECKS := {
 	"supports": "Supports", "blend_ends": "Blend ends",
 	"show_profile": "Profile", "show_grade": "Grade colours", "contours": "Contours", "lip_drag": "Draw by dragging", "fence": "Wall + fence", "drop_landing": "Landing ramp",
 	"polish": "Polish", "dress": "Ropes + props",
+	"tr_polish": "Polish", "tr_timed": "Timed (start + finish)", "nat_rocks": "Rocks", "nat_roots": "Roots",
 }
 const EDGES := [0.9, 0.55, 0.2]
 const EDGE_NAMES := ["soft", "medium", "hard"]
-const ROW_ORDER := ["lip_drag", "plant", "line_jumps", "block_mode", "block_brush", "block_h", "block_smooth", "radius", "strength", "mode", "edge", "surface", "kicker", "width", "depth",
+const ROW_ORDER := ["tr_diff", "tr_width", "tr_berm", "tr_roller_h", "tr_roller_gap", "tr_surface", "tr_polish", "tr_timed",
+	"rock_kind", "gap_shape", "lip_drag", "plant", "line_jumps", "block_mode", "block_brush", "block_h", "block_smooth", "radius", "strength", "mode", "edge", "surface", "kicker", "width", "depth",
 	"smoothing", "max_grade", "berm", "roller_h", "roller_gap", "polish", "dress", "wall", "fence", "fr_h", "fr_depth", "fr_top", "fr_side", "drop_landing", "rise", "lip_angle", "line_gap", "side", "hip_angle", "hip_gap", "top", "cut", "lift", "bank",
 	"gap", "wood_style", "supports", "blend_ends", "prop_type", "scale", "rotation",
-	"point_lift", "point_bank", "run_len", "run_in", "gate", "gate_width", "show_profile", "show_grade", "contours"]
+	"point_lift", "point_bank", "run_len", "fit_speed", "run_in", "gate", "gate_width", "nat_rocks", "nat_roots", "rock_size", "rock_density",
+	"show_profile", "show_grade", "contours"]
 
 class Profile extends Control:
 	var analysis: Dictionary = {}
@@ -177,7 +208,11 @@ var _trace_clear: Button
 var _spawn: Button
 var _flags_box: VBoxContainer         # Start flags tool: every flag with Ride / Delete
 var _flags_sig := ""
+var _select_box: VBoxContainer         # Select tool: turn / mirror / copy / paste / delete, a trail's name
+var _select_sig := ""
 var _camera: Button
+var _map_button: Button
+var _search: LineEdit
 var _banner: PanelContainer
 var _banner_key: Label
 var _hint: Label
@@ -230,11 +265,20 @@ func _build_tool_panel() -> void:
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 6)
 	bar_col.add_child(top)
+	var title_col := VBoxContainer.new()
+	title_col.add_theme_constant_override("separation", -4)
+	title_col.alignment = BoxContainer.ALIGNMENT_CENTER
+	top.add_child(title_col)
 	var title := _label("WORKSHOP", 30, TEXT)
 	title.add_theme_font_override("font", UiStyle.heavy_font())
 	title.add_theme_constant_override("line_spacing", -6)
 	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	top.add_child(title)
+	title_col.add_child(title)
+	# the open project (MAP ▾ > Projects)
+	var project := str(Projects.active(Terrain.saved_style()).get("name", ""))
+	var project_label := _label(project.left(25) + "…" if project.length() > 26 else project, 12, DIM)
+	project_label.visible = project != ""
+	title_col.add_child(project_label)
 	var title_gap := Control.new()
 	title_gap.custom_minimum_size.x = 14
 	top.add_child(title_gap)
@@ -250,11 +294,36 @@ func _build_tool_panel() -> void:
 	_redo = _pill_button(top, "REDO", 17, editor.redo_edit)
 	_camera = _pill_button(top, "CAMERA", 17, editor.switch_camera)
 	_pill_button(top, "SAVE", 17, editor.save_now)
+	_map_button = _pill_button(top, "MAP ▾", 17, _open_map_menu)
+	_map_button.tooltip_text = "This map: projects, snapshots, building together, reset"
 	_strip = HFlowContainer.new()
 	_strip.add_theme_constant_override("h_separation", 6)
 	_strip.add_theme_constant_override("v_separation", 6)
 	bar_col.add_child(_strip)
+	_search = LineEdit.new()
+	_search.placeholder_text = "Find a tool…"
+	_search.custom_minimum_size = Vector2(150, 30)
+	_search.add_theme_font_size_override("font_size", 15)
+	_search.clear_button_enabled = true
+	_search.tooltip_text = "Type what you want to build (/ or Ctrl F). Enter picks the first match."
+	_search.text_changed.connect(func(_t: String) -> void: sync())
+	_search.text_submitted.connect(func(_t: String) -> void:
+		var hits := _search_hits()
+		_search.text = ""
+		_search.release_focus()
+		if not hits.is_empty():
+			select_item(hits[0])
+		else:
+			sync())
+	_search.gui_input.connect(func(e: InputEvent) -> void:
+		if e is InputEventKey and e.pressed and (e as InputEventKey).keycode == KEY_ESCAPE:
+			_search.text = ""
+			_search.release_focus()
+			sync()
+			_search.accept_event())
+	_strip.add_child(_search)
 	_item_buttons.resize(ITEMS.size())
+	_add_item(_strip, SELECT_ITEM)
 	for group: Array in GROUPS:
 		for i: int in group[1]:
 			_add_item(_strip, i)
@@ -305,6 +374,9 @@ func _build_tool_panel() -> void:
 	_flags_box = VBoxContainer.new()
 	_flags_box.add_theme_constant_override("separation", 4)
 	col.add_child(_flags_box)
+	_select_box = VBoxContainer.new()
+	_select_box.add_theme_constant_override("separation", 6)
+	col.add_child(_select_box)
 	_draft_note = _label("", 12, DIM)
 	var note_box := MarginContainer.new()
 	note_box.add_theme_constant_override("margin_top", 6)
@@ -336,8 +408,6 @@ func _build_tool_panel() -> void:
 	var map_row := HBoxContainer.new()
 	map_row.add_theme_constant_override("separation", 6)
 	acol.add_child(map_row)
-	var reset := _small(map_row, "RESET MAP…", _confirm_reset)
-	_paint_button(reset, UiStyle.BTN_DARK, UiStyle.CREAM)
 	var back := _pill_button(map_row, "BACK TO RIDE", 20, editor.exit)
 	back.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_paint_button(back, ORANGE, Color.WHITE)
@@ -365,12 +435,71 @@ func _layout() -> void:
 
 
 ## The category tabs: show that group's tools (and pick the one last used there).
+## Everyday words for each tool, so a search finds it by what you want to build.
+const SEARCH_WORDS := {
+	"Raise / lower": "height dig hill mound hole terrain ground sculpt",
+	"Smooth": "soften even out blur", "Flatten": "level slope grade pad",
+	"Trail": "path singletrack line route track flow roller pump", "Shape lips": "jump takeoff lip ramp",
+	"Kicker": "jump ramp takeoff lip", "Roughen": "bumpy rough rocky chatter braking bumps",
+	"Paint": "dirt grass colour color surface", "Trail paint": "dirt surface tread",
+	"Clear": "remove dirt grass", "Restore": "original reset undo natural",
+	"Place objects": "rocks logs trees props stuff", "North Shore": "wood deck ladder bridge skinny boardwalk timber",
+	"Gap jump": "jump double tabletop table landing", "Berm": "turn corner bank",
+	"Bank wall": "wallride wall bowl bank", "Erase paint": "remove paint",
+	"Start flags": "spawn start teleport", "Race start": "race timer start gate",
+	"Checkpoint": "race gate", "Race finish": "race end gate", "Blocks": "box ledge rail kerb curb stairs manual pad",
+	"Spine": "transfer ridge", "Chute": "gully trough", "Drop": "drop off cliff ledge", "Hip": "hip jump turn",
+	"Bench": "bench step shelf", "Delete objects": "remove erase objects", "Jump line": "jumps dirt jumps set line",
+	"Plants": "trees bushes grass flowers",
+	"Select": "move rotate turn mirror flip copy paste duplicate pick edit delete box area trail name difficulty saved builds prefab",
+	"Naturalize": "worn ridden natural rocks roots wear ruts", "Rock garden": "rocks rocky technical garden boulders",
+	"Roots": "roots technical rooty", "Tabletop": "jump table top", "Step-up": "jump step up",
+	"Step-down": "jump step down drop", "Road gap": "jump gap road", "Skinny": "wood skinny balance beam narrow",
+	"Drop deck": "wood drop deck platform", "Teeter-totter": "wood teeter seesaw see saw",
+	"Wallride": "wood wall ride", "Ladder bridge": "wood ladder bridge",
+}
+
+
+## Tools whose name or words start with what's typed (every word of it), best first.
+func _search_hits() -> Array:
+	var q := _search.text.strip_edges().to_lower() if _search else ""
+	if q == "":
+		return []
+	var out := []
+	var loose := []
+	for i in ITEMS.size():
+		var name := String(ITEMS[i][1]).to_lower()
+		var words := (name + " " + str(SEARCH_WORDS.get(ITEMS[i][1], ""))).replace("/", " ").split(" ", false)
+		var all := true
+		for part in q.split(" ", false):
+			var found := false
+			for w in words:
+				if w.begins_with(part):
+					found = true
+					break
+			all = all and found
+		if all:
+			(out if name.begins_with(q) else loose).append(i)
+	return out + loose
+
+
+func focus_search() -> void:
+	if _search:
+		_search.grab_focus()
+
+
+var _shown_group := 0
+
+
 func _show_group(g: int) -> void:
+	_shown_group = g
 	var items: Array = GROUPS[g][1]
 	select_item(_group_last.get(g, items[0]))
 
 
 func _group_of(i: int) -> int:
+	if i == SELECT_ITEM:
+		return _shown_group                 # (Select belongs to every group: the tab stays)
 	for g in GROUPS.size():
 		if i in GROUPS[g][1]:
 			return g
@@ -537,6 +666,27 @@ func select_item(index: int) -> void:
 		editor.set_field("bowl", true)
 		editor.set_field("wall", 3.5)
 		editor.set_field("surface", 1)
+	if GAP_ITEMS.has(caption):
+		editor.set_field("gap_shape", GAP_ITEMS[caption])
+		if caption != "Gap jump":
+			editor.set_field("surface", 0)
+	if WOOD_ITEMS.has(caption):
+		editor.set_field("wood_style", WOOD_ITEMS[caption])
+		match caption:
+			"Skinny":
+				editor.set_field("width", 2.0)        # (the field's floor: a skinny is narrower, see Features)
+				editor.set_field("lift", 0.6)
+				editor.set_field("bank", 0.0)
+			"Drop deck":
+				editor.set_field("lift", 1.5)
+				editor.set_field("bank", 0.0)
+			"Teeter-totter":
+				editor.set_field("lift", 0.6)
+				editor.set_field("bank", 0.0)
+			"Wallride":
+				editor.set_field("bank", 70.0)
+	if caption in ["Rock garden", "Roots"]:
+		editor.set_field("rock_kind", 0 if caption == "Rock garden" else 1)
 	var want: int = ITEMS[index][2]
 	if _canonical(editor.tool) != want:
 		editor.select_tool(want)
@@ -549,17 +699,27 @@ func sync() -> void:
 	var tool: int = editor.tool
 	if tool == T.FREERIDE:
 		_item = 22 + [0, 1, 2, 4, 3][editor.fr_shape()]          # Spine, Chute, Drop, Hip, Bench
+	elif tool == T.JUMP:
+		_item = [13, 34, 35, 36, 37][clampi(int(editor.field_value("gap_shape")), 0, 4)]
+	elif tool == T.WOOD:
+		_item = [12, 42, 41, 38, 39, 40][clampi(int(editor.field_value("wood_style")), 0, 5)]
+	elif tool == T.ROCKS:
+		_item = 32 if int(editor.field_value("rock_kind")) == 0 else 33
 	elif ITEMS[_item][2] != _canonical(tool):
 		for i in ITEMS.size():
 			if ITEMS[i][2] == _canonical(tool):
 				_item = i
 				break
 	var group := _group_of(_item)
-	_group_last[group] = _item
+	_shown_group = group
+	if _item != SELECT_ITEM:
+		_group_last[group] = _item
+	var hits := _search_hits()
+	var searching := _search != null and _search.text.strip_edges() != ""
 	for i in _item_buttons.size():
 		var on := i == _item
 		var b := _item_buttons[i]
-		b.visible = i in GROUPS[group][1]
+		b.visible = i in hits if searching else (i in GROUPS[group][1] or i == SELECT_ITEM)
 		if not b.has_meta("on") or b.get_meta("on") != on:
 			b.set_meta("on", on)
 			_paint_button(b, ORANGE if on else UiStyle.CREAM, Color.WHITE if on else UiStyle.INK)
@@ -618,6 +778,7 @@ func sync() -> void:
 	_trace_clear.visible = editor.tracer.has_kept()
 	_camera.text = "CAMERA: " + editor.camera_name().to_upper()
 	_sync_flags(tool == T.SPAWN)
+	_sync_select(tool == T.SELECT)
 	_prompt_sig = ""
 	_update_prompts()
 
@@ -655,6 +816,191 @@ func _sync_flags(show: bool) -> void:
 		var del := _small(row, "DELETE", func() -> void: editor.delete_start(index))
 		_paint_button(del, UiStyle.BTN_DARK, Color("#ff9a8f"))
 		_flags_box.add_child(row)
+
+
+## The Select tool's buttons (and the selected trail's name).
+func _sync_select(show: bool) -> void:
+	_select_box.visible = show
+	if not show:
+		return
+	var s = editor.sel
+	var kind := str(s.sel.get("kind", ""))
+	var trail: Dictionary = TrailRecords.get_rec(editor.terrain, s.sel.id) if kind == "trail" else {}
+	var sig := "%s|%s|%s|%s|%s|%s" % [str(s.sel), s.trail_section, s.pasting, s.clip.is_empty(), trail.get("name", ""), s.trail_handle]
+	if sig == _select_sig and _select_box.get_child_count() > 0:
+		return
+	_select_sig = sig
+	for c in _select_box.get_children():
+		_select_box.remove_child(c)
+		c.queue_free()
+	if kind == "trail":
+		var name_row := HBoxContainer.new()
+		name_row.add_theme_constant_override("separation", 6)
+		name_row.add_child(_label("Name", 14, TEXT))
+		var edit := LineEdit.new()
+		edit.text = str(trail.get("name", ""))
+		edit.max_length = 32
+		edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		edit.add_theme_font_size_override("font_size", 15)
+		var id: String = s.sel.id
+		var commit := func(t: String) -> void:
+			t = t.strip_edges()
+			if t != "" and t != str(TrailRecords.get_rec(editor.terrain, id).get("name", "")):
+				editor.sel.sel = {"kind": "trail", "id": id}
+				editor.set_field("tr_name", t)
+		edit.text_submitted.connect(func(t: String) -> void:
+			commit.call(t)
+			edit.release_focus())
+		edit.focus_exited.connect(func() -> void: commit.call(edit.text))
+		name_row.add_child(edit)
+		_select_box.add_child(name_row)
+		var where := _label("Editing: %s" % ("section %d (only this stretch)" % (s.trail_section + 1) if s.trail_section >= 0 else "the whole trail"), 12, ORANGE)
+		_select_box.add_child(where)
+		if s.trail_section >= 0:
+			var sec := _flow(_select_box)
+			_small(sec, "WHOLE TRAIL", func() -> void:
+				editor.sel.trail_section = -1
+				sync())
+			_small(sec, "CLEAR SECTION CHANGES", func() -> void:
+				editor.begin_edit()
+				TrailRecords.clear_section(editor.terrain, id, editor.sel.trail_section)
+				editor.finish_edit()
+				editor.after_change(false))
+	var row := _flow(_select_box)
+	if s.pasting:
+		_small(row, "TURN ⟲", func() -> void: editor.sel.turn(-1.0))
+		_small(row, "TURN ⟳", func() -> void: editor.sel.turn(1.0))
+		_small(row, "MIRROR", editor.sel.mirror)
+		_small(row, "STOP PASTING", func() -> void:
+			editor.sel.pasting = false
+			sync(), true)
+	elif kind != "":
+		_small(row, "TURN ⟲", func() -> void: editor.sel.turn(-1.0))
+		_small(row, "TURN ⟳", func() -> void: editor.sel.turn(1.0))
+		_small(row, "MIRROR", editor.sel.mirror)
+		_small(row, "COPY", func() -> void:
+			editor.sel.copy()
+			sync())
+		_small(row, "DUPLICATE", editor.sel.duplicate_selection)
+		var del := _small(row, "DELETE" if not (kind == "trail" and s.trail_handle >= 0) else "DELETE POINT", func() -> void:
+			editor.sel.delete_selection()
+			sync())
+		_paint_button(del, UiStyle.BTN_DARK, Color("#ff9a8f"))
+	var lib := _flow(_select_box)
+	if not s.clip.is_empty() and not s.pasting:
+		_small(lib, "PASTE", func() -> void:
+			editor.sel.start_paste()
+			sync(), true)
+	if kind != "":
+		_small(lib, "SAVE AS BUILD…", _save_build_dialog)
+	_small(lib, "SAVED BUILDS…", _show_builds)
+
+
+var _tutorial: WorkshopTutorial
+
+
+func start_tutorial(from: int) -> void:
+	if _tutorial == null or not is_instance_valid(_tutorial):
+		_tutorial = WorkshopTutorial.new()
+		_tutorial.editor = editor
+		add_child(_tutorial)
+	_tutorial.start(from)
+
+
+func _save_build_dialog() -> void:
+	var dialog := ConfirmationDialog.new()
+	dialog.title = "Save this build"
+	dialog.ok_button_text = "Save"
+	var col := VBoxContainer.new()
+	var note := _label("Saved builds can be placed on any map (Select > Saved builds), and shared as a code.", 13, DIM)
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.custom_minimum_size.x = 380
+	col.add_child(note)
+	var edit := LineEdit.new()
+	edit.placeholder_text = "Name, e.g. Triple step-down"
+	edit.max_length = 40
+	col.add_child(edit)
+	dialog.add_child(col)
+	dialog.register_text_enter(edit)
+	dialog.confirmed.connect(func() -> void:
+		var ok: bool = editor.sel.save_build(edit.text)
+		editor.say("Saved \"%s\". Place it from Saved builds." % edit.text.strip_edges() if ok else "Couldn't save that build."))
+	dialog.visibility_changed.connect(func(): if not dialog.visible: dialog.queue_free())
+	add_child(dialog)
+	dialog.popup_centered()
+	edit.grab_focus.call_deferred()
+
+
+## Select > Saved builds: place one, copy its share code, delete it; or paste a code from a friend.
+func _show_builds() -> void:
+	var dialog := AcceptDialog.new()
+	dialog.title = "Saved builds"
+	dialog.ok_button_text = "Close"
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 6)
+	var note := _label("Select something and press SAVE AS BUILD to keep it here. A share code is text: send it in chat, and your friend pastes it below.", 13, DIM)
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.custom_minimum_size.x = 480
+	col.add_child(note)
+	var list := EditorSelect.builds()
+	if list.is_empty():
+		col.add_child(_label("No saved builds yet.", 14, TEXT))
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size = Vector2(500, mini(list.size(), 7) * 44)
+	var rows := VBoxContainer.new()
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(rows)
+	col.add_child(scroll)
+	for b: Dictionary in list:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var name_l := _label(str(b.name), 15, TEXT)
+		name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		name_l.clip_text = true
+		row.add_child(name_l)
+		_small(row, "PLACE", func() -> void:
+			var cl := EditorSelect.load_build(b.path)
+			dialog.hide()
+			if cl.is_empty():
+				editor.say("That build couldn't be read.")
+				return
+			if editor.tool != T.SELECT:
+				editor.select_tool(T.SELECT)
+			editor.sel.start_paste(cl)
+			sync(), true)
+		_small(row, "COPY CODE", func() -> void:
+			var cl := EditorSelect.load_build(b.path)
+			if not cl.is_empty():
+				DisplayServer.clipboard_set(EditorSelect.CODE_PREFIX + Marshalls.raw_to_base64(EditorSelect._pack(cl)))
+				editor.say("Share code for \"%s\" copied." % b.name))
+		var del := _small(row, "DELETE", func() -> void:
+			EditorSelect.delete_build(b.path)
+			row.queue_free())
+		_paint_button(del, UiStyle.BTN_DARK, Color("#ff9a8f"))
+		rows.add_child(row)
+	var imp := HBoxContainer.new()
+	imp.add_theme_constant_override("separation", 6)
+	var code := LineEdit.new()
+	code.placeholder_text = "Paste a share code (LOAMBUILD1:…)"
+	code.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	imp.add_child(code)
+	_small(imp, "PLACE IT", func() -> void:
+		var cl := EditorSelect.from_code(code.text)
+		if cl.is_empty():
+			code.text = ""
+			code.placeholder_text = "That isn't a build code."
+			return
+		dialog.hide()
+		if editor.tool != T.SELECT:
+			editor.select_tool(T.SELECT)
+		editor.sel.start_paste(cl)
+		sync(), true)
+	col.add_child(imp)
+	dialog.add_child(col)
+	dialog.visibility_changed.connect(func(): if not dialog.visible: dialog.queue_free())
+	add_child(dialog)
+	dialog.popup_centered()
 
 
 func update_readout(hit: Variant, message: String, controller: bool, rewind: bool) -> void:
@@ -844,7 +1190,7 @@ func _update_prompts() -> void:
 			e[0] = Pad.glyphs(str(e[0]).replace("+", " + ")).replace(" + ", "+")
 	else:
 		list = [["LMB", "Raise" if raise else "Use"], ["Shift", "Lower" if raise else "Opposite"],
-			["1-0", "Tool"], ["Ctrl Z", "Undo"], ["Tab", "Camera"], ["F5", "Test"], ["B", "Ride"]]
+			["1-0", "Tool"], ["/", "Find"], ["Ctrl Z", "Undo"], ["Tab", "Camera"], ["F5", "Test"], ["B", "Ride"]]
 		if editor.tool == T.BLOCKS:
 			list = [["LMB", "Add"], ["Shift", "Remove"], ["Alt", "Fine"], ["Enter", "Smooth in"], ["1-0", "Tool"],
 				["Ctrl Z", "Undo"], ["Tab", "Camera"], ["F5", "Test"], ["B", "Ride"]]
@@ -895,7 +1241,7 @@ func _value_text(key: String) -> String:
 			return "%.1f m/s" % v
 		return "%.0f%%" % (float(v) / 20.0 * 100.0)
 	if NUMBERS.has(key):
-		if key == "roller_h" and float(v) <= 0.0:
+		if key in ["roller_h", "tr_roller_h", "tr_berm", "fit_speed"] and float(v) <= 0.0:
 			return "off"
 		if key == "block_smooth" and float(v) <= 0.0:
 			return "off"
@@ -1054,10 +1400,232 @@ func _small(parent: Control, caption: String, action: Callable, accent := false)
 	return b
 
 
+## MAP ▾: things for the whole map, out of the way of the tools.
+func _open_map_menu() -> void:
+	var menu := PopupMenu.new()
+	menu.add_theme_font_override("font", UiStyle.bold_font())
+	menu.add_theme_font_size_override("font_size", 17)
+	menu.add_item("Projects…", 2)
+	menu.add_item("Snapshots…", 0)
+	menu.add_item("Build together…", 3)
+	menu.add_item("Tutorial", 4)
+	menu.add_separator()
+	menu.add_item("Reset map…", 1)
+	menu.id_pressed.connect(func(id: int) -> void:
+		if id == 0:
+			_show_snapshots()
+		elif id == 1:
+			_confirm_reset()
+		elif id == 2:
+			_show_projects()
+		elif id == 3 and CoEdit.instance:
+			CoEdit.instance.panel_open = true
+		elif id == 4:
+			start_tutorial(0)
+	)
+	menu.popup_hide.connect(menu.queue_free)
+	add_child(menu)
+	var r := _map_button.get_global_rect()
+	menu.popup(Rect2i(Vector2i(r.position.x + r.size.x - 200, r.end.y + 4), Vector2i(200, 0)))
+
+
+## MAP ▾ > Projects: this world's maps (thumbnail, name, when you last built on it). Open one,
+## rename, copy or delete it, or start a new one from the generated ground, flat or a hillside.
+func _show_projects(fresh_thumb := true) -> void:
+	if fresh_thumb and not (CoEdit.instance and CoEdit.instance.in_session()):
+		await editor.capture_thumb()       # (the open map as it is now)
+	var style := Terrain.saved_style()
+	var dialog := AcceptDialog.new()
+	dialog.title = "Projects on " + Terrain.STYLE_NAMES[style]
+	dialog.ok_button_text = "Close"
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 8)
+	var shared := CoEdit.instance and CoEdit.instance.in_session()
+	if shared:
+		col.add_child(_label("Not while building together: leave the session first.", 14, ORANGE))
+	var list := Projects.list(style)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size = Vector2(620, mini(list.size(), 4) * 100)
+	var rows := VBoxContainer.new()
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rows.add_theme_constant_override("separation", 8)
+	scroll.add_child(rows)
+	col.add_child(scroll)
+	var open_id := Projects.active_id(style)
+	var refresh := func() -> void:
+		dialog.hide()
+		_show_projects.call_deferred(false)
+	for p: Dictionary in list:
+		var id: String = p.id
+		var here := id == open_id
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 12)
+		var pic := TextureRect.new()
+		pic.custom_minimum_size = Vector2(160, 90)
+		pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		var img := Image.load_from_file(Projects.thumb_path(style, id)) \
+			if FileAccess.file_exists(Projects.thumb_path(style, id)) else null
+		if img:
+			pic.texture = ImageTexture.create_from_image(img)
+		else:
+			var blank := ColorRect.new()
+			blank.color = UiStyle.BTN_DARK
+			blank.set_anchors_preset(Control.PRESET_FULL_RECT)
+			pic.add_child(blank)
+		row.add_child(pic)
+		var text := VBoxContainer.new()
+		text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		text.add_theme_constant_override("separation", 2)
+		var name_row := HBoxContainer.new()
+		name_row.add_theme_constant_override("separation", 8)
+		var name := _label(str(p.name), 17, TEXT)
+		name.add_theme_font_override("font", UiStyle.bold_font())
+		name_row.add_child(name)
+		if here:
+			name_row.add_child(_label("OPEN NOW", 12, ORANGE))
+		text.add_child(name_row)
+		var kind: String = Projects.TEMPLATES.get(str(p.get("template", "")), "Generated")
+		text.add_child(_label("%s ground · built on %s" % [kind, _when(float(p.get("edited", 0)))], 12, DIM))
+		var buttons := HFlowContainer.new()
+		buttons.add_theme_constant_override("h_separation", 6)
+		text.add_child(buttons)
+		if not here:
+			var go := _small(buttons, "OPEN", func() -> void:
+				dialog.hide()
+				editor.open_project(id), true)
+			go.disabled = shared
+		_small(buttons, "RENAME", func() -> void:
+			var edit := LineEdit.new()
+			edit.text = str(p.name)
+			edit.max_length = 40
+			edit.custom_minimum_size.x = 260
+			edit.add_theme_font_size_override("font_size", 16)
+			name_row.add_child(edit)
+			name_row.move_child(edit, 0)
+			name.hide()
+			edit.grab_focus()
+			edit.select_all()
+			edit.text_submitted.connect(func(t: String) -> void:
+				Projects.rename(style, id, t)
+				refresh.call()))
+		var copy := _small(buttons, "COPY", func() -> void:
+			await editor.duplicate_project(id)
+			refresh.call())
+		copy.disabled = shared
+		if not here:
+			var del := _small(buttons, "DELETE", func() -> void:
+				var ask := ConfirmationDialog.new()
+				ask.title = "Delete project?"
+				ask.dialog_text = "Delete \"%s\" and its snapshots? This can't be undone." % p.name
+				ask.confirmed.connect(func() -> void:
+					Projects.remove(style, id)
+					refresh.call())
+				ask.visibility_changed.connect(func(): if not ask.visible: ask.queue_free())
+				dialog.add_child(ask)
+				ask.popup_centered())
+			_paint_button(del, UiStyle.BTN_DARK, UiStyle.CREAM)
+		row.add_child(text)
+		rows.add_child(row)
+	# new project
+	var new_head := _label("NEW PROJECT", 13, ORANGE)
+	new_head.add_theme_font_override("font", UiStyle.bold_font())
+	col.add_child(new_head)
+	var new_row := HBoxContainer.new()
+	new_row.add_theme_constant_override("separation", 6)
+	col.add_child(new_row)
+	var new_name := LineEdit.new()
+	new_name.placeholder_text = "Name"
+	new_name.text = "Map %d" % (list.size() + 1)
+	new_name.max_length = 40
+	new_name.custom_minimum_size.x = 200
+	new_name.add_theme_font_size_override("font_size", 16)
+	new_row.add_child(new_name)
+	for tpl: String in ["", "flat", "hillside"]:
+		var b := _small(new_row, (Projects.TEMPLATES[tpl] as String).to_upper(), func() -> void:
+			dialog.hide()
+			editor.new_project(new_name.text if new_name.text.strip_edges() != "" else "New map", tpl))
+		b.disabled = shared
+		b.tooltip_text = {"": "This world's generated ground and trail", "flat": "Level ground, nothing on it",
+			"hillside": "A long smooth slope with a gully: room for a line top to bottom"}[tpl]
+	var hint := _label("Your open map is saved and kept when you open or start another.", 12, DIM)
+	col.add_child(hint)
+	dialog.add_child(col)
+	dialog.visibility_changed.connect(func(): if not dialog.visible: dialog.queue_free())
+	add_child(dialog)
+	dialog.popup_centered()
+
+
+const SNAP_WHY := {"open": "As it was when you opened the Workshop", "auto": "Saved while building",
+	"restore": "Before you restored a snapshot", "reset": "Before you reset the map"}
+
+
+## MAP ▾ > Snapshots: the copies the Workshop keeps of this map, newest first; any can go back.
+func _show_snapshots() -> void:
+	var dialog := AcceptDialog.new()
+	dialog.title = "Snapshots of this map"
+	dialog.ok_button_text = "Close"
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 6)
+	var note := _label("The Workshop keeps a copy of your map when you start changing it, then every few "
+		+ "minutes. Restoring one keeps a copy of what's there now, so you can always go back.", 13, DIM)
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.custom_minimum_size.x = 460
+	col.add_child(note)
+	var shared := CoEdit.instance and CoEdit.instance.in_session()
+	var list := Terrain.snapshots()
+	if shared:
+		col.add_child(_label("Not while building together: leave the session first.", 14, ORANGE))
+	elif list.is_empty():
+		col.add_child(_label("None yet. One is kept as soon as you change something.", 14, TEXT))
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size = Vector2(480, mini(list.size(), 7) * 46)
+	var rows := VBoxContainer.new()
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rows.add_theme_constant_override("separation", 4)
+	scroll.add_child(rows)
+	col.add_child(scroll)
+	for snap: Dictionary in list:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		var text := VBoxContainer.new()
+		text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		text.add_theme_constant_override("separation", 0)
+		text.add_child(_label(_when(snap.time), 15, TEXT))
+		text.add_child(_label(SNAP_WHY.get(snap.why, "Saved"), 12, DIM))
+		row.add_child(text)
+		var go := _small(row, "RESTORE", func() -> void:
+			dialog.hide()
+			editor.restore_snapshot(snap.path), true)
+		go.disabled = shared
+		rows.add_child(row)
+	dialog.add_child(col)
+	dialog.visibility_changed.connect(func(): if not dialog.visible: dialog.queue_free())
+	add_child(dialog)
+	dialog.popup_centered()
+
+
+## "Today 14:05 · 12 min ago" for a unix time.
+static func _when(t: float) -> String:
+	var now := Time.get_unix_time_from_system()
+	var off: int = int(Time.get_time_zone_from_system().bias) * 60
+	var d := Time.get_datetime_dict_from_unix_time(int(t) + off)
+	var today := Time.get_datetime_dict_from_unix_time(int(now) + off)
+	var clock := "%02d:%02d" % [d.hour, d.minute]
+	var ago := now - t
+	var rel := "just now" if ago < 60 else ("%d min ago" % int(ago / 60) if ago < 3600 else
+		("%d h ago" % int(ago / 3600) if ago < 86400 else "%d days ago" % int(ago / 86400)))
+	var day := "Today" if d.year == today.year and d.month == today.month and d.day == today.day \
+		else "%d/%d" % [d.day, d.month]
+	return "%s %s · %s" % [day, clock, rel]
+
+
 func _confirm_reset() -> void:
 	var dialog := ConfirmationDialog.new()
 	dialog.title = "Reset terrain?"
-	dialog.dialog_text = "Restore the generated map and remove custom terrain, routes, and objects."
+	dialog.dialog_text = "Restore the generated map and remove custom terrain, routes, and objects.\n(A snapshot is kept: MAP > Snapshots can bring it back.)"
 	dialog.confirmed.connect(editor.reset_map)
 	dialog.visibility_changed.connect(func(): if not dialog.visible: dialog.queue_free())
 	add_child(dialog)

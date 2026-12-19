@@ -37,9 +37,8 @@ var spawn_ready := false
 
 ## Maps that come with the game: [folder (res:// path), title, blurb]. Photo scans turned into maps by
 ## tools/convert_scan_map.py (credits in credits.gd / CREDITS.md).
-const BUILT_IN := [
-	["res://assets/maps/danfeng", "Danfeng Mountain", "A real trail, photo-scanned in Taiwan"],
-]
+## (Danfeng Mountain was here on 2026-12-19, removed the same day.)
+const BUILT_IN := []
 
 
 ## BUILT_IN as this build has them: not on the web (each is tens of MB: the web build leaves them out).

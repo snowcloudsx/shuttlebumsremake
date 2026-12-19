@@ -2,6 +2,52 @@
 
 ## Not released yet
 
+- **Danfeng Mountain is gone** from the map board and main menu.
+- **Tabletop and Turndown lessons removed** from Trick school (their tricks still count anywhere you land them).
+- **Workshop builds ride smooth.** Trails, berms, lines and other built ground now follow a smooth curve
+  at 25 cm instead of the 1 m grid's facets: about half the bumps on a trail, and berms jolt the
+  suspension 2–3× less. Brushing over built ground stays quick. Older maps are unchanged until you
+  build on them.
+- **Projects: several maps per world.** MAP ▾ > Projects… lists this world's maps with a picture
+  of each, the open one's name under WORKSHOP. Open, rename, copy or delete them, or start a new
+  one from the generated ground, **flat** ground, or a **hillside** (a long smooth slope with a
+  gully). The map you had is your first project. Opening another saves yours and brings you
+  straight back into the Workshop.
+- **Community maps no longer replace yours.** A downloaded map comes in as a new project on its
+  own world.
+- **100 undo steps** in the Workshop (was 20), using far less memory per step.
+- **Snapshots.** The Workshop keeps a copy of your map when you start changing it, then every
+  5 minutes (the last 20 per project). New **MAP ▾** menu, top right: Snapshots… lists them and
+  puts any one back, and Reset map… now lives there too. Restoring or resetting keeps a copy
+  first, so either can be taken back.
+- **Select tool (V).** Click anything you built (an object, a North Shore section, a jump, a
+  start flag, a race gate, a trail) or drag a box over an area to take its shaped ground and
+  everything in it. Drag to move it; R turns it, M mirrors it, Delete removes it, Ctrl+C / Ctrl+V
+  copy and paste, Ctrl+D duplicates. Each is one undo step.
+- **Saved builds.** Select something and SAVE AS BUILD: place it again on any map from Saved
+  builds, or copy its share code and send it to a friend, who pastes it in.
+- **Find a tool.** A search box on the tool bar (/ or Ctrl F): type what you want to build.
+  "Build together" moved into the MAP ▾ menu.
+- **Workshop tutorial.** Eight short steps, ticked off as you do them: shown on your first visit,
+  any time from MAP ▾ > Tutorial.
+- **Trails you can keep editing.** A trail built with the Trail tool is remembered: pick it with
+  Select to drag its points (Alt+click adds one), change its width, berms, rollers and surface for
+  the whole trail or just one section, and give it a **name and a difficulty** (green, blue, black,
+  double black). A sign with both stands at its top. Jumps built on it ride along when it moves.
+- **Every trail is timed.** Ride through a named trail's start and the clock runs to its finish
+  post, with your best and a ghost. On a shared map each trail has its own **leaderboard and
+  medals**.
+- **Trail map.** Pause > Trail map (and the house computer): the whole map from above with every
+  trail in its colour. Pick one to ride to its start, race it or see its leaderboard.
+- **New things to build:** skinnies, drop decks, a **teeter-totter** that tips under you, ladder
+  bridges and wallrides (all with North Shore); **tabletops, step-ups, step-downs and road gaps**
+  (with Gap jump); **rock gardens** and **root sections** you ride over.
+- **Naturalize brush.** Brush along a trail to make it look ridden: small bumps and ruts, a few
+  rocks and roots at the sides.
+- **Jump helper.** Gap jumps: set Ride-in speed and the landing moves to where that speed lands.
+- **Sharing maps:** add a description and a difficulty. **Remix** a community map: it opens in the
+  Workshop as your own project, and sharing it credits the original maker.
+
 Waiting for the map upload:
 
 - **Custom maps** (main menu > CUSTOM MAPS, desktop): TS Trails and Broad Street Skatepark. Each

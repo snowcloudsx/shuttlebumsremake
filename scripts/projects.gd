@@ -1,0 +1,197 @@
+class_name Projects
+## Workshop projects: several named maps per world. The open one is the live save
+## (Terrain.SAVE_PATH, or the world's stash in user://maps while you're on another world); the others
+## wait in user://projects/<world>/<id>.bin with a thumbnail beside them. Opening one swaps the files;
+## reload the scene afterwards (BuildMode does, and comes back into the Workshop).
+
+const INDEX := "user://projects/index.cfg"
+const DIR := "user://projects/%s"
+const TEMPLATES := {"": "Generated", "flat": "Flat", "hillside": "Hillside"}
+
+
+static func _key(style: int) -> String:
+	return Terrain.STYLE_KEYS[style]
+
+
+static func _load() -> ConfigFile:
+	var cf := ConfigFile.new()
+	cf.load(INDEX)
+	return cf
+
+
+static func _save(cf: ConfigFile) -> void:
+	DirAccess.make_dir_recursive_absolute("user://projects")
+	cf.save(INDEX)
+
+
+## This world's projects, the open one first, then the most recently edited:
+## [{id, name, created, edited, template}].
+static func list(style: int) -> Array:
+	var cf := _ensure(style)
+	var all: Array = (cf.get_value(_key(style), "list", []) as Array).duplicate(true)
+	var open := active_id(style)
+	all.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if (a.id == open) != (b.id == open):
+			return a.id == open
+		return float(a.get("edited", 0)) > float(b.get("edited", 0)))
+	return all
+
+
+static func active_id(style: int) -> String:
+	return str(_ensure(style).get_value(_key(style), "active", ""))
+
+
+static func active(style: int) -> Dictionary:
+	var id := active_id(style)
+	for p: Dictionary in _ensure(style).get_value(_key(style), "list", []):
+		if p.id == id:
+			return p
+	return {}
+
+
+## A world with no list yet gets one: the map you have is "My <world>".
+static func _ensure(style: int) -> ConfigFile:
+	var cf := _load()
+	var k := _key(style)
+	if not cf.has_section_key(k, "active"):
+		var id := _new_id()
+		var now := Time.get_unix_time_from_system()
+		cf.set_value(k, "list", [{"id": id, "name": "My " + Terrain.STYLE_NAMES[style], "created": now,
+			"edited": now, "template": ""}])
+		cf.set_value(k, "active", id)
+		_save(cf)
+	return cf
+
+
+static func _new_id() -> String:
+	return "p%d%03d" % [int(Time.get_unix_time_from_system()), randi() % 1000]
+
+
+static func _file(style: int, id: String) -> String:
+	return (DIR % _key(style)) + "/" + id + ".bin"
+
+
+static func thumb_path(style: int, id: String) -> String:
+	return (DIR % _key(style)) + "/" + id + ".png"
+
+
+## Where a project's map is now: the live save for the open one on this world.
+static func map_path(style: int, id: String) -> String:
+	if id == active_id(style):
+		return Terrain.SAVE_PATH if style == Terrain.saved_style() else Terrain.MAP_STASH % _key(style)
+	return _file(style, id)
+
+
+static func _set_field(style: int, id: String, field: String, value: Variant) -> void:
+	var cf := _ensure(style)
+	var all: Array = cf.get_value(_key(style), "list", [])
+	for p: Dictionary in all:
+		if p.id == id:
+			p[field] = value
+	cf.set_value(_key(style), "list", all)
+	_save(cf)
+
+
+static func touch(style: int) -> void:
+	_set_field(style, active_id(style), "edited", Time.get_unix_time_from_system())
+
+
+static func rename(style: int, id: String, name: String) -> void:
+	name = name.strip_edges().left(40)
+	if name != "":
+		_set_field(style, id, "name", name)
+
+
+static func _g(path: String) -> String:
+	return ProjectSettings.globalize_path(path)
+
+
+## Puts the open project (the live save) away and makes `id` the live one. On the current world.
+static func open(id: String) -> bool:
+	var style := Terrain.saved_style()
+	var was := active_id(style)
+	if id == was:
+		return true
+	var target := _file(style, id)
+	DirAccess.make_dir_recursive_absolute(DIR % _key(style))
+	if FileAccess.file_exists(Terrain.SAVE_PATH):
+		DirAccess.rename_absolute(_g(Terrain.SAVE_PATH), _g(_file(style, was)))
+	else:
+		Terrain._write_blank(style)
+		DirAccess.rename_absolute(_g(Terrain.SAVE_PATH), _g(_file(style, was)))
+	if FileAccess.file_exists(target):
+		DirAccess.rename_absolute(_g(target), _g(Terrain.SAVE_PATH))
+	else:
+		Terrain._write_blank(style)
+	var cf := _ensure(style)
+	cf.set_value(_key(style), "active", id)
+	_save(cf)
+	return true
+
+
+## A new project on this world from a template ("" generated, "flat", "hillside"), opened.
+static func create(name: String, template: String) -> String:
+	var style := Terrain.saved_style()
+	var id := _new_id()
+	var now := Time.get_unix_time_from_system()
+	var cf := _ensure(style)
+	var all: Array = cf.get_value(_key(style), "list", [])
+	all.append({"id": id, "name": name.strip_edges().left(40), "created": now, "edited": now, "template": template})
+	cf.set_value(_key(style), "list", all)
+	_save(cf)
+	# its (blank) map first sits where an unopened project does; open() then swaps it in
+	DirAccess.make_dir_recursive_absolute(DIR % _key(style))
+	var live := FileAccess.get_file_as_bytes(Terrain.SAVE_PATH) if FileAccess.file_exists(Terrain.SAVE_PATH) \
+		else PackedByteArray()
+	Terrain._write_blank(style, {Terrain.TEMPLATE: template} if template != "" else {})
+	DirAccess.rename_absolute(_g(Terrain.SAVE_PATH), _g(_file(style, id)))
+	if not live.is_empty():
+		var f := FileAccess.open(Terrain.SAVE_PATH, FileAccess.WRITE)
+		f.store_buffer(live)
+		f.close()
+	open(id)
+	return id
+
+
+## A copy of project `id` (not opened). Returns the copy's id.
+static func duplicate_project(style: int, id: String) -> String:
+	var src := {}
+	for p: Dictionary in list(style):
+		if p.id == id:
+			src = p
+	if src.is_empty():
+		return ""
+	var nid := _new_id()
+	DirAccess.make_dir_recursive_absolute(DIR % _key(style))
+	if FileAccess.file_exists(map_path(style, id)):
+		DirAccess.copy_absolute(_g(map_path(style, id)), _g(_file(style, nid)))
+	if FileAccess.file_exists(thumb_path(style, id)):
+		DirAccess.copy_absolute(_g(thumb_path(style, id)), _g(thumb_path(style, nid)))
+	var now := Time.get_unix_time_from_system()
+	var cf := _ensure(style)
+	var all: Array = cf.get_value(_key(style), "list", [])
+	all.append({"id": nid, "name": (str(src.name) + " copy").left(40), "created": now, "edited": now,
+		"template": src.get("template", "")})
+	cf.set_value(_key(style), "list", all)
+	_save(cf)
+	return nid
+
+
+## Deletes a project that isn't open, with its thumbnail and snapshots.
+static func remove(style: int, id: String) -> bool:
+	if id == active_id(style):
+		return false
+	for path: String in [_file(style, id), thumb_path(style, id)]:
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(_g(path))
+	var snaps := (Terrain.SNAP_DIR % _key(style)) + "/" + id
+	if DirAccess.dir_exists_absolute(snaps):
+		for f: String in DirAccess.get_files_at(snaps):
+			DirAccess.remove_absolute(_g(snaps + "/" + f))
+		DirAccess.remove_absolute(_g(snaps))
+	var cf := _ensure(style)
+	var all: Array = cf.get_value(_key(style), "list", [])
+	all = all.filter(func(p: Dictionary) -> bool: return p.id != id)
+	cf.set_value(_key(style), "list", all)
+	_save(cf)
+	return true

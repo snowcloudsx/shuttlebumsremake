@@ -33,6 +33,15 @@ var active := false
 ## {id, name, ranked, start, checkpoints, finish}; a gate is {point, heading, width}.
 var track: Dictionary = {}
 
+## Which track: "" the map's own race (start / checkpoints / finish gates), else a saved trail's id
+## (TrailRecords: every timed trail is a track of its own, ids "<map track id>-t-<trail id>").
+var choice := ""
+## A trail run started by just riding through the trail's start in free ride (no race mode): the
+## clock shows, the finish posts the time, then it's back to free riding.
+var auto := false
+var _auto_leave := 0.0
+var _trail_gates: Array = []
+
 var _gates_root: Node3D
 var _prev := Vector3.INF
 var _run: Dictionary = {}                # t, next, splits, frames
@@ -157,6 +166,8 @@ func _show_medal_line() -> void:
 
 func leave() -> void:
 	active = false
+	auto = false
+	_auto_leave = 0.0
 	_gates_root.hide()
 	_reset_run()
 	_clock_box.hide()
@@ -173,7 +184,9 @@ func spawn() -> Transform3D:
 ## Main: the bike was reset (R, restart, new ride). In race mode that is a fresh attempt.
 func on_reset() -> void:
 	_reset_run()
-	if active:
+	if auto:
+		leave()                    # a trail run you rode into: R is a plain reset
+	elif active:
 		enter()
 
 
@@ -189,6 +202,12 @@ func _reset_run() -> void:
 
 ## Re-reads the map's track (after loading a map, leaving the Workshop, sharing).
 func refresh() -> void:
+	_trail_gates = TrailRecords.timed(terrain)
+	if choice != "" and not _trail_gates.any(func(g: Dictionary) -> bool: return g.id == choice):
+		choice = ""
+	var race: Dictionary = terrain.editor_data.get("race", {})
+	if choice == "" and not (race.has("start") and race.has("finish")) and not _trail_gates.is_empty():
+		choice = _trail_gates[0].id         # no race gates: the first trail is the track
 	track = _read_track()
 	_best_ghost = {}
 	_build_gates()
@@ -200,13 +219,42 @@ func refresh() -> void:
 			enter()
 
 
+## The tracks on this map, for the trail map / race picker: [{id ("" = the race gates), name, diff}].
+func tracks() -> Array:
+	var out: Array = []
+	var race: Dictionary = terrain.editor_data.get("race", {})
+	if race.has("start") and race.has("finish"):
+		out.append({"id": "", "name": "Race track", "diff": -1})
+	for g: Dictionary in _trail_gates:
+		out.append({"id": g.id, "name": g.name, "diff": g.diff})
+	return out
+
+
+## Picks the track race mode uses (and the leaderboard shows).
+func choose(id: String) -> void:
+	choice = id
+	refresh()
+
+
 func _read_track() -> Dictionary:
 	var race: Dictionary = terrain.editor_data.get("race", {})
-	if not race.has("start") or not race.has("finish"):
-		return {}
-	var t := {"start": _gate(race.start), "finish": _gate(race.finish), "checkpoints": [] as Array[Dictionary]}
-	for c: Dictionary in race.get("checkpoints", []):
-		t.checkpoints.append(_gate(c))
+	var t := {"checkpoints": [] as Array[Dictionary]}
+	var trail := {}
+	if choice != "":
+		for g: Dictionary in _trail_gates:
+			if g.id == choice:
+				trail = g
+		if trail.is_empty():
+			return {}
+		t["start"] = _gate(trail.start)
+		t["finish"] = _gate(trail.finish)
+	else:
+		if not race.has("start") or not race.has("finish"):
+			return {}
+		t["start"] = _gate(race.start)
+		t["finish"] = _gate(race.finish)
+		for c: Dictionary in race.get("checkpoints", []):
+			t.checkpoints.append(_gate(c))
 	var cf := ConfigFile.new()
 	var map_id := 0
 	var map_name := ""
@@ -232,6 +280,10 @@ func _read_track() -> Dictionary:
 		t["id"] = "local-" + now.left(12)
 		t["name"] = (map_name + " (edited)") if map_id > 0 else "Your track"
 		t["ranked"] = false
+	if not trail.is_empty():
+		t["id"] = "%s-t-%s" % [t.id, choice]
+		t["name"] = trail.name
+		t["trail"] = choice
 	return t
 
 
@@ -376,7 +428,12 @@ func _arch(g: Dictionary, colour: Color, text: String) -> void:
 
 ## Called every physics tick while riding (not in the Workshop or a replay).
 func tick(delta: float) -> void:
+	if _auto_leave > 0.0:
+		_auto_leave -= delta
+		if _auto_leave <= 0.0 and auto and _run.is_empty():
+			leave()
 	if not active:
+		_watch_trail_starts()
 		return
 	var p := bike.global_position
 	if _prev == Vector3.INF or delta <= 0.0:
@@ -409,6 +466,38 @@ func tick(delta: float) -> void:
 	var f := _crossing(track.start, a, p)
 	if f >= 0.0:
 		_begin((1.0 - f) * delta)
+
+
+## Free ride: rolling through a timed trail's start starts a run on it (see `auto`).
+func _watch_trail_starts() -> void:
+	var p := bike.global_position
+	var a := _prev
+	_prev = p
+	if a == Vector3.INF or _trail_gates.is_empty() or bike.is_crashed:
+		return
+	for g: Dictionary in _trail_gates:
+		var f := _crossing(g.start, a, p)
+		if f < 0.0:
+			continue
+		choice = g.id
+		track = _read_track()
+		if track.is_empty():
+			return
+		_best_ghost = _local_ghost()
+		_best_ghost["track"] = track.id
+		_build_gates()
+		active = true
+		auto = true
+		_chosen = {}
+		_gates_root.show()
+		_clock_track.text = String(track.name).to_upper() + ("" if track.ranked else "  ·  TEST RUN")
+		_clock_box.show()
+		_show_medal_line()
+		if track.ranked and _record_for != track.id:
+			_fetch_record()
+		_prev = p
+		_begin((1.0 - f) * get_physics_process_delta_time())
+		return
 
 
 func _crossing(g: Dictionary, a: Vector3, b: Vector3) -> float:
@@ -459,6 +548,9 @@ func _show_delta(ms: int) -> void:
 func _fail(why: String) -> void:
 	_run = {}
 	_ghost.hide()
+	if auto:
+		_auto_leave = 3.0
+		why = "Crashed · run over"
 	_clock_delta.text = why
 	_clock_delta.add_theme_color_override("font_color", RED)
 
@@ -494,6 +586,8 @@ func _finish_run() -> void:
 	if not _chosen.is_empty():
 		_show_delta(ms - int(_chosen.ghost.ms))
 	_award_medal(ms)
+	if auto:
+		_auto_leave = 7.0                    # (then back to free riding)
 	_finish_keys.get_child(3).visible = track.ranked      # the L / Leaderboard pair
 	_finish_keys.get_child(4).visible = track.ranked
 	_finish.show()
