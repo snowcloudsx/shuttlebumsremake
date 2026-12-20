@@ -118,6 +118,14 @@ The rider curled into a ball in whips (legs at ~67 % of full length, chest folde
 - Pause menu / Settings simplified (2026-12-20): the pause menu is five rows at most (user): Ride, House, Settings, Replay editor, Trail map (`hud.gd _build_menu`); on the tutorial course Tutorial replaces Trail map. Restart run, Race, Train, Trail Workshop, Main menu and Quit left it: reset key, start wheel (roller line), house computer (Builder, Community, Multiplayer), Esc in the house = main menu. Train has no other way in yet. Settings tabs fold their rarer rows with `_more(page)` (returns a hidden box; a "More options" Show / Hide row). The settings list shows 6 rows at 768 px.
 - Testing note: the default `--tour` ends with `clear_saved_edits()`, which blanks the live save (a Virgin project included). Use `--loading-shots`, with a camera that copies the game camera's `far`, or the backdrop won't show.
 
+## Deploy 2026-12-20 17:58 UTC: build 202612201758 on production (Windows, Linux, Mac, web)
+- From commit 119f2d6 on vps-beta (pushed), everything in CHANGELOG "Not released yet" as of then: tutorial
+  course, Virgin polish, far backdrop, loading pictures, pause / settings simplification, body movement stance +
+  tech pass, knees / elbows out fix, flick to hop, no crash bang, hub heard as from the helmet.
+- Checked: version.json 202612201758 with exe_sha256; /, download/ (Dec 20 entry), spotify-connect/ and the three
+  downloads return 200. Zip / tar contents not re-downloaded.
+- Known: the bike loops over backwards when the front tyre hits a rock face taller than the axle (old too).
+
 ## Deploy 2026-12-20 00:45 UTC: build 202612200045 on production (web same time)
 - Windows, Linux, Mac and web, from the UNCOMMITTED working tree on vps-beta (on top of 7116f6d). Contents:
   CHANGELOG "December 19, night": both tyres remember their load (fixes "more slippery"), wheelie
