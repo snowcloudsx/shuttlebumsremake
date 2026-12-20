@@ -14,50 +14,30 @@
   },
   {
    "text": "Test everything",
-   "state": "doing"
+   "state": "done"
   },
   {
    "text": "Save the changes",
-   "state": "todo"
+   "state": "done"
   },
   {
    "text": "Windows",
-   "state": "todo"
+   "state": "done"
   },
   {
    "text": "Linux",
-   "state": "todo"
+   "state": "done"
   },
   {
    "text": "Mac",
-   "state": "todo"
+   "state": "done"
   },
   {
    "text": "Web",
-   "state": "todo"
+   "state": "done"
   }
  ],
  "log": [
-  {
-   "t": 1797384948,
-   "text": "Rebuilt the barspin from a real clip, and made flips go all the way round once they're set."
-  },
-  {
-   "t": 1797385801,
-   "text": "Added real suspension units: travel, sag, clicks and volume spacers."
-  },
-  {
-   "t": 1797386793,
-   "text": "Added body throws: load, then flick; the faster the flick, the faster the trick."
-  },
-  {
-   "t": 1797386989,
-   "text": "Added trigger zoom to the replay cameras and keyframes."
-  },
-  {
-   "t": 1797387490,
-   "text": "Added flying on the Keyframes camera."
-  },
   {
    "t": 1797387906,
    "text": "Added a snow depth slider, click-to-go keyframes, and fixed key hints saying unbound."
@@ -157,9 +137,29 @@
   {
    "t": 1797805646,
    "text": "Whip start and stick changes are ready"
+  },
+  {
+   "t": 1797805686,
+   "text": "Changes saved"
+  },
+  {
+   "t": 1797805770,
+   "text": "Windows version is out"
+  },
+  {
+   "t": 1797805811,
+   "text": "Linux version is out"
+  },
+  {
+   "t": 1797805857,
+   "text": "Mac version is out"
+  },
+  {
+   "t": 1797805876,
+   "text": "Web version is out: December 20 late update released"
   }
  ],
- "updated": 1797805646,
- "working": true,
- "now": "Testing before the release"
+ "updated": 1797805876,
+ "working": false,
+ "now": "Whip start update is out on every platform"
 }

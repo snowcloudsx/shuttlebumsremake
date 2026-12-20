@@ -118,6 +118,10 @@ The rider curled into a ball in whips (legs at ~67 % of full length, chest folde
 - Pause menu / Settings simplified (2026-12-20): the pause menu is five rows at most (user): Ride, House, Settings, Replay editor, Trail map (`hud.gd _build_menu`); on the tutorial course Tutorial replaces Trail map. Restart run, Race, Train, Trail Workshop, Main menu and Quit left it: reset key, start wheel (roller line), house computer (Builder, Community, Multiplayer), Esc in the house = main menu. Train has no other way in yet. Settings tabs fold their rarer rows with `_more(page)` (returns a hidden box; a "More options" Show / Hide row). The settings list shows 6 rows at 768 px.
 - Testing note: the default `--tour` ends with `clear_saved_edits()`, which blanks the live save (a Virgin project included). Use `--loading-shots`, with a camera that copies the game camera's `far`, or the backdrop won't show.
 
+## Deploy 2026-12-20 22:28 UTC: build 202612202228 on production (Windows, Linux, Mac, web)
+- From commit ca4eacc on vps-beta (pushed): CHANGELOG "December 20, late: whip start". Download page updated.
+- Checked: version.json with exe_sha256; /, download/, spotify-connect/, status/ and the three downloads return 200.
+
 ## Whip start look (2026-12-20 late, Linux laptop), the "December 20, late" release
 - `bike.gd WHIP_START_*`: drawn-only envelope `_ws` (0..1) for the first ~0.5 s of a right-stick push (`_ws_t`, `_ws_side`): hips up and back over the bike, chest rolls away and turns with the bars, drawn bars lead (`_vis_bars_add`, used by both the rider and the bike's drawn fork), the pulling elbow goes out, and in the air the cranks turn +35 deg so the back pedal drops. The hips are mostly pinned by reach (front leg straight, arms on the grips), so the cranks are what lengthens the back leg.
 - If the rider pedals into the lip the cranks are still spinning at take-off and the crank part barely shows (the loading-shots tool pedals in). Possible next step: level the cranks as the wheels leave.
