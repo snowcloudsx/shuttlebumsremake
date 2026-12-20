@@ -118,6 +118,10 @@ The rider curled into a ball in whips (legs at ~67 % of full length, chest folde
 - Pause menu / Settings simplified (2026-12-20): the pause menu is five rows at most (user): Ride, House, Settings, Replay editor, Trail map (`hud.gd _build_menu`); on the tutorial course Tutorial replaces Trail map. Restart run, Race, Train, Trail Workshop, Main menu and Quit left it: reset key, start wheel (roller line), house computer (Builder, Community, Multiplayer), Esc in the house = main menu. Train has no other way in yet. Settings tabs fold their rarer rows with `_more(page)` (returns a hidden box; a "More options" Show / Hide row). The settings list shows 6 rows at 768 px.
 - Testing note: the default `--tour` ends with `clear_saved_edits()`, which blanks the live save (a Virgin project included). Use `--loading-shots`, with a camera that copies the game camera's `far`, or the backdrop won't show.
 
+## Deploy 2026-12-20 18:49 UTC: build 202612201849 on production (Windows, Linux, Mac; web 202612201853)
+- From commit 8b8570c on vps-beta (pushed): CHANGELOG "December 20, evening: controller feel". Download page updated.
+- Checked: version.json 202612201849 with exe_sha256; /, download/ (Dec 20 evening entry), spotify-connect/, status/ and the three downloads return 200.
+
 ## Controller feel (2026-12-20 evening, Linux laptop), the "December 20, evening" release
 - Right stick whips: `main.gd WHIP_STICK_CURVE` (2.0) squares whip_q / whip_e strength unless the last whip input was a key.
 - Left stick steering: `main.gd STICK_STEER_BOOST` (1.0, was 0.5) in `ground_stick`.

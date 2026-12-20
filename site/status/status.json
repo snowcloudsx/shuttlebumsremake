@@ -18,38 +18,26 @@
   },
   {
    "text": "Save the changes",
-   "state": "doing"
+   "state": "done"
   },
   {
    "text": "Windows",
-   "state": "todo"
+   "state": "done"
   },
   {
    "text": "Linux",
-   "state": "todo"
+   "state": "done"
   },
   {
    "text": "Mac",
-   "state": "todo"
+   "state": "done"
   },
   {
    "text": "Web",
-   "state": "todo"
+   "state": "done"
   }
  ],
  "log": [
-  {
-   "t": 1797371271,
-   "text": "Started on the trick system. Watching real tricks frame by frame."
-  },
-  {
-   "t": 1797371968,
-   "text": "Studied all six tricks on video. Starting on the code."
-  },
-  {
-   "t": 1797372573,
-   "text": "Barspin, crankflip, superman, seat grab and nac nac are in and tested."
-  },
   {
    "t": 1797373105,
    "text": "Settings have clearer names."
@@ -149,9 +137,29 @@
   {
    "t": 1797792574,
    "text": "Tests pass"
+  },
+  {
+   "t": 1797792587,
+   "text": "Changes saved"
+  },
+  {
+   "t": 1797792703,
+   "text": "Windows version is out"
+  },
+  {
+   "t": 1797792765,
+   "text": "Linux version is out"
+  },
+  {
+   "t": 1797792838,
+   "text": "Mac version is out"
+  },
+  {
+   "t": 1797792866,
+   "text": "Web version is out: December 20 evening update released"
   }
  ],
- "updated": 1797792574,
- "working": true,
- "now": "Saving the changes"
+ "updated": 1797792866,
+ "working": false,
+ "now": "Controller feel update is out on every platform"
 }
