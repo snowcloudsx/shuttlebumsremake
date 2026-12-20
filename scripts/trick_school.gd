@@ -248,7 +248,7 @@ func needs(id: String) -> String:
 					return "With one-stick air control, whipping and steering together spins a 360. Turn on Settings > Controls > Steady tricks, or Settings > Riding > Air > Split air control."
 				return "With one-stick air control, whipping and steering together spins a 360. Turn on Settings > Riding > Air > Split air control."
 		"turndown":
-			if not c.td and not (c.beta and c.rear):
+			if not c.td and not c.pad and not (c.beta and c.rear):
 				return "Turn on Settings > Controls > Steer turndowns."
 		"barspin", "crankflip", "superman", "seatgrab", "nacnac":
 			if _trick_button(id) == "":
@@ -344,8 +344,8 @@ func how_text(id: String) -> String:
 			var ways: Array[String] = []
 			if beta and rear:
 				ways.append("In the air hold the rear whip on its own: %s or %s." % [rr, rl] + let_go)
-			if c.td:
-				ways.append("In the air whip and steer hard the same way: %s + %s, or %s + %s." % [fr, sr, fl, sl] \
+			if c.td or c.pad:
+				ways.append("In the air whip and steer %s the same way: %s + %s, or %s + %s." % ["hard" if c.td else "all the way", fr, sr, fl, sl] \
 					+ "\nLet go by the top of the jump. Held longer, you land on the front wheel and crash.")
 			return "\nOr: ".join(ways)
 		"scrub":

@@ -2,6 +2,40 @@
 
 ## Not released yet
 
+- **Grip toned down.** Playtesters found the last update too grippy. Both tyres still hold through
+  a light moment, but less strongly, so a slide is easier to start again.
+- **Body movement (beta): the rider's body drives the bike.** Every move the rider makes pushes the
+  light bike the other way, and your weight sits wherever your body is.
+  - **Pumping:** hold Tuck to push down into the bike, let go to soak it back up. Timed with the dips
+    it keeps your speed; timed wrong it costs you. No more free speed on flat ground or downhill.
+  - **Pop:** you crouch while holding it, and letting go springs your body up, which lifts the bike.
+  - **Manual and wheelie:** the front only comes up once the rider has shifted back.
+  - **Big drops to flat:** the bike comes down near level instead of going over the bars.
+  - With the setting off, nothing changes.
+- **New clothes shape** (closer to the riding clips): tops end at the waist instead of hanging
+  over the trousers, every pair of trousers has a proper round seat, and the riding pants are
+  baggy. The knee pads fit over the baggier pants.
+
+## December 19, night (every platform)
+
+- **Less slippery.** Since the December 19 update the front tyre held on through a light moment
+  (over a bump, unweighting) but the rear didn't, so the back end stepped out and kept sliding.
+  Both tyres now hold the same way: a slide recovers again (rolling on at 19 km/h in the slide
+  test, where it slid to a stop before) and the front still washes out less than it used to.
+- **Wheelies reworked.** A wheelie is pedalled up now: each pedal stroke lifts the front, so it
+  bobs with the stroke, and the bike rocks a little side to side with each one. Coasting, it needs
+  some speed to pull the front up (a manual). The rear brake brings the front down, the real way
+  to save one that's going over. The rider sits back on the saddle with straight arms.
+- **Pedals turn at a real cadence.** About 70 rpm pulling away up to about 90 at speed. Before,
+  they spun with the wheel and went round at over 250 rpm at 80 km/h.
+- **Your steering shows in the rider.** The hips slide across the saddle out of the turn as the
+  bike goes down under you, as far as you steer, and further with Side weight.
+- **Head stays above the bars.** Crouched or pumping, the rider's head no longer dips through the
+  handlebars. Body movement (beta) stance retuned from side-on riding clips: hips higher and back,
+  flatter back, longer arms.
+
+## December 19, evening: body movement beta, Workshop editing (every platform)
+
 - **Body movement (beta) setting** (Settings, off by default). A livelier rider, from studying
   riding clips frame by frame: the arms and legs soak up bumps so the body keeps a flatter line
   (on a rough lane it moves about 0.8× as much as the bike, against 1.35× before), the weight

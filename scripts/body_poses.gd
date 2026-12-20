@@ -72,8 +72,12 @@ const DEFAULTS := {
 	"air_land": {"chest": -20.0, "fwd": 0.16, "lower": -0.06, "elbow_out_l": 32.0, "elbow_out_r": 32.0,
 		"knee_out_l": 14.0, "knee_out_r": 14.0},
 	"air_forward": {"fwd": -0.08, "chest": -12.0},
-	"whip_left": {"lay_over": 39.0, "hip_twist": 32.0, "chest": -29.0, "hang": 0.20, "lower": 0.29, "fwd": -0.12, "knee_out_l": 32.0},
-	"whip_right": {"lay_over": 39.0, "hip_twist": -32.0, "chest": -29.0, "hang": -0.20, "lower": 0.29, "fwd": -0.12, "knee_out_r": 32.0},
+	# whips: the hips hang a little off the HIGH side and the legs stay long, pushing the bike out (reference
+	# clips, 2026-12-20). Hang was the other way and lower 0.29 / chest -29: the body sank onto the
+	# laid-over bike, legs folded to ~67 %, curled up in a ball. (hang 0.20 rode out a whip held into
+	# the landing with Body movement beta on: the hips pulled the bike back up.)
+	"whip_left": {"lay_over": 39.0, "hip_twist": 32.0, "chest": -8.0, "hang": -0.12, "lower": 0.06, "fwd": -0.12, "knee_out_l": 32.0},
+	"whip_right": {"lay_over": 39.0, "hip_twist": -32.0, "chest": -8.0, "hang": 0.12, "lower": 0.06, "fwd": -0.12, "knee_out_r": 32.0},
 	"air_back": {"fwd": 0.12, "chest": 8.0},
 	"table_left": {"lay_over": 70.0, "hip_twist": 20.0, "hang": 0.12, "lower": 0.22, "fwd": 0.02},
 	"table_right": {"lay_over": 70.0, "hip_twist": -20.0, "hang": -0.12, "lower": 0.22, "fwd": 0.02},

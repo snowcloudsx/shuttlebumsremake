@@ -62,6 +62,9 @@ func _ready() -> void:
 	if render_job == "" and not StoreBuild.steam() and Updater.boot(get_tree()):
 		process_mode = Node.PROCESS_MODE_DISABLED     # restarting into a downloaded update
 		return
+	if render_job == "" and OS.get_cmdline_user_args().is_empty() and Graphics.renderer_boot(get_tree()):
+		process_mode = Node.PROCESS_MODE_DISABLED     # restarting once on the Fast renderer (laptops)
+		return
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	var joining := Net.pending_join != ""     # Join on a friend downloaded their map: ride straight in
 	if _web:
@@ -1138,6 +1141,7 @@ func _physics_process(delta: float) -> void:
 			bike.in_brake_front = maxf(bike.in_brake_front, bike.in_brake)     # (touch has one brake)
 		bike.in_steer = Input.get_axis("steer_left", "steer_right")
 		bike.in_pitch = Input.get_axis("lean_forward", "lean_back") * inv
+		bike.hard_turndowns = Pad.using_pad and not touch.visible
 		if bike.since_ground < 0.1 and not touch.visible and not bike.body_throw:
 			var ride := ground_stick(bike.in_steer, bike.in_pitch, bool(hud.settings.get("left_stick_lean", false)))
 			bike.in_steer = ride.x
@@ -1762,6 +1766,10 @@ func _scenarios() -> Array:
 			return {"throttle": pedal.call(t, 2.4), "pitch": (1.0 if pg < 24.0 else 0.0) if t > 2.5 else 0.0}},
 		{"name": "loopout", "dur": 8.0, "crash": true, "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 2.4), "pitch": 1.0 if t > 2.5 else 0.0}},
+		# the same loop-out, saved: the rear brake brings the front down once it's gone too far
+		{"name": "wheelie_brake_save", "dur": 8.0, "crash": false, "f": func(t: float) -> Dictionary:
+			var pg := rad_to_deg(asin(clampf(-bike.global_basis.z.y, -1, 1)))
+			return {"throttle": pedal.call(t, 2.4), "pitch": 1.0 if t > 2.5 else 0.0, "brake": 1.0 if pg > 42.0 else 0.0}},
 		{"name": "backflip_attempt", "dur": 7.0, "crash": true, "shots": [4.5], "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "pitch": 1.0 if t > 4.0 else 0.0}},
 		{"name": "brake", "dur": 7.0, "crash": false, "f": func(t: float) -> Dictionary:
@@ -2024,6 +2032,22 @@ func _scenarios() -> Array:
 		{"name": "pump_rollers", "spawn": "rollers", "set": {"preload_tricks": true}, "dur": 11.0, "crash": null, "f": func(t: float) -> Dictionary:
 			var fwd := -bike.global_basis.z
 			return {"throttle": pedal.call(t, 2.5), "pop": t > 2.5 and bike.avg_normal.dot(fwd) > 0.04 and bike.since_ground < 0.05}},
+		# tuck pumping: press on the backsides (gains on coasting), or the wrong way round on the faces (loses)
+		# (pushed through each dip, folded over each crest; the wrong way round: pushed over the crests)
+		{"name": "tuck_pump_rollers", "spawn": "rollers", "dur": 11.0, "crash": null, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 2.5), "tuck": t > 2.5 and _pump_press(1.0)}},
+		{"name": "tuck_pump_wrong", "spawn": "rollers", "dur": 11.0, "crash": null, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 2.5), "tuck": t > 2.5 and _pump_press(-1.0)}},
+		# no speed from nothing: pushing and letting go over and over on a steady hill or on the flat
+		# gains nothing on coasting it
+		{"name": "tuck_pump_hill", "spawn": "descent", "dur": 6.0, "crash": null, "f": func(t: float) -> Dictionary:
+			return {"tuck": t > 1.0 and fmod(t, 0.8) < 0.45}},
+		{"name": "coast_hill", "spawn": "descent", "dur": 6.0, "crash": null, "f": func(_t: float) -> Dictionary:
+			return {}},
+		{"name": "tuck_pump_flat", "dur": 9.0, "crash": null, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 3.0), "tuck": t > 3.0 and fmod(t, 0.8) < 0.45}},
+		{"name": "coast_flat", "dur": 9.0, "crash": null, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 3.0)}},
 		# lean pumping (setting): lean forward while the front is on a backside, back while the rear is;
 		# the wrong way round (pressing into the faces) should be slower than coasting
 		{"name": "lean_pump_rollers", "spawn": "rollers", "set": {"lean_pump": true}, "dur": 11.0, "crash": null, "f": func(t: float) -> Dictionary:
@@ -2070,6 +2094,16 @@ func _scenarios() -> Array:
 		{"name": "drop7_land0", "spawn": "drop_7_flat", "set": {"landing_assist": 0.0}, "dur": 14.0, "crash": null, "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 14.0)}},
 		{"name": "bowl_carve", "spawn": "bowl", "speed": 16.0, "lean": 68.0, "dur": 5.0, "crash": false, "shots": [2.0], "f": func(_t: float) -> Dictionary:
+			return {"throttle": 1.0, "steer": 0.85}},
+		# Against the reference clips' numbers (rider analysis, 2026-12-19): prints a MEASURE line.
+		# Rollers: the bike pitches ~15-20 deg, the hips move about half as much as the bike, the
+		# head least; the arms and legs stretch ~25-35 cm. Berm: the bike lays over ~45-55 deg, the
+		# body stays at ~25-35.
+		{"name": "cmp_rollers", "spawn": "rollers", "dur": 11.0, "crash": null, "measure": 2.6, "shots": [3.5, 5.0, 5.6], "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 4.5)}},
+		{"name": "cmp_rollers_pump", "spawn": "rollers", "dur": 11.0, "crash": null, "measure": 2.6, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 2.5), "tuck": t > 2.5 and _pump_press(1.0)}},
+		{"name": "cmp_berm", "spawn": "bowl", "speed": 16.0, "lean": 68.0, "dur": 5.0, "crash": null, "measure": 1.0, "f": func(_t: float) -> Dictionary:
 			return {"throttle": 1.0, "steer": 0.85}},
 	]
 
@@ -2125,6 +2159,10 @@ func _auto_drive(delta: float) -> void:
 	_st["slide"] = maxf(_st["slide"], bike.slide)
 	_st["turned"] += absf(bike.angular_velocity.y) * delta
 	_st["end_v"] = bike.speed
+	if sc.has("measure") and t >= float(sc["measure"]) and not bike.is_crashed:
+		_measure_sample(t)
+	_st["dist"] = float(_st.get("dist", 0.0)) + bike.speed * delta      # (mean speed: pumping)
+	_st["time"] = float(_st.get("time", 0.0)) + delta
 	_st["rise"] = maxf(_st["rise"], bike.global_position.y - _st["y0"])      # bunny hop / ledge
 	_st["end_rise"] = bike.global_position.y - _st["y0"]
 	var p := bike.global_position
@@ -2170,7 +2208,8 @@ func _auto_drive(delta: float) -> void:
 		print("%-18s %s  crashed=%-5s kmh_max=%5.1f air=%4.2f lean_max=%5.1f pitch_max=%5.1f yaw_max=%5.1f impact=%4.1f bottom_outs=%d%s" % [
 			sc["name"], ("PASS" if sc["crash"] != null else "INFO") if ok else "FAIL", str(bike.is_crashed), _st["max_v"] * 3.6, _st["max_air"],
 			_st["max_lean"], _st["max_pitch"], _st["max_yaw"], bike.peak_impact, bike.bottom_outs, ("  crash_t=%.2f" % _st["crash_t"]) if _st.has("crash_t") else ""]
-			+ "  rear_only=%.2f min_pitch=%.1f end_kmh=%.1f slide=%.2f turned=%.0f rise=%.2f end_rise=%.2f manual=%.2f grind=%.2f grind_m=%.1f" % [_st["rear_up"], _st["min_pitch"], _st["end_v"] * 3.6, _st["slide"], rad_to_deg(_st["turned"]), _st["rise"], _st["end_rise"], _st["manual"], _st["grind"], _st["grind_d"]]
+			+ "  rear_only=%.2f min_pitch=%.1f end_kmh=%.1f mean_kmh=%.1f slide=%.2f turned=%.0f rise=%.2f end_rise=%.2f manual=%.2f grind=%.2f grind_m=%.1f" % [_st["rear_up"], _st["min_pitch"], _st["end_v"] * 3.6, float(_st.get("dist", 0.0)) / maxf(float(_st.get("time", 0.0)), 0.01) * 3.6, _st["slide"], rad_to_deg(_st["turned"]), _st["rise"], _st["end_rise"], _st["manual"], _st["grind"], _st["grind_d"]]
+			+ (_measure_report() if sc.has("measure") else "")
 			+ ("  spun=%d" % _st["spun"] if _st.has("spun") else "") + ("  front_slip=%.1f%%" % (100.0 * bike.front_sat / maxf(bike.front_ticks, 1.0))) + ("  REVERSED" if _st.get("reversed", false) else "") + ("  flips=%d" % _st["flips"] if int(_st.get("flips", 0)) > 0 else "") + ("  tricks=%s" % _st["tricks"] if _st.has("tricks") else "") + ("  scored=%s" % _st["trick"] if _st.has("trick") else ""))
 		_next_scenario()
 
@@ -2265,6 +2304,7 @@ func _next_scenario() -> void:
 	var extras := {"weight_shift": false, "preload_tricks": false, "classic_air": false, "body_throw": false, "air_assist": 1.0, "landing_assist": 1.0, "whip_speed": 1.0,
 		"grip_assist": false, "side_weight": false, "steer_turndowns": false, "beta_whip": false, "real_spins": false, "lean_pump": false,
 		"steer_spins": false, "even_pops": false, "analog_whips": false, "brake_split": false, "brake_bias": Bike.BRAKE_BIAS, "brake_power": 1.0, "brake_front_power": 1.0, "brake_rear_power": 1.0}
+	extras["body_beta"] = OS.get_environment("LOAM_DRIVE") == "1"     # (the whole suite with the body driving the bike)
 	extras.merge(_sc[_sc_i].get("set", {}), true)
 	bike.front_sat = 0
 	bike.front_ticks = 0
@@ -2304,7 +2344,7 @@ func _next_scenario() -> void:
 func _school_texts() -> String:
 	var one := {"air_controls": false, "button_whips": false}
 	# [controller, settings, the lessons that can't be done with them]
-	var sets := [[true, one, ["turndown"]], [true, one.merged({"steer_turndowns": true}), []], [true, one.merged({"steady_tricks": false}), ["table", "turndown"]],
+	var sets := [[true, one, []], [true, one.merged({"steer_turndowns": true}), []], [true, one.merged({"steady_tricks": false}), ["table"]],
 		[true, {"button_whips": true}, []], [false, {}, []], [false, one, ["table", "turndown"]], [false, {"qe_whips": false}, ["whip", "flat", "table", "scrub", "combo"]]]
 	var keep: Dictionary = hud.settings.duplicate()
 	var pad_was := Pad.using_pad
@@ -2340,6 +2380,87 @@ func _pump_lean(t: float, way: float) -> float:
 	if rear > 0.04 and bike.grounded[0]:
 		return 1.0
 	return 0.0
+
+
+## The cmp_ tests: one sample a tick of the bike and rider (world heights, pitch, leans).
+func _measure_sample(t: float) -> void:
+	var m: Array = _st.get("meas", [])
+	var xf := bike.global_transform
+	var bb := xf * Vector3(0.0, 0.0, 0.13)
+	# (the drawn rider: what's seen next to the clips)
+	# (the physics body: the drawn skeleton is only updated per drawn frame, few and far between
+	# in a headless run; the neck and head sit on it at their drawn offsets)
+	var rb = bike._rider_body
+	var pel: Vector3 = rb.pos if rb.is_primed() else bb
+	var sk: Array = bike.rider.seg["torso"]
+	var neck: Vector3 = pel + rb.basis * ((sk[1] as Vector3) - (sk[0] as Vector3))
+	var head: Vector3 = pel + rb.basis * ((bike.rider.seg["head"][0] as Vector3) - (sk[0] as Vector3))
+	# body lean: how far the plane of the torso and the way the bike's going is tipped (a chest flat
+	# over the bars, seen from behind, read as a huge lean)
+	var fwd_flat := Vector3(-xf.basis.z.x, 0.0, -xf.basis.z.z).normalized()
+	var side := (neck - pel).normalized().cross(fwd_flat)
+	m.append({"t": t, "pitch": rad_to_deg(asin(clampf(-xf.basis.z.y, -1, 1))), "bb": bb.y, "pel": pel.y, "head": head.y,
+		"limb": (xf.affine_inverse() * pel).y, "lean": rad_to_deg(bike.lean), "body_lean": rad_to_deg(asin(clampf(side.normalized().y, -1.0, 1.0))),
+		"ground": bike.since_ground < 0.05})
+	_st["meas"] = m
+
+
+## What the cmp_ test measured, for the result line.
+func _measure_report() -> String:
+	var m: Array = _st.get("meas", [])
+	if m.size() < 60:
+		return "  MEASURE too_short"
+	# heights with the slow trail shape taken out (each minus its own ~1 s average), so only the
+	# bumps' up and down is left
+	var cols := ["bb", "pel", "head"]
+	var hp := {"bb": [], "pel": [], "head": []}
+	var half := 60
+	for i in m.size():
+		var a := maxi(0, i - half)
+		var b := mini(m.size() - 1, i + half)
+		for c: String in cols:
+			var sum := 0.0
+			for j in range(a, b + 1):
+				sum += float(m[j][c])
+			(hp[c] as Array).append(float(m[i][c]) - sum / float(b - a + 1))
+	var rms := {}
+	for c: String in cols:
+		var q := 0.0
+		for v: float in hp[c]:
+			q += v * v
+		rms[c] = sqrt(q / float(m.size()))
+	var pitches: Array = m.map(func(d: Dictionary) -> float: return float(d["pitch"]))
+	var limbs: Array = m.map(func(d: Dictionary) -> float: return float(d["limb"]))
+	pitches.sort()
+	limbs.sort()
+	var p5 := func(a: Array) -> float: return float(a[int(a.size() * 0.05)])
+	var p95 := func(a: Array) -> float: return float(a[int(a.size() * 0.95)])
+	var carving := m.filter(func(d: Dictionary) -> bool: return absf(float(d["lean"])) > 30.0 and bool(d["ground"]))
+	var bl := 0.0
+	var rl := 0.0
+	for d: Dictionary in carving:
+		bl += absf(float(d["lean"]))
+		rl += absf(float(d["body_lean"]))
+	var n := maxf(float(carving.size()), 1.0)
+	return "  MEASURE pitch_range=%.1f hips_vs_bike=%.2f head_vs_bike=%.2f limb_range_cm=%.0f bike_lean=%.0f body_lean=%.0f" % [
+		p95.call(pitches) - p5.call(pitches), float(rms["pel"]) / maxf(float(rms["bb"]), 1e-4), float(rms["head"]) / maxf(float(rms["bb"]), 1e-4),
+		(p95.call(limbs) - p5.call(limbs)) * 100.0, bl / n, rl / n]
+
+
+## Pump timing for the tuck tests, from the curve the bike rides over (m/s^2 up: + in a dip, - over
+## a crest): `side` 1 pushes once the ground curves up under the bike and lets go once it curves
+## away; -1 the wrong way round.
+func _pump_press(side: float) -> bool:
+	var curve := bike.angular_velocity.cross(bike.linear_velocity).dot(bike.global_basis.y) * side
+	var pressing: bool = _st.get("pressing", false)
+	if bike.since_ground > 0.05:
+		pressing = false
+	elif not pressing and curve > 0.8:
+		pressing = true
+	elif pressing and curve < -0.8:
+		pressing = false
+	_st["pressing"] = pressing
+	return pressing
 
 
 func _throw_up(t: float, up: float) -> void:
@@ -2437,6 +2558,9 @@ func _bench_toggle(what: String) -> void:
 					(n as Node3D).hide()
 		"bike":
 			bike.hide()
+		"bike_shadow":
+			for mi in bike.find_children("*", "GeometryInstance3D", true, false):
+				(mi as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if what != "":
 		print("BENCH-OFF ", what)
 

@@ -244,7 +244,7 @@ void vertex() {
 		// (+NORMAL is inward on these meshes) the legs' tops swing out of the shirt's sides in a
 		// whip, so they tuck in deeper than the seat
 		float under = UV2.y > 2.5 ? -0.045 * smoothstep(PEL_Y - 0.16, PEL_Y - 0.04, p.y)
-				: 0.03 * smoothstep(PEL_Y - 0.13, PEL_Y - 0.03, p.y);
+				: 0.03 * smoothstep(PEL_Y + 0.0, PEL_Y + 0.08, p.y);   // (only the part under the shirt: the seat shows below its hem)
 		VERTEX += NORMAL * under;
 	} else if (UV2.y < 0.5) {
 		VERTEX -= NORMAL * 0.02 * smoothstep(PEL_Y + 0.22, PEL_Y + 0.02, p.y);

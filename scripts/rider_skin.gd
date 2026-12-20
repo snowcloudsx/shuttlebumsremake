@@ -1367,7 +1367,7 @@ static func _chest_protector(am: ArrayMesh, w_torso: Callable) -> void:
 static func _knee_pads(am: ArrayMesh, bottom: int) -> void:
 	var st := _begin()
 	var trim := _begin()
-	var leg_r := 0.073 if bottom == 0 else 0.052
+	var leg_r := 0.095 if bottom == 0 else 0.052      # (over the baggy riding pants' knee)
 	for s: float in [-1.0, 1.0]:
 		var wl := func(p: Vector3) -> Array: return _w_leg(p, s)
 		var lx := HIP_X * s * 0.95
@@ -1786,11 +1786,12 @@ static func build_mesh() -> ArrayMesh:
 	_part = 0.0
 	_set_fit(BODY_TORSO, top_fit, 0.16, 1.0, 0.12)        # hem billows, collar stays near the neck
 	if long_sleeves:
-		# fitted race jersey: follows the chest, tapers to the waist
+		# fitted race jersey: follows the chest, tapers to the waist and ends at the top of the
+		# trousers like the tee (it hung 12 cm lower), just clear of the round seat behind
 		_loft(st, [
-			[PEL_Y - 0.12, 0.172, 0.128, 0.0, 0.010],
-			[PEL_Y - 0.07, 0.168, 0.124, 0.0, 0.006],
-			[PEL_Y + 0.05, 0.158, 0.116],
+			[PEL_Y + 0.0, 0.176, 0.140, 0.0, 0.018],
+			[PEL_Y + 0.06, 0.168, 0.128, 0.0, 0.010],
+			[PEL_Y + 0.14, 0.160, 0.118, 0.0, 0.0],
 			[PEL_Y + 0.20, 0.166, 0.122, 0.0, -0.006],
 			[PEL_Y + 0.33, 0.180, 0.126, 0.0, -0.010],
 			[SH_Y - 0.06, 0.186, 0.120],
@@ -1800,11 +1801,13 @@ static func build_mesh() -> ArrayMesh:
 			[NECK_Y + 0.025, 0.066, 0.060],
 		], 28, w_torso, Transform3D(), 0.03, 1.3)
 	else:
-		# baggy tee: hangs long and loose, drapes in folds round the hem
+		# baggy tee: loose, drapes in folds round the hem, which ends at the top of the trousers
+		# (the reference clips: the seat of the trousers shows below it; it used to hang 17 cm
+		# lower, down over the butt like a box)
 		_loft(st, [
-			[PEL_Y - 0.17, 0.196, 0.150, 0.0, 0.016],
-			[PEL_Y - 0.11, 0.190, 0.144, 0.0, 0.012],
-			[PEL_Y + 0.03, 0.176, 0.134],
+			[PEL_Y + 0.0, 0.192, 0.148, 0.0, 0.014],
+			[PEL_Y + 0.05, 0.186, 0.142, 0.0, 0.010],
+			[PEL_Y + 0.12, 0.178, 0.135, 0.0, 0.002],
 			[PEL_Y + 0.20, 0.178, 0.134, 0.0, -0.006],
 			[PEL_Y + 0.33, 0.188, 0.134, 0.0, -0.010],
 			[SH_Y - 0.06, 0.194, 0.126],
@@ -1888,11 +1891,17 @@ static func build_mesh() -> ArrayMesh:
 	# ---------------- trousers: seat + two loose legs
 	st = _begin()
 	_part = 2.0
-	var seat: Array = [[PEL_Y - 0.08, 0.152, 0.110, 0.0, 0.006], [PEL_Y, 0.150, 0.106, 0.0, 0.003], [PEL_Y + 0.08, 0.140, 0.100]]
-	if bottom == 1:      # baggy jeans: low, roomy seat
-		seat = [[PEL_Y - 0.13, 0.166, 0.124, 0.0, 0.012], [PEL_Y - 0.03, 0.160, 0.116, 0.0, 0.005], [PEL_Y + 0.08, 0.146, 0.104]]
-	elif bottom == 2:    # work pants: relaxed
-		seat = [[PEL_Y - 0.09, 0.158, 0.114, 0.0, 0.007], [PEL_Y, 0.153, 0.109, 0.0, 0.003], [PEL_Y + 0.08, 0.142, 0.102]]
+	# riding pants: a loose, round seat that fills out behind (the butt), rounding in underneath
+	# to the legs; the front stays where it was (the ring centres move back as the back fills out)
+	var seat: Array = [[PEL_Y - 0.17, 0.118, 0.090, 0.0, 0.026], [PEL_Y - 0.11, 0.156, 0.124, 0.0, 0.030],
+		[PEL_Y - 0.04, 0.164, 0.130, 0.0, 0.028], [PEL_Y + 0.03, 0.160, 0.120, 0.0, 0.016], [PEL_Y + 0.10, 0.148, 0.106, 0.0, 0.002]]
+	if bottom == 1:      # baggy jeans: low, roomy seat, sagging a little lower
+		seat = [[PEL_Y - 0.19, 0.128, 0.096, 0.0, 0.026], [PEL_Y - 0.12, 0.170, 0.132, 0.0, 0.032],
+			[PEL_Y - 0.04, 0.172, 0.134, 0.0, 0.028], [PEL_Y + 0.03, 0.164, 0.122, 0.0, 0.016], [PEL_Y + 0.10, 0.150, 0.108, 0.0, 0.002]]
+	elif bottom == 2:    # work pants: relaxed, stiff canvas (a little less round)
+		seat = [[PEL_Y - 0.17, 0.122, 0.092, 0.0, 0.024], [PEL_Y - 0.11, 0.160, 0.124, 0.0, 0.028],
+			[PEL_Y - 0.04, 0.166, 0.128, 0.0, 0.026], [PEL_Y + 0.03, 0.160, 0.118, 0.0, 0.014], [PEL_Y + 0.10, 0.148, 0.106, 0.0, 0.002]]
+	# (shorts use the riding pants' seat)
 	_set_fit(BODY_SEAT, bottom_fit, 0.13, 0.9, 0.75)
 	_loft(st, seat, 24, w_torso)
 	_set_fit(BODY_LEG, bottom_fit, 0.20, 0.65, 1.2)       # legs flare out toward the hem
@@ -1923,14 +1932,14 @@ static func build_mesh() -> ArrayMesh:
 					[PEL_Y - 0.22, 0.097, 0.097, cx], [KNEE_Y + 0.06, 0.096, 0.096, cx],
 					[KNEE_Y - 0.03, 0.097, 0.097, cx], [KNEE_Y - 0.075, 0.098, 0.098, cx],
 				], 22, wl, Transform3D(), 0.05, 2.1 + s, 3, 1)
-			_:   # riding pants
+			_:   # riding pants: baggy, nearly straight down to the shoe (the reference clips)
 				_loft(st, [
-					[PEL_Y + 0.01, 0.066, 0.072, cx * 0.85], [PEL_Y - 0.06, 0.088, 0.092, cx],
-					[PEL_Y - 0.22, 0.083, 0.084, cx], [KNEE_Y + 0.04, 0.071, 0.073, cx],
-					[KNEE_Y - 0.05, 0.070, 0.072, cx], [KNEE_Y - 0.20, 0.065, 0.066, cx],
-					[ANK_Y + 0.10, 0.066, 0.068, cx], [ANK_Y + 0.02, 0.072, 0.075, cx],
-					[ANK_Y - 0.02, 0.074, 0.078, cx],
-				], 20, wl, Transform3D(), 0.045, 2.1 + s)
+					[PEL_Y + 0.01, 0.074, 0.080, cx * 0.85], [PEL_Y - 0.07, 0.102, 0.106, cx],
+					[PEL_Y - 0.22, 0.100, 0.100, cx], [KNEE_Y + 0.04, 0.094, 0.094, cx],
+					[KNEE_Y - 0.05, 0.093, 0.093, cx], [KNEE_Y - 0.20, 0.090, 0.090, cx],
+					[ANK_Y + 0.10, 0.088, 0.090, cx], [ANK_Y + 0.02, 0.090, 0.093, cx],
+					[ANK_Y - 0.02, 0.091, 0.094, cx],
+				], 22, wl, Transform3D(), 0.05, 2.1 + s)
 	_set_fit([], FIT_DEFAULT)
 	_commit(am, st, "pants")
 	_part = 4.0

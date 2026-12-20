@@ -19,6 +19,7 @@ const SCALE_MAX := 1.5                          # render scale above 100 %: supe
 # where there's no Forward+.
 const AA := ["Off", "MSAA 2x", "MSAA 4x", "MSAA 8x", "SMAA", "FXAA", "TAA"]
 const AA_TAA := 6
+const AA_SMAA := 4
 const VIEW := ["Near", "Medium", "Far", "Max"]
 const VIEW_M := [220.0, 320.0, 550.0, 900.0]
 const LOD := ["Low", "Medium", "High", "Ultra"]
@@ -77,7 +78,9 @@ const HAZE := Color(0.80, 0.91, 0.96)            # fog + below-horizon sky, so f
 ## preset index -> values; "scale" is desktop render scale (the web build has its own option)
 const PRESET_VALUES := [
 	{"gfx_scale": 0.75, "gfx_aa": 0, "gfx_view": 0, "gfx_lod": 0, "gfx_shadows": 0, "gfx_light": 0},
-	{"gfx_scale": 0.9, "gfx_aa": 1, "gfx_view": 1, "gfx_lod": 1, "gfx_shadows": 1, "gfx_light": 0},
+	# Medium (where laptops start) uses SMAA, not MSAA 2x: on an Intel HD 620 (Forward+, 1366x768)
+	# MSAA 2x took ~6 ms of a ~27 ms frame, SMAA ~2 ms (the browser falls back to FXAA)
+	{"gfx_scale": 0.9, "gfx_aa": AA_SMAA, "gfx_view": 1, "gfx_lod": 1, "gfx_shadows": 1, "gfx_light": 0},
 	{"gfx_scale": 1.0, "gfx_aa": 4, "gfx_view": 2, "gfx_lod": 2, "gfx_shadows": 2, "gfx_light": 0},
 	# Ultra renders at 125 % and scales down (supersampling): with the TAA, sharp and clean edges.
 	# With the cheaper GI / shadow filter it still runs faster than the old Ultra (GTX 1080 Ti,
@@ -88,6 +91,53 @@ const PRESET_VALUES := [
 
 static func integrated_gpu() -> bool:
 	return RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_INTEGRATED_GPU
+
+
+# ------------------------------------------------------------------ renderer (desktop)
+## Full = Forward+; Fast = Godot's Mobile renderer: on an Intel HD 620 it drew the same frame
+## ~30 % quicker (Green Hills 22.8 -> 14.5 ms, Forest 32 -> 25 ms, Medium, 1366x768) and looks
+## nearly the same; it has no ambient occlusion, softest sun shadows, TAA, Ultra lighting or Real
+## life style (those fall back). The renderer is picked before the game starts, so the choice
+## lives in RENDERER_FILE, which project.godot names as application/config/project_settings_override
+## (a -- rendering-method on the command line still wins). Integrated GPUs start on Fast.
+const RENDERERS := ["Full", "Fast"]
+const RENDERER_FILE := "user://renderer.cfg"
+const _METHODS := ["forward_plus", "mobile"]
+
+
+static func renderer_switchable() -> bool:
+	return not OS.has_feature("web") and not OS.has_feature("mobile")
+
+
+## The saved renderer (0 Full, 1 Fast), or -1 if none was ever saved.
+static func renderer_choice() -> int:
+	var cf := ConfigFile.new()
+	if cf.load(RENDERER_FILE) != OK:
+		return -1
+	return _METHODS.find(String(cf.get_value("rendering", "renderer/rendering_method", "")))
+
+
+static func set_renderer(i: int) -> void:
+	var cf := ConfigFile.new()
+	cf.set_value("rendering", "renderer/rendering_method", _METHODS[clampi(i, 0, 1)])
+	cf.save(RENDERER_FILE)
+
+
+## At start (main): with no renderer saved yet, integrated GPUs get Fast, and the game starts
+## again once so it takes effect now (true = quitting for that restart).
+static func renderer_boot(tree: SceneTree) -> bool:
+	if not renderer_switchable() or renderer_choice() >= 0:
+		return false
+	var cur := RenderingServer.get_current_rendering_method()
+	if cur == "gl_compatibility":          # Godot fell back for an old graphics card: leave it be
+		return false
+	var want := 1 if integrated_gpu() else 0
+	set_renderer(want)
+	if want == 1 and cur == "forward_plus":
+		OS.set_restart_on_exit(true, OS.get_cmdline_args())
+		tree.quit()
+		return true
+	return false
 
 
 # ------------------------------------------------------------------ render scale + dynamic resolution
@@ -154,6 +204,7 @@ static func defaults(web: bool) -> Dictionary:
 	d["gfx_grass"] = true
 	d["gfx_fps"] = 0
 	d["gfx_dynres"] = true
+	d["gfx_renderer"] = maxi(renderer_choice(), 0)
 	return d
 
 

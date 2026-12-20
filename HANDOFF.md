@@ -10,6 +10,45 @@ online multiplayer server, a Trail Workshop map editor, community maps, a Garage
 look, and a replay editor that exports photos and videos. The user has the original inspiration
 game's developer's permission to copy it 1:1. The V10 model's brand logos were replaced with "SANTAS SHOES" on 2026-12-13 for trademark reasons (tools/rebrand_v10.*); keep the model's CC-BY credit in CREDITS.md.
 
+## Laptop performance pass (2026-12-20, Linux laptop, HD 620), NOT committed or deployed
+- Measured with --bench (1366x768, Medium, Realistic). Forward+ GPU ms on Green Hills: 27.5 with MSAA 2x,
+  23.3 SMAA, 22.8 FXAA, 21.5 no AA. Mobile renderer 14.5 (FXAA), Compatibility 11.5. Forest: Forward+ 32,
+  Mobile 25 (FXAA); Mobile+SMAA 26.4. Bike+rider ~6 ms (rider Body 28k tris, no LODs; its shadows only
+  ~0.8 ms). Terrain shader vs plain material ~5 ms.
+- Medium preset AA: MSAA 2x -> SMAA (Graphics.AA_SMAA); hud._load moves saved untouched Medium (aa 1) to
+  SMAA once (key gfx_med2).
+- New Graphics > Renderer: Full (Forward+) / Fast (Mobile). The choice is user://renderer.cfg, which
+  project.godot reads as application/config/project_settings_override. Graphics.renderer_boot (main._ready,
+  only with no user args): no file yet + integrated GPU -> writes Fast and restarts the game once.
+  NOTE for benches on this laptop: once the real game has run, user://renderer.cfg says mobile, so
+  windowed benches use Mobile unless you pass --rendering-method forward_plus.
+- main._bench_toggle: new --bench-off bike_shadow.
+- Next ideas: rider Body LODs, Forest triangle count (690-900k drawn), terrain shader cheap path.
+
+## Whip air pose fix (2026-12-20, Linux laptop), NOT committed or deployed
+
+The rider curled into a ball in whips (legs at ~67 % of full length, chest folded about 70° onto the laid-over bike, shoulders rolled 47° onto the bike after letting go). The reference clips keep the rider up over the bike, with long legs pushing it out. Changes:
+- `body_poses.gd` whip_left/right: hang flipped to the HIGH side (±0.12), lower 0.29 → 0.06, chest -29 → -8. With hang 0.20 the hips pulled a held-whip landing back upright under Body movement beta.
+- `rider_body.gd` `step`: a bike laid on its side (nose near level) no longer counts as a "big rotation" the body must follow.
+- `rider_body.gd` `pose_relative`: in a whip the natural pitch fades out by `roll_w`, because the yaw toward the direction of travel came out as a bend about the bike's cross axis.
+- Result: legs reach 0.71–0.90, shoulders stay within about 25° of level, both modes. Suites: all pass except `school_text`, which fails with or without this change. Under LOAM_DRIVE=1, `angled_rough_weave` and `flip_wound` fail before this change too. `whip_held_landing` is flaky under LOAM_DRIVE=1: HEAD passes 3/5, this change 4/5.
+- Default turndowns (user: "turndowns should still be doable by default"):
+  - `Bike._turndown_ask()` drives both turndown checks. With Steer turndowns off, a controller (`hard_turndowns`, set each frame from `Pad.using_pad` in main) turns down only once the steer stick is pushed to its edge the same way as the whip (`TD_HARD_FROM` 0.88 to `TD_HARD_FULL` 0.98). Less steer is the normal whip.
+  - Keyboard: unchanged, because a steer key is always full.
+  - Also: `stick_intent.gd` (no lip halving when pushed that hard), the Trick School turndown lesson (doable on a controller without the setting), the `school_text` expectations, and the setting's tooltip.
+  - Checked in a scratch copy: with the stick at the edge it matches `td_simple` / `td_beta` exactly; at 0.8 it stays a whip.
+- Straight air is NOT changed. There the pelvis still drops (legs ~0.7) from `_bb_off` y -0.21 in the air (BB_SLACK plus the beta "knees up" -0.09).
+
+## Deploy 2026-12-20 00:45 UTC: build 202612200045 on production (web same time)
+- Windows, Linux, Mac and web, from the UNCOMMITTED working tree on vps-beta (on top of 7116f6d). Contents:
+  CHANGELOG "December 19, night": both tyres remember their load (fixes "more slippery"), wheelie
+  rework, pedal cadence, hips show steering, head-over-bars guard, beta stance retune.
+- HELD BACK (not deployed, not in the tree): unfinished wallride work (pre-lean feelers, curved
+  foot on the deck, steering along the wall, standing the bike up off it; part from another
+  session). Saved in /home/dev/loam-wip-wallride-20261219/ (full files + all_uncommitted.patch).
+- 18:14 UTC deploy (202612191814, commit 7116f6d) went out before this; its notes are CHANGELOG
+  "December 19, evening".
+
 ## Deploy 2026-12-19 15:47 UTC: build 202612191547 on production (web 202612191550)
 - Windows, Linux, Mac and web, from commit 05c32c2 (vps-beta, NOT pushed). Contents: CHANGELOG "Not released yet"
   (the Trail Builder update). The community server was NOT updated: description / difficulty / remix credit and

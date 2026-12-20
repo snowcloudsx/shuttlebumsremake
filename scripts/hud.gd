@@ -1558,7 +1558,7 @@ func _build_settings() -> void:
 	_toggle(p, "Lean pumping", "lean_pump",
 		"Pump like on a real pump track: lean forward to press the front wheel into the back of a roller, then lean back to press the rear as it goes over. Pressing into the face slows you down, and each push lasts as long as your arms and legs reach. A short lean only pumps; hold it to manual. Tuck doesn't pump while this is on.")
 	_toggle(p, "Body movement (beta)", "body_beta",
-		"A more alive rider: the arms and legs soak up bumps so the head stays level, the weight shifts before a bump instead of after, the rider crouches into a lip, stands up off it, pulls the bike up in the air and reaches it down to land, and looks further round corners. Only changes how the rider looks, not how the bike rides.")
+		"A more alive rider: the arms and legs soak up bumps so the head stays level, the weight shifts before a bump instead of after, the rider crouches into a lip, stands up off it, pulls the bike up in the air and reaches it down to land, and looks further round corners. The rider's body also moves the bike: every move pushes the light bike the other way, and your weight sits wherever your body is. Off a big drop to flat the bike comes down near level. Work in progress: turn it off for the usual physics.")
 	_toggle(p, "Weight shift", "weight_shift",
 		"On the ground, move your weight forward / back: left stick up / down on a controller, {key:lean_forward|Up} / {key:lean_back|Down} on keys. "
 		+ "Forward loads the front tyre: the rear steps out in hard turns and berms (shlarps), and a pop lifts the rear. Back lightens the front and makes manuals easier.")
@@ -1609,7 +1609,7 @@ func _build_settings() -> void:
 	_toggle(p, "Invert lean", "invert_lean", "Push forward to lean back, pull back to lean forward.")
 	_toggle(p, "Q / E whips", "qe_whips", "Whip with {key:whip_q|Q} and {key:whip_e|E} ({pad:whip_q|R stick} left / right on a controller). A controller without Button whips always has this.")
 	_toggle(p, "Steer turndowns", "steer_turndowns",
-		"In the air, whip and steer hard the same way to turn the bars down into a TURNDOWN (no bumpers needed). Let go by the top of the jump. Off: steering the same way makes the whip deeper, or spins a 360 with one-stick air control.")
+		"In the air, whip and steer hard the same way to turn the bars down into a TURNDOWN (no bumpers needed). Let go by the top of the jump. Off: steering the same way makes the whip deeper, or spins a 360 with one-stick air control; on a controller, the steer stick pushed all the way to its edge still turns down.")
 	_controls_gap(p, "KEYBOARD")
 	_toggle(p, "Build-up whips", "build_whips",
 		"Keyboard: the longer you hold a whip key, the further the bike lays over. A tap is a small flick, a hold is a full whip, and it eases back when you let go. Controllers aren't affected.")
@@ -2395,6 +2395,10 @@ func _build_graphics(parent: Control) -> void:
 	_toggle(parent, "Dust roosts", "dust_roost", "Dirt sprays off the rear tyre in hard turns.")
 	if not web:
 		_toggle(parent, "Grass", "gfx_grass", "Real life style: real grass blades out to 40 m round you (20 m on Low). Off for more frames per second.")
+		if Graphics.renderer_switchable():
+			_option(parent, "Renderer", "gfx_renderer", Graphics.RENDERERS, func(i: int) -> void:
+				Graphics.set_renderer(i),
+				"Fast: a lighter renderer, about a third quicker on laptop graphics, and looks nearly the same. It has no ambient occlusion, Ultra lighting, TAA or Real life style.\nTakes effect the next time the game starts.")
 		_toggle(parent, "VSync", "gfx_vsync")
 		_option(parent, "FPS limit", "gfx_fps", Graphics.FPS, func(_i: int) -> void: pass)
 	else:
@@ -2686,3 +2690,10 @@ func _load() -> void:
 		if is_equal_approx(float(settings.get("gfx_scale", 1.0)), 1.0):
 			settings["gfx_scale"] = 1.25
 	settings["gfx_ultra2"] = true
+	# saved on Medium before it used SMAA: MSAA 2x cost ~6 ms a frame on an Intel HD 620, SMAA
+	# ~2 ms, and it looks about the same
+	if int(settings.get("gfx_preset", 0)) == 1 and int(settings.get("gfx_aa", 0)) == 1 \
+			and not cf.has_section_key("settings", "gfx_med2"):
+		settings["gfx_aa"] = Graphics.AA_SMAA
+	settings["gfx_med2"] = true
+	settings["gfx_renderer"] = maxi(Graphics.renderer_choice(), 0)     # (the file is what counts)

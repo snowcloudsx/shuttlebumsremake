@@ -109,7 +109,11 @@ func step(dt: float, frame: Transform3D, rest_local: Vector3, point_vel: Vector3
 	_bike_spin = _bike_spin.lerp(bike_spin, 1.0 - exp(-dt / 0.25))
 	var share := LEAN_SHARE_AIR if airborne else LEAN_SHARE_GROUND
 	var bike_tilt := acos(clampf(fb.y.y, -1.0, 1.0))
-	# big rotations (flips, crashes in progress) have to be followed
+	# big rotations (flips, crashes in progress) have to be followed; a whip laid over on its side
+	# (nose still near level) in the air doesn't: the body stays up over the bike (reference clips).
+	# Following it rolled the body down onto the bike as a whip was let go (shoulders 47 deg over).
+	if airborne and fb.y.y > 0.0:
+		bike_tilt = minf(bike_tilt, asin(clampf(absf(fb.z.y), 0.0, 1.0)))
 	share = lerpf(share, 1.0, smoothstep(0.9, 1.6, bike_tilt))
 	var up_t := Vector3.UP.slerp(fb.y, share).normalized()
 	var bike_fwd := -fb.z
@@ -171,8 +175,13 @@ static func pose_relative(natural_rel: Basis, pose_rel: Vector3, roll_w: float) 
 	# body = bike * rel, rel = roll(z) * twist(y) * chest(x): the body un-rolls from the laid-over
 	# bike, twists about its own upright axis, then bends at the chest
 	var e := natural_rel.get_euler(EULER_ORDER_YXZ)
-	var roll := lerpf(e.z, pose_rel.z, clampf(roll_w, 0.0, 1.0))
-	return Basis(Vector3.BACK, roll) * Basis(Vector3.UP, e.y + pose_rel.y) * Basis(Vector3.RIGHT, e.x + pose_rel.x)
+	var w := clampf(roll_w, 0.0, 1.0)
+	var roll := lerpf(e.z, pose_rel.z, w)
+	# in a whip the bike lies on its side, so turning to face the way you fly (about the world's
+	# up) comes out as a bend about the bike's own cross axis: that folded the chest down onto
+	# the bike (70 deg) as the whip's yaw built up. There the pose's chest bend is the body's.
+	var pitch := e.x * (1.0 - w)
+	return Basis(Vector3.BACK, roll) * Basis(Vector3.UP, e.y + pose_rel.y) * Basis(Vector3.RIGHT, pitch + pose_rel.x)
 
 
 ## Holds the body exactly in a pose on a frozen bike (pose editor preview).

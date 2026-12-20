@@ -29,6 +29,7 @@ var crank := 0.0
 var counter_roll := 0.0  # upper-body counter rotation vs bike (whips)
 var counter_yaw := 0.0
 var hip_shift := 0.0
+var seat := 0.0          # 0..1 sat on the saddle (a pedalled wheelie)
 var air_extension := 0.0
 # separate rider body (RiderBody, driven by Bike): when on, the pelvis is moved by body_offset
 # and the upper body takes body_basis (relative to the bike) instead of counter_roll / yaw / lean
@@ -157,6 +158,7 @@ func rest_pelvis() -> Vector3:
 	pel += Vector3(hip_shift, 0.035 * air_extension, -0.045 * air_extension)
 	pel.z += 0.17 * lean_fb if lean_fb > 0.0 else 0.12 * lean_fb
 	pel.y -= 0.05 * absf(lean_fb)
+	pel += Vector3(0, -0.09, 0.03) * seat
 	return pel
 
 
@@ -168,7 +170,7 @@ func upper_basis() -> Basis:
 
 
 func _torso_dir(cb: Basis) -> Vector3:
-	var alpha := deg_to_rad(38.0 + 5.0 * crouch - 12.0 * lean_fb - 8.0 * air_extension)
+	var alpha := deg_to_rad(38.0 + 5.0 * crouch - 12.0 * lean_fb - 8.0 * air_extension - 10.0 * seat)
 	if not trick.is_empty():
 		alpha = lerpf(alpha, float(trick["alpha"]), _trick_w())
 	return cb * Vector3(0, cos(alpha), -sin(alpha))
@@ -203,6 +205,21 @@ func clear_bike(pel: Vector3, cb: Basis) -> Vector3:
 	return pel
 
 
+## Keeps the head above the bars: a deep crouch with the chest down could fold it down through
+## the stem. If the head is near / ahead of the grips and less than HEAD_OVER_BARS above them, the
+## whole body comes up (the arms straighten).
+const HEAD_OVER_BARS := 0.24
+func _head_over_bars(pel: Vector3, cb: Basis) -> Vector3:
+	var tdir := _torso_dir(cb)
+	var head := pel + tdir * (L_TORSO + 0.19)
+	var bars := (_grip(-1.0) + _grip(1.0)) * 0.5
+	var near := 1.0 - smoothstep(0.30, 0.55, head.z - bars.z)     # +z = behind the bars
+	var short := bars.y + HEAD_OVER_BARS - head.y
+	if short > 0.0 and near > 0.0:
+		pel.y += short * near
+	return pel
+
+
 func reach_pelvis(pel: Vector3, cb: Basis) -> Vector3:
 	var tdir := _torso_dir(cb)
 	var side_v := cb * Vector3.RIGHT
@@ -219,7 +236,7 @@ func reach_pelvis(pel: Vector3, cb: Basis) -> Vector3:
 
 
 func update_pose() -> void:
-	var hips := Vector3(crouch, lean_fb, hip_shift)
+	var hips := Vector3(crouch, lean_fb + seat * 7.0, hip_shift)     # (seat folded in: a change in it re-poses)
 	var shoulders := Vector3(counter_roll, counter_yaw, body_lean)
 	var contact := Vector3(crank, steer, air_extension)
 	var body := Transform3D(body_basis, body_offset) if body_on else Transform3D()
@@ -243,6 +260,8 @@ func update_pose() -> void:
 			Quaternion.from_euler(Vector3(0.0, float(trick["yaw"]), float(trick["roll"]))), minf(tw, 1.0)))
 		pel = pel.lerp(trick["pel"], tw)
 	pel = clear_bike(reach_pelvis(pel, cb), cb)
+	if tw <= 0.0:
+		pel = _head_over_bars(pel, cb)
 	var tdir := _torso_dir(cb)
 	var side_v := cb * Vector3.RIGHT
 	var neck := pel + tdir * L_TORSO
