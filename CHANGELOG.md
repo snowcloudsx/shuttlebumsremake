@@ -6,9 +6,9 @@
   Survey elevation data at 1 m detail: knife-edge spines, chutes and big drops, with the real
   cliffs around it in the distance. Main menu > Change map > Virgin Ridges. You can build on it
   in the Workshop like any map.
-- **Turndowns without the setting.** On a controller, pushing the steer stick all the way to its
-  edge the same way as the whip now turns the whip down. Steering less than flat out stays a
-  normal whip.
+- **Turndowns without the setting.** On a controller, whip with the right stick, then roll it
+  down into the bottom corner. Steering the same way as a whip doesn't turn it down. (Steer
+  turndowns in Settings still works by steering.)
 - **Whips look right in the air.** The rider lays the bike over and hangs off the high side
   instead of curling up into a ball.
 - **Half-shell helmet removed.** Kits that had it now wear the full face in the same colours.
