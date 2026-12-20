@@ -181,6 +181,7 @@ func _ready() -> void:
 	hud = Hud.new()
 	hud.map_name = map_name
 	add_child(hud)
+	hud.tutorial = tutorial      # (made in _setup_env, before the HUD: the main menu's TUTORIAL and Pause > Tutorial use it)
 	_mark("hud")
 	hud.bike = bike
 	hud.reset_requested.connect(reset_bike)
@@ -755,11 +756,13 @@ func _lean_stick(left: bool) -> void:
 
 
 ## Turning on the ground with a stick (user: harder than with keys). A key is always full steer, a
-## stick hardly ever is: full steer comes at ~80 % of the push (small pushes stay as fine as they
-## were), and with Lean with the left stick a push that's mostly sideways doesn't also lean, which
-## lifted the front wheel mid-turn. Keys come out as they went in. Returns (steer, lean).
+## stick hardly ever is: full steer comes at ~68 % of the push (was ~77 %; user 2026-12-20: more
+## aggressive angle in turns), half a push leans 62 % (was 56 %), and with Lean with the left stick a
+## push that's mostly sideways doesn't also lean, which lifted the front wheel mid-turn. Keys come out
+## as they went in. Returns (steer, lean).
+const STICK_STEER_BOOST := 1.0
 static func ground_stick(steer: float, lean: float, one_stick: bool) -> Vector2:
-	var s := clampf(steer + 0.5 * steer * steer * steer, -1.0, 1.0)
+	var s := clampf(steer + STICK_STEER_BOOST * steer * steer * steer, -1.0, 1.0)
 	if one_stick and absf(steer) > 0.05:
 		lean *= smoothstep(0.4, 0.9, absf(lean) / absf(steer))
 	return Vector2(s, lean)
@@ -893,6 +896,8 @@ func _setup_input() -> void:
 ## keyboard: a controller's stick and bumpers stay as they are.
 const WHIP_BUILD := 0.3           # s from nothing to a full whip while held
 const WHIP_EASE := 0.12           # s back to nothing after letting go (or on the way to the other side)
+## How the right stick's side-to-side push becomes the whip: strength ^ this (half way = a quarter).
+const WHIP_STICK_CURVE := 2.0
 const WHIP_ACTIONS := ["whip_q", "whip_e", "whip_left", "whip_right", "whip_stick_left", "whip_stick_right"]
 var _kb_whip := false             # the last whip input came from the keyboard
 var _intent := StickIntent.new()  # Settings: Consistent tricks (controller)
@@ -1225,6 +1230,10 @@ func _physics_process(delta: float) -> void:
 			stick_whip = -stick_whip     # the rear whip swings the tail: LB turns the bike left like the stick
 		var key_side := Input.get_axis("whip_left", "whip_right")
 		var qe := Input.get_axis("whip_q", "whip_e") if hud.settings["qe_whips"] or bike.steer_spins else 0.0
+		if not _kb_whip:
+			# the right stick side to side: gentle at first, all the way still a full whip (user
+			# 2026-12-20: it went from nothing to everything in a few millimetres)
+			qe = signf(qe) * pow(absf(qe), WHIP_STICK_CURVE)
 		var building := _kb_whip and bool(hud.settings.get("build_whips", false))
 		if building:
 			_built_side = _build_whip(_built_side, key_side, delta)

@@ -118,6 +118,13 @@ The rider curled into a ball in whips (legs at ~67 % of full length, chest folde
 - Pause menu / Settings simplified (2026-12-20): the pause menu is five rows at most (user): Ride, House, Settings, Replay editor, Trail map (`hud.gd _build_menu`); on the tutorial course Tutorial replaces Trail map. Restart run, Race, Train, Trail Workshop, Main menu and Quit left it: reset key, start wheel (roller line), house computer (Builder, Community, Multiplayer), Esc in the house = main menu. Train has no other way in yet. Settings tabs fold their rarer rows with `_more(page)` (returns a hidden box; a "More options" Show / Hide row). The settings list shows 6 rows at 768 px.
 - Testing note: the default `--tour` ends with `clear_saved_edits()`, which blanks the live save (a Virgin project included). Use `--loading-shots`, with a camera that copies the game camera's `far`, or the backdrop won't show.
 
+## Controller feel (2026-12-20 evening, Linux laptop), the "December 20, evening" release
+- Right stick whips: `main.gd WHIP_STICK_CURVE` (2.0) squares whip_q / whip_e strength unless the last whip input was a key.
+- Left stick steering: `main.gd STICK_STEER_BOOST` (1.0, was 0.5) in `ground_stick`.
+- The rider shows the right stick: `bike.gd STICK_HIPS_VIS` / `STICK_LEAN_VIS`, added to the drawn body in `_apply_body_to_rider` after the physics (nothing physical reads `rider.body_offset` / `body_basis`; checked by A/B: riding results identical).
+- TutorialBot: the BERM step is flaky on keyboard AND controller, in the 17:58 build too (2 of 4 keyboard runs gave up on both builds); the rest passes. Worth a look at the berm or the bot's berm line.
+- The bot sets the controller preset in settings.cfg when it rides `--ride pad`; restore the scratch settings before running keyboard tests or they fail for the wrong reason.
+
 ## Deploy 2026-12-20 17:58 UTC: build 202612201758 on production (Windows, Linux, Mac, web)
 - From commit 119f2d6 on vps-beta (pushed), everything in CHANGELOG "Not released yet" as of then: tutorial
   course, Virgin polish, far backdrop, loading pictures, pause / settings simplification, body movement stance +

@@ -1,28 +1,40 @@
 {
  "steps": [
   {
-   "text": "Finish the last changes",
+   "text": "Gentler right-stick whips on controller",
    "state": "done"
   },
   {
-   "text": "Commit",
+   "text": "Sharper left-stick turning on controller",
    "state": "done"
+  },
+  {
+   "text": "Rider's body shows the right stick more",
+   "state": "done"
+  },
+  {
+   "text": "Test everything",
+   "state": "done"
+  },
+  {
+   "text": "Save the changes",
+   "state": "doing"
   },
   {
    "text": "Windows",
-   "state": "done"
+   "state": "todo"
   },
   {
    "text": "Linux",
-   "state": "done"
+   "state": "todo"
   },
   {
    "text": "Mac",
-   "state": "done"
+   "state": "todo"
   },
   {
    "text": "Web",
-   "state": "done"
+   "state": "todo"
   }
  ],
  "log": [
@@ -121,9 +133,25 @@
   {
    "t": 1797634554,
    "text": "Released: Windows, Linux, Mac and the web version."
+  },
+  {
+   "t": 1797791573,
+   "text": "Started a controller feel update"
+  },
+  {
+   "t": 1797791957,
+   "text": "Left stick turns sharper on controller"
+  },
+  {
+   "t": 1797792093,
+   "text": "Rider's body now shows the right stick more (looks only)"
+  },
+  {
+   "t": 1797792574,
+   "text": "Tests pass"
   }
  ],
- "updated": 1797634554,
- "working": false,
- "now": "All versions are up."
+ "updated": 1797792574,
+ "working": true,
+ "now": "Saving the changes"
 }

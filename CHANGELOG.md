@@ -2,6 +2,21 @@
 
 ## Not released yet
 
+## December 20, evening: controller feel (every platform)
+
+- **Gentler right stick whips.** Pushing the right stick to the side builds the whip up gently
+  instead of jumping to full in the first few millimetres: half way is a quarter whip, all the way
+  is still a full one. Keys are unchanged.
+- **Sharper turns on the left stick.** Full steer comes sooner in the push (about two thirds of the
+  way instead of three quarters), and half a push leans the bike a bit further. Keys are unchanged.
+- **The rider shows the right stick.** Pushing it to the side slides the hips that way and leans the
+  chest with them, on the ground and in the air. It's only how the rider looks: the bike rides the
+  same.
+- **The tutorial opens from the main menu again** (TUTORIAL, also Esc in the house), and Pause >
+  Tutorial's rows work: the menus were never handed the tutorial.
+
+## December 20 (every platform)
+
 - **New loading screens.** Fresh pictures of every map as it looks now, two each, slowly pushing
   in and crossfading while it loads, with a line about the map under its name. Virgin Ridges has
   its own pictures.

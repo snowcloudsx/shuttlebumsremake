@@ -263,6 +263,11 @@ const TURN_ASSIST_LEAD := 0.7
 const GROUND_PITCH_SOAK := 60.0      # N m per rad/s of world pitch rate (0 = off)
 const HIPS_STEER := 0.07              # m the hips slide out of the turn at full steer (visual)
 const HIPS_SIDE := 0.13               # m at full side weight (visual)
+# The right stick side to side shows in the body (drawn only, after the physics; user 2026-12-20:
+# "show more movement with the right stick, don't change the physics"): the hips slide that way
+# and the chest leans with them, on the ground and in the air.
+const STICK_HIPS_VIS := 0.07          # m at a full push
+const STICK_LEAN_VIS := 0.16          # rad (~9 deg) at a full push
 const GROUND_BODY_UPRIGHT := 0.5     # of the lean past 15 deg the rider's body stays up (max 20 deg)
 const GROUND_BARS_VIS_FAST := 0.6    # drawn bars / real bars at speed on the ground (looks only)
 const TURN_MATCH := 0.35        # extra steer per rad of (asked lean - lean the real turn needs)
@@ -732,6 +737,7 @@ var _vis_counter_roll := 0.0
 var _vis_counter_yaw := 0.0
 var _vis_bars := 1.0     # drawn bars / real bars: a held whip in the air crosses them further (looks only)
 var _vis_body_lean := 0.0
+var _vis_stick_x := 0.0           # the right stick side to side, eased, for the drawn body only
 var _vis_pitch := 0.0
 
 # ---- button tricks (Tricks): Trick 1-4 in Settings > Controls, the motion is only the rider's
@@ -3715,6 +3721,11 @@ func _apply_body_to_rider() -> void:
 		else:
 			rider.body_offset = _rider_body.local_offset(frame, rest)
 			rider.body_basis = _rider_body.local_basis(frame)
+		# (drawn only: nothing in the physics reads rider.body_offset / body_basis)
+		rider.body_offset.x += _vis_stick_x * STICK_HIPS_VIS
+		rider.body_basis = Basis(Vector3.FORWARD, _vis_stick_x * STICK_LEAN_VIS) * rider.body_basis
+	else:
+		rider.body_lean = _vis_body_lean + _vis_stick_x * STICK_LEAN_VIS
 	if not body_pose.is_empty():
 		rider.knee_out = Vector2(float(body_pose["knee_out_l"]), float(body_pose["knee_out_r"]))
 		rider.elbow_out = Vector2(float(body_pose["elbow_out_l"]), float(body_pose["elbow_out_r"]))
@@ -3913,6 +3924,10 @@ func _process(delta: float) -> void:
 	_vis_counter_roll = lerpf(_vis_counter_roll, roll, k)
 	_vis_counter_yaw = lerpf(_vis_counter_yaw, yaw, k)
 	_vis_body_lean = lerpf(_vis_body_lean, (in_steer * 0.12 + _side * 0.2) if not airborne else 0.0, k)
+	var cam_now := get_viewport().get_camera_3d() if is_inside_tree() else null
+	var stick_x := 0.0 if is_crashed or (cam_now and bool(cam_now.get_meta("onboard", false))) \
+		else clampf(in_whip + in_rear_whip, -1.0, 1.0) * (1.0 - absf(_side))
+	_vis_stick_x = lerpf(_vis_stick_x, stick_x, 1.0 - exp(-9.0 * delta))
 	_vis_pitch = lerpf(_vis_pitch, air_pitch_input() if airborne else (maxf(in_pitch, 0.0) if in_wheelie() else lean_input()), k)
 	_landing_crouch *= exp(-5.5 * delta)
 	var pop_crouch := clampf(load_t / 0.25, 0.0, 1.0) if (in_pop or (in_tuck and not (_bdrive and not airborne))) else 0.0
