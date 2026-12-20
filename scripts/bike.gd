@@ -268,6 +268,21 @@ const HIPS_SIDE := 0.13               # m at full side weight (visual)
 # and the chest leans with them, on the ground and in the air.
 const STICK_HIPS_VIS := 0.07          # m at a full push
 const STICK_LEAN_VIS := 0.16          # rad (~9 deg) at a full push
+# The start of a whip, drawn only (user 2026-12-20: "straighter legs when beginning to throw it and
+# make the arms start the whip more, don't change the end"): for the first moments of a push the hips
+# rise (legs long, pushing the bike out), the drawn bars are already most of the way across (the
+# arms turn them first) and the pulling arm's elbow lifts out. Gone by WHIP_START_FADE[1] s: the held
+# whip and its end look as before.
+const WHIP_START_RISE := 0.06         # s to come in
+const WHIP_START_FADE := [0.22, 0.50] # s: starts going, gone
+const WHIP_START_LEGS := 0.08         # m the hips rise (the feet stay on the pedals: legs straighten)
+const WHIP_START_CENTER := 0.06       # m the hips come back over the bike from the whip side
+const WHIP_START_CRANK := 35.0        # deg the cranks turn so the back pedal drops (the back leg goes long)
+const WHIP_START_TWIST := 14.0        # deg the chest turns with the bars (the arms throw it)
+const WHIP_START_ROLL := 0.12         # rad the chest rolls away from the whip side (the arms push)
+const STICK_AIR := 0.0                # of the stick's hips / chest look kept in the air (the whip poses show it there)
+const WHIP_START_BARS := 0.7          # of the way from the bars now to a held whip's
+const WHIP_START_ELBOW := 22.0        # deg the pulling elbow goes out
 const GROUND_BODY_UPRIGHT := 0.5     # of the lean past 15 deg the rider's body stays up (max 20 deg)
 const GROUND_BARS_VIS_FAST := 0.6    # drawn bars / real bars at speed on the ground (looks only)
 const TURN_MATCH := 0.35        # extra steer per rad of (asked lean - lean the real turn needs)
@@ -738,6 +753,10 @@ var _vis_counter_yaw := 0.0
 var _vis_bars := 1.0     # drawn bars / real bars: a held whip in the air crosses them further (looks only)
 var _vis_body_lean := 0.0
 var _vis_stick_x := 0.0           # the right stick side to side, eased, for the drawn body only
+var _ws_t := 9.0                  # s since this whip's push began (drawn only)
+var _ws_side := 0.0               # the side it's pushed to
+var _ws := 0.0                    # 0..1: how much the start-of-whip look shows now
+var _vis_bars_add := 0.0          # rad the drawn bars lead the real ones (start of a whip)
 var _vis_pitch := 0.0
 
 # ---- button tricks (Tricks): Trick 1-4 in Settings > Controls, the motion is only the rider's
@@ -3722,14 +3741,22 @@ func _apply_body_to_rider() -> void:
 			rider.body_offset = _rider_body.local_offset(frame, rest)
 			rider.body_basis = _rider_body.local_basis(frame)
 		# (drawn only: nothing in the physics reads rider.body_offset / body_basis)
-		rider.body_offset.x += _vis_stick_x * STICK_HIPS_VIS
-		rider.body_basis = Basis(Vector3.FORWARD, _vis_stick_x * STICK_LEAN_VIS) * rider.body_basis
+		rider.body_offset += Vector3(_vis_stick_x * STICK_HIPS_VIS - _ws_side * _ws * WHIP_START_CENTER, _ws * WHIP_START_LEGS, 0.0)
+		rider.body_basis = Basis(Vector3.UP, -_ws_side * _ws * deg_to_rad(WHIP_START_TWIST)) \
+			* Basis(Vector3.FORWARD, _vis_stick_x * STICK_LEAN_VIS - _ws_side * _ws * WHIP_START_ROLL) * rider.body_basis
 	else:
 		rider.body_lean = _vis_body_lean + _vis_stick_x * STICK_LEAN_VIS
 	if not body_pose.is_empty():
 		rider.knee_out = Vector2(float(body_pose["knee_out_l"]), float(body_pose["knee_out_r"]))
 		rider.elbow_out = Vector2(float(body_pose["elbow_out_l"]), float(body_pose["elbow_out_r"]))
 		rider.head_turn = float(body_pose["head_turn"])
+	if not body_pose.is_empty() and _ws > 0.001 and absf(_vis_bars_add) > 0.001:
+		# the arm pulling its grip back lifts its elbow out (+z is back in the rider's frame)
+		var pull := -1.0 if rider._grip(-1.0).z > rider._grip(1.0).z else 1.0
+		if pull < 0.0:
+			rider.elbow_out.x += WHIP_START_ELBOW * _ws
+		else:
+			rider.elbow_out.y += WHIP_START_ELBOW * _ws
 
 
 ## The rider's head in world space, smoothed for rendering (for first-person cameras):
@@ -3925,9 +3952,23 @@ func _process(delta: float) -> void:
 	_vis_counter_yaw = lerpf(_vis_counter_yaw, yaw, k)
 	_vis_body_lean = lerpf(_vis_body_lean, (in_steer * 0.12 + _side * 0.2) if not airborne else 0.0, k)
 	var cam_now := get_viewport().get_camera_3d() if is_inside_tree() else null
-	var stick_x := 0.0 if is_crashed or (cam_now and bool(cam_now.get_meta("onboard", false))) \
-		else clampf(in_whip + in_rear_whip, -1.0, 1.0) * (1.0 - absf(_side))
+	var onboard_cam := cam_now != null and bool(cam_now.get_meta("onboard", false))
+	var stick_x := 0.0 if is_crashed or onboard_cam \
+		else clampf(in_whip + in_rear_whip, -1.0, 1.0) * (1.0 - absf(_side)) * (STICK_AIR if airborne else 1.0)
 	_vis_stick_x = lerpf(_vis_stick_x, stick_x, 1.0 - exp(-9.0 * delta))
+	var wx := clampf(in_whip + in_rear_whip, -1.0, 1.0)
+	if absf(wx) > 0.1 and signf(wx) != _ws_side:
+		_ws_t = 0.0                   # a new push (or the other way)
+		_ws_side = signf(wx)
+	elif absf(wx) < 0.05:
+		_ws_side = 0.0
+		_ws_t = 9.0
+	else:
+		_ws_t += delta
+	var ws_want := 0.0
+	if _ws_side != 0.0 and not is_crashed and not spinning and not onboard_cam:
+		ws_want = smoothstep(0.0, WHIP_START_RISE, _ws_t) * (1.0 - smoothstep(WHIP_START_FADE[0], WHIP_START_FADE[1], _ws_t))
+	_ws = lerpf(_ws, ws_want, 1.0 - exp(-25.0 * delta))
 	_vis_pitch = lerpf(_vis_pitch, air_pitch_input() if airborne else (maxf(in_pitch, 0.0) if in_wheelie() else lean_input()), k)
 	_landing_crouch *= exp(-5.5 * delta)
 	var pop_crouch := clampf(load_t / 0.25, 0.0, 1.0) if (in_pop or (in_tuck and not (_bdrive and not airborne))) else 0.0
@@ -3955,10 +3996,13 @@ func _process(delta: float) -> void:
 		# (reference clips: at speed the front wheel barely turns, the lean does the turning)
 		bars_k = lerpf(1.0, GROUND_BARS_VIS_FAST, smoothstep(5.0, 12.0, speed))
 	_vis_bars = lerpf(_vis_bars, bars_k, 1.0 - exp(-10.0 * delta))
-	rider.steer = lerpf(_ip_steer, steer, _ip_fraction()) * _vis_bars
+	var bars_now := lerpf(_ip_steer, steer, _ip_fraction()) * _vis_bars
+	var bars_held := clampf(in_whip + in_rear_whip, -1.0, 1.0) * deg_to_rad(AIR_WHIP_BARS_VIS)
+	_vis_bars_add = (bars_held - bars_now) * WHIP_START_BARS * _ws if airborne else 0.0
+	rider.steer = bars_now + _vis_bars_add
 	rider.crank = _crank
 	if airborne and not body_pose.is_empty():   # feet level the cranks the way the pose says
-		_crank = lerp_angle(_crank, deg_to_rad(float(body_pose["cranks"])), 1.0 - exp(-6.0 * delta))
+		_crank = lerp_angle(_crank, deg_to_rad(float(body_pose["cranks"]) + WHIP_START_CRANK * _ws), 1.0 - exp(-(6.0 + 14.0 * _ws) * delta))
 	elif not body_pose.is_empty() and not is_crashed and in_throttle <= 0.05:
 		# coasting: the feet bring the pedals level (physicsExampleB: standing on level cranks),
 		# whichever foot is nearer the front stays in front
@@ -4408,7 +4452,7 @@ func _update_bike_visual() -> void:
 		var head := _steer.position
 		rest_xf = rest_xf * Transform3D(Basis(), head) * Transform3D(Basis(axis.normalized(), whip), Vector3.ZERO) * Transform3D(Basis(), -head)
 	_v10.transform = rest_xf
-	_steer.basis = Basis(axis.normalized(), -lerpf(_ip_steer, steer, f) * _vis_bars + bars - whip)
+	_steer.basis = Basis(axis.normalized(), -(lerpf(_ip_steer, steer, f) * _vis_bars + _vis_bars_add) + bars - whip)
 	_fork_lower.position = (hub_front - (rig["steer_pivot"] + drop)) + axis * (maxf(tr_f, 0.0) / axis.y)
 	_front_spin.basis = Basis(Vector3.RIGHT, _spin[1])
 	# cranks (same phase as Rider._pedal); pedals stay level

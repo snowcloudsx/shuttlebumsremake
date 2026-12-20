@@ -1,55 +1,43 @@
 {
  "steps": [
   {
-   "text": "Gentler right-stick whips on controller",
+   "text": "Rider's legs straighter as a whip starts",
    "state": "done"
   },
   {
-   "text": "Sharper left-stick turning on controller",
+   "text": "Arms lead the whip",
    "state": "done"
   },
   {
-   "text": "Rider's body shows the right stick more",
+   "text": "Right stick whips a little stronger",
    "state": "done"
   },
   {
    "text": "Test everything",
-   "state": "done"
+   "state": "doing"
   },
   {
    "text": "Save the changes",
-   "state": "done"
+   "state": "todo"
   },
   {
    "text": "Windows",
-   "state": "done"
+   "state": "todo"
   },
   {
    "text": "Linux",
-   "state": "done"
+   "state": "todo"
   },
   {
    "text": "Mac",
-   "state": "done"
+   "state": "todo"
   },
   {
    "text": "Web",
-   "state": "done"
+   "state": "todo"
   }
  ],
  "log": [
-  {
-   "t": 1797373105,
-   "text": "Settings have clearer names."
-  },
-  {
-   "t": 1797373758,
-   "text": "Released: Windows build 202612152219 and the web version."
-  },
-  {
-   "t": 1797384150,
-   "text": "Slowed the tricks down and made Preload work with them."
-  },
   {
    "t": 1797384948,
    "text": "Rebuilt the barspin from a real clip, and made flips go all the way round once they're set."
@@ -157,9 +145,21 @@
   {
    "t": 1797792866,
    "text": "Web version is out: December 20 evening update released"
+  },
+  {
+   "t": 1797804006,
+   "text": "Working on how the rider starts a whip"
+  },
+  {
+   "t": 1797804298,
+   "text": "Right stick whips a little stronger at first"
+  },
+  {
+   "t": 1797805646,
+   "text": "Whip start and stick changes are ready"
   }
  ],
- "updated": 1797792866,
- "working": false,
- "now": "Controller feel update is out on every platform"
+ "updated": 1797805646,
+ "working": true,
+ "now": "Testing before the release"
 }

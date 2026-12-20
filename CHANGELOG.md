@@ -2,6 +2,15 @@
 
 ## Not released yet
 
+## December 20, late: whip start (every platform)
+
+- **Right stick whips a little stronger at first.** Half a push is now about a third of a whip (it
+  was a quarter); all the way is still a full one.
+- **The start of a whip looks thrown.** As you push the right stick the back pedal drops so the legs
+  go long, and the bars, chest and pulling elbow lead the whip. It fades in half a second, so the
+  held whip and the landing look as before. Looks only: the bike rides the same. In the air the hips
+  no longer slide toward the stick (that folded a leg); on the ground they still do.
+
 ## December 20, evening: controller feel (every platform)
 
 - **Gentler right stick whips.** Pushing the right stick to the side builds the whip up gently

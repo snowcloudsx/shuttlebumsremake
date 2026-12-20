@@ -896,8 +896,9 @@ func _setup_input() -> void:
 ## keyboard: a controller's stick and bumpers stay as they are.
 const WHIP_BUILD := 0.3           # s from nothing to a full whip while held
 const WHIP_EASE := 0.12           # s back to nothing after letting go (or on the way to the other side)
-## How the right stick's side-to-side push becomes the whip: strength ^ this (half way = a quarter).
-const WHIP_STICK_CURVE := 2.0
+## How the right stick's side-to-side push becomes the whip: strength ^ this (half way = a third; 2.0 was
+## a quarter, a bit too soft: user 2026-12-20).
+const WHIP_STICK_CURVE := 1.6
 const WHIP_ACTIONS := ["whip_q", "whip_e", "whip_left", "whip_right", "whip_stick_left", "whip_stick_right"]
 var _kb_whip := false             # the last whip input came from the keyboard
 var _intent := StickIntent.new()  # Settings: Consistent tricks (controller)
