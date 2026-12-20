@@ -19,6 +19,7 @@ signal look_changed                     # the Garage closed: outfit / paint may 
 signal train_menu_requested             # pause menu > Train (main opens TrainMenu)
 signal trail_map_requested                # pause menu > Trail map (main opens TrailMap)
 signal house_requested                  # to the house, or back to it from the menu (house.gd)
+signal tutorial_requested               # the first launch's "Take the tutorial?": yes (main loads its course)
 
 const LANDING_EDGE := preload("res://scripts/landing_edge.gdshader")
 
@@ -33,7 +34,7 @@ var settings := {
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true, "dust": true,
 	"pocket_pause": false, "misc_unlocked": false, "test_dummy": false, "school_menu": false, "school_offered": false,
 	"ride_tweaks": 0, "preload_tricks": false, "classic_air": false, "real_spins": true, "lean_pump": false, "body_beta": false, "body_throw": false, "air_assist": 1.0, "landing_assist": 1.0,
-	"weight_shift": false, "grip_assist": true, "combo_scoring": false, "side_weight": false,
+	"weight_shift": false, "grip_assist": true, "combo_scoring": false, "side_weight": false, "flick_hop": false,
 	"button_whips": false, "trick_1": 1, "trick_2": 3, "trick_3": 4, "trick_4": 6,
 }
 
@@ -96,10 +97,8 @@ var _first_button: Button
 var _settings_button: Button
 var _settings_back: Button
 var _watch_replay: Button
-var _route_button: Button
-var _race_button: Button
-var _train_button: Button
-var _leaderboard_button: Button
+var _house_button: Button
+var _trail_map_button: Button
 var _race_available := false
 var _race_active := false
 var _race_ranked := false
@@ -107,7 +106,6 @@ var _main: MainMenu
 var _settings_from_main := false
 var on_foot := false             # walking round the house: no ride HUD (main.gd)
 var _garage_from_house := false
-var _house_button: Button
 var _garage: Garage
 var _body_editor: BodyEditor
 var _rollers_available := false
@@ -134,7 +132,7 @@ func _ready() -> void:
 	var first_launch := not FileAccess.file_exists("user://settings.cfg")
 	_load()
 	var cl := OS.get_cmdline_user_args()
-	if first_launch and not (cl.has("--autotest") or cl.has("--tour") or cl.has("--bench")):
+	if first_launch and not (cl.has("--autotest") or cl.has("--tour") or cl.has("--bench") or cl.has("--tutorial-check")):
 		_ask_input.call_deferred()
 	_impact_screen = ColorRect.new()
 	_impact_screen.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -332,7 +330,7 @@ func _pause_line() -> String:
 
 
 func is_menu_open() -> bool:
-	return _input_ask != null or _menu.visible or _settings_page.visible or is_main_menu_open()
+	return _input_ask != null or _tut_ask != null or _menu.visible or _settings_page.visible or is_main_menu_open()
 
 
 func is_main_menu_open() -> bool:
@@ -400,19 +398,11 @@ func _build_main_menu() -> void:
 		WeatherFx.wash()                   # the menu's background ride doesn't leave you muddy
 		_leave_main_menu()
 		ride_requested.emit(false))
-	_main.school_pressed.connect(func() -> void:
+	_main.tutorial_pressed.connect(func() -> void:
 		WeatherFx.wash()
-		_main.show_school(false)
 		_leave_main_menu()
-		ride_requested.emit(false)
-		if school:
-			school.start.call_deferred(-1))
-	# Trick school is offered on the main menu once: the first launch (or the first since it
-	# existed); after that it lives in Settings > Misc
-	if not bool(settings.get("school_offered", false)):
-		settings["school_offered"] = true
-		_main.show_school(true)
-		_save()
+		if tutorial:
+			tutorial.open(""))
 	_main.race_pressed.connect(func() -> void:
 		WeatherFx.wash()
 		_leave_main_menu()
@@ -514,28 +504,27 @@ func refresh_profile() -> void:
 		_main.update_profile()
 
 
-## Pause menu > Online > Train shows while you're riding online.
-func set_train_available(available: bool) -> void:
-	_set_avail(_train_button, available)
+## (Train isn't on the five-row pause menu: kept for main, which still reports it.)
+func set_train_available(_available: bool) -> void:
+	pass
 
 
-## Back from the Train page: the pause menu again, on its Train row.
+## Back from the Train page: the pause menu again.
 func refocus_train() -> void:
-	if _menu.visible and bool(_train_button.get_meta("avail", true)):
-		_open_pause_page("online")
-		_train_button.grab_focus()
+	if _menu.visible:
+		_open_pause_page("")
+		_first_button.grab_focus()
 
 
 # ------------------------------------------------------------------ pause menu pages
 
-var _pause_page_name := ""         # "" the main rows, "race" / "online" a group's rows
-var _race_group: Button
-var _online_group: Button
-var school: TrickSchool             # main sets it
-var _school_group: Button
-var _school_go: Button
-var _school_stop: Button
-var _school_rows: Array[Button] = []
+var _pause_page_name := ""         # "" the main rows, "race" / "tutorial" a group's rows
+var tutorial: Tutorial              # main sets it
+var _tut_group: Button
+var _tut_go: Button
+var _tut_skip: Button
+var _tut_leave: Button
+var _tut_rows: Array[Button] = []
 
 
 ## Whether a pause row can show at all (the map has a track, you're online ...).
@@ -544,54 +533,52 @@ func _set_avail(b: Button, on: bool) -> void:
 	_refresh_pause_rows()
 
 
-## Show the rows of one page: the main rows, or RACE's / ONLINE's (each ends with Back).
+## Show the rows of one page: the main rows, or RACE's / TUTORIAL's (each ends with Back).
 func _open_pause_page(page: String) -> void:
 	var from := _pause_page_name
 	_pause_page_name = page
 	_refresh_pause_rows()
 	if _pause_sub:
-		_pause_sub.text = {"race": "Race", "online": "Online"}.get(page, _pause_line())
-		if page == "school":
-			_pause_sub.text = "Trick school  ·  %d / %d done" % [TrickSchool.done_count(), TrickSchool.lessons().size()]
-	if page == "school":
-		_refresh_school_rows()
+		_pause_sub.text = _pause_line()
+		if page == "tutorial":
+			_pause_sub.text = "Tutorial  ·  %d / %d done" % [Tutorial.done_count(), Tutorial.steps().size()]
+	if page == "tutorial":
+		_refresh_tutorial_rows()
 	if page != "":
 		for c in _pause_rows.get_children():
 			if c is Button and c.visible:
 				(c as Button).grab_focus()
 				break
 	elif from != "":
-		({"race": _race_group, "school": _school_group}.get(from, _online_group) as Button).grab_focus()
+		_tut_group.grab_focus()
 
 
-func _refresh_school_rows() -> void:
-	var ls := TrickSchool.lessons()
-	for i in _school_rows.size():
-		var done := TrickSchool.is_done(ls[i][0])
-		var locked := not done and school != null and school.needs(ls[i][0]) != ""
-		_set_row_text(_school_rows[i], String(ls[i][1]) + ("  ✓" if done else ("  ·  needs a setting" if locked else "")))
-	var on := school != null and school.active()
-	_set_row_text(_school_go, "Carry on" if TrickSchool.done_count() > 0 else "Start from the first lesson")
-	_set_avail(_school_stop, on)
+func _refresh_tutorial_rows() -> void:
+	for i in _tut_rows.size():
+		var ch: String = Tutorial.CHAPTERS[i][0]
+		var n := 0
+		var done := 0
+		for st: Array in Tutorial.steps():
+			if st[1] == ch:
+				n += 1
+				done += 1 if Tutorial.is_done(st[0]) else 0
+		_set_row_text(_tut_rows[i], String(Tutorial.CHAPTERS[i][1]) + ("  ✓" if done == n else ("  ·  %d / %d" % [done, n] if done > 0 else "")))
+	var on := tutorial != null and tutorial.active()
+	_set_row_text(_tut_go, "Carry on" if on else ("Carry on from where you got to" if Tutorial.done_count() > 0 else "Start the tutorial"))
+	_set_avail(_tut_skip, on)
+	_set_avail(_tut_leave, Projects.on_tutorial())
 
 
 func _refresh_pause_rows() -> void:
 	if _pause_rows == null:
 		return
-	if _race_group:
-		_race_group.set_meta("avail", bool(_race_button.get_meta("avail", true)) if _race_button else false)
 	for c in _pause_rows.get_children():
-		if c.has_meta("gap"):
-			(c as Control).visible = _pause_page_name == "" and not bool(settings["pocket_pause"])
-			continue
 		var b := c as Button
 		if b == null:
 			continue
 		var avail := bool(b.get_meta("avail", true))
 		if b == _now_button:
 			avail = avail and bool(settings["pocket_pause"])
-		if b == _school_group:
-			avail = avail and (bool(settings["school_menu"]) or (school != null and school.active()))
 		b.visible = avail and String(b.get_meta("page", "")) == _pause_page_name
 
 
@@ -600,9 +587,7 @@ func set_replay_available(available: bool) -> void:
 
 
 func set_roller_route(available: bool, selected: bool) -> void:
-	_rollers_available = available
-	_set_avail(_route_button, available)
-	_set_row_text(_route_button, "Start main line" if selected else "Start roller line")
+	_rollers_available = available            # (the start wheel has the roller line)
 
 
 ## Main: whether this map has a track, whether race mode is on, and whether it has a leaderboard.
@@ -610,9 +595,6 @@ func set_race(available: bool, active: bool, ranked: bool) -> void:
 	_race_available = available
 	_race_active = active
 	_race_ranked = ranked
-	_set_avail(_race_button, available)
-	_set_row_text(_race_button, "Leave race mode" if active else "Race mode")
-	_set_avail(_leaderboard_button, available and ranked)
 	_main.set_race(available, ranked)
 
 
@@ -652,7 +634,10 @@ func toggle_menu() -> void:
 	_menu.visible = not _menu.visible
 	get_tree().paused = _menu.visible
 	if _menu.visible:
-		_refresh_pause_rows()                  # Trick school shows while a lesson is on
+		# the tutorial's own rows only on its course (or in it): the main menu has it otherwise
+		var on_tut := Projects.on_tutorial() or (tutorial != null and tutorial.active())
+		_trail_map_button.set_meta("avail", not on_tut)
+		_set_avail(_tut_group, on_tut)
 		for st: Array[Label] in [_stats, _stats_full]:
 			st[0].text = "%d:%02d" % [floori(_run_time / 60.0), int(_run_time) % 60]
 			st[1].text = "%.0f" % _top_speed
@@ -790,62 +775,45 @@ func _build_menu() -> void:
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	list.mouse_filter = Control.MOUSE_FILTER_PASS
 	_pause_list_scroll.add_child(list)
-	_first_button = _menu_button(list, "Resume", toggle_menu)
-	_menu_button(list, "Restart run", func() -> void:
-		toggle_menu()
-		reset_requested.emit())
-	_watch_replay = _menu_button(list, "Watch replay", func() -> void: replay_requested.emit())
-	_watch_replay.disabled = true
-	_route_button = _menu_button(list, "", func() -> void: route_requested.emit())
-	_set_avail(_route_button, false)
-	# grouped: the run / places to go / settings / leaving (a gap between, main page only)
-	_pause_gap(list)
-	# RACE and ONLINE open their own rows in place (like the main menu's ONLINE)
-	_online_group = _menu_button(list, "Online", _open_pause_page.bind("online"))
-	_race_group = _menu_button(list, "Race", _open_pause_page.bind("race"))
-	_set_avail(_race_group, false)
-	_menu_button(list, "Trail map", func() -> void: trail_map_requested.emit())
-	_school_group = _menu_button(list, "Trick school", _open_pause_page.bind("school"))
-	_menu_button(list, "Trail Workshop", func() -> void: editor_requested.emit())
-	_pause_gap(list)
-	_settings_button = _menu_button(list, "Settings", _show_settings.bind(true))
-	_now_button = _menu_button(list, "Now playing", _show_now.bind(true))
-	_pause_gap(list)
-	_house_button = _menu_button(list, "Go to the house", func() -> void:
+	# Five rows at most (user 2026-12-20). Everything else has a home already: Restart is
+	# {reset}, the roller line is on the start wheel, the house computer has the Trail Builder,
+	# Community, Multiplayer and the Garage, and Esc in the house is the main menu (Race, maps,
+	# Quit). On the tutorial's course Tutorial takes Trail map's place (skip, pick a step, leave).
+	_first_button = _menu_button(list, "Ride", toggle_menu)
+	_house_button = _menu_button(list, "House", func() -> void:
 		toggle_menu()
 		house_requested.emit())
 	_set_avail(_house_button, false)
-	_menu_button(list, "Main menu", func() -> void: main_menu_requested.emit())
-	if OS.get_name() != "Web":
-		_menu_button(list, "Quit", func() -> void: get_tree().quit())
-	# RACE's rows
-	_race_button = _menu_button(list, "Race mode", func() -> void:
+	_settings_button = _menu_button(list, "Settings", _show_settings.bind(true))
+	_watch_replay = _menu_button(list, "Replay editor", func() -> void: replay_requested.emit())
+	_watch_replay.disabled = true
+	_trail_map_button = _menu_button(list, "Trail map", func() -> void: trail_map_requested.emit())
+	_tut_group = _menu_button(list, "Tutorial", _open_pause_page.bind("tutorial"))
+	_set_avail(_tut_group, false)
+	_now_button = _menu_button(list, "Now playing", _show_now.bind(true))    # (pocket player only)
+	# TUTORIAL's rows: carry on, skip this step, each chapter (✓ when done), leave the course
+	_tut_go = _menu_button(list, "Start the tutorial", func() -> void:
 		toggle_menu()
-		race_requested.emit(not _race_active), "race")
-	_leaderboard_button = _menu_button(list, "Leaderboard", func() -> void: leaderboard_requested.emit(), "race")
-	_set_avail(_leaderboard_button, false)
-	_menu_button(list, "Back", _open_pause_page.bind(""), "race")
-	# ONLINE's rows
-	_train_button = _menu_button(list, "Train", func() -> void: train_menu_requested.emit(), "online")
-	_set_avail(_train_button, false)
-	_menu_button(list, "Community maps", func() -> void: community_requested.emit("maps"), "online")
-	_menu_button(list, "Back", _open_pause_page.bind(""), "online")
-	# TRICK SCHOOL's rows: carry on, each lesson (✓ when done), stop
-	_school_go = _menu_button(list, "Start", func() -> void:
-		if school:
-			school.start(-1)
-		toggle_menu(), "school")
-	for i in TrickSchool.lessons().size():
-		var row := _menu_button(list, TrickSchool.lessons()[i][1], func() -> void:
-			if school:
-				school.start(i)
-			toggle_menu(), "school")
-		_school_rows.append(row)
-	_school_stop = _menu_button(list, "Stop trick school", func() -> void:
-		if school:
-			school.stop()
-		_open_pause_page(""), "school")
-	_menu_button(list, "Back", _open_pause_page.bind(""), "school")
+		if tutorial and not tutorial.active():
+			tutorial.open(""), "tutorial")
+	_tut_skip = _menu_button(list, "Skip this step", func() -> void:
+		toggle_menu()
+		if tutorial:
+			tutorial.skip(), "tutorial")
+	_set_avail(_tut_skip, false)
+	for i in Tutorial.CHAPTERS.size():
+		var ch: String = Tutorial.CHAPTERS[i][0]
+		var row := _menu_button(list, Tutorial.CHAPTERS[i][1], func() -> void:
+			toggle_menu()
+			if tutorial:
+				tutorial.open(Tutorial.chapter_start(ch)), "tutorial")
+		_tut_rows.append(row)
+	_tut_leave = _menu_button(list, "Leave the tutorial course", func() -> void:
+		toggle_menu()
+		if tutorial:
+			tutorial.leave(), "tutorial")
+	_set_avail(_tut_leave, false)
+	_menu_button(list, "Back", _open_pause_page.bind(""), "tutorial")
 	_refresh_pause_rows()
 	_build_now_page(scr)
 	UiStyle.add_pointer(_menu)
@@ -855,14 +823,6 @@ func _build_menu() -> void:
 
 
 ## A list row on the player's screen: dark text, a clay bar across when selected, › on the right.
-func _pause_gap(parent: Control) -> void:
-	var g := Control.new()
-	g.custom_minimum_size.y = 18
-	g.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	g.set_meta("gap", true)
-	parent.add_child(g)
-
-
 func _menu_button(parent: Control, text: String, cb: Callable, page := "") -> Button:
 	var b := Button.new()
 	b.set_meta("label", text)
@@ -943,9 +903,9 @@ func _build_pause_full() -> void:
 	col.add_theme_constant_override("separation", 0)
 	col.anchor_bottom = 1.0
 	col.offset_left = 72
-	col.offset_top = 72
+	col.offset_top = 60
 	col.offset_right = 72 + 520
-	col.offset_bottom = -32
+	col.offset_bottom = -24
 	_pause_full.add_child(col)
 	var title := UiStyle.shadow(UiStyle.heading("PAUSED", 88, UiStyle.TEXT))
 	title.add_theme_constant_override("line_spacing", -18)
@@ -966,8 +926,8 @@ func _build_pause_full() -> void:
 		stats.add_child(cell)
 		_stats_full.append(v)
 	var sm := MarginContainer.new()
-	sm.add_theme_constant_override("margin_top", 22)
-	sm.add_theme_constant_override("margin_bottom", 22)
+	sm.add_theme_constant_override("margin_top", 14)
+	sm.add_theme_constant_override("margin_bottom", 12)
 	sm.add_theme_constant_override("margin_left", 2)
 	sm.add_child(stats)
 	col.add_child(sm)
@@ -992,7 +952,7 @@ func _apply_pause_style() -> void:
 		_pause_rows.reparent(target, false)
 		if had and is_instance_valid(had) and had.is_visible_in_tree():
 			had.grab_focus()
-	_pause_rows.add_theme_constant_override("separation", 0 if pocket else 2)
+	_pause_rows.add_theme_constant_override("separation", 0)
 	for c in _pause_rows.get_children():
 		var b := c as Button
 		if b:
@@ -1029,8 +989,8 @@ func _style_pause_row(b: Button, pocket: bool) -> void:
 	else:
 		# the main menu's rows: dim capitals, white with a short clay bar when selected
 		var quiet: bool = b.get_meta("label") in ["Main menu", "Quit", "Back"]
-		b.custom_minimum_size = Vector2(380, 44)
-		b.add_theme_font_size_override("font_size", 28)
+		b.custom_minimum_size = Vector2(380, 38)          # (the whole list fits a 768 px screen)
+		b.add_theme_font_size_override("font_size", 26)
 		b.add_theme_color_override("font_color", Color(UiStyle.TEXT, 0.42 if quiet else 0.62))
 		b.add_theme_color_override("font_disabled_color", Color(UiStyle.TEXT, 0.22))
 		b.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.45))
@@ -1520,7 +1480,7 @@ func _build_settings() -> void:
 	_set_scroll.anchor_bottom = 1.0
 	_set_scroll.offset_left = SET_LEFT
 	_set_scroll.offset_right = SET_LEFT + 640.0
-	_set_scroll.offset_bottom = -228.0
+	_set_scroll.offset_bottom = -176.0      # (six rows at 768 px: a tab plus its More options row)
 	_settings_page.add_child(_set_scroll)
 	var pages := VBoxContainer.new()
 	pages.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1542,7 +1502,7 @@ func _build_settings() -> void:
 	_set_hint.anchor_bottom = 1.0
 	_set_hint.offset_left = SET_LEFT + 18.0
 	_set_hint.offset_right = SET_LEFT + 640.0
-	_set_hint.offset_top = -214.0
+	_set_hint.offset_top = -164.0
 	_set_hint.offset_bottom = -24.0
 	_set_hint.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	_set_hint.clip_text = true
@@ -1564,30 +1524,35 @@ func _build_settings() -> void:
 	_option(p, "Suspension", "susp_preset", Bike.SUSP_PRESETS.map(func(sp: Dictionary) -> String: return sp["name"]),
 		func(_i: int) -> void: pass,
 		"Trail: the default. Original: the softer setup from before December 12. Stiff: the least sag. Firm: the old default. Garage tuning still adjusts each.")
-	_toggle(p, "Classic steering", "legacy_turning", "The steadier handling from before December 11.")
-	_toggle(p, "Lean pumping", "lean_pump",
-		"Pump like on a real pump track: lean forward to press the front wheel into the back of a roller, then lean back to press the rear as it goes over. Pressing into the face slows you down, and each push lasts as long as your arms and legs reach. A short lean only pumps; hold it to manual. Tuck doesn't pump while this is on.")
 	_toggle(p, "Body movement (beta)", "body_beta",
 		"A more alive rider: the arms and legs soak up bumps so the head stays level, the weight shifts before a bump instead of after, the rider crouches into a lip, stands up off it, pulls the bike up in the air and reaches it down to land, and looks further round corners. The rider's body also moves the bike: every move pushes the light bike the other way, and your weight sits wherever your body is. Off a big drop to flat the bike comes down near level. Work in progress: turn it off for the usual physics.")
-	_toggle(p, "Weight shift", "weight_shift",
+	var more := _more(p)
+	_toggle(more, "Classic steering", "legacy_turning", "The steadier handling from before December 11.")
+	_toggle(more, "Lean pumping", "lean_pump",
+		"Pump like on a real pump track: lean forward to press the front wheel into the back of a roller, then lean back to press the rear as it goes over. Pressing into the face slows you down, and each push lasts as long as your arms and legs reach. A short lean only pumps; hold it to manual. Tuck doesn't pump while this is on.")
+	_toggle(more, "Weight shift", "weight_shift",
 		"On the ground, move your weight forward / back: left stick up / down on a controller, {key:lean_forward|Up} / {key:lean_back|Down} on keys. "
 		+ "Forward loads the front tyre: the rear steps out in hard turns and berms (shlarps), and a pop lifts the rear. Back lightens the front and makes manuals easier.")
-	_toggle(p, "Hip shift", "side_weight",
+	_toggle(more, "Hip shift", "side_weight",
 		"On the ground, move your hips side to side with the whip controls ({key:whip_q|Q} / {key:whip_e|E}, the arrows, or the right stick). "
 		+ "Hips out of a turn push the bike down under you: it lays over further and turns tighter. With no steering, your hips alone lean it into a gentle carve.")
 
 	p = _tab(pages, gi, "Air", "Jumps, whips and tricks")
 	_slider(p, "Pop strength", "pop_strength", 0.5, 1.6, 0.05, false, _times, "How high a pop off the ground or a lip sends you.")
 	_slider(p, "Whip strength", "whip_strength", 0.4, 1.6, 0.05, false, _times, "How hard whips and 360s swing the bike.")
-	_toggle(p, "Split air control", "air_controls",
+	more = _more(p)
+	_toggle(more, "Flick to hop", "flick_hop",
+		"Controller: on the ground, pull a stick back to crouch, then flick it forward to pop or bunny hop. Uses the stick that isn't leaning: "
+		+ "the left one, or the right one with Lean on left stick. Let it go back to the middle to cancel. The pop button still works.")
+	_toggle(more, "Split air control", "air_controls",
 		"In the air, steering moves the front end and the rear whip moves the back end, so you can table, turn down and cross the bike up. Pedal and brake tip it forward and back. Off: one stick whips, steering spins.")
-	_toggle(p, "Classic air", "classic_air",
+	_toggle(more, "Classic air", "classic_air",
 		"The air from December 13: the old gravity, more hang time, softer landings, and flips and 360s that go only as far as you hold them. On a controller the bumpers whip the back end again. Lip preload leaves whips, flips and 360s alone, and Body throws is off.")
-	_toggle(p, "Realistic spins", "real_spins",
+	_toggle(more, "Realistic spins", "real_spins",
 		"Like real life: the spin you leave the lip with is the spin you have. Start a 360 at takeoff and it keeps its direction; push the other way to open up and slow it, not to turn it round. Without a 360, steering just nudges the bike a little. Off: swap direction or start a 360 any time in the air.")
-	_toggle(p, "Lip preload", "preload_tricks",
+	_toggle(more, "Lip preload", "preload_tricks",
 		"Hold a whip going up the lip, or {pop|Space} with a 360, a flip or a trick button, to be thrown into it. Started in the air, whips are smaller and the rest are slower. Pops also load up on lips and pump rollers.")
-	_toggle(p, "Body throws", "body_throw",
+	_toggle(more, "Body throws", "body_throw",
 		"Flips and 360s only go if you throw them off the lip. Backflip: lean forward going up, then flick back as you leave. Front flip: the other way round. 360: steer away from the spin, then flick into it. "
 		+ "The faster the flick, the faster you go round. Takes over from Lip preload for flips and 360s; it still does whips, trick buttons and pops.")
 
@@ -1607,37 +1572,39 @@ func _build_settings() -> void:
 	_slider(p, "Field of view", "fov", 50.0, 100.0, 1.0, false, _degrees)
 	_slider(p, "Camera shake", "ride_motion", 0.0, 1.0, 0.05, false, _percent,
 		"Shake and sway from bumps and landings.")
-	_option(p, "Head movement", "head_look", HeadCam.LOOK_MODES, func(_i: int) -> void: pass)
-	_controls_gap(p, "HELMET CAM")
-	_slider(p, "Fisheye", "fisheye", 0.0, 0.4, 0.05, false, _percent)
-	_slider(p, "Angle", "gopro_angle", -15.0, 35.0, 1.0, false, _degrees,
+	more = _more(p)
+	_option(more, "Head movement", "head_look", HeadCam.LOOK_MODES, func(_i: int) -> void: pass)
+	_controls_gap(more, "HELMET CAM")
+	_slider(more, "Fisheye", "fisheye", 0.0, 0.4, 0.05, false, _percent)
+	_slider(more, "Angle", "gopro_angle", -15.0, 35.0, 1.0, false, _degrees,
 		"How far up the helmet camera is tilted. Lower shows more bars and trail, higher more of what's ahead.")
 
 
 	gi = _group(list, "CONTROLS")
 	p = _tab(pages, gi, "Options", "How the inputs behave")
 	_toggle(p, "Invert lean", "invert_lean", "Push forward to lean back, pull back to lean forward.")
-	_toggle(p, "Q / E whips", "qe_whips", "Whip with {key:whip_q|Q} and {key:whip_e|E} ({pad:whip_q|R stick} left / right on a controller). A controller without Button whips always has this.")
-	_toggle(p, "Steer turndowns", "steer_turndowns",
+	_toggle(p, "Vibration", "vibration", "Controller rumble on landings, crashes and rough ground.")
+	more = _more(p)
+	_toggle(more, "Q / E whips", "qe_whips", "Whip with {key:whip_q|Q} and {key:whip_e|E} ({pad:whip_q|R stick left} / {pad:whip_e|R stick right} on a controller). A controller without Button whips always has this.")
+	_toggle(more, "Steer turndowns", "steer_turndowns",
 		"In the air, whip and steer hard the same way to turn the bars down into a TURNDOWN (no bumpers needed). Let go by the top of the jump. Off: steering the same way makes the whip deeper, or spins a 360 with one-stick air control. On a controller you can always turn down by whipping with the right stick and then rolling it down into the bottom corner.")
-	_controls_gap(p, "KEYBOARD")
-	_toggle(p, "Build-up whips", "build_whips",
+	_controls_gap(more, "KEYBOARD")
+	_toggle(more, "Build-up whips", "build_whips",
 		"Keyboard: the longer you hold a whip key, the further the bike lays over. A tap is a small flick, a hold is a full whip, and it eases back when you let go. Controllers aren't affected.")
-	_controls_gap(p, "CONTROLLER")
-	_toggle(p, "Analog whips", "analog_whips",
+	_controls_gap(more, "CONTROLLER")
+	_toggle(more, "Analog whips", "analog_whips",
 		"In the air, how far you push the right stick sets how far the bike lays over. Off: any push lays it all the way.")
-	_slider(p, "Whip speed", "whip_speed", 0.3, 1.2, 0.05, false, _times,
+	_slider(more, "Whip speed", "whip_speed", 0.3, 1.2, 0.05, false, _times,
 		"How fast the bike lays over when you whip with a controller. How far it goes stays the same. Keys and Classic air always use 100%.")
-	_toggle(p, "Left-stick lean", "left_stick_lean",
+	_toggle(more, "Left-stick lean", "left_stick_lean",
 		"Controller: lean forward / back with the left stick's up / down instead of the right stick's. How far you push sets how far you lean.")
-	_toggle(p, "Steady tricks", "steady_tricks",
+	_toggle(more, "Steady tricks", "steady_tricks",
 		"Controller: the same move gives the same trick even when your thumbs are a little off. While you whip, the left stick can't start a 360 or a flip, and a 360 takes a firm sideways push. Pops come out more even. Off: every stick counts exactly as far as it's pushed.")
-	_toggle(p, "Button whips", "button_whips",
+	_toggle(more, "Button whips", "button_whips",
 		"Controller: {pad:whip_left|LB} and {pad:whip_right|RB} swing the back end out, and steering against them spins a 360. Off: those two are trick buttons, and steering all the way spins the 360.")
-	var inv := _toggle(p, "Swap whip buttons", "invert_rear_stick",
+	var inv := _toggle(more, "Swap whip buttons", "invert_rear_stick",
 		"Button whips: LB swings the bike left, the same way as pushing the right stick left. Off: LB moves the tail that way instead.")
 	_invert_rear_row = inv.get_parent().get_parent() as Control
-	_toggle(p, "Vibration", "vibration", "Controller rumble on landings, crashes and rough ground.")
 	p = _tab(pages, gi, "Tricks", "Which trick is on which button")
 	for i in Tricks.BUTTONS:
 		_option(p, "Trick %d" % (i + 1), "trick_%d" % (i + 1), Tricks.shown_names(), func(_i: int) -> void: pass,
@@ -1656,12 +1623,13 @@ func _build_settings() -> void:
 	_toggle(p, "Control hints", "show_controls", "The key hints at the start of a run.")
 	_toggle(p, "Input display", "show_inputs", "The steering and body dials and the F / R suspension bars at the bottom of the screen.")
 	_toggle(p, "Trick popups", "xp_popups", "The trick card at the right edge: the trick you're doing, then CLEAN or BAILED, metres and XP. Off: only the level-up sticker, silent.")
-	if not StoreBuild.steam():
-		_toggle(p, "Now playing", "np_card", "What's playing on Spotify or your music app, small in the top-left corner while you ride.")
-	_toggle(p, "Combo scoring", "combo_scoring",
-		"Chain tricks into one line for a multiplier: each trick ridden away clean joins the combo, which stays open a couple of seconds after each one. The same trick again pays less. Crash and the combo is lost and the run ends. Best run kept for each map. XP is unchanged.")
 	_toggle(p, "Ghost", "ghost", "Your best run's ghost rides with you in timed runs.")
-	_toggle(p, "Telemetry", "show_telemetry", "Speed, lean and steering numbers. {key:telemetry|T} or {pad:telemetry|R3}.")
+	more = _more(p)
+	if not StoreBuild.steam():
+		_toggle(more, "Now playing", "np_card", "What's playing on Spotify or your music app, small in the top-left corner while you ride.")
+	_toggle(more, "Combo scoring", "combo_scoring",
+		"Chain tricks into one line for a multiplier: each trick ridden away clean joins the combo, which stays open a couple of seconds after each one. The same trick again pays less. Crash and the combo is lost and the run ends. Best run kept for each map. XP is unchanged.")
+	_toggle(more, "Telemetry", "show_telemetry", "Speed, lean and steering numbers. {key:telemetry|T} or {pad:telemetry|R3}.")
 
 	gi = _group(list, "AUDIO")
 	p = _tab(pages, gi, "Sound", "Volume and music")
@@ -1678,20 +1646,22 @@ func _build_settings() -> void:
 	p = _tab(pages, gi, "Online", "Riding with others and updates")
 	_toggle(p, "Ride online", "online", "Ride with others while signed in.")
 	_toggle(p, "Show riders", "show_riders", "Other riders on the map with you.")
-	_toggle(p, "Anonymous stats", "share_stats",
+	more = _more(p)
+	_toggle(more, "Anonymous stats", "share_stats",
 		"Helps make Loam better: how long you play, what you spend the time on (riding, the Workshop, replays, the Garage), "
 		+ "which maps, keyboard or controller, and which options you use. No name, account, chat or IP address, just a random number for this install.")
 	if OS.has_feature("pc") and not OS.has_feature("web") and not StoreBuild.steam():
-		_toggle(p, "Auto-update", "auto_update", "New versions download in the background.")
+		_toggle(more, "Auto-update", "auto_update", "New versions download in the background.")
 
 	gi = _group(list, "WORKSHOP")
 	p = _tab(pages, gi, "Workshop", "Trail editor camera and test park")
 	_slider(p, "Fly speed", "ed_fly_speed", 3.0, 60.0, 1.0, false, func(v: float) -> String: return "%d m/s" % roundi(v))
 	_slider(p, "Look speed", "ed_look_sens", 0.3, 2.5, 0.05, false, _times)
-	_slider(p, "Field of view", "ed_fov", 40.0, 100.0, 1.0, false, _degrees)
 	_toggle(p, "Invert look", "ed_invert", "Mouse / stick up looks down.")
-	_toggle(p, "Start flying", "ed_start_fly", "Open the Workshop in fly mode.")
-	_build_park(p)
+	more = _more(p)
+	_slider(more, "Field of view", "ed_fov", 40.0, 100.0, 1.0, false, _degrees)
+	_toggle(more, "Start flying", "ed_start_fly", "Open the Workshop in fly mode.")
+	_build_park(more)
 
 	gi = _group(list, "ABOUT")
 	_words(_tab(pages, gi, "Credits", "Who made what"), Credits.CREDITS)
@@ -1717,9 +1687,6 @@ func _build_settings() -> void:
 		"The pause menu as a click-wheel music player, with Now playing.", _apply_pause_style)
 	_toggle(p, "Test dummy", "test_dummy",
 		"Your rider as a plain test dummy: no clothes, helmet or gear. Only you see it.")
-	_toggle(p, "Trick school", "school_menu",
-		"Pause > Trick school: lessons for every trick, with your own controls, ticked off as you land them.",
-		func(_on: bool = false) -> void: _refresh_pause_rows())
 
 	_settings_back = _cat_button("BACK", 0.42)
 	_settings_back.pressed.connect(_show_settings.bind(false))
@@ -2124,6 +2091,32 @@ func _setting_row(parent: Control, text: String, hint: String, ctrl: Control, fo
 	return row
 
 
+## The rest of a tab's settings, folded away under a "More options" row at the bottom of what's
+## shown (user 2026-12-20: too many options). Rows added to the box this returns start hidden;
+## the row shows / hides them. The presets above them (riding, quality, weather) already set most.
+func _more(page: VBoxContainer) -> VBoxContainer:
+	var b := Button.new()
+	b.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_value_style(b)
+	b.text = "Show"
+	b.add_theme_color_override("font_color", Color(UiStyle.TEXT, 0.45))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.hide()
+	var row := _setting_row(page, "More options", "Settings most riders never change. The presets above already set most of them.", b, b)
+	page.add_child(box)
+	var flip := func() -> void:
+		box.visible = not box.visible
+		b.text = "Hide" if box.visible else "Show"
+	b.pressed.connect(flip)
+	row.gui_input.connect(func(e: InputEvent) -> void:
+		var mb := e as InputEventMouseButton
+		if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and not b.get_global_rect().has_point(mb.global_position):
+			flip.call())
+	return box
+
+
 ## Settings > About: a heading and a paragraph per row. Rows take the focus, so a controller scrolls.
 func _words(parent: Control, rows: Array) -> void:
 	parent.add_theme_constant_override("separation", 12)
@@ -2288,6 +2281,64 @@ func _answer_input(i: int) -> void:
 	settings_changed.emit()
 	_input_ask.queue_free()
 	_input_ask = null
+	_ask_tutorial.call_deferred()
+
+
+## The first launch, once the controls are picked: take the tutorial? (on its own course)
+var _tut_ask: CanvasLayer
+
+
+func _ask_tutorial() -> void:
+	_tut_ask = CanvasLayer.new()
+	_tut_ask.layer = 120
+	_tut_ask.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_tut_ask)
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.6)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_tut_ask.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_tut_ask.add_child(center)
+	var box := PanelContainer.new()
+	box.add_theme_stylebox_override("panel", UiStyle.panel())
+	center.add_child(box)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 18)
+	box.add_child(col)
+	var title := UiStyle.heading("TAKE THE TUTORIAL?", 40)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(title)
+	var sub := UiStyle.label("Everything in the game, one step at a time, on a course built for it: riding, jumps, whips, flips, tricks and the rest.\nIt's on the main menu (TUTORIAL) any time.", 18, UiStyle.DIM)
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sub.custom_minimum_size.x = 620
+	col.add_child(sub)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 24)
+	col.add_child(row)
+	var yes := Button.new()
+	yes.text = "YES"
+	yes.custom_minimum_size = Vector2(260, 70)
+	UiStyle.style_button(yes, 28)
+	yes.pressed.connect(func() -> void: _answer_tutorial(true))
+	row.add_child(yes)
+	var no := Button.new()
+	no.text = "NO, JUST RIDE"
+	no.custom_minimum_size = Vector2(260, 70)
+	UiStyle.style_button(no, 28)
+	no.pressed.connect(func() -> void: _answer_tutorial(false))
+	row.add_child(no)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	yes.grab_focus()
+
+
+func _answer_tutorial(yes: bool) -> void:
+	_tut_ask.queue_free()
+	_tut_ask = null
+	if yes:
+		tutorial_requested.emit()
 
 
 ## A riding / controller setting changed by hand: the Tweaks pick shows what it now matches.
@@ -2445,12 +2496,13 @@ func _build_graphics(parent: Control) -> void:
 		if i < Graphics.PRESETS.size():
 			Graphics.use_preset(settings, i)
 			_refresh_graphics())
+	_option(parent, "View distance", "gfx_view", Graphics.VIEW, _gfx_custom)
+	parent = _more(parent as VBoxContainer)
 	if not web:
 		_gfx_scale = _slider(parent, "Render scale", "gfx_scale", 0.5, Graphics.SCALE_MAX, 0.05, true, _percent)
 		_toggle(parent, "Dynamic resolution", "gfx_dynres",
 			"When the graphics card can't keep up, the picture is drawn a little smaller for a moment (never below 70 % or above your Render scale), so the frame rate stays smooth.")
 	_option(parent, "Anti-aliasing", "gfx_aa", Graphics.AA, _gfx_custom)
-	_option(parent, "View distance", "gfx_view", Graphics.VIEW, _gfx_custom)
 	_option(parent, "Level of detail", "gfx_lod", Graphics.LOD, _gfx_custom)
 	_option(parent, "Shadows", "gfx_shadows", Graphics.SHADOWS, _gfx_custom)
 	if not web:
@@ -2525,6 +2577,7 @@ func _build_weather(parent: Control) -> void:
 		+ "rain sets in and clears, the odd fog or snow. Off keeps the time and weather you set below.", _w_cycle, _w_cycle)
 	var clock := func(v: float) -> String: return "%02d:%02d" % [int(v) % 24, int(fmod(v, 1.0) * 60.0)]
 	_slider(parent, "Time of day", "w_time", 0.0, 24.0, 0.25, false, clock)
+	parent = _more(parent as VBoxContainer)
 	_slider(parent, "Time speed", "w_speed", 0.0, 600.0, 10.0, false,
 		func(v: float) -> String: return "paused" if v <= 0.0 else "%d×" % roundi(v),
 		"How fast the clock runs: paused keeps the light where it is.").value_changed.connect(func(_v: float) -> void: _sync_cycle())

@@ -2,10 +2,66 @@
 
 ## Not released yet
 
+- **New loading screens.** Fresh pictures of every map as it looks now, two each, slowly pushing
+  in and crossfading while it loads, with a line about the map under its name. Virgin Ridges has
+  its own pictures.
+- **A five-row pause menu.** Ride, House, Settings, Replay editor, Trail map (Tutorial instead of
+  Trail map on the tutorial course). Restart is the reset key, the roller line is on the start
+  wheel, the house computer has the Trail Builder, Community and Multiplayer, and Esc in the house
+  opens the main menu (Race, maps, Quit).
+- **Simpler settings.** Each tab shows what most riders change; the rest is under **More options**
+  at the bottom (Show / Hide). The riding preset, graphics quality and weather presets already set
+  most of those.
+- **Flick to hop** (Settings > Air > More options, controller). Pull a stick back to crouch, flick it forward to
+  pop or bunny hop. It uses whichever stick isn't leaning; back to the middle cancels.
+- **No crash bang.** The loud hit when you crash is gone; you still hear the body and bike
+  tumbling.
+- **Hub sound like first person, in every camera.** The freehub is as loud and clear from the
+  chase cameras as it is from the helmet.
+- **A new tutorial, on its own course.** The first time you start the game it asks if you want to
+  take it. It covers everything, one step at a time:
+  - riding, braking, steering, resetting and the cameras;
+  - a berm, pumping a roller line;
+  - your first jumps, popping, whips, flat whips, turndowns and scrubs;
+  - 360s, flips, the trick buttons and combos;
+  - manuals, wheelies, a drop;
+  - the start wheel, the Workshop, the Garage, maps and riding online.
+
+  Each part has its own lane on a course built for it. Every jump's landing is shaped to the exact
+  path the bike flies at the speed the tutorial starts you at, so you land on the sweet spot
+  every time. The tutorial puts you at the start of each part already rolling. If a go doesn't
+  work, it tells you why (too early, pedalled, crashed...) and puts you back. The steps use your
+  own keys and settings, and every one was ridden through with the default keyboard and
+  controller setups. Find it any time on the main menu (TUTORIAL) or in Pause > Tutorial, where
+  you can jump to any chapter. It replaces Trick school.
+- **Scrubs count with body drive.** Holding tuck up a steep lip until your wheels leave, laid over 25°+ as you
+  leave it, is now a scrub. Before, scrubs almost never counted with body drive on.
+- **Body movement (beta): the rider soaks up bumps.** A lower stance with bent knees and elbows,
+  hips forward off the rear tyre, so the arms and legs have room to work. Over rollers the
+  body now moves about three quarters as much as the bike instead of more than it, the head
+  stays steadier, and timed pumping works better.
+- **Knees and elbows out.** They point out to the sides like real riders' (a bug turned every
+  "knee out" and "elbow out" in the game inwards, in carves, whips and tricks too). Not too
+  far: legs a little apart, elbows a little out, and with Body movement on the arms a little
+  straighter.
+- **Body movement (beta): tech riding.** Chest more upright with the head up behind the stem,
+  and the elbows stay a little bent when standing tall, like the riders in the clips on steep
+  slabs and rock gardens.
+- **Rounder shoulders** on the tee and the jersey, instead of square ones with box-shaped
+  sleeves.
 - **New map: Virgin Ridges.** Real desert ridges near Virgin, Utah, built from US Geological
   Survey elevation data at 1 m detail: knife-edge spines, chutes and big drops, with the real
   cliffs around it in the distance. Main menu > Change map > Virgin Ridges. You can build on it
-  in the Workshop like any map.
+  in the Workshop like any map. Five starts on different ridge tops (hold G or D-pad down for
+  the start wheel), nearly bare ground like the real place, and clearer air so the whole ridge system
+  shows from the top.
+- **Distant mountains on the Badlands.** The ranges past your view distance now stand on the
+  horizon in the haze instead of a flat pale band, at every View distance setting. On Virgin
+  Ridges it's the real mesa and cliffs around the ridges.
+- **Desert scrub.** Low grey-green bushes dotted over the Badlands clay between the junipers, and
+  more junipers.
+- **Straight airs look right.** The rider stands fairly tall over the bike in the air, then
+  reaches the bike down to meet the landing, instead of hanging crouched with the knees bent.
 - **Turndowns without the setting.** On a controller, whip with the right stick, then roll it
   down into the bottom corner. Steering the same way as a whip doesn't turn it down. (Steer
   turndowns in Settings still works by steering.)

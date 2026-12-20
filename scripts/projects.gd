@@ -6,7 +6,8 @@ class_name Projects
 
 const INDEX := "user://projects/index.cfg"
 const DIR := "user://projects/%s"
-const TEMPLATES := {"": "Generated", "flat": "Flat", "hillside": "Hillside", "virgin": "Virgin Ridges"}
+const TEMPLATES := {"": "Generated", "flat": "Flat", "hillside": "Hillside", "virgin": "Virgin Ridges",
+	"tutorial": "Tutorial course"}
 
 
 static func _key(style: int) -> String:
@@ -146,6 +147,8 @@ static func create(name: String, template: String) -> String:
 	var data := {Terrain.TEMPLATE: template} if template != "" else {}
 	if template == Terrain.VIRGIN_TEMPLATE:
 		data["home"] = Terrain.VIRGIN_HOME.duplicate()      # (start at the top of the real ridge)
+	elif template == Terrain.TUTORIAL_TEMPLATE:
+		data["home"] = TutorialCourse.home()
 	Terrain._write_blank(style, data)
 	DirAccess.rename_absolute(_g(Terrain.SAVE_PATH), _g(_file(style, id)))
 	if not live.is_empty():
@@ -179,6 +182,49 @@ static func leave_virgin() -> void:
 static func on_virgin() -> bool:
 	return Terrain.saved_style() == Terrain.Style.BADLANDS \
 		and str(active(Terrain.Style.BADLANDS).get("template", "")) == Terrain.VIRGIN_TEMPLATE
+
+
+## The tutorial: the Green Hills world's Tutorial course project (made the first time), opened,
+## remembering the world and projects you were on (leave_tutorial goes back). Reload the scene afterwards.
+static func open_tutorial() -> void:
+	if not on_tutorial():
+		var gh := Terrain.Style.GREEN_HILLS
+		var cf := _ensure(gh)
+		cf.set_value("tutorial", "back_style", Terrain.saved_style())
+		cf.set_value("tutorial", "back_id", str(cf.get_value(_key(gh), "active", "")))
+		_save(cf)
+	Terrain.switch_style(Terrain.Style.GREEN_HILLS)
+	for p: Dictionary in list(Terrain.Style.GREEN_HILLS):
+		if str(p.get("template", "")) == Terrain.TUTORIAL_TEMPLATE:
+			open(p.id)
+			return
+	create("Tutorial course", Terrain.TUTORIAL_TEMPLATE)
+
+
+## Off the tutorial course: back to the world you were on, with Green Hills' own project (the one
+## open before the tutorial, else the newest that isn't the course) open on it again.
+static func leave_tutorial() -> void:
+	if not on_tutorial():
+		return
+	var gh := Terrain.Style.GREEN_HILLS
+	var cf := _load()
+	var style := int(cf.get_value("tutorial", "back_style", gh))
+	var id := str(cf.get_value("tutorial", "back_id", ""))
+	var back := ""
+	for p: Dictionary in list(gh):
+		if str(p.get("template", "")) != Terrain.TUTORIAL_TEMPLATE and (back == "" or p.id == id):
+			back = p.id
+	if back == "":
+		create("My Green Hills", "")
+	else:
+		open(back)
+	if style != gh:
+		Terrain.switch_style(style)
+
+
+static func on_tutorial() -> bool:
+	return Terrain.saved_style() == Terrain.Style.GREEN_HILLS \
+		and str(active(Terrain.Style.GREEN_HILLS).get("template", "")) == Terrain.TUTORIAL_TEMPLATE
 
 
 ## A copy of project `id` (not opened). Returns the copy's id.

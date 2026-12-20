@@ -1850,8 +1850,10 @@ static func build_mesh() -> ArrayMesh:
 			[PEL_Y + 0.20, 0.166, 0.122, 0.0, -0.006],
 			[PEL_Y + 0.33, 0.180, 0.126, 0.0, -0.010],
 			[SH_Y - 0.06, 0.186, 0.120],
-			[SH_Y - 0.005, 0.176, 0.110],
-			[SH_Y + 0.035, 0.140, 0.094],
+			[SH_Y - 0.02, 0.182, 0.116],
+			[SH_Y + 0.012, 0.164, 0.104],
+			[SH_Y + 0.036, 0.140, 0.094],
+			[SH_Y + 0.052, 0.112, 0.080],
 			[NECK_Y + 0.005, 0.086, 0.070],
 			[NECK_Y + 0.025, 0.066, 0.060],
 		], 28, w_torso, Transform3D(), 0.03, 1.3)
@@ -1865,9 +1867,12 @@ static func build_mesh() -> ArrayMesh:
 			[PEL_Y + 0.12, 0.178, 0.135, 0.0, 0.002],
 			[PEL_Y + 0.20, 0.178, 0.134, 0.0, -0.006],
 			[PEL_Y + 0.33, 0.188, 0.134, 0.0, -0.010],
+			# shoulders sloping round to the collar (they were a flat shelf into box sleeves)
 			[SH_Y - 0.06, 0.194, 0.126],
-			[SH_Y - 0.005, 0.180, 0.114],
-			[SH_Y + 0.035, 0.142, 0.096],
+			[SH_Y - 0.02, 0.188, 0.120],
+			[SH_Y + 0.012, 0.170, 0.108],
+			[SH_Y + 0.036, 0.144, 0.096],
+			[SH_Y + 0.052, 0.116, 0.084],
 			[NECK_Y + 0.005, 0.090, 0.074],
 			[NECK_Y + 0.025, 0.068, 0.062],
 		], 30, w_torso, Transform3D(), 0.055, 1.3)
@@ -1878,8 +1883,11 @@ static func build_mesh() -> ArrayMesh:
 		_set_fit(BODY_ARM, top_fit, 0.10, 0.35, 1.2)
 		if long_sleeves:
 			_loft(st, [
-				[SH_Y + 0.025, 0.048, 0.052, SH_X * s - 0.012 * s, 0.0],
-				[SH_Y + 0.005, 0.068, 0.070, SH_X * s, 0.0],
+				# a domed cap, rising into the shoulder's slope (the flat cap made square shoulders)
+				[SH_Y + 0.046, 0.022, 0.024, SH_X * s - 0.022 * s, 0.0],
+				[SH_Y + 0.036, 0.044, 0.048, SH_X * s - 0.014 * s, 0.0],
+				[SH_Y + 0.012, 0.060, 0.064, SH_X * s - 0.005 * s, 0.0],
+				[SH_Y - 0.03, 0.066, 0.066, SH_X * s + 0.002 * s, 0.0],
 				[SH_Y - 0.08, 0.066, 0.064, SH_X * s + 0.004 * s, 0.0],
 				[ELB_Y + 0.04, 0.062, 0.060, SH_X * s, 0.0],
 				[ELB_Y - 0.04, 0.062, 0.058, SH_X * s, 0.0],
@@ -1888,8 +1896,11 @@ static func build_mesh() -> ArrayMesh:
 			], 18, ws, Transform3D(), 0.035, 0.7 + s, 3, 1)
 		else:
 			_loft(st, [
-				[SH_Y + 0.025, 0.050, 0.054, SH_X * s - 0.012 * s, 0.0],
-				[SH_Y + 0.005, 0.074, 0.076, SH_X * s, 0.0],
+				# a domed cap, rising into the shoulder's slope (the flat cap made square shoulders)
+				[SH_Y + 0.046, 0.022, 0.024, SH_X * s - 0.022 * s, 0.0],
+				[SH_Y + 0.036, 0.046, 0.050, SH_X * s - 0.014 * s, 0.0],
+				[SH_Y + 0.012, 0.064, 0.068, SH_X * s - 0.005 * s, 0.0],
+				[SH_Y - 0.03, 0.075, 0.074, SH_X * s + 0.003 * s, 0.0],
 				[SH_Y - 0.08, 0.079, 0.076, SH_X * s + 0.006 * s, 0.0],
 				[SH_Y - 0.175, 0.077, 0.073, SH_X * s + 0.008 * s, 0.0],
 			], 22, ws, Transform3D(), 0.07, 0.7 + s, 3, 1)

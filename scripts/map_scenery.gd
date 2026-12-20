@@ -3,7 +3,8 @@ extends Node3D
 ## Scenery for the generated maps beyond the trail-side dressing:
 ##  - Forest: pines and spruce over the whole map (clearings from noise, kept off trails and the
 ##    lake), low shrubs and ferns between them, a lake surface, islands out on the water.
-##  - Badlands: the odd dark juniper on the gentler clay.
+##  - Badlands: dark junipers on the gentler clay, low grey-green scrub between them (Virgin
+##    Ridges: a few small ones only).
 ##  - Both: a vista ring of the same ground running on from the map edge to the horizon.
 ##  - Ridgelands: only the vista ring (its grass and bushes are Undergrowth's): the ridges run
 ##    on past the edge, low at first (where the map's edge eases them down) and back to full
@@ -29,6 +30,8 @@ const RING_STEP := 16.0
 
 const JUNIPER := Color(0.16, 0.23, 0.12)
 const JUNIPER_DRY := Color(0.30, 0.32, 0.18)
+const SAGE := Color(0.33, 0.36, 0.25)
+const SAGE_DRY := Color(0.46, 0.43, 0.32)
 const CANOPY := Color(0.11, 0.19, 0.10)
 const CANOPY_LIGHT := Color(0.18, 0.27, 0.12)
 
@@ -226,6 +229,7 @@ func _scatter_more(dirt: PackedFloat32Array, hs: PackedFloat32Array, clearing: F
 
 
 func _scatter_junipers() -> void:
+	var virgin := terrain.is_virgin()
 	var o := _orig()
 	var dirt: PackedFloat32Array = o[0]
 	var hs: PackedFloat32Array = o[1]
@@ -244,12 +248,38 @@ func _scatter_junipers() -> void:
 			var size := rng.randf_range(1.1, 2.4)
 			var seed := rng.randi()
 			x += step
-			if roll > smoothstep(-0.2, 0.4, patch.get_noise_2d(p.x, p.y)) * 0.6:
+			# (Virgin Ridges: the real ridges are nearly bare: a few small ones on the gentle ground)
+			if roll > smoothstep(-0.2, 0.4, patch.get_noise_2d(p.x, p.y)) * (0.18 if virgin else 0.8):
 				continue
 			var idx := _spot(p, 1.5, dirt, hs)
-			if idx < 0 or _slope(idx, hs) > 0.8:
+			if idx < 0 or _slope(idx, hs) > (0.3 if virgin else 0.8):
 				continue
-			_add(p, idx, hs, {"kind": "juniper", "size": size, "seed": seed})
+			_add(p, idx, hs, {"kind": "juniper", "size": size * (0.65 if virgin else 1.0), "seed": seed})
+		y += step
+	_scatter_sage(dirt, hs, patch, virgin)
+
+
+## Low desert scrub (sage / blackbrush) dotted over the clay between the junipers: knee high, grey
+## green, no collision, drawn near only (the shrubs layer).
+func _scatter_sage(dirt: PackedFloat32Array, hs: PackedFloat32Array, patch: FastNoiseLite, virgin: bool) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = SEED + 9
+	var step := 3.6
+	var y := -Terrain.HALF + 3.0
+	while y < Terrain.HALF - 3.0:
+		var x := -Terrain.HALF + 3.0
+		while x < Terrain.HALF - 3.0:
+			var p := Vector2(x, y) + Vector2(rng.randf_range(-0.45, 0.45), rng.randf_range(-0.45, 0.45)) * step
+			var roll := rng.randf()
+			var size := rng.randf_range(0.45, 1.0)
+			var seed := rng.randi()
+			x += step
+			if roll > smoothstep(-0.5, 0.3, patch.get_noise_2d(p.x * 1.7 + 90.0, p.y * 1.7)) * (0.22 if virgin else 0.5):
+				continue
+			var idx := _spot(p, 1.0, dirt, hs)
+			if idx < 0 or _slope(idx, hs) > (0.55 if virgin else 0.75):
+				continue
+			_add(p, idx, hs, {"kind": "sage", "size": size, "seed": seed})
 		y += step
 
 
@@ -399,6 +429,8 @@ func _emit(trunks: TrailRocks.Geo, foliage: TrailRocks.Geo, cones: TrailRocks.Ge
 			TrailGround.bush(shrubs, rng, base, float(it["size"]) * 0.8)
 		"juniper":
 			_juniper(trunks, foliage, rng, base, it["size"])
+		"sage":
+			_sage(shrubs, rng, base, it["size"])
 
 
 # ---------------------------------------------------------------- Workshop Delete (SceneryPick)
@@ -475,6 +507,15 @@ func _heather(g: TrailRocks.Geo, rng: RandomNumberGenerator, base: Vector3, size
 			size * rng.randf_range(0.25, 0.4), col * rng.randf_range(0.88, 1.1))
 
 
+## Desert scrub: two or three low grey-green clumps.
+func _sage(g: TrailRocks.Geo, rng: RandomNumberGenerator, base: Vector3, size: float) -> void:
+	var col := SAGE.lerp(SAGE_DRY, rng.randf())
+	for n in rng.randi_range(2, 3):
+		var off := Vector3(rng.randf_range(-1.0, 1.0), 0.0, rng.randf_range(-1.0, 1.0)) * size * 0.4
+		TrailGround._blob(g, rng, base + off + Vector3.DOWN * 0.08, size * rng.randf_range(0.4, 0.6),
+			size * rng.randf_range(0.5, 0.8), col * rng.randf_range(0.88, 1.1))
+
+
 ## A desert juniper: a short twisted trunk under a few dense, dark clumps.
 func _juniper(trunks: TrailRocks.Geo, foliage: TrailRocks.Geo, rng: RandomNumberGenerator, base: Vector3,
 		size: float) -> void:
@@ -545,7 +586,8 @@ func _ring_height(x: float, z: float) -> float:
 			var out := maxf(absf(x), absf(z)) - Terrain.HALF
 			h = lerpf(h, 1.0 + h * 0.06, smoothstep(6.0, 120.0, out))
 			var ridge := 1.0 - absf(terrain._n_col.get_noise_2d(x * 0.045 + 70.0, z * 0.045 - 20.0)) * 2.0
-			var gully := 1.0 - absf(terrain._n_col.get_noise_2d(x * 0.25, z * 0.25)) * 2.0
+			# (0.25 was finer than the 16 m ring grid: spikes, seen once the backdrop showed the ranges)
+			var gully := 1.0 - absf(terrain._n_col.get_noise_2d(x * 0.07, z * 0.07)) * 2.0
 			# (near enough to be in sight with View distance on Far: 550 m)
 			h += (smoothstep(190.0, 380.0, out) * (16.0 + 46.0 * maxf(ridge, 0.0)) + smoothstep(420.0, 900.0, out) * 60.0) * (0.6 + 0.4 * gully)
 	return h
@@ -637,12 +679,94 @@ func _build_ring() -> void:
 	mi.mesh = am
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
+	if terrain.style == Terrain.Style.BADLANDS:
+		# the ranges past the view distance, kept on the horizon (far_backdrop.gdshader)
+		_backdrop = MeshInstance3D.new()
+		_backdrop.name = "FarBackdrop"
+		_backdrop.mesh = _backdrop_mesh(hs, n)
+		_backdrop_mat = ShaderMaterial.new()
+		_backdrop_mat.shader = BACKDROP_SHADER
+		_backdrop.material_override = _backdrop_mat
+		_backdrop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_backdrop.custom_aabb = AABB(Vector3(-RING_R, -500.0, -RING_R), Vector3(RING_R * 2.0, 2000.0, RING_R * 2.0))
+		add_child(_backdrop)
+		_update_backdrop()
 	print("map scenery: vista ring %d verts, %d ms" % [verts.size(), Time.get_ticks_msec() - t0])
+
+
+## The backdrop's ground: the whole ring grid, the map's square included (so a direction across
+## the map still has far ground behind the fog).
+func _backdrop_mesh(hs: PackedFloat32Array, n: int) -> ArrayMesh:
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var cols := PackedColorArray()
+	verts.resize(n * n)
+	norms.resize(n * n)
+	cols.resize(n * n)
+	for j in n:
+		for i in n:
+			var k := j * n + i
+			var x := -RING_R + i * RING_STEP
+			var z := -RING_R + j * RING_STEP
+			var hx := hs[j * n + mini(i + 1, n - 1)] - hs[j * n + maxi(i - 1, 0)]
+			var hz := hs[mini(j + 1, n - 1) * n + i] - hs[maxi(j - 1, 0) * n + i]
+			var nrm := Vector3(-hx, 2.0 * RING_STEP, -hz).normalized()
+			verts[k] = Vector3(x, hs[k], z)
+			norms[k] = nrm
+			cols[k] = _ring_color(x, z, hs[k], nrm)
+	var idx := PackedInt32Array()
+	idx.resize((n - 1) * (n - 1) * 6)
+	var o := 0
+	for j in n - 1:
+		for i in n - 1:
+			var a := j * n + i
+			idx[o] = a
+			idx[o + 1] = a + 1
+			idx[o + 2] = a + n + 1
+			idx[o + 3] = a
+			idx[o + 4] = a + n + 1
+			idx[o + 5] = a + n
+			o += 6
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = norms
+	arr[Mesh.ARRAY_COLOR] = cols
+	arr[Mesh.ARRAY_INDEX] = idx
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return am
+
+
+const BACKDROP_SHADER := preload("res://scripts/far_backdrop.gdshader")
+var _backdrop: MeshInstance3D
+var _backdrop_mat: ShaderMaterial
+
+
+## The backdrop follows the camera's view distance and the haze; thick fog swallows it.
+func _update_backdrop() -> void:
+	if not is_inside_tree():
+		return
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var view := maxf(cam.far - 60.0, 50.0)          # (Graphics: far = view + 60)
+	_backdrop_mat.set_shader_parameter("view", view)
+	_backdrop_mat.set_shader_parameter("far_plane", cam.far)
+	var env := get_world_3d().environment
+	if env == null:
+		return
+	_backdrop_mat.set_shader_parameter("haze", env.fog_light_color)
+	var thick := 1.0 - clampf(env.fog_depth_end / view, 0.0, 1.0)      # weather fog pulls the fog's end in
+	_backdrop_mat.set_shader_parameter("haze_near", lerpf(0.3, 1.0, smoothstep(0.05, 0.5, thick)))
+	_backdrop_mat.set_shader_parameter("haze_far", lerpf(0.62, 1.0, smoothstep(0.05, 0.5, thick)))
 
 
 # ---------------------------------------------------------------- edits
 
 func _process(delta: float) -> void:
+	if _backdrop:
+		_update_backdrop()
 	if _keys.is_empty():
 		return
 	if terrain.style in [Terrain.Style.FOREST, Terrain.Style.BADLANDS] and (_rich != ForestPlants.on() or (_rich and _rich_detail != Graphics.forest_detail)):

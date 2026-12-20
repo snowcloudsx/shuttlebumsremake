@@ -183,9 +183,15 @@ func _torso_dir(cb: Basis) -> Vector3:
 ## down onto the bars (shoulders at least SHOULDER_TO_GRIP from the grips).
 const SEAT_CLEAR := 0.10              # seat bones below the pelvis point
 const SHOULDER_TO_GRIP := 0.25
+## How far back the saddle stops the hips (bike frame z). Body movement: 0.40, the saddle's real
+## back end, so its forward stance can drop behind the saddle down to the tyre (Bike sets it).
+var saddle_tip := 0.45
+## m the arms stop short of straight (Body movement on the ground: the elbows stay soft when
+## standing tall, like the clips, instead of locking out. Not the legs: their stretch is the soak.)
+var limb_soft := 0.0
 func clear_bike(pel: Vector3, cb: Basis) -> Vector3:
 	var floor_y := -INF
-	if pel.z > -0.30 and pel.z < 0.45:
+	if pel.z > -0.30 and pel.z < saddle_tip:
 		floor_y = (rig["saddle"] as Vector3).y + SEAT_CLEAR - (0.04 if pel.z < 0.05 else 0.0)   # saddle / top tube
 	var tyre_r: float = rig["r"]
 	var dz := pel.z - (rig["hub_rear"] as Vector3).z                          # rear tyre
@@ -227,7 +233,7 @@ func reach_pelvis(pel: Vector3, cb: Basis) -> Vector3:
 		for side: float in [-1.0, 1.0]:
 			var shoulder := pel + tdir * (L_TORSO - 0.06) + side_v * 0.19 * side
 			var reach := _grip(side) - shoulder
-			pel += reach - reach.limit_length(L_UA + L_FA + GRIP_PALM - 0.02 + 3.0 * _off("hand_off", side))
+			pel += reach - reach.limit_length(L_UA + L_FA + GRIP_PALM - 0.02 - limb_soft + 3.0 * _off("hand_off", side))
 		for side: float in [-1.0, 1.0]:
 			var hip := pel + Vector3(0.1 * side, 0, 0)
 			var reach := _pedal(side) + Vector3.UP * 0.05 - hip
@@ -277,7 +283,9 @@ func update_pose() -> void:
 		var wrist := grip - (grip - sh).normalized() * GRIP_PALM
 		var arm_pole := cb * Vector3(0.6 * side, -0.5, 0.5)
 		var e_out: float = elbow_out.x if side < 0.0 else elbow_out.y
-		arm_pole = _swing_pole(arm_pole, wrist - sh, side * (e_out - 20.0))
+		# (-side: the elbow's pole points back, so turning it the knees' way swung "elbow out" IN;
+		# every elbow_out above 20 tucked the elbows into the ribs. Fixed 2026-12-20.)
+		arm_pole = _swing_pole(arm_pole, wrist - sh, -side * (e_out - 20.0))
 		var arm := U.ik(sh, wrist, L_UA, L_FA, arm_pole)
 		seg["ua_" + sn] = [sh, arm[0], 0.055]
 		seg["fa_" + sn] = [arm[0], arm[1], 0.05]
@@ -301,7 +309,9 @@ func update_pose() -> void:
 			var front := side_v.cross(tdir) * -1.0
 			pole = pole.lerp(front + side_v * 0.12 * side, f_off)
 		seg["toes_" + sn] = [Vector3.ZERO, Vector3.ZERO, f_off * float(trick["toes"]) if f_off > 0.0 else 0.0]
-		var leg_pole := _swing_pole(pole, foot - hip, -side * (k_out - 8.0) * (1.0 - f_off * 0.6))
+		# (+ swings the knee out: it was -side, which turned "knee out" knees IN, past the middle of
+		# the bike at 40 deg; found 2026-12-20 matching the clips' knees-out stance)
+		var leg_pole := _swing_pole(pole, foot - hip, side * (k_out - 8.0) * (1.0 - f_off * 0.6))
 		var leg := U.ik(hip, foot, L_TH, L_SH, leg_pole)
 		seg["th_" + sn] = [hip, leg[0], 0.075]
 		seg["sh_" + sn] = [leg[0], leg[1], 0.062]

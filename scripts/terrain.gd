@@ -233,6 +233,17 @@ func generate(sd: int) -> void:
 		_original_dirt = dirt
 		heights = live_heights
 		dirt = live_dirt
+	if is_tutorial():
+		# the tutorial's parts as start flags (Tutorial puts you on them; the start wheel has them too),
+		# always the course's own (they move when the course is retuned)
+		editor_data["spawns"] = TutorialCourse.start_flags(heights)
+		editor_data["home"] = TutorialCourse.home()
+	if is_virgin():
+		# (also after a Workshop reset, which keeps only the template)
+		if not editor_data.has("spawns"):
+			editor_data["spawns"] = VIRGIN_STARTS.duplicate(true)
+		if not editor_data.has("home"):
+			editor_data["home"] = VIRGIN_HOME.duplicate()
 	if editor_data.has(TEMPLATE):
 		# a flat / hillside project: that is its untouched ground (Restore brings it back), and the
 		# generated trail, its jumps and the scenery along them aren't there
@@ -2648,6 +2659,10 @@ static func template_ground(kind: String) -> Array:
 		var real := virgin_heights()
 		if real.size() == N * N:
 			return [real, d]
+	if kind == TUTORIAL_TEMPLATE:
+		if _tutorial_ground.is_empty():
+			_tutorial_ground = TutorialCourse.ground()
+		return [(_tutorial_ground[0] as PackedFloat32Array).duplicate(), (_tutorial_ground[1] as PackedFloat32Array).duplicate()]
 	if kind == "hillside":
 		for j in N:
 			var z := float(j) - HALF
@@ -2665,6 +2680,15 @@ const VIRGIN_TEMPLATE := "virgin"
 const VIRGIN_FILE := "res://assets/maps/virgin_ridges.bin"
 const VIRGIN_HOME := {"point": Vector3(-230.0, 0.0, 56.0), "heading": Vector3(1.0, 0.0, 0.0), "name": "Top of the ridge"}
 static var _virgin := PackedFloat32Array()
+## More starts (Workshop start flags) on other ridge tops, each with a roll-in a few metres long, then
+## 25-36 m of drop over 70 m without climbing (found by a search over the heights). Added once, to a
+## Virgin Ridges map that has no start flags list yet.
+const VIRGIN_STARTS := [
+	{"point": Vector3(-98.0, 0.0, -80.0), "heading": Vector3(0.0, 0.0, -1.0), "speed": 0.0, "name": "West chute"},
+	{"point": Vector3(100.0, 0.0, 178.0), "heading": Vector3(-0.259, 0.0, -0.966), "speed": 0.0, "name": "Southeast spine"},
+	{"point": Vector3(-14.0, 0.0, 10.0), "heading": Vector3(0.259, 0.0, -0.966), "speed": 0.0, "name": "Centre ridge"},
+	{"point": Vector3(-68.0, 0.0, 214.0), "heading": Vector3(0.966, 0.0, -0.259), "speed": 0.0, "name": "South face"},
+]
 
 
 ## The real ground around it for the vista ring: 3.6 km square, 8 m cells, the same height base.
@@ -2672,6 +2696,15 @@ const VIRGIN_FAR_FILE := "res://assets/maps/virgin_ridges_far.bin"
 static var _virgin_far := PackedFloat32Array()
 static var _virgin_far_n := 0
 static var _virgin_far_cell := 8.0
+
+
+## The tutorial's course (TutorialCourse), a project on Green Hills.
+const TUTORIAL_TEMPLATE := "tutorial"
+static var _tutorial_ground: Array = []
+
+
+func is_tutorial() -> bool:
+	return str(editor_data.get(TEMPLATE, "")) == TUTORIAL_TEMPLATE
 
 
 func is_virgin() -> bool:

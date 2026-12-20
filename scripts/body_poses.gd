@@ -89,7 +89,9 @@ const DEFAULTS := {
 ## upright).
 ## Body params only for the ground poses; the elbow / knee look for every pose.
 const STANCE := {"chest": -13.0, "lower": 0.0, "fwd": 0.14}
-const STANCE_LOOK := {"elbow_out_l": 50.0, "elbow_out_r": 50.0, "knee_out_l": 15.0, "knee_out_r": 15.0}
+## (knees out like the clips' riders from behind, but 28 splayed the legs too wide (user 2026-12-20);
+## elbows 40: at 50, once elbow out really swung them out, the arms read as folded chicken wings)
+const STANCE_LOOK := {"elbow_out_l": 40.0, "elbow_out_r": 40.0, "knee_out_l": 16.0, "knee_out_r": 16.0}
 
 ## settings toggles ("WHIPS IN THE AIR")
 static var use_whips_in_air := true

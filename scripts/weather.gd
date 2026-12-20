@@ -109,6 +109,7 @@ var _sky_mat: ShaderMaterial
 ## Per-map look on top of the chosen weather: 0 = none (Green Hills), 1 = Ridgelands,
 ## 2 = Badlands (hard bright sun, pale haze, long views), 3 = Forest (warm low light, lake haze).
 static var map_mood := 0
+static var clear_air := false      # Virgin Ridges: the haze starts further out (the whole ridge system in view from the top)
 var _fog_begin := 280.0
 var _fog_end := 520.0
 var _rain: GPUParticles3D
@@ -490,7 +491,7 @@ func _update(delta: float) -> void:
 	elif map_mood >= 2:
 		# long views: the haze starts early and thickens slowly out to the view distance, so
 		# the vista ring fades into it instead of stopping at a line
-		env.fog_depth_begin = minf(env.fog_depth_begin, _fog_end * (0.55 if map_mood == 2 else 0.4))    # (Badlands: dry air, clear further out)
+		env.fog_depth_begin = minf(env.fog_depth_begin, _fog_end * ((0.72 if clear_air else 0.55) if map_mood == 2 else 0.4))    # (Badlands: dry air, clear further out)
 
 	_ground(delta, rain, snow, day)
 

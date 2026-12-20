@@ -12,6 +12,8 @@ const SHOTS := [
 	[5.5, Vector3(3.2, 0.9, 0.0), "side_coast"],
 	[5.5, Vector3(2.2, 1.6, 2.6), "rear34_coast"],
 	[5.5, Vector3(-3.2, 0.9, 0.3), "side_left_coast"],
+	[5.5, Vector3(0.0, 1.1, 3.0), "rear_coast"],
+	[5.5, Vector3(0.0, 0.9, -3.0), "front_coast"],
 	[6.6, Vector3(3.2, 0.9, 0.0), "side_pop"],
 	[6.6, Vector3(2.2, 1.6, 2.6), "rear34_pop"],
 ]

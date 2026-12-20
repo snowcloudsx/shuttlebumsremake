@@ -25,7 +25,8 @@ var _music_volume := 0.5     # the Music slider (Settings > Sound)
 var _music_fade := 0.0       # 0 = silent .. 1 = full volume
 var music_hold := false      # paused with the pause menu player's play / pause
 var progress: Progress          # rider XP, levels and race medals (unlock Garage kits)
-var school: TrickSchool         # Pause > Trick school
+var _tutorial_after_load := false
+var tutorial: Tutorial         # the tutorial (on its own course; main menu > TUTORIAL, Pause > Tutorial)
 var combo: ComboScore           # Settings > Riding > HUD > Combos & run score
 var media: MediaControl      # Settings > Sound > Use my music app (Spotify etc. on this computer)
 var build: BuildMode
@@ -109,6 +110,7 @@ func _ready() -> void:
 	terrain.generate(1337)
 	map_name = terrain.map_title()
 	Weather.map_mood = terrain.style        # 0 Green Hills, 1 Ridgelands, 2 Badlands, 3 Forest
+	Weather.clear_air = terrain.is_virgin()
 	print("terrain generated in %d ms" % (Time.get_ticks_msec() - t0))
 	add_child(terrain)
 	_mark("terrain add")
@@ -179,10 +181,14 @@ func _ready() -> void:
 	hud = Hud.new()
 	hud.map_name = map_name
 	add_child(hud)
-	hud.school = school
 	_mark("hud")
 	hud.bike = bike
 	hud.reset_requested.connect(reset_bike)
+	hud.tutorial_requested.connect(func() -> void:
+		if _loader:
+			_tutorial_after_load = true      # (the first launch's question can be answered while it loads)
+		else:
+			tutorial.open(""))
 	bike.landed.connect(hud.show_landing)
 	hud.replay_requested.connect(_watch_replay)
 	hud.route_requested.connect(_switch_route)
@@ -344,6 +350,21 @@ func _ready() -> void:
 	var ta := args.find("--time")
 	if ta >= 0 and args.size() > ta + 1:
 		hud.settings["w_time"] = float(args[ta + 1])
+	if args.has("--tutorial-check"):
+		# TutorialBot: the first launch's riding preset for its device (the rest as a new player has it),
+		# straight into the tutorial on the course
+		var bot := TutorialBot.new()
+		bot.main = self
+		add_child(bot)
+		var pick: String = Hud.FIRST_PICKS[1 if bot.pad else 0][1]
+		hud._apply_tweaks(Hud.TWEAKS.map(func(t: Dictionary) -> String: return t["name"]).find(pick))
+		Pad.using_pad = bot.pad
+		Tutorial.pending = true
+		if args.has("--fast"):
+			# the same physics (each tick 1/120 s), simulated 4x faster
+			Engine.physics_ticks_per_second = 480
+			Engine.time_scale = 4.0
+			Engine.max_physics_steps_per_frame = 64
 	if _web:
 		get_viewport().size_changed.connect(_apply_web_resolution)
 	await _load_step("Applying settings", 0.98)
@@ -371,6 +392,18 @@ func _ready() -> void:
 		_enter_build_at(CoEdit.instance.resume_at, CoEdit.instance.resume_dir)
 	elif joining and not _auto:
 		_start_ride(false)
+	elif _tutorial_after_load and not _auto:
+		tutorial.open("")
+	elif Tutorial.pending and not _auto:
+		# the tutorial's course just loaded for it: straight onto the bike and into it
+		Tutorial.pending = false
+		if not terrain.is_tutorial() and not Tutorial.reopened:
+			Tutorial.reopened = true             # (not on the course, e.g. TutorialBot on another map: once more)
+			tutorial.open.call_deferred(Tutorial.pending_from)
+		else:
+			_start_ride(false)
+			if terrain.is_tutorial():
+				tutorial.start(Tutorial.step_index(Tutorial.pending_from) if Tutorial.pending_from != "" else -1)
 	elif not _auto:
 		if bool(hud.settings.get("start_house", true)):
 			_touch_was_visible = touch.visible
@@ -674,10 +707,12 @@ func _setup_env() -> void:
 	# (combo.enabled comes from the settings, in _apply_settings)
 	add_child(combo)
 	progress.trick_landed.connect(combo.on_trick)
-	school = TrickSchool.new()
-	school.main = self
-	add_child(school)
-	progress.trick_landed.connect(school.on_trick)
+	tutorial = Tutorial.new()
+	tutorial.main = self
+	add_child(tutorial)
+	progress.trick_landed.connect(tutorial.on_trick)
+	if hud:
+		hud.tutorial = tutorial
 	if not _auto and _arg_after("--render-replay") == "":
 		var sync := AccountSync.new()       # Garage look, level and XP on your account
 		sync.name = "AccountSync"
@@ -771,6 +806,37 @@ func _rumble_ride(delta: float) -> void:
 	if k > 0.08:
 		_rumble(0.15 + 0.35 * k, 0.4 * bike.slide, 0.12)
 		_slide_rumble_t = 0.1
+
+
+## Settings > Air > Flick to hop: on the ground, the stick that isn't leaning (left, or right with
+## Lean on left stick) pulled back holds the pop (the rider crouches and loads it); flicked forward
+## lets it go, which pops. Back to the middle for a moment cancels without a pop. Returns "pop held".
+var _flick_state := 0          # 0 idle, 1 held back
+var _flick_mid := 0.0          # s the stick has been in the middle while held
+func _flick_hop(delta: float) -> bool:
+	var left := not bool(hud.settings.get("left_stick_lean", false))
+	return _flick_step(delta, Input.get_joy_axis(0, JOY_AXIS_LEFT_Y if left else JOY_AXIS_RIGHT_Y), left)
+
+
+## (y: + = pulled back; the autotests feed it directly)
+func _flick_step(delta: float, y: float, left: bool) -> bool:
+	if _flick_state == 0:
+		if y > 0.6 and bike.since_ground < 0.1 and not bike.is_crashed:
+			_flick_state = 1
+			_flick_mid = 0.0
+		else:
+			return false
+	if left:
+		bike.in_weight = 0.0          # (Weight shift on the same stick: the flick isn't a weight move)
+	if y < -0.45:
+		_flick_state = 0              # flicked forward: released, the pop fires
+		return false
+	_flick_mid = _flick_mid + delta if y < 0.3 else 0.0
+	if _flick_mid > 0.12 or bike.since_ground > 0.3 or bike.is_crashed:
+		_flick_state = 0              # let go to the middle (or left the ground): no pop
+		bike.cancel_pop()
+		return false
+	return true
 
 
 func _setup_input() -> void:
@@ -1055,7 +1121,7 @@ func _apply_settings() -> void:
 	bike.classic_air = bool(s.get("classic_air", false)) and not _auto
 	bike.real_spins = bool(s.get("real_spins", true)) and not _auto
 	bike.lean_pump = bool(s.get("lean_pump", false)) and not _auto
-	bike.body_beta = bool(s.get("body_beta", false)) and not _auto
+	bike.body_beta = bool(s.get("body_beta", false)) and not _auto or _auto and OS.get_environment("LOAM_DRIVE") == "1"
 	bike.body_throw = bool(s.get("body_throw", false)) and not _auto and not bike.classic_air
 	bike.air_assist = 1.0 if _auto else float(s.get("air_assist", 1.0))
 	bike.landing_assist = 1.0 if _auto else float(s.get("landing_assist", 1.0))
@@ -1189,7 +1255,8 @@ func _physics_process(delta: float) -> void:
 			_intent.clear()
 			bike.stick_spin = 0
 		bike.in_trick = _trick_button()
-		bike.in_pop = Input.is_action_pressed("pop")
+		var flick := _flick_hop(delta) if bool(hud.settings.get("flick_hop", false)) and Pad.using_pad and not touch.visible else false
+		bike.in_pop = Input.is_action_pressed("pop") or flick
 		bike.in_tuck = Input.is_action_pressed("tuck")
 		_rumble_ride(delta)
 		if net_hud.typing:
@@ -1252,6 +1319,8 @@ func _on_crash(reason: String) -> void:
 
 
 func reset_bike() -> void:
+	if tutorial and tutorial.handles_reset():
+		return                             # (its own start for the step, with a count)
 	var spec := train_start_spec()
 	if not _use_pad and not (race != null and race.active) and not _editor_start.is_empty() and build.trace_on:
 		build.tracer.begin_attempt()          # each restart is a new traced attempt
@@ -1343,8 +1412,8 @@ func _enter_house(by_bike := false) -> void:
 	touch.visible = _touch_was_visible
 	if in_house():
 		return                         # (the menu closed over it)
-	if school.active():
-		school.stop()
+	if tutorial.active():
+		tutorial.stop()
 	race.leave()
 	_sync_race_menu()
 	_editor_start.clear()
@@ -1753,13 +1822,13 @@ func _scenarios() -> Array:
 		{"name": "sticks_flip", "sticks": true, "set": {}, "dur": 6.5, "crash": false, "flips": 1, "f": func(t: float) -> Dictionary:
 			_throw_up(t, 8.5)
 			return {"throttle": pedal.call(t, 2.9), "pitch": 0.85 if t > 2.95 else 0.0, "steer": 0.4 if t > 2.95 else 0.0}},
-		# the lessons in Trick school, done the way they say (TrickSchool.how_text), and what they're scored as
-		{"name": "school_backflip", "set": {}, "dur": 6.5, "crash": false, "trick": "BACKFLIP", "f": func(t: float) -> Dictionary:
+		# the tutorial's steps, done the way they say (Tutorial.how_text), and what they're scored as
+		{"name": "tutorial_backflip", "set": {}, "dur": 6.5, "crash": false, "trick": "BACKFLIP", "f": func(t: float) -> Dictionary:
 			_throw_up(t, 9.0)
 			return {"throttle": pedal.call(t, 2.6), "pitch": 1.0 if t > 3.0 and bike._flip_turn < 3.5 and t < 4.2 else 0.0}},
-		{"name": "school_text", "set": {}, "dur": 1.0, "crash": false, "trick": "SAID", "f": func(_t: float) -> Dictionary:
+		{"name": "tutorial_text", "set": {}, "dur": 1.0, "crash": false, "trick": "SAID", "f": func(_t: float) -> Dictionary:
 			if not _st.has("trick"):
-				_st["trick"] = _school_texts()
+				_st["trick"] = _tutorial_texts()
 			return {}},
 		{"name": "whip_left_return", "dur": 7.0, "crash": false, "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "whip": -1.0 if t > 4.05 and t < 4.4 else 0.0}},
@@ -2378,13 +2447,13 @@ func _next_scenario() -> void:
 
 
 ## Scenario helper: once, at 3 s, throw the bike up at `up` m/s (a jump's worth of air on flat ground).
-## Trick school for a few setups: every lesson either says how with controls that are set, or which
+## The tutorial for a few setups: every step either says how with controls that are set, or which
 ## setting it needs. "SAID", or what's wrong.
-func _school_texts() -> String:
+func _tutorial_texts() -> String:
 	var one := {"air_controls": false, "button_whips": false}
 	# [controller, settings, the lessons that can't be done with them]
-	var sets := [[true, one, []], [true, one.merged({"steer_turndowns": true}), []], [true, one.merged({"steady_tricks": false}), ["table"]],
-		[true, {"button_whips": true}, []], [false, {}, []], [false, one, ["table", "turndown"]], [false, {"qe_whips": false}, ["whip", "flat", "table", "scrub", "combo"]]]
+	var sets := [[true, one, []], [true, one.merged({"steer_turndowns": true}), []], [true, one.merged({"steady_tricks": false}), []],
+		[true, {"button_whips": true}, []], [false, {}, []], [false, one, ["turndown"]], [false, {"qe_whips": false}, ["whip", "flat", "scrub", "combo"]]]
 	var keep: Dictionary = hud.settings.duplicate()
 	var pad_was := Pad.using_pad
 	var wrong := ""
@@ -2392,11 +2461,11 @@ func _school_texts() -> String:
 		hud.settings = keep.duplicate()
 		hud.settings.merge(s[1], true)
 		Pad.using_pad = s[0]
-		for l: Array in TrickSchool.lessons():
+		for l: Array in Tutorial.steps():
 			if Tricks.index_of(l[0]) > 0:
 				continue                  # (depends on what's on the trick buttons)
-			var need := school.needs(l[0])
-			if (need != "") != (l[0] in s[2]) or need == "" and (school.how_text(l[0]) == "" or school.how_text(l[0]).contains("unbound")):
+			var need := tutorial.needs(l[0])
+			if (need != "") != (l[0] in s[2]) or need == "" and (tutorial.how_text(l[0]) == "" or tutorial.how_text(l[0]).contains("unbound")):
 				wrong += "%s %s %s: '%s' " % [s[0], s[1], l[0], need]
 	hud.settings = keep
 	Pad.using_pad = pad_was

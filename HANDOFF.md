@@ -67,10 +67,56 @@ The rider curled into a ball in whips (legs at ~67 % of full length, chest folde
   - Loading-shots tour on Mobile: the rider drops the real ridge, and the far ring shows the real cliffs.
   - Menu flow switches in and out, and reopening reuses the same project.
   - Full suite 92/95. The failures are bowl_carve (intermittent), rut_skid (the other session's new test) and school_backflip (bike.gd was being edited during the run).
-- Not done:
-  - No trail is cut; it's freeride on the raw ground.
-  - Badlands scenery (shrubs and trees) is scattered as on Badlands.
-  - Fog is heavy from high up.
+- Not done: no trail is cut; it's freeride on the raw ground.
+
+## Tutorial redo (2026-12-20, Linux laptop), NOT committed (waiting on the user)
+- The user asked for a complete redo: ask on the first launch, match the default settings, cover everything, on a
+  custom course where every jump is right. Trick school (`trick_school.gd`) is gone; the details are under
+  **Tutorial** in "Latest" below.
+- Game changes it needed:
+  - `progress.gd` scrub: tuck held up the lip until the wheels leave also counts (`_absorbed`). With body drive the
+    bike leaves at the angle it climbs, so the angle test alone (`SCRUB_LOW`) almost never passed.
+  - `trail_rocks.gd`: no ridge rock gardens on the tutorial course. (Every Green Hills template project, flat
+    ones too, still gets them at the ridge spot: `_ridge_line()` doesn't check `_has_ridge`. Not changed.)
+- **Known bug, not fixed (bike.gd / terrain collision):** a wheel ray going straight down onto an exact vertex of
+  the 1 m ground grid (a lane at an integer x) can miss the ground for one tick. The suspension drops out, the bike
+  gets kicked (about -3 rad/s pitch) and its speed changes by up to ~5 km/h. It happens anywhere in the game, not
+  just on the course. The course lanes are moved off the grid lines to avoid it.
+- Checks run:
+  - TutorialBot: 30/30 on the keyboard and 30/30 on the controller first-launch setups.
+  - The bot also rode part of the tutorial in a real window, taking screenshots.
+  - `--all` suite: 93/95. The two failures failed before this too: `tutorial_backflip` (was `school_backflip`; it
+    passes on its own) and `bowl_carve`.
+
+## Virgin Ridges polish, far backdrop, desert scrub, straight-air pose (2026-12-20), NOT committed (done, waiting on the user)
+- Virgin Ridges:
+  - `Terrain.VIRGIN_STARTS`: 4 start flags on other ridge tops. A search over the heights picked them: a gentle roll-in, then 25-36 m of drop over 70 m without climbing.
+  - At load, a Virgin map with no `spawns` / `home` key gets them. So does one after a Workshop reset, which keeps only the template.
+  - Junipers only on slopes under 0.3, at about a quarter of the density and 0.65x the size.
+  - `Weather.clear_air` (set in main.gd) starts the fog at 0.72 x view instead of 0.55.
+- Far backdrop (Badlands world, Virgin included):
+  - `far_backdrop.gdshader`, plus `MapScenery._backdrop_mesh` / `_update_backdrop`.
+  - The ring's grid, the map square included, at 16 m, drawn again. Each vertex keeps its direction from the camera and is pulled in to view-12..view-2 m. It has no depth fog; it fades into the fog colour itself.
+  - `view` = cam.far - 60. That's Graphics' far = view + 60, so a camera with a different far (Build 4000) shows nothing new.
+  - Weather fog pulls `fog_depth_end` in, and the backdrop then goes to full haze.
+  - Badlands ring gully noise is 0.07 instead of 0.25. The old value was finer than the 16 m grid and made spikes, which the backdrop showed.
+- Desert scrub: a "sage" kind (2-3 low grey-green blobs), drawn in the shrubs layer (75 m, no collision, no shadow).
+  - Step 3.6 m, patchy. Badlands slopes up to 0.75; Virgin up to 0.55, sparser.
+  - Badlands junipers 0.6 to 0.8 density.
+- Straight air (beta body only, `Bike._body_beta_offset`):
+  - Hips about 5 cm under full stretch in the air (was 21 cm down: slack + 0.09 knees up).
+  - Landing soon: full stretch + 0.01, so there's travel to soak the landing.
+  - Lip stand-up unchanged.
+- Tested:
+  - Shots on Mobile, Badlands and Virgin: the backdrop shows hazy ranges, and the real mesa and cliffs on Virgin.
+  - Virgin start wheel: 5 starts.
+  - Suites: normal 92/95 (school_backflip, bowl_carve, rut_skid: same as before). Beta 91/95.
+  - Beta reruns, 3 of 3: flip_front and whip_held_landing PASS with the new air pose; flip_wound FAILs with the old pose too.
+- Straight air checked by eye: drop_7_flat with LOAM_DRIVE=1, side shot at 0.5 s of air. `_bb_off.y` is -0.01 (it was -0.15 at that moment): standing tall over the bike instead of crouched.
+- The other session's uncommitted work is in the tree too: carve_ruts / tire_tracks deleted, rider.gd RIDER_DBG, and the bike.gd turndown rework.
+- Loading pictures (2026-12-20): `assets/loading/<key>.jpg` + `<key>_2.jpg` (keys: the style keys and `virgin`), 1920x1080, imported as lossy WebP (0.85; lossless was ~620 KB each in the pck). Made with `-- --autotest <dir> --tour --terrain --loading-shots --tag <x> --preset 3 --weather partly_cloudy --time 15` and `--rendering-method forward_plus`, in a fresh `XDG_DATA_HOME` switched to the map first (`Terrain.switch_style` / `Projects.open_virgin` from a `--script`). The tool stops time on the ground and near the top of a pop + whip and draws 7 angles into a 2880x1620 SubViewport; it turns the skin's subsurface scattering off for them (offscreen it breaks into blue blocks on a forearm against the distance; the game window is fine). `loading_screen.gd` crossfades the two (7 s each) with a slow push-in, TAGLINES under the name.
+- Pause menu / Settings simplified (2026-12-20): the pause menu is five rows at most (user): Ride, House, Settings, Replay editor, Trail map (`hud.gd _build_menu`); on the tutorial course Tutorial replaces Trail map. Restart run, Race, Train, Trail Workshop, Main menu and Quit left it: reset key, start wheel (roller line), house computer (Builder, Community, Multiplayer), Esc in the house = main menu. Train has no other way in yet. Settings tabs fold their rarer rows with `_more(page)` (returns a hidden box; a "More options" Show / Hide row). The settings list shows 6 rows at 768 px.
+- Testing note: the default `--tour` ends with `clear_saved_edits()`, which blanks the live save (a Virgin project included). Use `--loading-shots`, with a camera that copies the game camera's `far`, or the backdrop won't show.
 
 ## Deploy 2026-12-20 00:45 UTC: build 202612200045 on production (web same time)
 - Windows, Linux, Mac and web, from the UNCOMMITTED working tree on vps-beta (on top of 7116f6d). Contents:
@@ -190,14 +236,39 @@ What changed today, newest last:
   - Cause: the suspension rebound damping was too light, so landings sprang the bike back into the air.
   - Fix: for `LAND_SOAK_TIME` 0.5 s after a landing from 0.25 s+ of air, rebound damping is up to
     `LAND_SOAK_REB` 2.5×.
-- **Trick school** (`scripts/trick_school.gd`):
-  - 14 lessons;
-  - the how-to text is built from the player's own bindings and settings (`Keybinds.fill`, `Pad.using_pad`);
-  - ticks off on `Progress.trick_landed`; done lessons are saved in `progress.cfg` under `rider/school`.
+- **Tutorial** (`scripts/tutorial.gd` Tutorial, `scripts/tutorial_course.gd` TutorialCourse; replaced Trick school):
+  - The course is a project on Green Hills made from the `tutorial` template (`Projects.open_tutorial()` /
+    `leave_tutorial()`, which remembers and restores the map you were on). `Terrain.template_ground("tutorial")` is
+    `TutorialCourse.ground()`; its start flags and home are rewritten from TutorialCourse on every load.
+  - One lane per part, all running north (`LANES`). Each part starts at a set place and speed (`STARTS`).
+    `Tutorial._place` holds the bike there for a count, then lets it go at that speed.
+  - Jumps are specified by lip angle and height, the airtime they're for and a measured takeoff. `design()` flies
+    that takeoff (`Bike.air_gravity`) and lays the landing under it:
+    - one straight slope (the chord, kept under the flight and clear of the rear wheel) through the sweet spot;
+    - then a run-out circle.
+
+    **Never make a landing steeper below its sweet spot:** the bend kicks a fast bike back into the air.
+  - Takeoffs depend on the bike's physics. After changing the lip, the suspension or the pop, re-measure the
+    takeoff and the start speed, then run the bot. The bike leaves 6-12° flatter than the lip, and less flat on
+    steep lips.
+  - Lanes sit off the 1 m grid lines: a wheel ray straight down onto a vertex of the ground's collision can miss
+    for a tick, and that kicks the bike (see the tutorial section at the top).
+  - Steps (`Tutorial.steps()`): `[id, chapter, title, goal, lane, check]`. How each one is judged is in
+    `_watch` / `_watch_attempt` / `_judge_jump` (tricks by `Progress.trick_landed` names). The how-to text is
+    built from the player's bindings and settings (`how_text`).
+  - Done steps are saved in `progress.cfg` `rider/school` as `"t:" + id`. Old Trick school ids are left alone.
   - Where players find it:
-    - shown on the main menu once (`settings.school_offered`);
-    - after that only via the hidden Settings > Misc tab toggle `school_menu`, which adds the pause row;
-    - the pause row also shows while a lesson is running.
+    - the first launch asks after Keyboard / Controller (`hud._ask_tutorial`);
+    - main menu > TUTORIAL;
+    - Pause > Tutorial (chapters, skip a step, leave the course).
+  - **TutorialBot** (`scripts/tutorial_bot.gd`): rides every step through real input events with a first-launch
+    preset.
+    - Command: `-- --tutorial-check <dir> --ride kb|pad [--fast] [--only a,b] [--trace id] [--profile lane]
+      [--takeoff]`. Delete settings.cfg first so it's a new player. With `--fast` the physics runs 4× faster
+      (same 1/120 s ticks).
+    - Last run: 30/30 on the keyboard and 30/30 on the controller (some steps took 2 goes).
+    - The controller turndown reads the right stick's raw position (`Input.get_joy_axis`), which events can't
+      move, so the bot hands `td_stick` to the bike after main has read the controls.
 - **Remote notice** (`scripts/remote_notice.gd`, added in `main.gd` next to Updater; all platforms):
   - The game reads `<server>/desktop/notice.json` at start and every 30 min. Fields: `{"id", "message", "url",
     "ended"}`.

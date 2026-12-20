@@ -31,12 +31,12 @@ var volume := 0.8:
 		if volume == 0.0 and is_node_ready():
 			_stop_voices()
 
+const HUB_HEARD_AT := 1.5         # m: the helmet camera's distance from the rear hub
 var _hub: FreehubSynth           # modelled freehub (fixed ring tones, click rate from the wheel)
 var _drive: AudioStreamPlayer3D
 var _rotor: AudioStreamPlayer3D
 var _touchdown: AudioStreamPlayer3D
 var _bottom_out: AudioStreamPlayer3D
-var _crash: AudioStreamPlayer3D
 var _crash_streams := {}         # CrashAudio's sounds (made here at startup, not at the crash)
 var _wind: AudioStreamPlayer
 var _dirt: Array[AudioStreamPlayer3D] = []
@@ -74,7 +74,6 @@ func _ready() -> void:
 	_touchdown = _source(TOUCHDOWN)
 	_touchdown.unit_size = 8.5
 	_bottom_out = _source(SoundBank.make("bottom_out", 0.37))
-	_crash = _source(SoundBank.make("crash", 0.83))
 	_crash_streams = {"thud": SoundBank.make("body_thud", 0.42), "clank": SoundBank.make("clank", 0.6),
 		"slide": SoundBank.make("body_slide", 2.2, true)}
 	_wind = AudioStreamPlayer.new()
@@ -220,6 +219,13 @@ func mix_frame(frame: Frame, delta: float, rate: float) -> void:
 	var ratchet := 0.46 * speed_mix * (1.0 - drive)
 	# the hub clicks at engagement points × wheel revs; replays at other speeds scale the rate
 	_hub.global_position = frame.rear
+	# heard as from the helmet in every camera (user 2026-12-20): the distance law is stretched so
+	# the hub is as loud and clear from a chase camera as from a head ~1.5 m from it
+	var cam := get_viewport().get_camera_3d()
+	if cam:
+		var d := cam.global_position.distance_to(frame.rear)
+		_hub.unit_size = 5.0 * maxf(d, HUB_HEARD_AT) / HUB_HEARD_AT
+		_hub.max_distance = maxf(32.0, d + 10.0)
 	var hub := int(GarageLook.current.get("hub", 0))
 	if hub != _hub.profile:
 		_hub.use_profile(hub)
@@ -270,8 +276,7 @@ func play_events(frame: Frame, rate: float) -> void:
 		_play_hit(_touchdown, contact, gain, playback_pitch)
 		if frame.bottomed and frame.landing > 8.0:
 			_play_hit(_bottom_out, contact, lerpf(0.16, 0.42, strength), playback_pitch)
-	if frame.crashed:
-		_play_hit(_crash, frame.crank, 0.80, playback_pitch)
+	# (no bang when the crash starts: user 2026-12-20. CrashAudio's thuds and slides still play.)
 
 
 ## The rest of a crash: the body tumbling and sliding, the bike clattering (main.gd, as the ragdoll

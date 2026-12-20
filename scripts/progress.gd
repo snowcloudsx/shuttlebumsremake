@@ -21,7 +21,7 @@ extends CanvasLayer
 ## menu read it through the static functions.
 
 signal changed                    # XP, level or medals changed
-## A trick (or plain air, or a manual) ridden away clean: {name, tricks, air (s)} (TrickSchool).
+## A trick (or plain air, or a manual) ridden away clean: {name, tricks, air (s)} (Tutorial).
 signal trick_landed(info: Dictionary)
 
 const SAVE := "user://progress.cfg"
@@ -42,7 +42,9 @@ const TABLE_TIERS := [[40.0, "TABLETOP"], [65.0, "FLAT TABLETOP"], [80.0, "FULL 
 const TURNDOWN_TIERS := [[30.0, "TURNDOWN"], [50.0, "DEEP TURNDOWN"], [70.0, "FULL TURNDOWN"]]
 const TABLE_XP := 1.3                        # × the whip XP for the same lay-over
 const TURNDOWN_XP := 1.2
-## SCRUB: off a lip laid over, flying lower than the lip would throw you.
+## SCRUB: off a lip laid over, flying lower than the lip would throw you, or absorbing it: tuck held
+## up the lip until the wheels leave (that's how you scrub with body drive, where the bike leaves
+## at the angle it climbs, so the angles alone can't tell).
 const SCRUB_LIP := 10.0                      # degrees: a lip at least this steep
 const SCRUB_LOW := 0.6                       # launched at most this much of the lip's angle
 const SCRUB_LEAN := 25.0                     # laid over at least this much leaving it
@@ -80,7 +82,7 @@ const UNLOCKS := []
 
 static var xp := 0
 static var medals := {}           # track id -> 1 bronze, 2 silver, 3 gold
-static var school_done := {}      # TrickSchool lesson id -> true
+static var school_done := {}      # Tutorial step "t:" + id -> true (older: Trick school lesson ids)
 static var _loaded := false
 ## The account this progress belongs to (AccountSync.account_key; "" = none yet), the XP that account
 ## earned on other devices (part of xp), and this install's id for it. Other accounts that played
@@ -276,6 +278,8 @@ var _lip := 0.0                              # steepest climb just before leavin
 var _lip_at := 0.0
 var _launch := 0.0                           # the angle you actually left at (deg)
 var _early_roll := 0.0                       # lay-over while leaving the lip
+var _tuck_lip := false                       # tuck held on the ground, the last moment before leaving it
+var _absorbed := false                       # ... for this air
 # a manual in progress
 var _man_kind := ""
 var _man_t := 0.0
@@ -444,6 +448,8 @@ func _process(delta: float) -> void:
 	if float(bike.get("since_ground")) < 0.05 and v.length() > 4.0:
 		# the lip: the steepest the bike has been climbing over the last moment on the ground
 		_lip = maxf(_lip - delta * 40.0, rad_to_deg(asin(clampf(v.y / v.length(), -1.0, 1.0))))
+		if float(bike.get("since_ground")) < 0.01:
+			_tuck_lip = bool(bike.get("in_tuck"))      # (while a wheel is still on the lip)
 	_track_manual(bike, delta)
 	_track_grind(bike)
 	_track_air(bike, delta)
@@ -485,6 +491,7 @@ func _track_air(bike: Node3D, delta: float) -> void:
 			_turned_down = false
 			_steered_t = 0.0
 			_lip_at = _lip
+			_absorbed = _tuck_lip
 			_lip = 0.0
 			var v: Vector3 = bike.linear_velocity
 			# the angle it left at: undo the gravity of the time since (the lip was `since` s ago)
@@ -636,7 +643,7 @@ func _air_score(landed: bool) -> Dictionary:
 	var whip := wt >= 0 and _air_t >= 0.3
 	# the trick buttons (Tricks)
 	var btn := Tricks.score(bt.tricks_done(not landed)) if bt else {"words": [], "xp": 0.0, "n": 0}
-	var scrub := _lip_at >= SCRUB_LIP and _launch <= _lip_at * SCRUB_LOW and _early_roll >= SCRUB_LEAN and _air_t >= 0.3
+	var scrub := _lip_at >= SCRUB_LIP and (_launch <= _lip_at * SCRUB_LOW or _absorbed) and _early_roll >= SCRUB_LEAN and _air_t >= 0.3
 	var spins := floori((absf(_spin) + deg_to_rad(50.0)) / TAU)
 	var flips := floori((absf(_flip) + deg_to_rad(90.0 if landed else 60.0)) / TAU)
 	if bt and flips == 0 and bt.flip_count > 0 and absf(_flip) > PI:

@@ -2715,6 +2715,21 @@ func reset_to(xf: Transform3D, initial_velocity := Vector3.ZERO) -> void:
 	_rider_body = RiderBody.new()
 	_body_frame_ok = false
 	_drive_off()
+	# body movement's hips start fresh too (they kept the crash's offset, speed and level path)
+	_bb_seat_ok = false
+	_bb_lv = 0.0
+	_bb_lv_f = 0.0
+	_bb_lv_v = 0.0
+	_bb_off = Vector3(0.0, -BB_SLACK, -BB_FWD)
+	_bb_off_v = Vector3.ZERO
+	_bb_look = Vector2.ZERO
+	_bb_lip = 0.0
+	_bb_calm = 1.0
+	_bb_was_air = false
+	_dr_seat = 0.0
+	_dr_crouch = 0.0
+	_dr_pump_y = 0.0
+	_dr_pump_t = 0.0
 	_set_rider_physics(true)
 	_torso_shape.disabled = false
 	_head_shape.disabled = false
@@ -3022,6 +3037,7 @@ func _physics_process(delta: float) -> void:
 	_last_pose_off = pose_off
 	var rest := rider.rest_pelvis() + pose_off
 	_rider_body.beta = body_beta
+	rider.saddle_tip = 0.40 if body_beta else 0.45
 	if body_beta:
 		rest += _body_beta_offset(delta, frame, absf(_pose_stick.x))
 	elif _bb_off != Vector3.ZERO:
@@ -3053,6 +3069,8 @@ func _physics_process(delta: float) -> void:
 	var prel := _pose_rel(body_pose, signf(lean) if absf(lean) > 0.02 else signf(_pose_stick.x))
 	if body_beta:
 		prel += _bb_sway
+	var soft := 0.04 if body_beta and since_ground < 0.1 and trick == 0 and not spinning else 0.0
+	rider.limb_soft = move_toward(rider.limb_soft, soft, delta * 0.25)
 	_rider_body.step(delta, frame, rest, point_vel, angular_velocity, travel, since_ground > 0.08,
 		prel, roll_w, lead, lead_w)
 	# the limbs set the limits: hands on the grips, feet on the pedals
@@ -3126,7 +3144,14 @@ func _drive_step(delta: float, frame: Transform3D, rest: Vector3) -> Vector3:
 		-DRIVE_POP_CROUCH * _dr_crouch - 0.09 * _dr_seat,
 		-weight * WEIGHT_COM * m_sys / DRIVE_CORE_MASS + 0.02 * _dr_crouch + 0.03 * _dr_seat + _dr_man)
 	held.y -= 0.25 * absf(_dr_man)          # (low behind the saddle, or reaching over the bars)
-	var moves := rest - rider.rest_pelvis()
+	# (body movement's bump soak, _bb_lv_f, is not a push: holding the hips level is the body's
+	# inertia, which the whole-mass rigid body already has. Counted as pushes, the deeper, quicker
+	# soak of the 2026-12-20 stance shoved the bike about and tipped pedalled wheelies over. Its
+	# other moves, standing up off a lip and reaching for a landing, are pushes and stay. So is
+	# the soak through a landing's first ~0.4 s: passive there, a whip still held at touchdown
+	# rode away instead of throwing the rider.)
+	var passive := smoothstep(0.3, 0.6, _dr_ground_t) if body_beta else 0.0
+	var moves := rest - rider.rest_pelvis() - Vector3(0.0, _bb_lv_f * passive, 0.0)
 	if not _bdrive or not _dr_ok:
 		_dr_stance = moves
 		_dr_age = 0.0
@@ -3202,9 +3227,11 @@ func _drive_off() -> void:
 
 func _body_beta_offset(delta: float, frame: Transform3D, whip: float) -> Vector3:
 	var airborne := since_ground > 0.08
-	# knees and elbows a little more bent than the normal riding position, so the arms and legs
-	# have room to stretch when the bike drops away (otherwise they are straight and pull the body down)
-	var want := Vector3(0.0, -BB_SLACK, 0.0)
+	# hips lower and further forward than the normal riding position (knees and elbows bent), so the
+	# arms and legs have room both ways: to stretch when the bike drops away and fold when it comes
+	# up. In the old stance the hips sat over the rear tyre with the legs nearly straight: ~13 cm
+	# of room in all, and over rollers the hips moved 1.1x as much as the bike (clips ~0.5x).
+	var want := Vector3(0.0, -BB_SLACK, -BB_FWD)
 	var v := Vector3(linear_velocity.x, 0.0, linear_velocity.z)
 	var speed := v.length()
 	# ---- looking ahead. The raw reading steps as the probes cross bumps, so it is smoothed on its
@@ -3246,15 +3273,17 @@ func _body_beta_offset(delta: float, frame: Transform3D, whip: float) -> Vector3
 		_bb_vs = 0.0
 	_bb_seat_ok = true
 	if since_ground < 0.35:
-		_bb_vs = lerpf(_bb_vs, clampf(seat_vy, -12.0, 12.0), 1.0 - exp(-delta / 0.3))
+		_bb_vs = lerpf(_bb_vs, clampf(seat_vy, -12.0, 12.0), 1.0 - exp(-delta / BB_PATH_T))
 		_bb_hs += _bb_vs * delta
 		_bb_hs = lerpf(_bb_hs, seat, 1.0 - exp(-delta / 1.2))    # no drift
 		# (soft limits: a hard clamp makes a visible stop)
 		var lv := (_bb_hs - seat) * BB_LEVEL
-		want.y += 0.16 * tanh(lv / 0.16) if lv > 0.0 else 0.14 * tanh(lv / 0.14)
+		_bb_lv = BB_SOAK * tanh(lv / BB_SOAK)
+		want.y += _bb_lv
 	else:
 		_bb_vs = 0.0                 # (not the falling speed: after landing the path would keep sinking)
 		_bb_hs = seat
+		_bb_lv = 0.0
 	# ---- jumps: stand up as the wheels leave, bike up in the air, reach it down to land
 	if airborne and not _bb_was_air and linear_velocity.y > 1.2:
 		_bb_lip = 0.22
@@ -3266,12 +3295,16 @@ func _body_beta_offset(delta: float, frame: Transform3D, whip: float) -> Vector3
 	_bb_calm = lerpf(_bb_calm, calm, 1.0 - exp(-delta / 0.15))
 	var jump := Vector3.ZERO
 	if _bb_lip > 0.0:
-		jump.y = 0.10
+		jump.y = BB_SLACK - 0.02
 	elif airborne and since_ground > 0.25:
+		# (straight airs in the clips: standing fairly tall over the bike, knees only a little bent;
+		# the old -0.09 under the slack had the hips 21 cm down, a crouch. User 2026-12-20.)
 		if _landing_soon():
-			jump = Vector3(0.0, 0.07, 0.03)           # reach the bike down to meet the ground
+			jump = Vector3(0.0, BB_SLACK + 0.01, BB_FWD + 0.03)   # reach the bike down to meet the ground (room to soak it)
 		else:
-			jump.y = -0.09                            # bike pulled up, knees up
+			jump = Vector3(0.0, BB_SLACK - 0.05, BB_FWD)   # tall, the bike just pulled up under you
+		# (in the air the hips go back to where the air poses were made: the forward stance is
+		# for the ground)
 	want += jump * _bb_calm
 	# ---- small drifts (a few slow sines each, so it never repeats visibly)
 	_bb_t += delta
@@ -3283,14 +3316,19 @@ func _body_beta_offset(delta: float, frame: Transform3D, whip: float) -> Vector3
 	# ---- the hips follow `want` through a critically damped spring (a plain lerp starts every move
 	# at full speed: that reads as a twitch), quicker for the stand-up off a lip
 	var w := TAU * (3.2 if _bb_lip > 0.0 else 2.2)
+	var wy := maxf(w, TAU * BB_SOAK_FREQ)      # (up / down quicker: at 2.2 Hz the hips arrived a roller late)
 	var acc := (want - _bb_off) * w * w - _bb_off_v * 2.0 * w
+	acc.y = (want.y - _bb_off.y) * wy * wy - _bb_off_v.y * 2.0 * wy
+	# the soak's share of the hips, through the same spring (passive: see _drive_step)
+	_bb_lv_v += ((_bb_lv - _bb_lv_f) * wy * wy - _bb_lv_v * 2.0 * wy) * delta
+	_bb_lv_f += _bb_lv_v * delta
 	_bb_off_v += acc * delta
 	_bb_off += _bb_off_v * delta
 	# ---- the chest goes with the legs: folding down tips it forward over the bars, stretching
 	# out lifts it, hips back lowers it toward the bars (a body that only slides up and down reads as a piston),
 	# plus a slow drift of its own
 	var lowered := _bb_off.y + BB_SLACK               # relative to the beta stance
-	_bb_sway = Vector3(lowered * 0.9 - (_bb_off.z) * 0.6,
+	_bb_sway = Vector3(lowered * 0.4 - (_bb_off.z) * 0.6,
 		sin(t * 0.9 + 1.9) * 0.025 + sin(t * 1.7) * 0.01,
 		sin(t * 1.3 + 0.3) * 0.012) 
 	_bb_sway.y *= live * _bb_calm
@@ -3307,9 +3345,22 @@ func _bb_ground(at: Vector3, y: float) -> float:
 	return NAN if hit.is_empty() else float((hit["position"] as Vector3).y)
 
 var _bb_ray := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.DOWN, 1)
-const BB_SLACK := 0.12
-const BB_LEVEL := 0.75         # how much of a bump the arms and legs soak up (0..1)
+## Body movement stance and soaking, tuned on cmp_rollers against the clips (2026-12-20): hips
+## 0.75x the bike's up and down (was 1.12x, clips ~0.5x), head 0.95x (1.05x), limbs working over
+## 19 cm (8 cm, clips 25-35). (0.68x while the soak still counted as pushes: that tipped
+## pedalled wheelies over, see _drive_step.) 20 cm forward gave 0.65x but sat the rider on the saddle; 8 cm
+## only 0.85x. Quicker soaking (5 Hz) got the hips to 0.6x but the body's moves then lifted the
+## front over the rollers. Coasting speed over rollers is unchanged (no free speed).
+const BB_SLACK := 0.24         # m the hips sit below the riding position (was 0.12; 0.17 cost a third of the soak)
+const BB_FWD := 0.16           # m further forward: off the rear tyre, toward the bottom bracket
+const BB_LEVEL := 1.0          # how much of a bump the arms and legs soak up (0..1; was 0.75)
+const BB_PATH_T := 1.0         # s the hips' level path averages the seat's up / down speed over (was 0.3)
+const BB_SOAK := 0.3           # m most the hips are held off the stance either way (was 0.16 / 0.14)
+const BB_SOAK_FREQ := 3.5      # Hz the hips follow their target up and down
 var _bb_vs := 0.0
+var _bb_lv := 0.0             # the level path's share of the hips' target (m, up)
+var _bb_lv_f := 0.0           # ... as the hips have followed it
+var _bb_lv_v := 0.0
 var _bb_seat_ok := false
 var _bb_hs := 0.0
 var _bb_off := Vector3.ZERO
@@ -3457,7 +3508,11 @@ const BETA_POSE := {
 	# side-on clip frames: hips HIGH and back, hinged at the hips so the back is nearly flat, arms
 	# long down to the bars, head above and a little ahead of them (not low: that put it through
 	# the bars in a crouch)
-	"ground": {"lower": -0.13, "fwd": 0.13, "chest": -13.0, "elbow_out": 10.0, "knee_out": 8.0},
+	# (tech clips side by side, 2026-12-20: chest about 45 deg, head up behind the stem; -13 laid it
+	# flat. -5 looked closest but its weight back let a landing with a whip still held ride away.
+	# -6, user 2026-12-20: at -9 the arms read just too folded, elbows 85 deg; -6 opens them to
+	# 91 and whip_held_landing still throws the rider.)
+	"ground": {"lower": -0.13, "fwd": 0.13, "chest": -6.0, "elbow_out": 10.0, "knee_out": 8.0},
 	"preload": {"lower": -0.04, "fwd": 0.05, "chest": -8.0, "elbow_out": 10.0, "knee_out": 8.0},
 	"landing": {"lower": -0.04, "fwd": 0.05, "chest": -8.0, "elbow_out": 10.0, "knee_out": 8.0},
 	"air": {"lower": 0.14, "chest": 10.0, "elbow_out": 14.0, "knee_out": 18.0},
@@ -3479,6 +3534,12 @@ func _beta_pose_layer(target: Dictionary, state: String) -> Dictionary:
 		else:
 			out[key] = float(out.get(key, 0.0)) + v
 	return out
+
+
+## Let go of a held pop without popping (Flick to hop, cancelled).
+func cancel_pop() -> void:
+	load_t = 0.0
+	_pop_was = false
 
 
 func trick_pose_free() -> bool:

@@ -10,7 +10,7 @@ extends Control
 ## The paused world stays visible behind a dark gradient on the left.
 
 signal ride_pressed
-signal school_pressed          # the first launch only: RIDE straight into Trick school
+signal tutorial_pressed        # TUTORIAL: onto the tutorial's course and into it
 signal race_pressed
 signal community_pressed
 signal multiplayer_pressed
@@ -52,7 +52,6 @@ var _pfp_dot: TextureRect
 var _online_req := 0
 
 
-var _school_row: Button
 var _house_row: Button
 const EGG := "jivjibb the goat"         # hidden: click the title five times
 const EGG_BIG := "\"#ILOVEBIGFATSTINKYSWEATYMEN\"\n- WSA_IVY 2026"   # shown with it, big, in the middle
@@ -86,7 +85,8 @@ func _ready() -> void:
 	col.add_child(_wordmark())
 	var cur := Terrain.saved_style()
 	var virgin := Projects.on_virgin()
-	_map_text = "Virgin Ridges" if virgin else String(Terrain.STYLE_NAMES[cur])
+	var on_tut := Projects.on_tutorial()
+	_map_text = "Virgin Ridges" if virgin else ("Tutorial course" if on_tut else String(Terrain.STYLE_NAMES[cur]))
 	_sub = _text(_map_text, 18, UiStyle.DIM)
 	col.add_child(_sub)
 	var gap := Control.new()
@@ -115,9 +115,8 @@ func _ready() -> void:
 	_house_row = _row("THE HOUSE", func() -> void: house_pressed.emit())
 	_house_row.tooltip_text = "Walk around, sit down, see who's there"
 	_house_row.hide()
-	_school_row = _row("TRICK SCHOOL", func() -> void: school_pressed.emit())
-	_school_row.tooltip_text = "Learn every trick, one at a time"
-	_school_row.hide()
+	var tut := _row("TUTORIAL" + ("   ·   YOU'RE HERE" if Projects.on_tutorial() else ""), func() -> void: tutorial_pressed.emit())
+	tut.tooltip_text = "Everything in the game, one step at a time, on its own course"
 	_race = _row("RACE", func() -> void: race_pressed.emit())
 	_race.hide()
 	_online_row = _row("ONLINE", _show_online.bind(true))
@@ -129,13 +128,15 @@ func _ready() -> void:
 	_maps_row = _row("CHANGE MAP", _show_maps.bind(true))
 	_maps_row.tooltip_text = "Pick a map. Your trails on each one are kept"
 	for st in Terrain.STYLE_NAMES.size():
-		var here := st == cur and not virgin
+		var here := st == cur and not virgin and not on_tut
 		var name_up := String(Terrain.STYLE_NAMES[st]).to_upper()
 		_row(name_up + ("   ·   YOU'RE HERE" if here else ""), func() -> void:
 			if here:
 				_show_maps(false)
 				return
-			if st == cur:
+			if on_tut:
+				Projects.leave_tutorial()    # (the course is a project on the Green Hills world: its own map back)
+			elif st == cur:
 				Projects.leave_virgin()      # (Virgin Ridges is a project on the Badlands world)
 			Terrain.switch_style(st)
 			get_tree().reload_current_scene(), _maps_list)
@@ -145,6 +146,8 @@ func _ready() -> void:
 			if virgin:
 				_show_maps(false)
 				return
+			if on_tut:
+				Projects.leave_tutorial()
 			Projects.open_virgin()
 			get_tree().reload_current_scene(), _maps_list)
 		vr.tooltip_text = "Real desert ridges near Virgin, Utah, from USGS elevation data: knife-edge spines, chutes and drops"
@@ -170,12 +173,6 @@ func _ready() -> void:
 	if OS.get_name() != "Web":
 		_row("QUIT", func() -> void: quit_pressed.emit())
 	_build_profile_button()
-
-
-## The first launch offers Trick school here (later it's in Settings > Misc).
-func show_school(on: bool) -> void:
-	if _school_row:
-		_school_row.visible = on
 
 
 func show_house() -> void:
