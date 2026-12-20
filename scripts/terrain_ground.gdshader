@@ -78,6 +78,10 @@ global uniform sampler2D weather_wave_tex : filter_linear, repeat_enable;    // 
 global uniform sampler2D weather_pack_tex : filter_linear, repeat_enable;    // 128 x 128, 0.25 m cells, wrapped
 global uniform vec2 weather_field_at;
 global uniform vec2 weather_pack_origin;
+// RutField: ruts dug into the ground, round the rider (bytes: 0.5 = flat, +-0.08 m), wrapped;
+// rut_window = (x, z) of its corner and its size, metres
+global uniform sampler2D rut_tex : filter_linear, repeat_enable;
+global uniform vec3 rut_window;
 // The Forest map in Realistic / Real life: pale sandy soil with pine needles over it (day2video3)
 uniform float forest_floor = 0.0;
 varying float world_y;
@@ -218,13 +222,14 @@ vec3 clay_ground(vec3 base, float dd, vec2 paint, vec2 wp, float away, float fad
 	float n2 = fbm(wp * 0.13 + vec2(3.0, 37.0));
 	float n3 = fbm(wp * 0.55 + vec2(21.0, 2.0));
 	float lum = dot(base, vec3(0.3, 0.55, 0.15));
-	vec3 c = mix(vec3(0.66, 0.60, 0.48), vec3(0.42, 0.40, 0.35), smoothstep(0.4, 0.6, n1 * 0.6 + n2 * 0.4));
+	// (user's desert clip, 2026-12-20: pale cream sandstone in the sun, not grey-tan)
+	vec3 c = mix(vec3(0.80, 0.75, 0.64), vec3(0.58, 0.55, 0.49), smoothstep(0.45, 0.65, n1 * 0.6 + n2 * 0.4));
 	c = mix(c, c * (base / max(lum, 0.05)), 0.25) * (0.6 + 0.55 * lum);      // the rock bands of the map
-	float rust = smoothstep(0.47, 0.62, n2 * 0.65 + n3 * 0.2 + fbm(wp * 0.045 + vec2(51.0, 8.0)) * 0.25);
+	float rust = smoothstep(0.52, 0.66, n2 * 0.65 + n3 * 0.2 + fbm(wp * 0.045 + vec2(51.0, 8.0)) * 0.25);
 	rust *= mix(0.45, 1.0, 1.0 - smoothstep(40.0, 160.0, away));
 	// (paint: Terrain._clay_at, -1 none .. 1 all; the edges stay ragged)
 	rust = mix(rust * (1.0 - clamp(-paint.x, 0.0, 1.0)), 1.0, smoothstep(0.3, 0.75, paint.x + (n3 + n2 - 1.0) * 1.5));
-	c = mix(c, vec3(0.50, 0.27, 0.11), rust * mix(0.4, 0.85, flat_g));
+	c = mix(c, vec3(0.70, 0.48, 0.27), rust * mix(0.4, 0.8, flat_g));        // ochre stains, not brick
 	// brown gravelly skins
 	float grav = smoothstep(0.5, 0.64, fbm(wp * 0.21 + vec2(7.0, 71.0))) * (1.0 - rust * 0.5);
 	grav = mix(grav * (1.0 - clamp(-paint.y, 0.0, 1.0)), 1.0, smoothstep(0.3, 0.75, paint.y + (n3 + n2 - 1.0) * 1.2) * (1.0 - rust * 0.6));
@@ -237,14 +242,16 @@ vec3 clay_ground(vec3 base, float dd, vec2 paint, vec2 wp, float away, float fad
 	float streak = fbm(vec2(across * 1.1, world_y * 0.1));
 	float fine_s = fbm(vec2(across * 4.5, world_y * 0.25 + 9.0));
 	c *= mix(1.0, 0.62 + 0.5 * streak + 0.22 * fine_s, (1.0 - flat_g) * mix(0.5, 1.0, fade_mid));
-	c = mix(c, vec3(0.60, 0.36, 0.18), (1.0 - flat_g) * smoothstep(0.58, 0.74, streak) * 0.45);
+	c = mix(c, vec3(0.62, 0.42, 0.24), (1.0 - flat_g) * smoothstep(0.62, 0.76, streak) * 0.3);
+	// ...and dark blue-grey runs down them, where the water stains the stone
+	c = mix(c, vec3(0.30, 0.32, 0.35), (1.0 - flat_g) * smoothstep(0.22, 0.08, streak) * 0.5 * mix(0.5, 1.0, fade_mid));
 	// dried mud: plates of two sizes, where the clay is bare
 	vec2 warp = vec2(fbm(wp * 0.9), fbm(wp * 0.9 + 7.3)) * 1.2;
-	float where = (1.0 - grav * 0.75) * smoothstep(0.34, 0.5, fbm(wp * 0.09 + vec2(3.0, 11.0))) * smoothstep(0.5, 0.8, world_n.y);
+	float where = (1.0 - grav * 0.75) * smoothstep(0.28, 0.44, fbm(wp * 0.09 + vec2(3.0, 11.0))) * smoothstep(0.5, 0.8, world_n.y);
 	float big = cracks(wp * 1.5 + warp);
 	float small = cracks(wp * 5.2 + warp * 2.0);
 	float crack = max((1.0 - smoothstep(0.0, 0.045, big)) * fade_mid, (1.0 - smoothstep(0.0, 0.11, small)) * fade_fine * 0.8);
-	c *= 1.0 - 0.5 * crack * where;
+	c *= 1.0 - 0.58 * crack * where;
 	c *= 1.0 + 0.07 * smoothstep(0.1, 0.4, small) * where * fade_fine;
 	// grit, and pale and dark stones lying on it
 	float g1 = mix(0.5, rnoise(wp * 15.0, 1.4), fade_fine);
@@ -254,14 +261,28 @@ vec3 clay_ground(vec3 base, float dd, vec2 paint, vec2 wp, float away, float fad
 	float chip = pebbles(wp + vec2(5.3, 1.1), 2.6, 0.1) * fade_mid * grav;
 	c = mix(c, vec3(0.80, 0.78, 0.74), chip * 0.7);
 	// the plain far below: one pale sheet, not a patchwork
-	c = mix(c, vec3(0.64, 0.575, 0.465), flat_g * smoothstep(70.0, 260.0, away) * 0.75);
+	c = mix(c, vec3(0.76, 0.71, 0.61), flat_g * smoothstep(70.0, 260.0, away) * 0.75);
 	// where it is ridden: swept smooth, a shade darker
 	c *= 0.86;
 	// (packed tan: lighter than the gravel and rust, darker than the bare mud; scuffed dark along its edges)
 	float line = smoothstep(0.3, 0.8, dd + (n3 - 0.5) * 0.25);
 	c *= 1.0 - 0.3 * smoothstep(0.08, 0.3, dd) * (1.0 - line);
-	c = mix(c, vec3(0.50, 0.39, 0.265) * (0.85 + 0.3 * g1), line * 0.8);
+	// (the ridden line: grey-brown grit with small stones on it, darker than the bare stone)
+	vec3 grit = vec3(0.47, 0.42, 0.355) * (0.82 + 0.36 * g1);
+	float lst = pebbles(wp + vec2(2.7, 9.1), 9.0, 0.24) * fade_fine;
+	grit = mix(grit, mix(vec3(0.74, 0.71, 0.66), vec3(0.24, 0.21, 0.18), step(0.55, hash12(floor(wp * 9.0) + 7.7))), lst * 0.75);
+	c = mix(c, grit, line * 0.85);
 	return c;
+}
+
+// RutField height (metres, negative in a groove) at a world point, 0 outside its window
+float rut_h(vec2 p) {
+	vec2 rel = p - rut_window.xy;
+	float m = rut_window.z;
+	// (faded over the outer metre: the texture wraps, so right at the edge it would blend in
+	// cells from the far side)
+	float inside = smoothstep(0.5, 1.5, rel.x) * smoothstep(0.5, 1.5, rel.y) * smoothstep(0.5, 1.5, m - rel.x) * smoothstep(0.5, 1.5, m - rel.y);
+	return (textureLod(rut_tex, p / m, 0.0).r - 128.0 / 255.0) * (255.0 / 128.0) * 0.08 * inside;
 }
 
 void fragment() {
@@ -269,7 +290,19 @@ void fragment() {
 	float dd = min(UV.x, 1.0);
 	float sd = clamp(UV.x - 1.0, 0.0, 1.0);
 	float v = UV.y;
-	vec2 wp = world_xz;
+	// ruts the tyres dug (RutField): looked at from the side, a groove's floor is seen further
+	// on than the surface above it, and a lip nearer: shift the ground's pattern by the depth
+	// along the view (one step of parallax), so the soil moves with the dent
+	vec2 rut_p = world_xz;
+	float rut0 = 0.0;
+	float rut_near = 1.0 - smoothstep(18.0, 26.0, length(world_xz - CAMERA_POSITION_WORLD.xz));
+	if (rut_near > 0.0) {
+		rut0 = rut_h(world_xz);
+		vec3 to_cam = CAMERA_POSITION_WORLD - vec3(world_xz.x, world_y, world_xz.y);
+		vec2 par = to_cam.xz / max(to_cam.y, 0.35 * length(to_cam.xz) + 0.05);
+		rut_p = world_xz + par * rut0 * rut_near;
+	}
+	vec2 wp = rut_p;
 	// metres per pixel: fade detail smaller than a few pixels
 	float mpp = max(length(fwidth(wp)), 1e-4);
 	float fade_mid = 1.0 - smoothstep(0.08, 0.35, mpp);    // ~25 cm features
@@ -556,6 +589,23 @@ void fragment() {
 		float major_a = bold * 0.85 * (1.0 - smoothstep(0.35, 0.9, fw));
 		float a = contour_alpha * max(minor_a, major_a);
 		col = mix(col, vec3(0.02, 0.02, 0.02), a);
+	}
+	if (rut_near > 0.0 && abs(rut0) + abs(rut_h(world_xz + vec2(0.06, 0.0))) + abs(rut_h(world_xz + vec2(0.0, 0.06))) > 0.0005) {
+		// the dug surface's slope lights the groove's walls and lips like the real dent they are;
+		// the bottom is darker, damp packed soil, and the lips loose lighter crumbs
+		float e = rut_window.z / float(textureSize(rut_tex, 0).x);
+		vec2 g = vec2(rut_h(world_xz + vec2(e, 0.0)) - rut_h(world_xz - vec2(e, 0.0)),
+			rut_h(world_xz + vec2(0.0, e)) - rut_h(world_xz - vec2(0.0, e))) / (2.0 * e);
+		float snow_hide = 1.0 - smoothstep(0.2, 0.5, weather_snow);
+		ripple -= g * rut_near * snow_hide;
+		// (a rut is only a few pixels wide from the riding camera, so the packed soil's colour
+		// carries it as much as the light on its walls does: a single pass already shows)
+		float deep = clamp(-rut0 / 0.018, 0.0, 1.0);
+		float lipk = clamp(rut0 / 0.012, 0.0, 1.0);
+		float crumbs = mix(0.5, rnoise(wp * 26.0, 2.3), fade_fine);
+		col *= mix(1.0, 0.5 + 0.12 * crumbs, sqrt(deep) * rut_near * snow_hide);
+		col *= 1.0 + (0.12 + 0.2 * crumbs) * lipk * rut_near * snow_hide;
+		rough = mix(rough, max(rough - 0.12, 0.5), deep * rut_near);
 	}
 	ALBEDO = col;
 	// Realistic: lumps, clods and grain from a tiling normal map (two reads, a coarse and a fine

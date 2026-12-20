@@ -42,7 +42,8 @@ var _tip_t := 0.0
 ## community_name: a downloaded community map's name ("" for the plain ground); style: which ground
 ## (Terrain.Style), for the picture and the name when there's no community name.
 func _init(community_name: String, style: int) -> void:
-	var map_name := community_name if community_name != "" else str(Terrain.STYLE_NAMES[style])
+	var map_name := community_name if community_name != "" else \
+		("Virgin Ridges" if Projects.on_virgin() else str(Terrain.STYLE_NAMES[style]))
 	layer = 128
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_tip_i = randi() % TIPS.size()

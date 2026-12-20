@@ -102,7 +102,8 @@ func step(bike: Bike, dt: float, one_stick: bool) -> void:
 		bike.stick_spin = -1
 		bike.in_pitch = clampf(lean, -LEAN_SOFT, LEAN_SOFT)
 		# (still over from the lip it only counts half; pushed on purpose it's a tabletop or a turndown)
-		var turndown := (bike.steer_turndowns or bike.hard_turndowns and absf(steer) >= Bike.TD_HARD_FROM) and steer * whip > 0.0
+		var turndown := bike.steer_turndowns and steer * whip > 0.0 \
+			or bike.hard_turndowns and bike.td_stick >= Bike.TD_STICK_FROM
 		bike.in_steer = steer * 0.5 if _held_lip and not turndown else steer
 	else:
 		if _side and absf(steer) >= SPIN_PUSH and not _blocked:

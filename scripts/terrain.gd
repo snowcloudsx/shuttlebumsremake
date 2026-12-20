@@ -488,6 +488,8 @@ func forest_color(y: float, v: float, v2: float, slope: float) -> Color:
 
 ## Ground beyond the map edge for the distant scenery (MapScenery's vista ring).
 func far_height(x: float, z: float) -> float:
+	if is_virgin():
+		return virgin_far(x, z)
 	match style:
 		Style.BADLANDS:
 			return _badlands_shape((_badlands_raw(x, z) - _b_lo) / (_b_hi - _b_lo))
@@ -2537,7 +2539,7 @@ static func clear_saved_edits() -> void:
 
 
 func map_title() -> String:
-	return STYLE_NAMES[style]
+	return "Virgin Ridges" if is_virgin() else STYLE_NAMES[style]
 
 
 ## Which ground the current save is for (no save = Green Hills).
@@ -2642,6 +2644,10 @@ static func template_ground(kind: String) -> Array:
 	h.resize(N * N)
 	var d := PackedFloat32Array()
 	d.resize(N * N)
+	if kind == VIRGIN_TEMPLATE:
+		var real := virgin_heights()
+		if real.size() == N * N:
+			return [real, d]
 	if kind == "hillside":
 		for j in N:
 			var z := float(j) - HALF
@@ -2650,6 +2656,59 @@ static func template_ground(kind: String) -> Array:
 				h[j * N + i] = 0.14 * (z + HALF) + 0.00035 * x * x \
 					+ 3.0 * sin(x * 0.021 + 0.7) * cos(z * 0.017) + 1.5 * sin(z * 0.031 + x * 0.006)
 	return [h, d]
+
+
+## Virgin Ridges: real ground near Virgin, Utah, a 512 m square (north up = -z, 1 m cells) from
+## the USGS 3D Elevation Program (public domain; see CREDITS.md; rebuilt by tools/make_virgin_ridges.py).
+## Heights above the box's lowest point. Empty if the file is missing.
+const VIRGIN_TEMPLATE := "virgin"
+const VIRGIN_FILE := "res://assets/maps/virgin_ridges.bin"
+const VIRGIN_HOME := {"point": Vector3(-230.0, 0.0, 56.0), "heading": Vector3(1.0, 0.0, 0.0), "name": "Top of the ridge"}
+static var _virgin := PackedFloat32Array()
+
+
+## The real ground around it for the vista ring: 3.6 km square, 8 m cells, the same height base.
+const VIRGIN_FAR_FILE := "res://assets/maps/virgin_ridges_far.bin"
+static var _virgin_far := PackedFloat32Array()
+static var _virgin_far_n := 0
+static var _virgin_far_cell := 8.0
+
+
+func is_virgin() -> bool:
+	return str(editor_data.get(TEMPLATE, "")) == VIRGIN_TEMPLATE
+
+
+## Height of the real ground round Virgin Ridges at (x, z), metres (bilinear; held at the edge).
+static func virgin_far(x: float, z: float) -> float:
+	if _virgin_far.is_empty() and FileAccess.file_exists(VIRGIN_FAR_FILE):
+		var b := FileAccess.get_file_as_bytes(VIRGIN_FAR_FILE)
+		if b.size() > 12 and b.slice(0, 4).get_string_from_ascii() == "VRF1":
+			var n := b.decode_u32(4)
+			if b.size() == 12 + n * n * 4:
+				_virgin_far_n = n
+				_virgin_far_cell = b.decode_float(8)
+				_virgin_far = b.slice(12).to_float32_array()
+	if _virgin_far.is_empty():
+		return 0.0
+	var n := _virgin_far_n
+	var c := float(n - 1) * 0.5
+	var fx := clampf(c + x / _virgin_far_cell, 0.0, float(n - 1) - 0.001)
+	var fz := clampf(c + z / _virgin_far_cell, 0.0, float(n - 1) - 0.001)
+	var i := int(fx)
+	var j := int(fz)
+	var tx := fx - float(i)
+	var tz := fz - float(j)
+	var a := lerpf(_virgin_far[j * n + i], _virgin_far[j * n + i + 1], tx)
+	var b2 := lerpf(_virgin_far[(j + 1) * n + i], _virgin_far[(j + 1) * n + i + 1], tx)
+	return lerpf(a, b2, tz)
+
+
+static func virgin_heights() -> PackedFloat32Array:
+	if _virgin.is_empty() and FileAccess.file_exists(VIRGIN_FILE):
+		var b := FileAccess.get_file_as_bytes(VIRGIN_FILE)
+		if b.size() == 8 + N * N * 4 and b.slice(0, 4).get_string_from_ascii() == "VRG1" and b.decode_u32(4) == N:
+			_virgin = b.slice(8).to_float32_array()
+	return _virgin
 
 
 ## An empty (no edits) save that only says which ground it's on.

@@ -31,7 +31,10 @@ const GEOMETRY_KEYS := ["top_style", "helmet", "bottom_style", "armor", "hair_st
 const HAIR_STYLES := ["Buzzed", "Short", "Flow", "Long"]
 ## Gear every stock kit resets unless it sets it.
 const GEAR_KEYS := ["bottom_style", "armor", "armor_a", "armor_b"]
-const HELMETS := ["Full face", "Half shell", "Beanie", "Beanie with pom-pom"]
+## Headwear choices as saved / sent ("helmet": 0 full face, 2 beanie, 3 with pom-pom). 1 was the
+## built half shell, removed 2026-12-20 (user): it shows as the full face (see geometry_style).
+const HELMETS := ["Full face", "Beanie", "Beanie with pom-pom"]
+const HELMET_IDS := [0, 2, 3]
 const BEANIE_PATTERNS := ["Solid", "Contrast cuff", "Stripes", "Cuff stripe"]
 ## beanie_cuff: 1 a folded-up cuff, 0 a toque (no fold, a plain ribbed hem).
 const BEANIE_STYLES := ["Toque (no fold)", "Beanie (folded cuff)"]
@@ -87,14 +90,14 @@ const KITS := [
 		"bottom_pattern": 2, "bottom_a": "#151618", "bottom_b": "#c6e43a", "gloves": "#c6e43a",
 		"shoes": "#151618", "soles": "#c6e43a", "helmet": 0}],
 	["Trail Earth", {"top_style": 0, "top_pattern": 0, "top_a": "#556b2f", "bottom_pattern": 0,
-		"bottom_a": "#c9a26b", "gloves": "#8a5a3b", "shoes": "#8a5a3b", "soles": "#2a1c14", "helmet": 1,
+		"bottom_a": "#c9a26b", "gloves": "#8a5a3b", "shoes": "#8a5a3b", "soles": "#2a1c14", "helmet": 0,
 		"helmet_a": "#c9a26b", "helmet_b": "#2f3a1f"}],
 	["Woodland Camo", {"top_style": 1, "top_pattern": 9, "top_a": "#556b2f", "top_b": "#2f3a1f", "top_c": "#8a7a52",
 		"bottom_pattern": 4, "bottom_a": "#4a4a30", "bottom_b": "#2f3a1f", "bottom_c": "#7a6a46",
 		"gloves": "#2f3a1f", "shoes": "#151618", "soles": "#404143", "helmet": 0}],
 	["Retro '96", {"top_style": 1, "top_pattern": 6, "top_a": "#24b5b0", "top_b": "#7a3fc4", "top_c": "#e0559b",
 		"bottom_pattern": 3, "bottom_a": "#7a3fc4", "bottom_b": "#24b5b0", "bottom_c": "#e0559b",
-		"gloves": "#e0559b", "shoes": "#f2f2ef", "soles": "#24b5b0", "helmet": 1,
+		"gloves": "#e0559b", "shoes": "#f2f2ef", "soles": "#24b5b0", "helmet": 0,
 		"helmet_a": "#e0559b", "helmet_b": "#24b5b0"}],
 	["Team Red", {"top_style": 1, "top_pattern": 5, "top_a": "#d52a1e", "top_b": "#151618", "top_c": "#f2f2ef",
 		"bottom_pattern": 1, "bottom_a": "#151618", "bottom_c": "#d52a1e", "gloves": "#d52a1e",
@@ -102,7 +105,7 @@ const KITS := [
 		"fh_accent_on": true, "fh_accent": "#d52a1e", "fh_clean": true, "fh_stickers": false, "fh_finish": 3}],
 	["Pinstripe", {"top_style": 0, "top_pattern": 7, "top_a": "#f2f2ef", "top_b": "#151618",
 		"bottom_pattern": 0, "bottom_a": "#5d6166", "gloves": "#151618", "shoes": "#f2f2ef",
-		"soles": "#151618", "helmet": 1, "helmet_a": "#151618", "helmet_b": "#f2f2ef"}],
+		"soles": "#151618", "helmet": 0, "fh_shell_on": true, "fh_shell": "#151618", "fh_accent_on": true, "fh_accent": "#f2f2ef"}],
 	["Sunset Fade", {"top_style": 1, "top_pattern": 10, "top_a": "#f06a1d", "top_b": "#7a3fc4",
 		"bottom_pattern": 0, "bottom_a": "#1d1530", "gloves": "#f06a1d", "shoes": "#1d1530",
 		"soles": "#f06a1d", "helmet": 0, "fh_shell_on": true, "fh_shell": "#1d1530", "fh_accent_on": true,
@@ -113,13 +116,13 @@ const KITS := [
 		"fh_accent_on": true, "fh_accent": "#151618", "fh_finish": 1}],
 	["Work Wear", {"top_style": 0, "top_pattern": 0, "top_a": "#3a3d42", "bottom_style": 2, "bottom_pattern": 0,
 		"bottom_a": "#a8824f", "armor": 0, "gloves": "#8a5a3b", "shoes": "#5a3a22", "soles": "#c9a26b",
-		"helmet": 1, "helmet_a": "#2f3a1f", "helmet_b": "#151618", "lens": "#c9a227"}],
+		"helmet": 0, "fh_shell_on": true, "fh_shell": "#2f3a1f", "fh_accent_on": true, "fh_accent": "#151618", "lens": "#c9a227"}],
 	["Park Rat", {"top_style": 0, "top_pattern": 0, "top_a": "#f2f2ef", "bottom_style": 3, "bottom_pattern": 0,
 		"bottom_a": "#151618", "armor": 2, "armor_a": "#151618", "armor_b": "#5d6166", "gloves": "#151618",
-		"shoes": "#151618", "soles": "#f2f2ef", "helmet": 1, "helmet_a": "#151618", "helmet_b": "#f2f2ef"}],
+		"shoes": "#151618", "soles": "#f2f2ef", "helmet": 0, "fh_shell_on": true, "fh_shell": "#151618", "fh_accent_on": true, "fh_accent": "#f2f2ef"}],
 	["Ice", {"top_style": 1, "top_pattern": 2, "top_a": "#f2f2ef", "top_b": "#a9d8ea",
 		"bottom_pattern": 1, "bottom_a": "#f2f2ef", "bottom_c": "#2a7de1", "gloves": "#f2f2ef",
-		"shoes": "#f2f2ef", "soles": "#2a7de1", "helmet": 1, "helmet_a": "#f2f2ef", "helmet_b": "#2a7de1"}],
+		"shoes": "#f2f2ef", "soles": "#2a7de1", "helmet": 0, "fh_shell_on": true, "fh_shell": "#f2f2ef", "fh_accent_on": true, "fh_accent": "#2a7de1"}],
 	# earned (Progress.UNLOCKS): rider level or a gold medal. Kept at the end so saved kit numbers stay put.
 	["Mud Season", {"top_style": 1, "top_pattern": 3, "top_a": "#6b4a2b", "top_b": "#c9a26b", "top_c": "#2a1c14",
 		"bottom_pattern": 3, "bottom_a": "#3a2a1c", "bottom_b": "#6b4a2b", "gloves": "#c9a26b",
@@ -198,6 +201,8 @@ static func get_look() -> Dictionary:
 		if cf.load(SAVE_PATH) == OK:
 			for k: String in DEFAULT:
 				current[k] = cf.get_value("look", k, DEFAULT[k])
+		if int(current["helmet"]) == 1:
+			current["helmet"] = 0
 		for layer: String in ART:
 			var img := Image.load_from_file(ART[layer]["path"]) if FileAccess.file_exists(ART[layer]["path"]) else null
 			set_art(layer, img)
@@ -400,6 +405,8 @@ static func geometry_style(look: Dictionary) -> Dictionary:
 	var d := {}
 	for k: String in GEOMETRY_KEYS:
 		d[k] = int(look.get(k, DEFAULT[k]))
+	if d["helmet"] == 1:
+		d["helmet"] = 0          # (the half shell is gone: old saves and other riders get the full face)
 	return d
 
 

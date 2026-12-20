@@ -523,6 +523,8 @@ func _build_water() -> void:
 ## flat-topped mesas on the horizon (Badlands). Nothing extra inside the map.
 func _ring_height(x: float, z: float) -> float:
 	var h := terrain.far_height(x, z)
+	if terrain.is_virgin():
+		return h          # (Virgin Ridges: the real ground round it, as it is)
 	if terrain.style == Terrain.Style.RIDGELANDS:
 		# far_height is the ridges at the map edge's eased height (0.35 x): grow them back to full
 		# height away from the edge, so the horizon is ridgelines, not a flat skirt

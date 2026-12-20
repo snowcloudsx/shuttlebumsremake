@@ -18,6 +18,7 @@ const CREDITS := [
 	["Other sounds", "_stubb, ChemiCatz and jodybruchon on freesound.org (CC0)"],
 	["Rider body", "Made with MakeHuman (CC0)"],
 	["Ground, rock, bark, leaves, cloth and skies", "Poly Haven, polyhaven.com (CC0)"],
+	["Virgin Ridges", "Elevation data from the U.S. Geological Survey 3D Elevation Program (public domain)."],
 	["City maps", "© OpenStreetMap contributors, openstreetmap.org/copyright. Open Database License (ODbL)."],
 	["Fonts", "IBM Plex by IBM, Barlow by Jeremy Tribby. SIL Open Font License 1.1."],
 	["Engine", "Godot Engine, godotengine.org. MIT licence."],

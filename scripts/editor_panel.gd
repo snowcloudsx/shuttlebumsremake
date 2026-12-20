@@ -1640,13 +1640,17 @@ func _show_projects(fresh_thumb := true) -> void:
 	new_name.custom_minimum_size.x = 200
 	new_name.add_theme_font_size_override("font_size", 16)
 	new_row.add_child(new_name)
-	for tpl: String in ["", "flat", "hillside"]:
+	var tpls: Array[String] = ["", "flat", "hillside"]
+	if Terrain.saved_style() == Terrain.Style.BADLANDS and not Terrain.virgin_heights().is_empty():
+		tpls.append(Terrain.VIRGIN_TEMPLATE)      # (real desert ridges: on the Badlands world, with its clay)
+	for tpl: String in tpls:
 		var b := _small(new_row, (Projects.TEMPLATES[tpl] as String).to_upper(), func() -> void:
 			dialog.hide()
 			editor.new_project(new_name.text if new_name.text.strip_edges() != "" else "New map", tpl))
 		b.disabled = shared
 		b.tooltip_text = {"": "This world's generated ground and trail", "flat": "Level ground, nothing on it",
-			"hillside": "A long smooth slope with a gully: room for a line top to bottom"}[tpl]
+			"hillside": "A long smooth slope with a gully: room for a line top to bottom",
+			"virgin": "Real desert ridges near Virgin, Utah (USGS elevation data): knife-edge spines and chutes, no trail cut"}[tpl]
 	var hint := _label("Your open map is saved and kept when you open or start another.", 12, DIM)
 	col.add_child(hint)
 	dialog.add_child(col)

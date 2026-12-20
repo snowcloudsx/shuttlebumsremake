@@ -88,6 +88,9 @@ static var _mats := {}
 ## (GarageLook.HAIR_STYLES).
 static var style := {"top_style": 0, "helmet": 0, "bottom_style": 0, "armor": 0, "hair_style": 1}
 static var _skins: Array[WeakRef] = []
+## Settings > Misc > Test dummy: your rider drawn as a plain dummy (no clothes, helmet or gear).
+## Only your own rider; other riders keep their looks.
+static var dummy := false
 static var _helmet_mat: ShaderMaterial
 static var helmet_center := Vector3.ZERO     # lid frame in the model's mesh space (for the art wrap)
 static var helmet_half := Vector3.ONE
@@ -196,7 +199,7 @@ static func _add_hands(am: ArrayMesh) -> void:
 
 
 static func has_helmet_model() -> bool:
-	return int(style.get("helmet", 0)) == 0 and _helmet_loads()
+	return not dummy and int(style.get("helmet", 0)) == 0 and _helmet_loads()
 
 
 ## The full-face model is there AND actually loads with meshes in it (a playtester got no helmet
@@ -254,6 +257,8 @@ static func for_other_rider(their_style: Dictionary) -> RiderSkin:
 	GarageLook.get_look()                    # loads the player's look first (it sets `style`)
 	var keep_style := style
 	var keep_mesh := _mesh
+	var keep_dummy := dummy
+	dummy = false                             # (the dummy is only ever your own rider)
 	style = GarageLook.geometry_style(their_style)
 	# the body mesh is built in GDScript (~0.4 s): one per outfit shape, shared by riders wearing it
 	var shape_key := JSON.stringify(style, "", true) + "|%s|%s" % [_fit_val, _fit_extra]
@@ -266,6 +271,7 @@ static func for_other_rider(their_style: Dictionary) -> RiderSkin:
 	sk.own_style = style
 	style = keep_style
 	_mesh = keep_mesh
+	dummy = keep_dummy
 	var by_mat := {}
 	for key: String in _mats:
 		by_mat[_mats[key]] = key
@@ -333,6 +339,8 @@ static func _bend_strap(src: Mesh, xf: Transform3D, x0: float, x_back: float, sx
 ## Hang the goggles model on the head bone: frame on the face at eye level, strap stretched
 ## round the helmet that is on.
 func _attach_goggles(head_rest: Transform3D) -> void:
+	if dummy:
+		return
 	if not has_goggles_model() or wears_beanie():
 		return
 	var scene := load(GOGGLES_PATH) as PackedScene
@@ -987,6 +995,8 @@ static func mat(key: String) -> Material:
 		"shoe": m.albedo_color = GLOVE; m.roughness = 0.75
 		"armor": m.albedo_color = Color("#151618"); m.roughness = 0.32; m.metallic_specular = 0.6
 		"armor_b": m.albedo_color = Color("#f2f2ef"); m.roughness = 0.75
+		"dummy": m.albedo_color = Color(0.12, 0.42, 0.88); m.roughness = 0.6
+		"dummy_head": m.albedo_color = Color(0.96, 0.96, 0.96); m.roughness = 0.5
 		"sock": m.albedo_color = Color(0.93, 0.93, 0.91); m.roughness = 0.95
 		"eye":
 			m.albedo_texture = load("res://assets/rider/textures/brown_eye.png"); m.roughness = 0.15
@@ -1762,6 +1772,48 @@ static func _hair(st: SurfaceTool, hc: Vector3, hs: int, wfn: Callable) -> void:
 						st.add_vertex(pp)
 
 
+## The test dummy: rounded tubes for the body, arms and legs, a ball for a head, plain hands and
+## feet, on the same skeleton and weights as the real rider (so it rides, crashes and poses the same).
+static func _build_dummy() -> ArrayMesh:
+	var am := ArrayMesh.new()
+	var w_torso := func(p: Vector3) -> Array: return _w_torso(p)
+	var w_head := func(p: Vector3) -> Array: return _w_head(p)
+	var st := _begin()
+	_part = 4.0
+	# torso, rounded at the hips and shoulders, and the neck
+	_loft(st, [
+		[PEL_Y - 0.15, 0.060, 0.050], [PEL_Y - 0.12, 0.128, 0.098], [PEL_Y - 0.04, 0.140, 0.104],
+		[PEL_Y + 0.14, 0.138, 0.100], [SH_Y - 0.06, 0.168, 0.108], [SH_Y + 0.01, 0.160, 0.102],
+		[SH_Y + 0.045, 0.110, 0.080], [SH_Y + 0.06, 0.050, 0.046],
+	], 24, w_torso)
+	_loft(st, [[SH_Y + 0.02, 0.048, 0.046], [NECK_Y + 0.06, 0.044, 0.042]], 14, w_torso)
+	for side: float in [-1.0, 1.0]:
+		var wa := func(p: Vector3) -> Array: return _w_arm(p, side)
+		var wl := func(p: Vector3) -> Array: return _w_leg(p, side)
+		var wf := func(p: Vector3) -> Array: return _w_foot(p, side)
+		var ax := SH_X * side
+		_loft(st, [
+			[SH_Y + 0.05, 0.020, 0.020, ax], [SH_Y + 0.035, 0.048, 0.048, ax], [SH_Y - 0.02, 0.052, 0.052, ax],
+			[ELB_Y, 0.046, 0.046, ax], [WR_Y + 0.04, 0.040, 0.040, ax], [WR_Y + 0.01, 0.026, 0.026, ax],
+		], 16, wa)
+		var lx := HIP_X * side * 0.95
+		_loft(st, [
+			[PEL_Y + 0.02, 0.030, 0.030, lx], [PEL_Y - 0.01, 0.072, 0.074, lx], [PEL_Y - 0.12, 0.074, 0.076, lx],
+			[KNEE_Y, 0.062, 0.064, lx], [ANK_Y + 0.08, 0.052, 0.054, lx], [ANK_Y + 0.02, 0.040, 0.042, lx],
+		], 16, wl)
+		_ellipsoid(st, Vector3(HIP_X * side, ANK_Y - 0.025, -0.045), Vector3(0.046, 0.036, 0.110), wf, 14, 8)
+	_commit(am, st, "dummy")
+	st = _begin()
+	for side: float in [-1.0, 1.0]:
+		var wh := func(p: Vector3) -> Array: return _w_hand(p, side)
+		_ellipsoid(st, Vector3(SH_X * side, WR_Y - 0.055, -0.01), Vector3(0.036, 0.058, 0.044), wh, 14, 8)
+	_commit(am, st, "skin")
+	st = _begin()
+	_ellipsoid(st, Vector3(0, NECK_Y + 0.17, -0.005), Vector3(0.112, 0.118, 0.112), w_head, 22, 12)
+	_commit(am, st, "dummy_head")
+	return am
+
+
 static func _commit(am: ArrayMesh, st: SurfaceTool, key: String) -> void:
 	st.index()
 	st.generate_normals()
@@ -1771,6 +1823,9 @@ static func _commit(am: ArrayMesh, st: SurfaceTool, key: String) -> void:
 
 static func build_mesh() -> ArrayMesh:
 	if _mesh:
+		return _mesh
+	if dummy:
+		_mesh = _build_dummy()
 		return _mesh
 	var am := ArrayMesh.new()
 	var w_torso := func(p: Vector3) -> Array: return _w_torso(p)

@@ -85,7 +85,8 @@ func _ready() -> void:
 	add_child(col)
 	col.add_child(_wordmark())
 	var cur := Terrain.saved_style()
-	_map_text = String(Terrain.STYLE_NAMES[cur])
+	var virgin := Projects.on_virgin()
+	_map_text = "Virgin Ridges" if virgin else String(Terrain.STYLE_NAMES[cur])
 	_sub = _text(_map_text, 18, UiStyle.DIM)
 	col.add_child(_sub)
 	var gap := Control.new()
@@ -128,14 +129,25 @@ func _ready() -> void:
 	_maps_row = _row("CHANGE MAP", _show_maps.bind(true))
 	_maps_row.tooltip_text = "Pick a map. Your trails on each one are kept"
 	for st in Terrain.STYLE_NAMES.size():
-		var here := st == cur
+		var here := st == cur and not virgin
 		var name_up := String(Terrain.STYLE_NAMES[st]).to_upper()
 		_row(name_up + ("   ·   YOU'RE HERE" if here else ""), func() -> void:
 			if here:
 				_show_maps(false)
 				return
+			if st == cur:
+				Projects.leave_virgin()      # (Virgin Ridges is a project on the Badlands world)
 			Terrain.switch_style(st)
 			get_tree().reload_current_scene(), _maps_list)
+	# real ground (USGS elevation data): a project on the Badlands world, opened from here
+	if not Terrain.virgin_heights().is_empty():
+		var vr := _row("VIRGIN RIDGES (RECOMMENDED)" + ("   ·   YOU'RE HERE" if virgin else ""), func() -> void:
+			if virgin:
+				_show_maps(false)
+				return
+			Projects.open_virgin()
+			get_tree().reload_current_scene(), _maps_list)
+		vr.tooltip_text = "Real desert ridges near Virgin, Utah, from USGS elevation data: knife-edge spines, chutes and drops"
 	for b: Array in CustomMap.built_in():
 		var folder: String = b[0]
 		var r := _row(String(b[1]).to_upper(), func() -> void: custom_map_pressed.emit(folder), _maps_list)
@@ -224,7 +236,9 @@ func _show_maps(open: bool) -> void:
 	_list.visible = not open
 	_sub.text = "Change map" if open else _map_text
 	if open:
-		(_maps_list.get_child(Terrain.saved_style()) as Button).grab_focus()
+		# (Virgin Ridges' row comes right after the worlds')
+		var row := Terrain.STYLE_NAMES.size() if Projects.on_virgin() else Terrain.saved_style()
+		(_maps_list.get_child(row) as Button).grab_focus()
 	else:
 		_maps_row.grab_focus()
 

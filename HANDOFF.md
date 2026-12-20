@@ -10,7 +10,7 @@ online multiplayer server, a Trail Workshop map editor, community maps, a Garage
 look, and a replay editor that exports photos and videos. The user has the original inspiration
 game's developer's permission to copy it 1:1. The V10 model's brand logos were replaced with "SANTAS SHOES" on 2026-12-13 for trademark reasons (tools/rebrand_v10.*); keep the model's CC-BY credit in CREDITS.md.
 
-## Laptop performance pass (2026-12-20, Linux laptop, HD 620), NOT committed or deployed
+## Laptop performance pass (2026-12-20, Linux laptop, HD 620), committed on vps-beta ("Virgin Ridges map, ..."), not deployed
 - Measured with --bench (1366x768, Medium, Realistic). Forward+ GPU ms on Green Hills: 27.5 with MSAA 2x,
   23.3 SMAA, 22.8 FXAA, 21.5 no AA. Mobile renderer 14.5 (FXAA), Compatibility 11.5. Forest: Forward+ 32,
   Mobile 25 (FXAA); Mobile+SMAA 26.4. Bike+rider ~6 ms (rider Body 28k tris, no LODs; its shadows only
@@ -25,7 +25,7 @@ game's developer's permission to copy it 1:1. The V10 model's brand logos were r
 - main._bench_toggle: new --bench-off bike_shadow.
 - Next ideas: rider Body LODs, Forest triangle count (690-900k drawn), terrain shader cheap path.
 
-## Whip air pose fix (2026-12-20, Linux laptop), NOT committed or deployed
+## Whip air pose fix (2026-12-20, Linux laptop), committed on vps-beta ("Virgin Ridges map, ..."), not deployed
 
 The rider curled into a ball in whips (legs at ~67 % of full length, chest folded about 70° onto the laid-over bike, shoulders rolled 47° onto the bike after letting go). The reference clips keep the rider up over the bike, with long legs pushing it out. Changes:
 - `body_poses.gd` whip_left/right: hang flipped to the HIGH side (±0.12), lower 0.29 → 0.06, chest -29 → -8. With hang 0.20 the hips pulled a held-whip landing back upright under Body movement beta.
@@ -37,7 +37,40 @@ The rider curled into a ball in whips (legs at ~67 % of full length, chest folde
   - Keyboard: unchanged, because a steer key is always full.
   - Also: `stick_intent.gd` (no lip halving when pushed that hard), the Trick School turndown lesson (doable on a controller without the setting), the `school_text` expectations, and the setting's tooltip.
   - Checked in a scratch copy: with the stick at the edge it matches `td_simple` / `td_beta` exactly; at 0.8 it stays a whip.
+- Half shell removed from the Garage (user 2026-12-20):
+  - `GarageLook.HELMETS` is now Full face / Beanie / Beanie with pom-pom, and `HELMET_IDS` [0, 2, 3] keeps the saved / network numbers.
+  - `geometry_style` and `get_look` turn an old "helmet": 1 into 0, so old saves and other riders get the full face.
+  - The 6 kits that had it are now full face in their old helmet colours.
+  - The built half shell in `rider_skin.gd` stays only as the fallback when helmet.glb fails to load.
+- Badlands look, from the user's desert clip (~/Videos/desertthing.mp4):
+  - weather.gd: a deeper blue sky with a bluer horizon and haze; fog starts at 0.55 x view instead of 0.4 x; shade 0.22 on every renderer but Compatibility (Mobile wrongly had the web's flat 0.75).
+  - terrain_ground.gdshader, `clay_ground` only: paler cream base, less and paler (ochre) rust, blue-grey water stains down steep faces, more cracked mud, and a grey-brown gritty ridden line with stones.
+  - graphics.gd `_apply_style`: Realistic gets the Forward+ grade on Mobile too. It had the Compatibility "soft" grade (saturation 0.9), which washed out every map on laptops.
+  - Shots compared on Mobile and Forward+.
+  - Not done yet: denser shrub scatter, distant cliff backdrop (on Medium view the ring's ranges are past the far plane, so the horizon is a haze band), wide action-cam FOV.
 - Straight air is NOT changed. There the pelvis still drops (legs ~0.7) from `_bb_off` y -0.21 in the air (BB_SLACK plus the beta "knees up" -0.09).
+
+## Virgin Ridges map (2026-12-20, Linux laptop), committed on vps-beta ("Virgin Ridges map, ..."), not deployed
+- The user asked for the Red Bull Rampage scan in ~/Downloads. Its licence is CC BY-NC-SA and the game takes donations, so the user chose "recreate it as close as possible", named "Virgin Ridges (Recommended)".
+  - NOT used: the scan itself (~/Videos/rampage.glb and ~/dirty/assets/park/rampage), in any form. No Red Bull name anywhere in the game.
+- Ground: real heights from USGS 3DEP (US public domain).
+  - Near file: 512 m square at 1 m, UTM 12N, centred at 307340 E, 4115740 N. That is the ridges round the mapped start gates south of Virgin, Utah.
+  - Far file: 3.6 km square at 8 m, used by the vista ring.
+  - Files: `assets/maps/virgin_ridges.bin` and `virgin_ridges_far.bin`.
+  - `tools/make_virgin_ridges.py` rebuilds both byte for byte, using numpy only.
+  - Credited in CREDITS.md (Map data) and credits.gd.
+- How it fits in: it's a Workshop project template (`"virgin"`) on the Badlands world, so it has the Badlands clay, mood and saves, and no new Style. (The save's style field is 2 bits and all 4 values are taken.)
+  - terrain.gd: `template_ground("virgin")` reads the file. `VIRGIN_HOME` is the start on the ridge top (-230, 56), facing east down the fall line. `is_virgin()` / `virgin_far()` give `far_height`, and map_scenery's `_ring_height` uses the real ground as is.
+  - projects.gd: `open_virgin()` makes the project the first time, then reopens it. `leave_virgin()` and `on_virgin()` are the other two.
+  - The main menu's Change map has a VIRGIN RIDGES (RECOMMENDED) row. On it, BADLANDS goes back to your other Badlands project. The Workshop's new-project dialog offers the template on Badlands. The loading screen and `map_title()` say "Virgin Ridges".
+- Tested:
+  - Loading-shots tour on Mobile: the rider drops the real ridge, and the far ring shows the real cliffs.
+  - Menu flow switches in and out, and reopening reuses the same project.
+  - Full suite 92/95. The failures are bowl_carve (intermittent), rut_skid (the other session's new test) and school_backflip (bike.gd was being edited during the run).
+- Not done:
+  - No trail is cut; it's freeride on the raw ground.
+  - Badlands scenery (shrubs and trees) is scattered as on Badlands.
+  - Fog is heavy from high up.
 
 ## Deploy 2026-12-20 00:45 UTC: build 202612200045 on production (web same time)
 - Windows, Linux, Mac and web, from the UNCOMMITTED working tree on vps-beta (on top of 7116f6d). Contents:

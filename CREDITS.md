@@ -44,6 +44,16 @@
   Both recordings are licensed under [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
   The recordings were trimmed, filtered, and mixed to mono.
 
+## Map data
+
+- **Virgin Ridges** (`assets/maps/virgin_ridges.bin`, `assets/maps/virgin_ridges_far.bin`): ground
+  heights from the U.S. Geological Survey's [3D Elevation Program](https://www.usgs.gov/3d-elevation-program)
+  (1 m lidar-derived elevation, via the 3DEPElevation ImageServer at elevation.nationalmap.gov),
+  a US public domain work. The map is a 512 m square at 1 m (UTM zone 12N, centred at
+  307340 E, 4115740 N, near Virgin, Utah), with the 3.6 km around it at 8 m for the distant
+  ground. Changes: heights shifted so the square's lowest point is 0 m; nothing else. No
+  other data about the area was used.
+
 ## Inspiration
 
 - The game recreates an abandoned MTB sim shown in TikTok dev-log videos. Its developer gave

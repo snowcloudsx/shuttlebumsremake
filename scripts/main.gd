@@ -52,7 +52,7 @@ var _auto_dir := ""
 var _auto_t := 0.0
 
 var map_name := "Green Hills"
-var ruts: CarveRuts            # persistent carve scars (day2video4)
+var ruts: RutField             # ruts and brake marks dug into the ground
 var canopy: CanopyLight
 var features: Node3D
 
@@ -146,12 +146,13 @@ func _ready() -> void:
 	bike.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(bike)
 	_mark("bike")
-	add_child(TireTracks.new(bike))
 	WeatherGround.terrain = terrain
 	WeatherFx.wash()                          # a new map: a clean bike
 	add_child(WeatherFx.new(bike))
 	add_child(WeatherField.new(bike))
-	ruts = CarveRuts.new(bike, map_name)
+	# ruts and brake marks dug into the ground itself (the old flat track / scar overlays,
+	# TireTracks and CarveRuts, are no longer added)
+	ruts = RutField.new(bike)
 	add_child(ruts)
 	bike.crashed.connect(_on_crash)
 	bike.crashed.connect(func(_r: String) -> void: _rumble(0.6, 1.0, 0.45))
@@ -1023,6 +1024,9 @@ func _apply_settings() -> void:
 	HeadCam.fisheye = float(s.get("fisheye", HeadCam.FISHEYE))
 	HeadCam.gopro_up = float(s.get("gopro_angle", HeadCam.GOPRO_UP))
 	HeadCam.look_mode = int(s.get("head_look", 1))
+	if bool(s.get("test_dummy", false)) != RiderSkin.dummy:
+		RiderSkin.dummy = bool(s.get("test_dummy", false))
+		RiderSkin.rebuild_all()           # (rebuilds your rider; others keep their own look)
 	Bike.TireDust.enabled = bool(s.get("dust", true))
 	Bike.TireDust.roost_enabled = bool(s.get("dust_roost", true))
 	if int(s.get("cam_mode", 0)) != cam.mode:
@@ -1142,6 +1146,7 @@ func _physics_process(delta: float) -> void:
 		bike.in_steer = Input.get_axis("steer_left", "steer_right")
 		bike.in_pitch = Input.get_axis("lean_forward", "lean_back") * inv
 		bike.hard_turndowns = Pad.using_pad and not touch.visible
+		bike.td_stick = maxf(0.0, Input.get_joy_axis(0, JOY_AXIS_RIGHT_Y)) if bike.hard_turndowns else 0.0
 		if bike.since_ground < 0.1 and not touch.visible and not bike.body_throw:
 			var ride := ground_stick(bike.in_steer, bike.in_pitch, bool(hud.settings.get("left_stick_lean", false)))
 			bike.in_steer = ride.x
@@ -1170,6 +1175,8 @@ func _physics_process(delta: float) -> void:
 		var standard_whip := 0.0 if bike.beta_whip else side_whip
 		var extra_whip := qe
 		bike.in_whip = clampf(standard_whip + extra_whip, -1.0, 1.0)
+		if bike.td_stick > 0.0 and not bool(hud.settings.get("left_stick_lean", false)) and bike._turndown_ask() > 0.0:
+			bike.in_pitch = 0.0      # (lean on the right stick: rolling the whip down there is the turndown, not a lean back)
 		if bike.brake_split != _trick_split:
 			_apply_settings()        # the Garage gave the front brake its own button (or took it back)
 		# a controller without button whips has no rear whip: the 360 is steering alone
@@ -1853,6 +1860,24 @@ func _scenarios() -> Array:
 		{"name": "td_beta_left", "set": {"steer_turndowns": true, "beta_whip": true}, "dur": 6.0, "crash": null, "f": func(t: float) -> Dictionary:
 			var on := t > 4.05 and t < 4.6
 			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "whip": -1.0 if on else 0.0, "steer": -1.0 if on else 0.0}},
+		{"name": "td_stick_steer_full", "sticks": true, "set": {"whip_speed": 0.3, "analog_whips": true}, "dur": 6.0, "crash": null, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 6.0)
+			var on := t > 3.12 and t < 3.75
+			bike.hard_turndowns = true
+			bike.td_stick = 0.0 if on else 0.0
+			return {"throttle": pedal.call(t, 2.9), "whip": 0.9 if on else 0.0, "steer": 1.0 if on else 0.0}},
+		{"name": "td_stick_down_half", "sticks": true, "set": {"whip_speed": 0.3, "analog_whips": true}, "dur": 6.0, "crash": null, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 6.0)
+			var on := t > 3.12 and t < 3.75
+			bike.hard_turndowns = true
+			bike.td_stick = 0.3 if on else 0.0
+			return {"throttle": pedal.call(t, 2.9), "whip": 0.9 if on else 0.0, "steer": 0.0 if on else 0.0}},
+		{"name": "td_stick_down", "sticks": true, "set": {"whip_speed": 0.3, "analog_whips": true}, "dur": 6.0, "crash": null, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 6.0)
+			var on := t > 3.12 and t < 3.75
+			bike.hard_turndowns = true
+			bike.td_stick = 1.0 if on else 0.0
+			return {"throttle": pedal.call(t, 2.9), "whip": 0.9 if on else 0.0, "steer": 0.5 if on else 0.0}},
 		{"name": "td_simple_whip", "dur": 6.0, "crash": null, "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "whip": 1.0 if t > 4.05 and t < 4.6 else 0.0}},
 		{"name": "td_beta", "set": {"steer_turndowns": true, "beta_whip": true}, "dur": 6.0, "crash": null, "shots": [4.6], "f": func(t: float) -> Dictionary:
@@ -2095,6 +2120,17 @@ func _scenarios() -> Array:
 			return {"throttle": pedal.call(t, 14.0)}},
 		{"name": "bowl_carve", "spawn": "bowl", "speed": 16.0, "lean": 68.0, "dur": 5.0, "crash": false, "shots": [2.0], "f": func(_t: float) -> Dictionary:
 			return {"throttle": 1.0, "steer": 0.85}},
+		# Ruts (RutField), on the map's own ground: a rear-brake skid to a stop.
+		# Prints RUTS: the deepest groove and highest lip dug.
+		{"name": "rut_skid", "spawn": "terrain", "set": {"brake_bias": 0.0}, "dur": 9.0, "crash": false, "ruts": true, "shots": [6.0, 8.8], "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 4.0), "brake": 1.0 if t > 4.0 and t < 6.5 else 0.0}},
+		# Old ruts cut ahead (RutField.test_grooves): four crossing the line at an angle, then one
+		# along it. The wheels drop into them and the walls hold the tyre; it must ride through.
+		{"name": "rut_cross", "spawn": "terrain", "dur": 7.0, "crash": false, "ruts": true, "shots": [3.0], "f": func(t: float) -> Dictionary:
+			if t > 0.2 and not _st.has("dug"):
+				_st["dug"] = true
+				ruts.test_grooves(bike.global_position, -bike.global_transform.basis.z)
+			return {"throttle": pedal.call(t, 3.0), "steer": 0.15 * sin(t * 2.0) if t > 4.0 else 0.0, "brake": 0.5 if t > 5.0 else 0.0}},
 		# Against the reference clips' numbers (rider analysis, 2026-12-19): prints a MEASURE line.
 		# Rollers: the bike pitches ~15-20 deg, the hips move about half as much as the bike, the
 		# head least; the arms and legs stretch ~25-35 cm. Berm: the bike lays over ~45-55 deg, the
@@ -2210,6 +2246,7 @@ func _auto_drive(delta: float) -> void:
 			_st["max_lean"], _st["max_pitch"], _st["max_yaw"], bike.peak_impact, bike.bottom_outs, ("  crash_t=%.2f" % _st["crash_t"]) if _st.has("crash_t") else ""]
 			+ "  rear_only=%.2f min_pitch=%.1f end_kmh=%.1f mean_kmh=%.1f slide=%.2f turned=%.0f rise=%.2f end_rise=%.2f manual=%.2f grind=%.2f grind_m=%.1f" % [_st["rear_up"], _st["min_pitch"], _st["end_v"] * 3.6, float(_st.get("dist", 0.0)) / maxf(float(_st.get("time", 0.0)), 0.01) * 3.6, _st["slide"], rad_to_deg(_st["turned"]), _st["rise"], _st["end_rise"], _st["manual"], _st["grind"], _st["grind_d"]]
 			+ (_measure_report() if sc.has("measure") else "")
+			+ (ruts.report() if sc.has("ruts") else "")
 			+ ("  spun=%d" % _st["spun"] if _st.has("spun") else "") + ("  front_slip=%.1f%%" % (100.0 * bike.front_sat / maxf(bike.front_ticks, 1.0))) + ("  REVERSED" if _st.get("reversed", false) else "") + ("  flips=%d" % _st["flips"] if int(_st.get("flips", 0)) > 0 else "") + ("  tricks=%s" % _st["tricks"] if _st.has("tricks") else "") + ("  scored=%s" % _st["trick"] if _st.has("trick") else ""))
 		_next_scenario()
 
@@ -2296,7 +2333,9 @@ func _next_scenario() -> void:
 		get_tree().quit()
 		return
 	if _use_pad:
-		_test_pad = test_world.spawns[_sc[_sc_i].get("spawn", "flat")]
+		var sp: String = _sc[_sc_i].get("spawn", "flat")
+		# "terrain": the map's own start, on the real ground (the test pads are separate bodies)
+		_test_pad = terrain.spawn_transform() if sp == "terrain" else test_world.spawns[sp]
 	if bike.has_method("set_model"):
 		bike.call("set_model", int(_sc[_sc_i].get("model", 0)))     # downhill unless the ride says
 	reset_bike()

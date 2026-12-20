@@ -381,8 +381,10 @@ func _update(delta: float) -> void:
 		sun.light_color = warm if not is_moon else sun.light_color
 		sun.light_energy *= 1.15
 	elif map_mood == 2:
-		top = top.lerp(Color(0.30, 0.50, 0.80), 0.8 * day)
-		horizon = horizon.lerp(Color(0.88, 0.85, 0.80), 0.75 * day)
+		# desert air (user's desert clip, 2026-12-20): a deep blue overhead, pale only right at the
+		# horizon (it was a washed-out pale blue with a white band)
+		top = top.lerp(Color(0.16, 0.36, 0.74), 0.9 * day)
+		horizon = horizon.lerp(Color(0.70, 0.78, 0.88), 0.8 * day)
 		warm = warm.lerp(Color(1.0, 0.90, 0.76), 0.6 * day)
 		sun.light_color = warm if not is_moon else sun.light_color
 		sun.light_energy *= 1.5
@@ -477,8 +479,9 @@ func _update(delta: float) -> void:
 		env.fog_depth_begin = _fog_begin
 		env.fog_depth_end = _fog_end
 	if map_mood == 2:
-		# (the web renderer's shade is far darker for the same light: it would go pure black)
-		var shade := 0.26 if RenderingServer.get_current_rendering_method() == "forward_plus" else 0.75
+		# (the web renderer's shade is far darker for the same light: it would go pure black; the
+		# Mobile renderer lights like Forward+, and laptops now get it: they had the web's flat shade)
+		var shade := 0.75 if RenderingServer.get_current_rendering_method() == "gl_compatibility" else 0.22
 		shade = lerpf(0.9, shade, smoothstep(8.0, 28.0, elev))       # (softer under a low sun: the shade is long then)
 		env.ambient_light_energy *= lerpf(1.0, shade, day * (1.0 - gloom))      # hard desert shadows
 	if map_mood == 1:
@@ -487,7 +490,7 @@ func _update(delta: float) -> void:
 	elif map_mood >= 2:
 		# long views: the haze starts early and thickens slowly out to the view distance, so
 		# the vista ring fades into it instead of stopping at a line
-		env.fog_depth_begin = minf(env.fog_depth_begin, _fog_end * 0.4)
+		env.fog_depth_begin = minf(env.fog_depth_begin, _fog_end * (0.55 if map_mood == 2 else 0.4))    # (Badlands: dry air, clear further out)
 
 	_ground(delta, rain, snow, day)
 

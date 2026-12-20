@@ -6,7 +6,7 @@ class_name Projects
 
 const INDEX := "user://projects/index.cfg"
 const DIR := "user://projects/%s"
-const TEMPLATES := {"": "Generated", "flat": "Flat", "hillside": "Hillside"}
+const TEMPLATES := {"": "Generated", "flat": "Flat", "hillside": "Hillside", "virgin": "Virgin Ridges"}
 
 
 static func _key(style: int) -> String:
@@ -143,7 +143,10 @@ static func create(name: String, template: String) -> String:
 	DirAccess.make_dir_recursive_absolute(DIR % _key(style))
 	var live := FileAccess.get_file_as_bytes(Terrain.SAVE_PATH) if FileAccess.file_exists(Terrain.SAVE_PATH) \
 		else PackedByteArray()
-	Terrain._write_blank(style, {Terrain.TEMPLATE: template} if template != "" else {})
+	var data := {Terrain.TEMPLATE: template} if template != "" else {}
+	if template == Terrain.VIRGIN_TEMPLATE:
+		data["home"] = Terrain.VIRGIN_HOME.duplicate()      # (start at the top of the real ridge)
+	Terrain._write_blank(style, data)
 	DirAccess.rename_absolute(_g(Terrain.SAVE_PATH), _g(_file(style, id)))
 	if not live.is_empty():
 		var f := FileAccess.open(Terrain.SAVE_PATH, FileAccess.WRITE)
@@ -151,6 +154,31 @@ static func create(name: String, template: String) -> String:
 		f.close()
 	open(id)
 	return id
+
+
+## Main menu > Change map > Virgin Ridges: the Badlands world's Virgin Ridges project (made the
+## first time), opened. Reload the scene afterwards.
+static func open_virgin() -> void:
+	Terrain.switch_style(Terrain.Style.BADLANDS)
+	for p: Dictionary in list(Terrain.Style.BADLANDS):
+		if str(p.get("template", "")) == Terrain.VIRGIN_TEMPLATE:
+			open(p.id)
+			return
+	create("Virgin Ridges", Terrain.VIRGIN_TEMPLATE)
+
+
+## On Virgin Ridges: back to the Badlands world's own map (its most recent other project).
+static func leave_virgin() -> void:
+	for p: Dictionary in list(Terrain.Style.BADLANDS):
+		if str(p.get("template", "")) != Terrain.VIRGIN_TEMPLATE:
+			open(p.id)
+			return
+	create("My Badlands", "")
+
+
+static func on_virgin() -> bool:
+	return Terrain.saved_style() == Terrain.Style.BADLANDS \
+		and str(active(Terrain.Style.BADLANDS).get("template", "")) == Terrain.VIRGIN_TEMPLATE
 
 
 ## A copy of project `id` (not opened). Returns the copy's id.

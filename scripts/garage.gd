@@ -461,16 +461,15 @@ func _build_rider() -> void:
 	_colors("Shoes", "shoes", GarageLook.SWATCHES, true)
 	_colors("Soles", "soles", GarageLook.SWATCHES, true)
 	_fold("HEADWEAR & GOGGLES")
-	_choice("Headwear", "helmet", GarageLook.HELMETS, true)
+	if int(_look["helmet"]) == 1:
+		_look["helmet"] = 0           # (an outfit from before the half shell went)
+	_choice("Headwear", "helmet", GarageLook.HELMETS, true, true, GarageLook.HELMET_IDS)
 	if int(_look["helmet"]) == 0:
 		_paint_row("Shell", "fh_shell_on", "fh_shell", true)
 		_paint_row("Visor & accents", "fh_accent_on", "fh_accent", true)
 		_toggle("Mud splatter", "fh_clean", true)
 		_toggle("Sponsor stickers", "fh_stickers", false)
 		_choice("Helmet finish", "fh_finish", GarageLook.FINISHES, true)
-	if int(_look["helmet"]) == 1:
-		_colors("Shell", "helmet_a", GarageLook.SWATCHES, true)
-		_colors("Stripe & visor", "helmet_b", GarageLook.SWATCHES, true)
 	if int(_look["helmet"]) >= 2:
 		_choice("Style", "beanie_cuff", GarageLook.BEANIE_STYLES, true)
 		var toque := int(_look["beanie_cuff"]) == 0
@@ -827,8 +826,6 @@ func _build_design() -> void:
 		b.custom_minimum_size = Vector2(0, 44)
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		_list.add_child(b)
-	if int(_look["helmet"]) == 1:
-		_list.add_child(_text("The open-face helmet can't be drawn on (pick the full face or a beanie on the Rider tab).", 12, Color(1, 1, 1, 0.55)))
 
 
 func _name_row() -> void:
@@ -1518,7 +1515,8 @@ func _fold(title: String, open_default := false) -> void:
 	_list = body
 
 
-func _choice(label: String, key: String, items: Array, rider: bool, marks_kit := true) -> void:
+## values: what each item saves as (default: its index).
+func _choice(label: String, key: String, items: Array, rider: bool, marks_kit := true, values: Array = []) -> void:
 	var row := HBoxContainer.new()
 	var l := _text(label, 15, Color.WHITE)
 	l.custom_minimum_size = Vector2(150, 0)
@@ -1526,10 +1524,10 @@ func _choice(label: String, key: String, items: Array, rider: bool, marks_kit :=
 	var ob := OptionButton.new()
 	for it: String in items:
 		ob.add_item(it)
-	ob.select(clampi(int(_look[key]), 0, items.size() - 1))
+	ob.select(maxi(values.find(int(_look[key])), 0) if not values.is_empty() else clampi(int(_look[key]), 0, items.size() - 1))
 	ob.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ob.item_selected.connect(func(i: int) -> void:
-		_look[key] = i
+		_look[key] = values[i] if not values.is_empty() else i
 		if marks_kit:
 			_look["kit" if rider else "bike_kit"] = -1
 		_changed()

@@ -2,6 +2,30 @@
 
 ## Not released yet
 
+- **New map: Virgin Ridges.** Real desert ridges near Virgin, Utah, built from US Geological
+  Survey elevation data at 1 m detail: knife-edge spines, chutes and big drops, with the real
+  cliffs around it in the distance. Main menu > Change map > Virgin Ridges. You can build on it
+  in the Workshop like any map.
+- **Turndowns without the setting.** On a controller, pushing the steer stick all the way to its
+  edge the same way as the whip now turns the whip down. Steering less than flat out stays a
+  normal whip.
+- **Whips look right in the air.** The rider lays the bike over and hangs off the high side
+  instead of curling up into a ball.
+- **Half-shell helmet removed.** Kits that had it now wear the full face in the same colours.
+- **Badlands looks more like the desert:** harder sun, a deeper blue sky, paler cream clay with
+  blue-grey stains down the steep faces, more cracked mud and a gritty ridden line.
+- **Faster on laptops.** A new Renderer setting (Settings > Graphics) picks a lighter renderer by
+  itself on built-in graphics, after one restart. Colours on it no longer look washed out.
+- **Ruts dug into the ground.** Tyres now dig real grooves into dirt instead of drawing marks on
+  top: rolling presses a shallow groove that gets deeper with every pass, and skids and hard
+  carves dig deeper and push the soil up into lips at the sides (more in the wet). The grooves
+  catch the light like real dents, and the bike feels them: the wheels drop in, and the walls
+  hold the tyre, so riding along an old rut pulls you with it. They settle back flat over a few
+  minutes.
+- **Settings work on a controller again.** Down from a tab (Handling, Air, Assists...) now goes
+  into its settings; before, it jumped back to the list on the left.
+- **Test dummy** (Settings > Misc): your rider as a plain blue dummy with no clothes or gear,
+  for testing. Only you see it.
 - **Grip toned down.** Playtesters found the last update too grippy. Both tyres still hold through
   a light moment, but less strongly, so a slide is easier to start again.
 - **Body movement (beta): the rider's body drives the bike.** Every move the rider makes pushes the

@@ -344,8 +344,11 @@ func how_text(id: String) -> String:
 			var ways: Array[String] = []
 			if beta and rear:
 				ways.append("In the air hold the rear whip on its own: %s or %s." % [rr, rl] + let_go)
-			if c.td or c.pad:
-				ways.append("In the air whip and steer %s the same way: %s + %s, or %s + %s." % ["hard" if c.td else "all the way", fr, sr, fl, sl] \
+			if c.td:
+				ways.append("In the air whip and steer hard the same way: %s + %s, or %s + %s." % [fr, sr, fl, sl] \
+					+ "\nLet go by the top of the jump. Held longer, you land on the front wheel and crash.")
+			if c.pad:
+				ways.append("In the air whip with the right stick, then roll it down into the bottom corner." \
 					+ "\nLet go by the top of the jump. Held longer, you land on the front wheel and crash.")
 			return "\nOr: ".join(ways)
 		"scrub":

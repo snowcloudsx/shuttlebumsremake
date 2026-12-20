@@ -500,6 +500,9 @@ static func _noise_tex(normal: bool) -> NoiseTexture2D:
 static func _apply_style(env: Environment, web: bool, shadow_level := 3) -> void:
 	var real := realism > 0.5
 	var fwd := not web and RenderingServer.get_current_rendering_method() == "forward_plus"
+	# the softer grade is for Compatibility's sRGB blending only: Mobile (laptops' Fast renderer)
+	# blends in linear like Forward+, and the soft grade washed its colours out
+	var linear_blend := not web and RenderingServer.get_current_rendering_method() != "gl_compatibility"
 	if real_life:
 		# AgX: the curve film and camera sensors have. Bright things desaturate toward white the
 		# way they do in a photo (Filmic and Linear keep them a saturated "game" colour)
@@ -516,12 +519,12 @@ static func _apply_style(env: Environment, web: bool, shadow_level := 3) -> void
 		env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 		# (Compatibility / web blends in sRGB: the same numbers come out brighter and more
 		# saturated there, so it gets a softer grade)
-		env.tonemap_exposure = 1.05 if fwd else 0.95
+		env.tonemap_exposure = 1.05 if linear_blend else 0.95
 		env.tonemap_white = 2.6
 		env.adjustment_enabled = true
 		env.adjustment_brightness = 1.0
-		env.adjustment_contrast = 1.06 if fwd else 1.03
-		env.adjustment_saturation = 1.04 if fwd else 0.9
+		env.adjustment_contrast = 1.06 if linear_blend else 1.03
+		env.adjustment_saturation = 1.04 if linear_blend else 0.9
 	else:
 		env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 		env.tonemap_exposure = 1.0

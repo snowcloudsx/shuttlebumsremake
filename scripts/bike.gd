@@ -402,12 +402,15 @@ var analog_whips := false
 ## nose down with the lay-over (a turndown) instead of making the whip deeper. Works with both
 ## air control schemes (simple: the steer spin then only comes from steering the other way).
 var steer_turndowns := false
-## Without that setting, on a controller: the steer stick pushed all the way to its edge the same
-## way as the whip still turns down (user 2026-12-20: turndowns doable by default; steering less
-## than flat out stays the normal whip). Keyboard steering is always full, so not there.
-const TD_HARD_FROM := 0.88       # steer stick from here...
-const TD_HARD_FULL := 0.98       # ...to here blends into the turndown
+## Without that setting, on a controller: a turndown is its own stick move. Whip with the right
+## stick, then roll it down into the bottom corner: how far down is how much it turns down.
+## (2026-12-19, user: "there's still only turndowns, make it require a custom stick movement".
+## It used to be the steer stick at its edge the same way as the whip, and a full steer into
+## a whip, which everyone does, turned every whip down.)
+const TD_STICK_FROM := 0.45      # the whip stick pushed down from here...
+const TD_STICK_FULL := 0.85      # ...to here blends into the turndown
 var hard_turndowns := false      # (Main: on while a controller is in use)
+var td_stick := 0.0              # (Main) how far the whip stick is pushed down, 0..1
 var front_sat := 0      # (tests) ticks the front tyre was past its grip above 15 km/h
 var front_ticks := 0
 ## Realistic spins (Settings > Riding > Air, on by default): in the air there's nothing to push
@@ -671,6 +674,10 @@ var bottom_outs := 0
 var contact_speed := Vector2.ZERO             # rear / front, metres per second
 var contact_skid := Vector2.ZERO
 var contact_position := [Vector3.ZERO, Vector3.ZERO]
+var contact_terrain := [false, false]   # each tyre is on the ground itself (RutField digs only there)
+const RUT_WALL := 0.35         # how much of a rut wall's slope across the tyre it pushes against (0.7
+                               # with the whole slope threw the bike over riding across a groove)
+const RUT_WALL_MAX := 0.6      # steepest wall slope that counts
 var contact_roughness := 0.0
 var landing_bottomed := false
 var _landing_window := 0.0
@@ -1232,6 +1239,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 					cdir = dir
 					edge_n = -dir
 			_wheel_ray.from = origin
+		contact_terrain[wi] = not hit.is_empty() and hit.collider is Terrain
 		if hit.is_empty():
 			grounded[wi] = false
 			_wheel_air[wi] += dt
@@ -1259,6 +1267,25 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			grounded[wi] = false
 			n_ground -= 1
 			continue
+		if contact_terrain[wi] and edge_n == Vector3.ZERO:
+			# ruts dug into the ground (RutField): the tyre sits down in a groove (and up on a lip),
+			# and the groove's walls tilt the surface it pushes on, so a rut holds the wheel in it
+			var rd := RutField.depth_at(p)
+			if rd != 0.0:
+				x_best += rd * cdir.dot(-Vector3.UP)
+				if x_best <= 0.0:
+					# only just touching, over a groove: the tyre's above the dug surface
+					grounded[wi] = false
+					n_ground -= 1
+					continue
+				p.y += rd
+				# only the walls' tilt across the tyre: a tyre always sits at the front end of the
+				# groove it's digging, and the floor rising ahead of it must not brake it
+				var rs := RutField.slope_at(p)
+				var side_flat := Vector2(right.x, right.z)
+				side_flat = side_flat.normalized() if side_flat.length_squared() > 0.01 else Vector2.ZERO
+				var across := clampf(rs.dot(side_flat), -RUT_WALL_MAX, RUT_WALL_MAX)
+				n = (n - Vector3(side_flat.x, 0.0, side_flat.y) * across * RUT_WALL).normalized()
 		nsum += ground_n if ground_n != Vector3.ZERO else n
 		var hc: Object = hit.get("collider")
 		if hc != null and hc is Node and (hc as Node).has_meta("wallride"):
@@ -2295,14 +2322,14 @@ func _spin_ask() -> float:
 
 
 ## 0..1: how much of a turndown is being asked for: whip and steer the same way, steered hard
-## (Steer turndowns setting), or on a controller with the stick all the way over (hard_turndowns).
+## (Steer turndowns setting), or on a controller the whip stick rolled down (hard_turndowns).
 func _turndown_ask() -> float:
-	if absf(in_whip) <= 0.2 or signf(in_steer) != signf(in_whip):
+	if absf(in_whip) <= 0.2:
 		return 0.0
-	if steer_turndowns:
+	if steer_turndowns and signf(in_steer) == signf(in_whip):
 		return smoothstep(0.35, 0.9, absf(in_steer))
 	if hard_turndowns:
-		return smoothstep(TD_HARD_FROM, TD_HARD_FULL, absf(in_steer))
+		return smoothstep(TD_STICK_FROM, TD_STICK_FULL, td_stick)
 	return 0.0
 
 

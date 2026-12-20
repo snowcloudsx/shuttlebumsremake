@@ -31,7 +31,7 @@ var settings := {
 	"invert_lean": false, "show_controls": true, "show_telemetry": false, "show_inputs": true,
 	"qe_whips": true, "air_controls": true, "legacy_turning": false, "susp_preset": 1, "left_stick_lean": false, "steer_turndowns": false, "analog_whips": false, "build_whips": false, "invert_rear_stick": true, "music_app": false, "np_card": true, "xp_popups": true, "share_stats": true, "ghost": true, "online": true, "show_riders": true,
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true, "dust": true,
-	"pocket_pause": false, "misc_unlocked": false, "school_menu": false, "school_offered": false,
+	"pocket_pause": false, "misc_unlocked": false, "test_dummy": false, "school_menu": false, "school_offered": false,
 	"ride_tweaks": 0, "preload_tricks": false, "classic_air": false, "real_spins": true, "lean_pump": false, "body_beta": false, "body_throw": false, "air_assist": 1.0, "landing_assist": 1.0,
 	"weight_shift": false, "grip_assist": true, "combo_scoring": false, "side_weight": false,
 	"button_whips": false, "trick_1": 1, "trick_2": 3, "trick_3": 4, "trick_4": 6,
@@ -919,6 +919,7 @@ var _pause_rows: VBoxContainer
 var _pocket_wrap: CenterContainer
 var _misc_row: Button
 var _misc_clicks := 0
+var _settings_title: Label
 
 
 func _build_pause_full() -> void:
@@ -1482,17 +1483,26 @@ func _build_settings() -> void:
 	var title := UiStyle.heading("SETTINGS", 88, UiStyle.TEXT)
 	title.add_theme_constant_override("line_spacing", -18)
 	UiStyle.shadow(title)
-	# the hidden Misc tab: click the title five times
+	# the hidden Misc tab: click the title five times (only on the letters themselves: the label is
+	# only as wide as the word, and clicks above / below the capitals don't count), or on a
+	# controller: up from the top row onto the title, then A five times
 	title.mouse_filter = Control.MOUSE_FILTER_STOP
+	title.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	title.focus_mode = Control.FOCUS_ALL
+	title.focus_entered.connect(func() -> void: title.add_theme_color_override("font_color", UiStyle.ORANGE))
+	title.focus_exited.connect(func() -> void: title.remove_theme_color_override("font_color"))
 	title.gui_input.connect(func(e: InputEvent) -> void:
+		if _misc_row.visible:
+			return
 		var mb := e as InputEventMouseButton
-		if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and not _misc_row.visible:
-			_misc_clicks += 1
-			if _misc_clicks >= 5:
-				settings["misc_unlocked"] = true
-				_misc_row.show()
-				_misc_row.grab_focus()
-				_save())
+		if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			title.release_focus.call_deferred()     # (a click shouldn't leave it lit up)
+			if _on_title_letters(title, mb.position):
+				_misc_click(title)
+		elif title.has_focus() and e.is_action_pressed("ui_accept") and not e.is_echo():
+			title.accept_event()
+			_misc_click(title))
+	_settings_title = title
 	col.add_child(title)
 	_cat_sub = UiStyle.shadow(UiStyle.label("", 18, UiStyle.DIM))
 	col.add_child(_cat_sub)
@@ -1609,7 +1619,7 @@ func _build_settings() -> void:
 	_toggle(p, "Invert lean", "invert_lean", "Push forward to lean back, pull back to lean forward.")
 	_toggle(p, "Q / E whips", "qe_whips", "Whip with {key:whip_q|Q} and {key:whip_e|E} ({pad:whip_q|R stick} left / right on a controller). A controller without Button whips always has this.")
 	_toggle(p, "Steer turndowns", "steer_turndowns",
-		"In the air, whip and steer hard the same way to turn the bars down into a TURNDOWN (no bumpers needed). Let go by the top of the jump. Off: steering the same way makes the whip deeper, or spins a 360 with one-stick air control; on a controller, the steer stick pushed all the way to its edge still turns down.")
+		"In the air, whip and steer hard the same way to turn the bars down into a TURNDOWN (no bumpers needed). Let go by the top of the jump. Off: steering the same way makes the whip deeper, or spins a 360 with one-stick air control. On a controller you can always turn down by whipping with the right stick and then rolling it down into the bottom corner.")
 	_controls_gap(p, "KEYBOARD")
 	_toggle(p, "Build-up whips", "build_whips",
 		"Keyboard: the longer you hold a whip key, the further the bike lays over. A tap is a small flick, a hold is a full whip, and it eases back when you let go. Controllers aren't affected.")
@@ -1692,11 +1702,21 @@ func _build_settings() -> void:
 	p = _tab(pages, gi, "Misc", "Odds and ends")
 	_misc_row = _cat_rows[_cat_rows.size() - 1]
 	_misc_row.visible = bool(settings["misc_unlocked"])
+	if _misc_row.visible:
+		_settings_title.focus_mode = Control.FOCUS_NONE
+	else:
+		# controller: up from the top row reaches the title (and nothing past it)
+		_cat_rows[0].focus_neighbor_top = _cat_rows[0].get_path_to(_settings_title)
+		for side: String in ["focus_neighbor_top", "focus_neighbor_left", "focus_neighbor_right"]:
+			_settings_title.set(side, NodePath("."))
+		_settings_title.focus_neighbor_bottom = _settings_title.get_path_to(_cat_rows[0])
 	_toggle(p, "Start in house", "start_house", "Where the game opens: walking around the house, or the main menu.")
 	_slider(p, "Walk look speed", "walk_look", 0.2, 3.0, 0.05, false, _percent, "Mouse speed on foot in the house.")
 	_toggle(p, "Walk invert look", "walk_invert", "On foot, mouse / stick up looks down.")
 	_toggle(p, "Pocket player", "pocket_pause",
 		"The pause menu as a click-wheel music player, with Now playing.", _apply_pause_style)
+	_toggle(p, "Test dummy", "test_dummy",
+		"Your rider as a plain test dummy: no clothes, helmet or gear. Only you see it.")
 	_toggle(p, "Trick school", "school_menu",
 		"Pause > Trick school: lessons for every trick, with your own controls, ticked off as you land them.",
 		func(_on: bool = false) -> void: _refresh_pause_rows())
@@ -1868,6 +1888,37 @@ func _capture_input(event: InputEvent) -> void:
 
 
 ## A group: its row on the left; its tabs (_tab) fill the settings panel when it's picked.
+## One tap on the Settings title toward unlocking the Misc tab (five unlock it).
+func _misc_click(title: Label) -> void:
+	_misc_clicks += 1
+	if _misc_clicks < 5:
+		return
+	settings["misc_unlocked"] = true
+	_misc_row.show()
+	title.focus_mode = Control.FOCUS_NONE
+	_cat_rows[0].focus_neighbor_top = NodePath()
+	_misc_row.grab_focus()
+	_save()
+
+
+## Is a point (the title's own space) on the drawn letters: inside the word's width and between
+## the baseline and the top of the capitals, not the label's padding above and below them.
+func _on_title_letters(title: Label, p: Vector2) -> bool:
+	var font := title.get_theme_font("font")
+	var fs := title.get_theme_font_size("font_size")
+	var x := 0.0
+	var top := font.get_ascent(fs) - fs * 0.74 - 3.0      # capitals' top (all caps), a little slack
+	var base := font.get_ascent(fs) + 3.0
+	if p.y < top or p.y > base:
+		return false
+	for ch in title.text:
+		var adv := font.get_string_size(ch, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		if p.x >= x - 2.0 and p.x <= x + adv + 2.0:
+			return true
+		x += adv
+	return false
+
+
 func _group(list: VBoxContainer, title: String) -> int:
 	var i := _groups.size()
 	_groups.append({"pages": [], "names": [], "subs": [], "tab": 0})
@@ -1988,6 +2039,12 @@ func _pick_category(i: int) -> void:
 			var b := _tab_button(String(names[t]))
 			b.focus_entered.connect(_pick_tab.bind(t))
 			b.pressed.connect(_pick_tab.bind(t))
+			# A on a tab: into its settings (as A on a group row does)
+			b.pressed.connect(func() -> void:
+				var first := _first_focusable(_open_page())
+				if first:
+					first.grab_focus())
+			b.focus_neighbor_top = NodePath(".")     # (not up onto the Settings title)
 			_tab_bar.add_child(b)
 			_tab_buttons.append(b)
 	_tab_bar.visible = names.size() > 1
@@ -2005,6 +2062,14 @@ func _pick_tab(t: int) -> void:
 		page.visible = page == pages[t]
 	for k in _tab_buttons.size():
 		_style_tab(_tab_buttons[k], k == t)
+	# controller: down from the tabs goes into this tab's settings, up from its first setting back
+	# to the tab (the automatic pick went from the tabs to the group list on the left, so the
+	# settings in a tabbed group couldn't be reached)
+	var first := _first_focusable(pages[t])
+	if first and not _tab_buttons.is_empty():
+		for b in _tab_buttons:
+			b.focus_neighbor_bottom = b.get_path_to(first)
+		first.focus_neighbor_top = first.get_path_to(_tab_buttons[t])
 	_cat_sub.text = String((g["subs"] as Array)[t])
 	_set_hint.text = ""
 	_set_scroll.scroll_vertical = 0
