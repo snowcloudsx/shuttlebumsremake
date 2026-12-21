@@ -2,6 +2,15 @@
 
 ## Not released yet
 
+## December 20, night: quicker handling on the ground (every platform)
+
+- **The bike is quicker and lighter to steer on the ground.** It starts leaning almost as soon as
+  you steer and flicks from one side to the other about a third faster (left to right at 25 km/h:
+  0.78 -> 0.53 s). Keyboard and controller.
+- **Tyres stay on the ground in quick flicks.** The rider's legs soak up the bounce.
+- Hard turns scrub off a little more speed than before.
+- Classic steering keeps its slower lean.
+
 ## December 20, late: whip start (every platform)
 
 - **Right stick whips a little stronger at first.** Half a push is now about a third of a whip (it

@@ -244,7 +244,25 @@ const SLIDE_MIN_SPEED := 6.0    # m/s
 const SLIDE_RETURN := 1.1       # /s: how fast the slide fades once you let go (~0.9 s)
 const SLIDE_LAY_RATE := 2.0    # rad/s the bike is laid down into a shlarp (normal turn-in: LEAN_IN_RATE)
 const SLIDE_LIFT_RATE := 0.8    # rad/s the bike is lifted back up out of a shlarp (normal lean: LEAN_IN_RATE)
-const LEAN_EASE_ACCEL := 30.0    # rad/s^2: how fast the lean speeds up / slows down (0 = old dead start/stop)
+## Nimble on the ground (playtester: "too heavy and slow, not nimble like a real bike"). The lean
+## controller damped every lean toward standing still, so the bike trailed ~0.2 s behind the asked
+## lean; now it damps toward the speed that lean is moving at (LEAN_FOLLOW). Flicked that fast, bike
+## + rider rolling as one 102 kg lump threw itself up off its tyres halfway across; on a real bike
+## the legs and arms take that up while the light bike flicks under you (FLICK_SOAK).
+## Left-right flick at 25 km/h, to 30 deg the other way: 0.78 -> 0.53 s (0.49 felt a touch too quick).
+const LEAN_FOLLOW := 0.65        # 0 = damp toward still (the old, heavy feel), 1 = follow the lean fully
+const LEAN_STIFF := 2400.0       # N m per rad (was 2100)
+const LEAN_TORQUE := 1450.0      # N m, most the rider leans it with (was 1000)
+const FLICK_SOAK := 1.0          # share of the roll's upward throw the legs take
+const FLICK_SOAK_MAX := 16.0     # m/s^2
+const FLICK_COM_H := 0.9         # m, bike + rider centre above the tyres
+## Leaning does work, and with the fork turned it comes out as speed (wiggling from 24 km/h coasted
+## up to 40). This share of it goes back out as drag: wiggling gains no more than it used to. Only
+## while it's being flicked over (FLICK_RATE): held turns and berms aren't charged.
+const FLICK_WORK_SHARE := 0.37
+const FLICK_RATE := 0.6          # rad/s of lean where it starts to count (all of it by 2.5x)
+const FLICK_BLEED := 4.0         # 1/s
+const LEAN_EASE_ACCEL := 60.0    # rad/s^2: how fast the lean speeds up / slows down (was 30; 0 = old dead start/stop)
 const LEAN_IN_RATE := 4.4       # rad/s the asked-for lean moves (user: ~30% quicker than 3.4; was 5.0, 3.4, 2.0)
 ## Turn-in assist (user: "make the turning faster"): a yaw torque about the ground normal that
 ## brings the turn rate up to what the asked-for lean will hold (g tan(lean) / v), while the
@@ -259,7 +277,7 @@ const TURN_ASSIST_MAX := 140.0   # N m
 ## Ground-riding feel (reference clips): the asked-for turn rate follows the lean the bike has
 ## (TURN_ASSIST_LEAD of the way to the asked-for lean), the arms soak the nose bobbing on both
 ## wheels, the body stays up as the bike lays over, and the drawn bars turn less at speed.
-const TURN_ASSIST_LEAD := 0.7
+const TURN_ASSIST_LEAD := 1.0      # (was 0.7: the turn trailed the lean)
 const GROUND_PITCH_SOAK := 60.0      # N m per rad/s of world pitch rate (0 = off)
 const HIPS_STEER := 0.07              # m the hips slide out of the turn at full steer (visual)
 const HIPS_SIDE := 0.13               # m at full side weight (visual)
@@ -652,6 +670,7 @@ var is_crashed := false
 var steer := 0.0
 var lean := 0.0
 var lean_target := 0.0
+var _flick_work := 0.0     # J the leaning put in, not yet taken back out as drag
 var _lean_vel := 0.0       # rad/s the asked-for lean is moving at (eased)
 ## 0..1: how far into a "shlarp" (day2 videos): steer + body lean (arrows) into the turn at speed lays the
 ## bike past the tyres' grip (up to SLIDE_LEAN), the rear steps out and scrubs speed; let go and
@@ -696,7 +715,7 @@ var contact_skid := Vector2.ZERO
 var contact_position := [Vector3.ZERO, Vector3.ZERO]
 var contact_terrain := [false, false]   # each tyre is on the ground itself (RutField digs only there)
 const RUT_WALL := 0.35         # how much of a rut wall's slope across the tyre it pushes against (0.7
-                               # with the whole slope threw the bike over riding across a groove)
+							   # with the whole slope threw the bike over riding across a groove)
 const RUT_WALL_MAX := 0.6      # steepest wall slope that counts
 var contact_roughness := 0.0
 var landing_bottomed := false
@@ -1675,9 +1694,9 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			# (user: more nimble) rider body lean ~40% stiffer, damping scaled to match so it doesn't
 			# wobble; only riding on both wheels (in a wheelie / loop-out it would hold the bike up)
 			var nimble := 0.0 if legacy_turning else riding      # legacy: the old, softer body lean
-			var tq_cap := lerpf(760.0, 1000.0, nimble) + 2200.0 * pick
-			var tq := clampf((lerpf(1500.0, 2100.0, nimble) + 4000.0 * pick) * (lean_target - lean)
-					- (lerpf(380.0, 450.0, nimble) + 450.0 * pick) * lean_rate,
+			var tq_cap := lerpf(760.0, LEAN_TORQUE, nimble) + 2200.0 * pick
+			var tq := clampf((lerpf(1500.0, LEAN_STIFF, nimble) + 4000.0 * pick) * (lean_target - lean)
+					- (lerpf(380.0, 450.0, nimble) + 450.0 * pick) * (lean_rate - _lean_vel * LEAN_FOLLOW * nimble),
 					-tq_cap, tq_cap) * g
 			# hard guard: never lay it down far enough for the rider to touch (torso ~75 deg)
 			# (relative to the ground: on a berm wall the bike can lie much further over)
@@ -1697,6 +1716,14 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 				if standing > LAND_STANDUP_RATE:
 					tq += signf(lean) * clampf((standing - LAND_STANDUP_RATE) * 900.0, 0.0, 3200.0)
 			st.apply_torque(fwd * tq)
+			var flicking := nimble > 0.0 and slide < 0.05 and ctrl
+			if flicking:
+				# the arc the mass swings over needs pulling down by rate^2 * height: the legs do it
+				var arc := FLICK_SOAK * lean_rate * lean_rate * cos(lean) * FLICK_COM_H
+				var soak_f := -avg_normal * mass * clampf(arc, 0.0, FLICK_SOAK_MAX)
+				st.apply_central_force(soak_f)
+				_flick_work += FLICK_WORK_SHARE * (tq * lean_rate + soak_f.dot(lv)) * dt \
+					* smoothstep(FLICK_RATE, FLICK_RATE * 2.5, absf(lean_rate))
 			# turn-in assist: on both wheels, steering, not sliding
 			if not legacy_turning and TURN_ASSIST > 0.0 and riding > 0.0 and slide < 0.05 and spd > 2.0:
 				# (reference clips: the bike leans first, then turns) the turn the lean it has holds,
@@ -1705,6 +1732,12 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 				var have_yaw := av.dot(avg_normal)
 				var t_turn := clampf((want_yaw - have_yaw) * TURN_ASSIST_GAIN, -TURN_ASSIST_MAX, TURN_ASSIST_MAX)
 				st.apply_torque(avg_normal * t_turn * TURN_ASSIST * absf(steer_cmd) * f_spd)
+			_flick_work = maxf(_flick_work, 0.0)
+			if flicking and _flick_work > 0.0 and spd > 1.0:
+				var along := lv.slide(avg_normal)
+				var drag := minf(_flick_work * FLICK_BLEED / maxf(along.length(), 1.0), 400.0)
+				st.apply_central_force(-along.normalized() * drag)
+				_flick_work -= drag * along.length() * dt
 			# weight shift fore/aft (wheelies / manuals). No angle limit: leaning back drives the
 			# nose up at a rate, quick off the ground and slow near the balance point (combined
 			# mass over the rear axle, ~40°), so tapping / feathering can hold it there. Keep
@@ -2788,6 +2821,7 @@ func reset_to(xf: Transform3D, initial_velocity := Vector3.ZERO) -> void:
 	_omega = [0.0, 0.0]
 	lean_target = 0.0
 	_lean_vel = 0.0
+	_flick_work = 0.0
 	lean_normal = avg_normal
 	load_t = 0.0
 	_upside_t = 0.0
