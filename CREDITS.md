@@ -13,6 +13,13 @@
   (`tools/rebrand_v10.gd` / `.py`, 2026-12-13). The part makers' logos (fork, shock, tyres, brakes,
   stem, saddle, pedals, grips, chainguide) were painted out on 2026-12-16 (`tools/unbrand_textures.gd`).
 
+- **Downhill 27.5 and Freeride 29 bike models**: two OBJ models (a 27.5" downhill bike and a 29"
+  freeride bike), [CC0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain; no credit
+  required, listed for the record). Changes: converted with `tools/obj_bike_pieces.py` and
+  `tools/prep_bike.gd`, split into moving parts with a working rear linkage, simplified to
+  ~100-145k triangles, scaled to the game's rider, untextured and with no brand markings
+  (`assets/tues/tues.scn`, `assets/torque/torque.scn`).
+
 - **"Motocross Helmet (Final)"** by [Sharpsterman](https://sketchfab.com/Sharpsterman), from
   [Sketchfab](https://sketchfab.com/3d-models/motocross-helmet-final-b8487c414e6641eda2bb4c952d3772f7),
   licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

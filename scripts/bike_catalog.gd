@@ -94,7 +94,7 @@ const BIKES := [
 	# 91 mm of shock (the real one: 267 x 89, air), and its leverage, anti-squat and anti-rise are
 	# those pivots' too. 15.6 kg = the listed 15.2 with pedals.
 	{"id": "dh27", "tag": "dh27", "name": "Downhill 27.5", "desc": "200 mm race downhill bike: slack, long and planted, air shock that ramps up",
-		"scene": "res://assets/tues/tues.scn", "credit": "bikes/YT _Tues.obj (licence to confirm)",
+		"scene": "res://assets/tues/tues.scn", "credit": "Downhill 27.5 model (CC0; see CREDITS.md)",
 		"r": 0.362, "hub_rear": Vector3(0, 0, 0.63185), "hub_front": Vector3(0, 0, -0.63185),
 		"up": [0.110, 0.113], "down": 0.090, "hardtail": false, "model_space": true,
 		"swing_pivot": Vector3(0, 0.02947, 0.22261), "steer_pivot": Vector3(0, 0.6096, -0.2841),
@@ -121,7 +121,7 @@ const BIKES := [
 	# leverage (31 % progression, 170 mm from a 70 mm stroke), anti-squat and anti-rise are the
 	# published ones, not worked out from it. The shock you see moves further than the real one.
 	{"id": "fr29", "tag": "fr29", "name": "Freeride 29", "desc": "170 mm freeride bike: less travel, livelier, coil shock that stays even all the way",
-		"scene": "res://assets/torque/torque.scn", "credit": "bikes/Torque.obj (licence to confirm)",
+		"scene": "res://assets/torque/torque.scn", "credit": "Freeride 29 model (CC0; see CREDITS.md)",
 		"r": 0.372, "hub_rear": Vector3(0, 0, 0.6357), "hub_front": Vector3(0, 0, -0.6357),
 		"up": [0.093, 0.093], "down": 0.077, "hardtail": false, "model_space": true,
 		"swing_pivot": Vector3(0, -0.0273, 0.23695), "steer_pivot": Vector3(0, 0.6557, -0.2750),
