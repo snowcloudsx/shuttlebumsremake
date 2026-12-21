@@ -190,7 +190,6 @@ func _ready() -> void:
 			_tutorial_after_load = true      # (the first launch's question can be answered while it loads)
 		else:
 			tutorial.open(""))
-	bike.landed.connect(hud.show_landing)
 	hud.replay_requested.connect(_watch_replay)
 	hud.route_requested.connect(_switch_route)
 	hud.editor_requested.connect(_open_editor_from_pause)
@@ -254,6 +253,7 @@ func _ready() -> void:
 	replay.net = net
 	net.bike = bike
 	net.terrain = terrain
+	net.ruts = ruts
 	add_child(net)
 	# controller layer (on-screen keyboard, pointer, scroll follow, PlayStation names)
 	var pad := Pad.ensure(get_tree())
@@ -2330,12 +2330,13 @@ func _auto_drive(delta: float) -> void:
 		_next_scenario()
 
 
-## The street / dirt jumper rides, once on each bike ("model": 0 downhill, 1 dirt jumper; INFO):
-## manual, bunny hop, 1 m drop, 6-stair at 7 m/s, pop onto a 45 cm ledge, carve at ~25 km/h.
+## The street / dirt jumper rides, once on every bike in BikeCatalog ("model": its list
+## position; names end in its tag, b_manual_dh, b_manual_dj ...; INFO): manual, bunny hop,
+## 1 m drop, 6-stair at 7 m/s, pop onto a 45 cm ledge, carve at ~25 km/h.
 func _bike_tests(pedal: Callable) -> Array:
 	var out := []
-	for m in 2:
-		var tag: String = ["dh", "dj"][m]
+	for m in BikeCatalog.count():
+		var tag: String = BikeCatalog.at(m)["tag"]
 		out.append_array([
 			{"name": "b_manual_" + tag, "model": m, "dur": 9.0, "crash": null, "f": func(t: float) -> Dictionary:
 				var pg := rad_to_deg(asin(clampf(-bike.global_basis.z.y, -1, 1)))

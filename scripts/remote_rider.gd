@@ -41,7 +41,7 @@ static var _shadow_cache := {}    # rider body mesh -> its one-surface shadow st
 func build(_src: Bike, look: Dictionary, who: String) -> void:
 	rider_name = who
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF    # posed every frame from Net
-	_build_bike(int(look.get("bike_model", 0)))
+	_build_bike(BikeCatalog.index_for_look(look))
 	_tag = Label3D.new()
 	_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_tag.fixed_size = true
@@ -95,7 +95,7 @@ func _build_bike(i: int) -> void:
 ## Their outfit and paint changed (or first build). A new sleeves / helmet type rebuilds the rider.
 ## A different bike rebuilds the bike.
 func set_look(look: Dictionary) -> void:
-	_build_bike(int(look.get("bike_model", 0)))
+	_build_bike(BikeCatalog.index_for_look(look))
 	var st := GarageLook.geometry_style(look)
 	if _rider == null or st != _style:
 		var keep := _rider.global_transform if _rider else Transform3D()
@@ -115,6 +115,22 @@ func set_look(look: Dictionary) -> void:
 	var mats := _rider.own_mats
 	GarageLook.apply_rider_to(look, func(key: String) -> Material: return mats.get(key), false, _art)
 	Bike.paint_tree(_bike, look, _paint)
+	_paint_far_tyres(look)
+
+
+## The plain tyres drawn far away: in their sidewall colour (what shows from the side), else the tread's.
+func _paint_far_tyres(look: Dictionary) -> void:
+	var hex := BikeParts.colour(look, "sidewall")
+	if hex == "":
+		hex = BikeParts.colour(look, "tread")
+	var mat := _tyre
+	if hex != "":
+		mat = _tyre.duplicate() as StandardMaterial3D
+		mat.albedo_color = Color.html(hex)
+	for n in _bike.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		if mi.mesh is TorusMesh and mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+			mi.material_override = mat
 
 
 ## Their artwork arrived or changed: {layer: ImageTexture} (missing layer = none).
@@ -140,6 +156,7 @@ func pose(fr: Array, eye: Vector3) -> void:
 		return
 	for k in mini(_parts.size(), (fr[2] as Array).size()):
 		_parts[k].transform = fr[2][k]
+	BikeLinkage.follow(_bike)
 	var sk := _rider.skeleton
 	for k in mini(sk.get_bone_count(), (fr[3] as Array).size()):
 		sk.set_bone_pose(k, fr[3][k])
@@ -206,7 +223,9 @@ func _finish(root: Node) -> void:
 func _merge_bike() -> void:
 	if _plain == null:
 		_plain = StandardMaterial3D.new()
+		_plain.resource_name = "M_Plain"
 		_plain.vertex_color_use_as_albedo = true
+		_plain.vertex_color_is_srgb = true        # (without it dark parts come out grey)
 		_plain.roughness = 0.85
 		_tyre = StandardMaterial3D.new()
 		_tyre.albedo_color = Color(0.05, 0.05, 0.05)
@@ -218,6 +237,7 @@ func _merge_bike() -> void:
 		_hub.roughness = 0.7
 	var groups: Array[Node3D] = [_bike]
 	groups.append_array(_parts)
+	groups.append_array(BikeLinkage.nodes(_bike))
 	var meshes := _bike.find_children("*", "MeshInstance3D", true, false)
 	# merging walks every vertex in GDScript (~0.5 s): done once per bike model, then shared (the
 	# paint goes on per-rider override materials, so the meshes themselves are the same for all)
@@ -273,7 +293,7 @@ func _merge_meshes(groups: Array[Node3D], meshes: Array[Node]) -> Dictionary:
 		var owner_group := _bike
 		var walk: Node = mi
 		while walk != null and walk != _bike:
-			if walk in _parts:
+			if walk in groups:
 				owner_group = walk
 				break
 			walk = walk.get_parent()
@@ -295,13 +315,16 @@ func _merge_meshes(groups: Array[Node3D], meshes: Array[Node]) -> Dictionary:
 			var key: Variant = m
 			var sm := m as StandardMaterial3D
 			if sm and sm.albedo_texture == null and sm.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED \
-					and not Bike.PAINTABLE.has(sm.resource_name):
+					and not BikeCatalog.paintable().has(sm.resource_name):
 				key = _plain
 				tint = sm.albedo_color
 			if not buckets[owner_group].has(key):
 				buckets[owner_group][key] = [PackedVector3Array(), PackedVector3Array(), PackedFloat32Array(),
-					PackedVector2Array(), PackedInt32Array(), PackedColorArray()]
+					PackedVector2Array(), PackedInt32Array(), PackedColorArray(), {}]
 			var bk: Array = buckets[owner_group][key]
+			var part := BikeParts.of(mi.mesh, si)      # (in the vertex colour's alpha: garage_paint.gdshader)
+			tint.a = part / 255.0
+			bk[6][part] = true
 			var nrm: Variant = arr[Mesh.ARRAY_NORMAL]
 			var tan: Variant = arr[Mesh.ARRAY_TANGENT]
 			var uv: Variant = arr[Mesh.ARRAY_TEX_UV]
@@ -319,7 +342,9 @@ func _merge_meshes(groups: Array[Node3D], meshes: Array[Node]) -> Dictionary:
 					bk[2].append_array([1.0, 0.0, 0.0, 1.0])
 				bk[3].append(uv[k] if has_uv else Vector2.ZERO)
 				bk[5].append(tint)
-			var idx: Variant = Race.GhostRider._lod_indices(mi.mesh, si, arr[Mesh.ARRAY_INDEX])
+			var idx: Variant = arr[Mesh.ARRAY_INDEX]
+			if part != BikeParts.number("grips"):      # (thinned out, the bar shows through them)
+				idx = Race.GhostRider._lod_indices(mi.mesh, si, idx)
 			if idx is PackedInt32Array and (idx as PackedInt32Array).size() > 0:
 				for x: int in idx:
 					bk[4].append(base + x)
@@ -332,6 +357,7 @@ func _merge_meshes(groups: Array[Node3D], meshes: Array[Node]) -> Dictionary:
 		if mats.is_empty():
 			continue
 		var mesh := ArrayMesh.new()
+		var parts_in := []
 		for m: Variant in mats:
 			var bk: Array = mats[m]
 			var arrays := []
@@ -341,10 +367,11 @@ func _merge_meshes(groups: Array[Node3D], meshes: Array[Node]) -> Dictionary:
 			arrays[Mesh.ARRAY_TANGENT] = bk[2]
 			arrays[Mesh.ARRAY_TEX_UV] = bk[3]
 			arrays[Mesh.ARRAY_INDEX] = bk[4]
-			if m == _plain:
-				arrays[Mesh.ARRAY_COLOR] = bk[5]
+			arrays[Mesh.ARRAY_COLOR] = bk[5]
+			parts_in.append((bk[6] as Dictionary).keys())
 			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 			mesh.surface_set_material(mesh.get_surface_count() - 1, m)
+		mesh.set_meta("parts_in", parts_in)         # per surface, for Bike.paint_tree
 		var all := PackedVector3Array()
 		var all_idx := PackedInt32Array()
 		for m: Variant in mats:

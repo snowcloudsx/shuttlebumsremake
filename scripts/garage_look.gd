@@ -63,7 +63,14 @@ const DEFAULT := {
 	"bike_kit": 0, "frame_on": false, "frame": "#d52a1e", "accent_on": false, "accent": "#151618",
 	"decal_on": false, "decal": "#f2f2ef", "fork_on": false, "fork": "#f06a1d", "finish": 0,
 	"hub": 0,
-	"bike_model": 0,            # BIKE_MODELS: 0 the V10 downhill bike, 1 the dirt jumper
+	# part colours (Garage > Bike > Part colours; BikeParts.LIST): "" = stock
+	"p_grips": "", "p_bar": "", "p_stem": "", "p_levers": "", "p_cables": "", "p_saddle": "",
+	"p_seatpost": "", "p_tread": "", "p_sidewall": "", "p_rim": "", "p_spokes": "", "p_hub": "",
+	"p_rotor": "", "p_caliper": "", "p_cranks": "", "p_chainring": "", "p_chain": "", "p_cassette": "",
+	"p_mech": "", "p_pedals": "", "p_lowers": "", "p_crown": "", "p_stanchion": "", "p_spring": "",
+	"p_shock": "",
+	"bike_model": 0,            # BikeCatalog list position (older games read only this)
+	"bike": "v10",              # BikeCatalog id: which bike, whatever the list order (wins over bike_model)
 	# suspension tuning, % of stock (Garage > Bike > Suspension); not part of paint kits
 	"fork_spring": 100, "fork_comp": 100, "fork_reb": 100, "fork_bottom": 100,
 	"shock_spring": 100, "shock_comp": 100, "shock_reb": 100, "shock_bottom": 100,
@@ -179,10 +186,20 @@ const BIKE_KITS := [
 const RIDER_KEYS := ["name", "top_style", "top_pattern", "top_a", "top_b", "top_c", "bottom_pattern", "bottom_a",
 	"bottom_b", "bottom_c", "bottom_style", "armor", "armor_a", "armor_b", "gloves", "shoes", "soles", "helmet", "helmet_a", "helmet_b", "lens", "goggle",
 	"beanie_a", "beanie_b", "beanie_pattern", "beanie_cuff", "top_fit", "bottom_fit", "skin", "hair", "hair_style", "fh_shell_on", "fh_shell", "fh_accent_on", "fh_accent", "fh_clean", "fh_stickers", "fh_finish"]
-const BIKE_KEYS := ["frame_on", "frame", "accent_on", "accent", "decal_on", "decal", "fork_on", "fork", "finish", "hub", "bike_model"]
-## Garage > Bike > Bike. The model and handling come from bike.gd (set_model), which reads
-## look["bike_model"]; older clients ignore the key and show a V10.
-const BIKE_MODELS := ["Downhill", "Dirt jumper"]
+const BIKE_KEYS := ["frame_on", "frame", "accent_on", "accent", "decal_on", "decal", "fork_on", "fork", "finish", "hub", "bike_model", "bike",
+	"p_grips", "p_bar", "p_stem", "p_levers", "p_cables", "p_saddle", "p_seatpost", "p_tread", "p_sidewall",
+	"p_rim", "p_spokes", "p_hub", "p_rotor", "p_caliper", "p_cranks", "p_chainring", "p_chain", "p_cassette",
+	"p_mech", "p_pedals", "p_lowers", "p_crown", "p_stanchion", "p_spring", "p_shock"]
+## Garage > Bike > Bike: the bikes are BikeCatalog's (names(), index_for_look()). bike.gd
+## (set_model) rides the one look["bike"] names; older clients read only look["bike_model"]
+## (the list position) and show a V10 for one they don't have.
+
+
+## Pick a bike for a look: keeps the id and the list position in step.
+static func set_bike(look: Dictionary, i: int) -> void:
+	i = clampi(i, 0, BikeCatalog.count() - 1)
+	look["bike_model"] = i
+	look["bike"] = BikeCatalog.id_of(i)
 
 ## Artwork sent to other riders: WebP, small enough for one multiplayer message.
 const ART_NET_MAX := 60000          # base64 characters (the server takes 64 KB frames)
@@ -203,6 +220,8 @@ static func get_look() -> Dictionary:
 				current[k] = cf.get_value("look", k, DEFAULT[k])
 		if int(current["helmet"]) == 1:
 			current["helmet"] = 0
+		# the bike: by id when saved with one (the list may have grown since), else by position
+		set_bike(current, BikeCatalog.index_for_look(current) if cf.has_section_key("look", "bike") else int(current["bike_model"]))
 		for layer: String in ART:
 			var img := Image.load_from_file(ART[layer]["path"]) if FileAccess.file_exists(ART[layer]["path"]) else null
 			set_art(layer, img)
@@ -321,7 +340,7 @@ static func _take(look: Dictionary, src: Dictionary, keys: Array) -> void:
 			look[k] = v
 		elif DEFAULT[k] is int and (v is int or v is float):
 			look[k] = int(v)
-		elif DEFAULT[k] is String and v is String and (k == "name" or Color.html_is_valid(v)):
+		elif DEFAULT[k] is String and v is String and (k == "name" or DEFAULT[k] == "" and v == "" or Color.html_is_valid(v)):
 			look[k] = (v as String).left(40)
 
 
@@ -390,6 +409,8 @@ static func use_kit(look: Dictionary, index: int) -> void:
 
 static func use_bike_kit(look: Dictionary, index: int) -> void:
 	look["bike_kit"] = index
+	for k: String in BikeParts.keys():
+		look[k] = ""          # (a stock paint is the whole bike)
 	for k: String in BIKE_KITS[index][1]:
 		look[k] = BIKE_KITS[index][1][k]
 
@@ -427,7 +448,7 @@ static func apply_rider_to(look: Dictionary, mat: Callable, with_art: bool, othe
 		if not look.has(k) or typeof(look[k]) != typeof(DEFAULT[k]) and not (DEFAULT[k] is int and look[k] is float):
 			look = look.duplicate()
 			look[k] = DEFAULT[k]
-		elif DEFAULT[k] is String and k != "name" and not Color.html_is_valid(str(look[k])):
+		elif DEFAULT[k] is String and k not in ["name", "bike"] and not k.begins_with("p_") and not Color.html_is_valid(str(look[k])):
 			look = look.duplicate()
 			look[k] = DEFAULT[k]
 	var want := {"top_style": int(look["top_style"]), "helmet": int(look["helmet"])}
@@ -493,7 +514,7 @@ static func apply_rider_to(look: Dictionary, mat: Callable, with_art: bool, othe
 
 static func apply_bike(bike: Node, look: Dictionary) -> void:
 	if bike and bike.has_method("set_model"):
-		bike.set_model(clampi(int(look.get("bike_model", 0)), 0, BIKE_MODELS.size() - 1))
+		bike.set_model(BikeCatalog.index_for_look(look))
 	if bike and bike.has_method("apply_paint"):
 		bike.apply_paint(look)
 	if bike and bike.has_method("apply_suspension"):

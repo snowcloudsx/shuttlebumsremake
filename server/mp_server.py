@@ -18,6 +18,9 @@ Protocol (one WebSocket per rider):
     {"t":"look","look"}                                       outfit / paint changed
     {"t":"art","layer","h","d"}    outfit artwork (shirt/pants/helmet/beanie), base64 WebP <= 62000 chars;
                                    the look names each layer by hash ("art_<layer>": h or "")
+    {"t":"rut","c":[[kx,kz,b64],...]}  ruts this rider dug (riding rooms only, <= RUT_BATCH chunks):
+                                   b64 = base64 gzip of 32x32 cell bytes + a 32x32 mask
+                                   (1 = set, 2 = set if the deeper rut, 0 = leave)
   client -> server, binary: one pose packet (<= 1500 bytes, <= 25 a second)
   server -> client, text JSON:
     {"t":"welcome","you","room","map_name","players":[{"slot","name","look"}]}
@@ -26,7 +29,13 @@ Protocol (one WebSocket per rider):
     {"t":"art","slot","layer","h","d"}   relayed live, and stored ones sent to a newcomer, once
                                          nsfw_check.py passes it (nudity: dropped, and the sender
                                          gets a chat line from "Server")
+    {"t":"rut","c":[[kx,kz,b64],...]}    ruts: b64 = base64 gzip of the chunk's 32x32 cell bytes as
+                                         the server has them. Every stored chunk of the map goes
+                                         to a rider as they join; changes go to all riders of the map
   server -> client, binary: u8 sender slot + the sender's pose packet
+
+Ruts are kept per map key in memory (not on disk): every rider on a map digs the same ground,
+and the ruts stay until the server restarts (RUT_KEYS maps, RUT_CHUNKS chunks a map).
 
 Trains (riding rooms only): a party inside a room that starts runs together. The leader picks
 the start; the riders spawn there one after another (leader first, then join order, "gap"
@@ -68,11 +77,13 @@ connected, for the friends list.
 import argparse
 import asyncio
 import base64
+import gzip
 import hashlib
 import json
 import re
 import sqlite3
 import struct
+import zlib
 import time
 
 import nsfw_check
@@ -94,10 +105,17 @@ TRAIN_GAP = (0.5, 5.0)
 ART_HASH_RE = re.compile(r"[0-9a-f]{1,32}")
 MAP_KEY_RE = re.compile(r"(map-\d{1,9}@v\d{1,6}|sig-[0-9a-f]{16}|build-[A-Z0-9]{6})")
 BUILD_RELAY = ("cells", "data", "snap")
+RUT_CELLS = 32 * 32
+RUT_BATCH = 32            # chunks a message
+RUT_RATE = (12.0, 8.0)    # token bucket: burst, messages a second
+RUT_CHUNKS = 20000        # chunks kept per map (1 KB each)
+RUT_KEYS = 40             # maps kept; the one ridden longest ago goes first
+RUT_RANGE = 1 << 20       # |chunk coordinate| bound
 
 _db: sqlite3.Connection
 _rooms: dict = {}         # map key -> list of Room
 _by_user: dict = {}       # user id -> Client
+_ruts: dict = {}          # map key -> {"chunks": {(kx, kz): bytearray}, "used": monotonic time}
 _next_train = 1
 _next_room = 1
 
@@ -167,6 +185,8 @@ class Client:
         self.closed = False
         self.train = None
         self.invite = 0                   # train id this rider was last invited to
+        self.rut_tokens = RUT_RATE[0]
+        self.rut_refill = time.monotonic()
 
     # ---------------------------------------------------------------- sending
     def send_frame(self, opcode: int, payload: bytes, droppable=False) -> None:
@@ -473,6 +493,7 @@ def hello(c: Client, msg: dict) -> bool:
             o.send_json({"t": "join", "slot": c.slot, "name": c.name, "look": c.look})
             for layer, a in o.art.items():       # their outfit artwork, for the newcomer
                 c.send_json({"t": "art", "slot": s, "layer": layer, "h": a["h"], "d": a["d"]})
+    send_ruts(c, key)
     return True
 
 
@@ -496,6 +517,8 @@ def on_text(c: Client, msg: dict) -> None:
         on_train(c, msg)
     elif t == "art" and not c.room.build:
         on_art(c, msg)
+    elif t == "rut" and not c.room.build:
+        on_rut(c, msg)
     elif c.room.build:
         on_build(c, t, msg)
 
@@ -713,6 +736,104 @@ async def _art_checked(c: Client, layer: str, h: str, d: str) -> None:
     for o in c.room.players.values():
         if o is not c:
             o.send_json(out)
+
+
+# -------------------------------------------------------------------- ruts
+
+def _rut_entry(k, chunk) -> list:
+    return [k[0], k[1], base64.b64encode(gzip.compress(bytes(chunk), 6)).decode()]
+
+
+def send_ruts(c: Client, key: str) -> None:
+    """Every rut stored for this map, to a rider who just joined it."""
+    store = _ruts.get(key)
+    if not store:
+        return
+    store["used"] = time.monotonic()
+    batch = []
+    for k, chunk in store["chunks"].items():
+        batch.append(_rut_entry(k, chunk))
+        if len(batch) >= RUT_BATCH:
+            c.send_json({"t": "rut", "c": batch})
+            batch = []
+    if batch:
+        c.send_json({"t": "rut", "c": batch})
+
+
+def _rut_store(key: str):
+    store = _ruts.get(key)
+    if store is None:
+        if len(_ruts) >= RUT_KEYS:
+            oldest = min(_ruts, key=lambda k: _ruts[k]["used"])
+            del _ruts[oldest]
+        store = _ruts[key] = {"chunks": {}, "used": 0.0}
+    store["used"] = time.monotonic()
+    return store
+
+
+def on_rut(c: Client, msg: dict) -> None:
+    """Ruts a rider dug: merge them into the map's store, pass the merged chunks to the map's
+    other riders (and back to the sender where the store had something it didn't)."""
+    now = time.monotonic()
+    c.rut_tokens = min(RUT_RATE[0], c.rut_tokens + (now - c.rut_refill) * RUT_RATE[1])
+    c.rut_refill = now
+    lst = msg.get("c")
+    if c.rut_tokens < 1.0 or not isinstance(lst, list) or len(lst) > RUT_BATCH:
+        return
+    c.rut_tokens -= 1.0
+    store = _rut_store(c.room.key)
+    chunks = store["chunks"]
+    out, back = [], []
+    for e in lst:
+        if not isinstance(e, list) or len(e) < 3 or not isinstance(e[0], int) \
+                or not isinstance(e[1], int) or not isinstance(e[2], str) \
+                or abs(e[0]) > RUT_RANGE or abs(e[1]) > RUT_RANGE or len(e[2]) > 8000:
+            continue
+        try:
+            d = zlib_inflate(base64.b64decode(e[2], validate=True), 2 * RUT_CELLS + 1)
+        except (ValueError, TypeError, OSError, EOFError):
+            continue
+        if len(d) != 2 * RUT_CELLS:
+            continue
+        k = (e[0], e[1])
+        chunk = chunks.get(k)
+        if chunk is None:
+            if len(chunks) >= RUT_CHUNKS:
+                continue
+            chunk = bytearray(b"\x80" * RUT_CELLS)
+        theirs_all = True
+        changed = False
+        for j in range(RUT_CELLS):
+            m = d[RUT_CELLS + j]
+            v = d[j]
+            if m == 1 or (m == 2 and abs(v - 128) > abs(chunk[j] - 128)):
+                if chunk[j] != v:
+                    chunk[j] = v
+                    changed = True
+            elif chunk[j] != v:
+                theirs_all = False      # the sender doesn't have what's stored here
+        if not changed and theirs_all:
+            continue
+        chunks[k] = chunk
+        entry = _rut_entry(k, chunk)
+        if changed:
+            out.append(entry)
+        if not theirs_all:
+            back.append(entry)
+    if back:
+        c.send_json({"t": "rut", "c": back})
+    if out:
+        o_msg = {"t": "rut", "c": out}
+        for room in _rooms.get(c.room.key, []):
+            for o in room.players.values():
+                if o is not c:
+                    o.send_json(o_msg)
+
+
+def zlib_inflate(data: bytes, limit: int) -> bytes:
+    """gzip data, inflated to at most `limit` bytes (no zip bombs)."""
+    z = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    return z.decompress(data, limit)
 
 
 def on_build(c: Client, t, msg: dict) -> None:

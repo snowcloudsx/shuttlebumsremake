@@ -10,12 +10,16 @@ extends Node
 ##
 ## Online while: signed in, riding (not in the menus, Workshop, Garage or a replay), and the
 ## "Ride online" setting is on. Rooms are per map (Race.map_identity), up to 8 riders each.
+## Ruts (RutField) are shared per map: the ones we dig go up in chunks, the server keeps every
+## rider's for as long as it runs and sends them to whoever rides that map.
 
 signal changed                                    # state, riders or map changed
 signal chat_received(who: String, text: String)
 signal train_msg(msg: Dictionary)                  # trains (TrainRun): train / train_go / train_invite / train_note
 
 const SEND_HZ := 15.0
+const RUT_SECS := 0.5             # dug ruts sent this often (sooner while there's a backlog)
+const RUT_BATCH := 16             # chunks a message (worst case ~45 KB, under the relay's 64 KB frame)
 const STALE_MS := 6000.0          # nothing from a rider this long: hide them
 const VERSION := 1
 
@@ -26,6 +30,7 @@ static var pending_join := ""
 
 var bike: Bike
 var terrain: Terrain
+var ruts: RutField                # shared with the room (main sets it)
 var want := false                 # main: the player is riding
 var enabled := true               # setting: Ride online
 var show_riders := true           # setting: Show other riders
@@ -42,6 +47,7 @@ var players := {}                 # slot -> {name, look, rider: RemoteRider, buf
 var _ws: WebSocketPeer
 var _parts: Array[Node3D] = []
 var _send_t := 0.0
+var _rut_t := 0.0
 var _seq := 0
 var _retry_at := 0.0
 var _retry := 2.0
@@ -173,6 +179,7 @@ func _process(delta: float) -> void:
 			if _send_t < 0.0:
 				_send_t = 0.0
 			_send_pose()
+		_send_ruts(delta)
 		_draw_riders()
 
 
@@ -272,6 +279,8 @@ func _on_json(text: String) -> void:
 				_add(int(p.get("slot", 0)), str(p.get("name", "")), p.get("look", {}))
 			_art_sent = {}
 			_send_art()
+			if _ruts_on():
+				ruts.send_all()        # ruts dug before (offline, or under the map's last key)
 			changed.emit()
 		"join":
 			_add(int(msg.get("slot", 0)), str(msg.get("name", "")), msg.get("look", {}))
@@ -302,6 +311,9 @@ func _on_json(text: String) -> void:
 			_refresh_art(slot)
 		"chat":
 			chat_received.emit(str(msg.get("name", "")), str(msg.get("text", "")))
+		"rut":
+			if _ruts_on() and msg.get("c") is Array:
+				ruts.apply_remote(msg.c)
 		"train", "train_go", "train_invite", "train_note", "train_weather":
 			train_msg.emit(msg)
 		"error":
@@ -329,6 +341,24 @@ func _drop(slot: int) -> void:
 	if r != null and is_instance_valid(r):
 		(r as Node).queue_free()
 	players.erase(slot)
+
+
+# ------------------------------------------------------------------ ruts
+
+func _ruts_on() -> bool:
+	return ruts != null and is_instance_valid(ruts) and place.is_empty()
+
+
+func _send_ruts(delta: float) -> void:
+	_rut_t -= delta
+	if _rut_t > 0.0 or not _ruts_on():
+		return
+	_rut_t = RUT_SECS
+	var c := ruts.take_unsent(RUT_BATCH)
+	if not c.is_empty():
+		_send_json({"t": "rut", "c": c})
+		if ruts.has_unsent():
+			_rut_t = 0.15
 
 
 # ------------------------------------------------------------------ poses

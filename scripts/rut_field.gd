@@ -11,11 +11,14 @@ extends Node
 ## - A skid or a hard carve digs deeper and wider and pushes the soil up into lips at the sides
 ##   (the outside of a carve most).
 ## - Wet ground gives deeper ruts. On snow WeatherField packs its own ruts, so nothing is dug here.
-## - The ground slowly settles back flat: a deep rut lasts a few minutes.
+## - Ruts stay: the ground doesn't settle back. Every rut dug on the map is kept (in CHUNK x CHUNK
+##   cell chunks, _world) for as long as this ride lasts, and online the multiplayer server keeps
+##   each map's ruts for as long as it runs: Net sends the chunks we dig (take_unsent) and passes
+##   the server's on (apply_remote), so every rider on the map rides the same ruts.
 ##
 ## Cells hold bytes (128 = flat, 0.625 mm a step, -8 .. +8 cm) so the texture uploads without a
 ## per-cell loop. The grid wraps (a cell is the world position mod the grid), so as the rider
-## moves only the strip of cells the window moves onto is cleared, as in WeatherField.
+## moves only the strip of cells the window moves onto is refilled (from _world).
 
 const CELL := 0.075
 const SCALE := 0.08 / 128.0       # metres per byte step
@@ -25,7 +28,9 @@ const SKID_DIG := 0.018           # m a full skid / hard carve digs per pass
 const SKID_CAP := 0.055
 const LIP := 0.012                # m of soil pushed up beside a skid / carve
 const LIP_CAP := 0.03
-const SETTLE_ROWS := 3            # rows settled back one step a frame (~4 s a full pass at 60 fps)
+const CHUNK := 32                 # cells a side of one stored / sent chunk (2.4 m)
+const CHUNK_CELLS := CHUNK * CHUNK
+const APPLY_PER_FRAME := 24       # chunks from the server merged in a frame (a join brings many)
 ## The wheels feel the ground as it was before your own tyres touched it in the last FRESH_TICKS
 ## (physics ticks): the groove a tyre is cutting right now, sampled on this grid, would jitter
 ## its walls under a steering wheel. Every older rut and skid mark is felt.
@@ -43,10 +48,14 @@ var _img: Image
 var _tex: ImageTexture
 var _dirty := false
 var _upload := 0.0
-var _settle_row := 0
-var _any := false                 # anything dug since the last full settle pass found it all flat
-var _flat_rows := 0
 var _last := [Vector3.INF, Vector3.INF]
+## Every rut on the map: chunk (world cell / CHUNK) -> CHUNK_CELLS bytes, row-major
+var _world := {}
+## Cells we dug that the server hasn't had yet: chunk -> CHUNK_CELLS bytes (1 = ours, send it)
+var _unsent := {}
+## Chunks we had before going online, to hand to the server (merged: the deeper rut wins)
+var _queued := {}
+var _inbox: Array = []            # [chunk, CHUNK_CELLS bytes] from the server, not merged yet
 
 
 func _init(b: Bike = null) -> void:
@@ -87,8 +96,11 @@ func clear() -> void:
 	_h.fill(128)
 	_t.fill(-1000000)
 	_dirty = true
-	_any = false
 	_last = [Vector3.INF, Vector3.INF]
+	_world.clear()
+	_unsent.clear()
+	_queued.clear()
+	_inbox.clear()
 
 
 ## For tests: cut old ruts ahead of a start point (fwd: the way the bike will ride): grooves
@@ -198,7 +210,11 @@ func _physics_process(_delta: float) -> void:
 
 
 func _process(delta: float) -> void:
-	_settle()
+	var n := mini(_inbox.size(), APPLY_PER_FRAME)
+	for j in n:
+		_apply(_inbox[j][0], _inbox[j][1])
+	if n > 0:
+		_inbox = _inbox.slice(n)
 	_upload -= delta
 	if _dirty and _upload <= 0.0:
 		_upload = 1.0 / 15.0
@@ -230,6 +246,7 @@ func _dig(a: Vector3, b: Vector3, soft: float, hard: float, side: Vector3, lean_
 	var cz1 := mini(floori(hi.y / CELL), _origin.y + _n - 1)
 	var a2 := Vector2(a.x, a.z)
 	var now := Engine.get_physics_frames()
+	var changed := false
 	for cz in range(cz0, cz1 + 1):
 		var row := posmod(cz, _n) * _n
 		for cx in range(cx0, cx1 + 1):
@@ -264,29 +281,159 @@ func _dig(a: Vector3, b: Vector3, soft: float, hard: float, side: Vector3, lean_
 				_t[i] = now
 				_h[i] = nb
 				_dirty = true
-				_any = true
-
-
-## The ground slowly settles back flat: a few rows a frame each move one step toward flat.
-func _settle() -> void:
-	if not _any:
-		return
-	var changed := false
-	for r in SETTLE_ROWS:
-		var row := ((_settle_row + r) % _n) * _n
-		for x in _n:
-			var v := _h[row + x]
-			if v != 128:
-				_h[row + x] = v + 1 if v < 128 else v - 1
 				changed = true
-	_settle_row = (_settle_row + SETTLE_ROWS) % _n
 	if changed:
-		_dirty = true
-		_flat_rows = 0
-	else:
-		_flat_rows += SETTLE_ROWS
-		if _flat_rows >= _n:
-			_any = false             # a whole pass found nothing: stop until the next dig
+		_store_rect(cx0, cz0, cx1, cz1)
+
+
+# ------------------------------------------------------------------ the whole map's ruts
+
+static func _blank() -> PackedByteArray:
+	var c := PackedByteArray()
+	c.resize(CHUNK_CELLS)
+	c.fill(128)
+	return c
+
+
+## Copy the window's cells in [cx0, cx1] x [cz0, cz1] (world cells, inside the window) into the
+## chunks, marking the ones that changed for the server.
+func _store_rect(cx0: int, cz0: int, cx1: int, cz1: int) -> void:
+	for kz in range(floori(float(cz0) / CHUNK), floori(float(cz1) / CHUNK) + 1):
+		for kx in range(floori(float(cx0) / CHUNK), floori(float(cx1) / CHUNK) + 1):
+			var k := Vector2i(kx, kz)
+			var c: PackedByteArray = _world.get(k, PackedByteArray())
+			if c.is_empty():
+				c = _blank()
+			var m: PackedByteArray = _unsent.get(k, PackedByteArray())
+			if m.is_empty():
+				m = PackedByteArray()
+				m.resize(CHUNK_CELLS)
+			var any := false
+			for cz in range(maxi(cz0, kz * CHUNK), mini(cz1, kz * CHUNK + CHUNK - 1) + 1):
+				var row := posmod(cz, _n) * _n
+				var crow := (cz - kz * CHUNK) * CHUNK
+				for cx in range(maxi(cx0, kx * CHUNK), mini(cx1, kx * CHUNK + CHUNK - 1) + 1):
+					var v := _h[row + posmod(cx, _n)]
+					var j := crow + cx - kx * CHUNK
+					if c[j] != v:
+						c[j] = v
+						m[j] = 1
+						any = true
+			if any:
+				_world[k] = c
+				_unsent[k] = m
+
+
+## Fill the window's cells in [x0, x1) x [z0, z1) (world cells) from the chunks.
+func _load_rect(x0: int, z0: int, x1: int, z1: int) -> void:
+	if x1 <= x0 or z1 <= z0:
+		return
+	for cz in range(z0, z1):
+		var row := posmod(cz, _n) * _n
+		for cx in range(x0, x1):
+			_h[row + posmod(cx, _n)] = 128
+			_t[row + posmod(cx, _n)] = -1000000
+	if _world.is_empty():
+		return
+	for kz in range(floori(float(z0) / CHUNK), floori(float(z1 - 1) / CHUNK) + 1):
+		for kx in range(floori(float(x0) / CHUNK), floori(float(x1 - 1) / CHUNK) + 1):
+			var c: PackedByteArray = _world.get(Vector2i(kx, kz), PackedByteArray())
+			if not c.is_empty():
+				_copy_in(kx, kz, c, x0, z0, x1, z1)
+
+
+## Put chunk (kx, kz)'s cells that fall in [x0, x1) x [z0, z1) into the window.
+func _copy_in(kx: int, kz: int, c: PackedByteArray, x0: int, z0: int, x1: int, z1: int) -> void:
+	for cz in range(maxi(z0, kz * CHUNK), mini(z1, kz * CHUNK + CHUNK)):
+		var row := posmod(cz, _n) * _n
+		var crow := (cz - kz * CHUNK) * CHUNK
+		for cx in range(maxi(x0, kx * CHUNK), mini(x1, kx * CHUNK + CHUNK)):
+			var i := row + posmod(cx, _n)
+			var v := c[crow + cx - kx * CHUNK]
+			if _h[i] != v:
+				_h[i] = v
+				_dirty = true
+
+
+## Merge one chunk from the server: it wins, except on cells we dug that it hasn't had yet;
+## a chunk we're still to hand over (_queued) keeps whichever rut is deeper.
+func _apply(k: Vector2i, data: PackedByteArray) -> void:
+	var c: PackedByteArray = _world.get(k, PackedByteArray())
+	var m: PackedByteArray = _unsent.get(k, PackedByteArray())
+	if _queued.has(k) and not c.is_empty():
+		for j in CHUNK_CELLS:
+			if m.is_empty() or m[j] == 0:
+				if absi(data[j] - 128) > absi(c[j] - 128):
+					c[j] = data[j]
+		data = c
+	elif not m.is_empty() and not c.is_empty():
+		for j in CHUNK_CELLS:
+			if m[j] == 0:
+				c[j] = data[j]
+		data = c
+	_world[k] = data
+	_copy_in(k.x, k.y, data, _origin.x, _origin.y, _origin.x + _n, _origin.y + _n)
+
+
+## Net: chunks from the server, [[kx, kz, base64 of gzip(CHUNK_CELLS bytes)], ...].
+func apply_remote(list: Array) -> void:
+	for e: Variant in list:
+		if e is not Array or (e as Array).size() < 3:
+			continue
+		var raw := Marshalls.base64_to_raw(str(e[2]))
+		if raw.is_empty():
+			continue
+		var data := raw.decompress(CHUNK_CELLS, FileAccess.COMPRESSION_GZIP)
+		if data.size() == CHUNK_CELLS:
+			_inbox.append([Vector2i(int(e[0]), int(e[1])), data])
+
+
+## Net: we just joined a map's room. Hand it every rut we have (the server keeps the deeper
+## one where both have one).
+func send_all() -> void:
+	for k: Vector2i in _world:
+		_queued[k] = true
+
+
+## Net: up to max_n chunks for the server, [[kx, kz, base64 of gzip(chunk + mask)], ...]. The
+## mask's byte per cell: 1 = set it to ours, 2 = ours if it's the deeper rut, 0 = leave it.
+func take_unsent(max_n: int) -> Array:
+	var out := []
+	for k: Vector2i in _unsent.keys():
+		if out.size() >= max_n:
+			return out
+		var m: PackedByteArray = _unsent[k]
+		_unsent.erase(k)
+		if _queued.has(k):
+			_queued.erase(k)
+			m = _merge_mask(_world[k], m)
+		out.append(_packet(k, m))
+	for k: Vector2i in _queued.keys():
+		if out.size() >= max_n:
+			return out
+		_queued.erase(k)
+		var none := PackedByteArray()
+		none.resize(CHUNK_CELLS)
+		var m := _merge_mask(_world[k], none)
+		if m.has(2):
+			out.append(_packet(k, m))
+	return out
+
+
+func has_unsent() -> bool:
+	return not _unsent.is_empty() or not _queued.is_empty()
+
+
+static func _merge_mask(c: PackedByteArray, m: PackedByteArray) -> PackedByteArray:
+	for j in CHUNK_CELLS:
+		if m[j] == 0 and c[j] != 128:
+			m[j] = 2
+	return m
+
+
+func _packet(k: Vector2i, m: PackedByteArray) -> Array:
+	var buf: PackedByteArray = _world[k] + m
+	return [k.x, k.y, Marshalls.raw_to_base64(buf.compress(FileAccess.COMPRESSION_GZIP))]
 
 
 ## Keep the rider in the middle of the window: when it moves, clear the cells it moved onto.
@@ -296,24 +443,15 @@ func _follow(at: Vector3) -> void:
 	if absi(d.x) < 16 and absi(d.y) < 16:
 		return
 	if absi(d.x) >= _n or absi(d.y) >= _n:
-		_h.fill(128)
-		_t.fill(-1000000)
+		_load_rect(want.x, want.y, want.x + _n, want.y + _n)
 	else:
 		if d.x != 0:
 			var x0 := _origin.x + _n if d.x > 0 else want.x
 			var x1 := want.x + _n if d.x > 0 else _origin.x
-			for cx in range(x0, x1):
-				var col := posmod(cx, _n)
-				for z in _n:
-					_h[z * _n + col] = 128
-					_t[z * _n + col] = -1000000
+			_load_rect(x0, want.y, x1, want.y + _n)
 		if d.y != 0:
 			var z0 := _origin.y + _n if d.y > 0 else want.y
 			var z1 := want.y + _n if d.y > 0 else _origin.y
-			for cz in range(z0, z1):
-				var row := posmod(cz, _n) * _n
-				for x in _n:
-					_h[row + x] = 128
-					_t[row + x] = -1000000
+			_load_rect(want.x, z0, want.x + _n, z1)
 	_set_window(want)
 	_dirty = true

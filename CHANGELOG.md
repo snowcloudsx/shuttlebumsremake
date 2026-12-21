@@ -2,6 +2,23 @@
 
 ## Not released yet
 
+## December 21: two new bikes, shared ruts, part colours (every platform)
+
+- **Two new bikes in the Garage.** Downhill 27.5, a 200 mm race downhill bike, and Freeride 29, a
+  170 mm freeride bike: lighter and livelier, still made for big hits. Real travel and geometry,
+  with a working rear linkage (the shock and links move with the wheel).
+- **Part colours.** Garage > Bike > Part colours: grips, bar, stem, seat, tyres, rims, spokes,
+  hubs, chain, cranks, pedals, fork and more, each on its own.
+- **Ruts stay.** Your ruts no longer flatten out after a while, and they're shared online: everyone
+  riding the same map sees the same ruts, and they stay until the server restarts.
+- **Less bottoming out.** The suspension firms up deep in its travel, so normal jumps don't bottom
+  out any more; big drops to flat still can.
+- **No more dark edge on landings.**
+- **Menus.** The pause menu has an Online page (Multiplayer, Community maps). The main menu is
+  shorter: maps, the tutorial, urban spots and custom maps are all under MAPS.
+- The rider's knees point a little more forward.
+- Tutorial: the berm step no longer says "You stopped in the turn" the moment it starts.
+
 ## December 20, night: quicker handling on the ground (every platform)
 
 - **The bike is quicker and lighter to steer on the ground.** It starts leaning almost as soon as

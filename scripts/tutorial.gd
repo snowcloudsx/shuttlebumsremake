@@ -377,6 +377,10 @@ func _watch_attempt(delta: float) -> void:
 	var p := b.global_position
 	var s := TutorialCourse.s_of(lane, p.z)
 	var air: bool = not b.grounded[0] and not b.grounded[1]
+	# "you stopped" only counts once it has rolled: above ~120 fps a frame can come before the first
+	# physics tick after the countdown, with the bike's speed still 0 (the berm missed every go)
+	if b.speed * 3.6 >= 8.0:
+		_att["rolled"] = true
 	if b.is_crashed:
 		if not _att["crashed"]:
 			_att["crashed"] = true
@@ -419,7 +423,7 @@ func _watch_attempt(delta: float) -> void:
 					_complete()
 				else:
 					_miss("%s through them (%+.0f km/h). %s" % ["Slower" if gain < 0.0 else "Only as fast", gain, _pump_hint()])
-			elif b.speed * 3.6 < 4.0 and s > 4.0:
+			elif b.speed * 3.6 < 4.0 and s > 4.0 and _att.get("rolled", false):
 				_miss("You stopped. %s" % _pump_hint())
 		"flat":
 			if lane == "manual" and (b.speed * 3.6 < 3.0 and s > 6.0 or s > float(l["len"]) - 4.0):
@@ -446,7 +450,7 @@ func _watch_berm(b: Bike) -> void:
 			_complete()
 		else:
 			_miss("Too slow coming out: lean into it and let the bank hold you instead of braking.")
-	elif b.speed * 3.6 < 4.0:
+	elif b.speed * 3.6 < 4.0 and _att.get("rolled", false):
 		_miss("You stopped in the turn. Keep rolling: the bank holds you up.")
 
 

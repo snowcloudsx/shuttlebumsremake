@@ -21,7 +21,6 @@ signal trail_map_requested                # pause menu > Trail map (main opens T
 signal house_requested                  # to the house, or back to it from the menu (house.gd)
 signal tutorial_requested               # the first launch's "Take the tutorial?": yes (main loads its course)
 
-const LANDING_EDGE := preload("res://scripts/landing_edge.gdshader")
 
 const HINTS_FOR := 10.0          # seconds the control hints stay up at the start of a run
 
@@ -109,10 +108,6 @@ var _garage_from_house := false
 var _garage: Garage
 var _body_editor: BodyEditor
 var _rollers_available := false
-var _impact_screen: ColorRect
-var _impact_material: ShaderMaterial
-var _impact := 0.0
-var _impact_warmup := 0
 var _run_time := 0.0
 var _top_speed := 0.0
 var _distance := 0.0
@@ -134,17 +129,6 @@ func _ready() -> void:
 	var cl := OS.get_cmdline_user_args()
 	if first_launch and not (cl.has("--autotest") or cl.has("--tour") or cl.has("--bench") or cl.has("--tutorial-check")):
 		_ask_input.call_deferred()
-	_impact_screen = ColorRect.new()
-	_impact_screen.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_impact_screen.hide()
-	_impact_material = ShaderMaterial.new()
-	_impact_material.shader = LANDING_EDGE
-	_impact_screen.material = _impact_material
-	add_child(_impact_screen)
-	_impact_screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	if OS.has_feature("web"):
-		_impact_warmup = 3
-		_impact_screen.show()
 	# control hints: one row of key caps, bottom right, faded out a few seconds into a run
 	_controls = HBoxContainer.new()
 	_controls.add_theme_constant_override("separation", 6)
@@ -283,13 +267,6 @@ func _process(delta: float) -> void:
 	_gauges.modulate.a = 0.0 if is_menu_open() else 1.0   # menus read clean
 	_speed_gauge.modulate.a = _gauges.modulate.a
 	_gauges.visible = bool(settings["show_inputs"]) and not on_foot
-	if _impact_warmup > 0:
-		_impact_warmup -= 1
-	elif _impact_screen.visible:
-		_impact *= exp(-9.5 * delta)
-		_impact_material.set_shader_parameter("impact", _impact * float(settings["ride_motion"]))
-		if _impact < 0.008 or float(settings["ride_motion"]) <= 0.0:
-			_impact_screen.hide()
 	if is_instance_valid(bike):
 		var travel := bike.suspension_travel()
 		var beta_air := bike.beta_whip and bike.since_ground > 0.08 and not bike.is_crashed
@@ -491,13 +468,6 @@ func _open_body_editor() -> void:
 		_garage._show_tab(Garage.MOVES))
 
 
-func show_landing(load: float) -> void:
-	_impact = maxf(_impact, smoothstep(1.6, 10.0, load))
-	if _impact > 0.008 and float(settings["ride_motion"]) > 0.0:
-		_impact_material.set_shader_parameter("impact", _impact * float(settings["ride_motion"]))
-		_impact_screen.show()
-
-
 ## After Community closes: the profile button's name / friends line may have changed.
 func refresh_profile() -> void:
 	if _main:
@@ -518,7 +488,8 @@ func refocus_train() -> void:
 
 # ------------------------------------------------------------------ pause menu pages
 
-var _pause_page_name := ""         # "" the main rows, "race" / "tutorial" a group's rows
+var _pause_page_name := ""         # "" the main rows, "online" / "tutorial" a group's rows
+var _online_group: Button           # pause > Online (Multiplayer, Community maps)
 var tutorial: Tutorial              # main sets it
 var _tut_group: Button
 var _tut_go: Button
@@ -533,7 +504,7 @@ func _set_avail(b: Button, on: bool) -> void:
 	_refresh_pause_rows()
 
 
-## Show the rows of one page: the main rows, or RACE's / TUTORIAL's (each ends with Back).
+## Show the rows of one page: the main rows, or ONLINE's / TUTORIAL's (each ends with Back).
 func _open_pause_page(page: String) -> void:
 	var from := _pause_page_name
 	_pause_page_name = page
@@ -542,6 +513,8 @@ func _open_pause_page(page: String) -> void:
 		_pause_sub.text = _pause_line()
 		if page == "tutorial":
 			_pause_sub.text = "Tutorial  ·  %d / %d done" % [Tutorial.done_count(), Tutorial.steps().size()]
+		elif page == "online":
+			_pause_sub.text = "Online"
 	if page == "tutorial":
 		_refresh_tutorial_rows()
 	if page != "":
@@ -549,6 +522,8 @@ func _open_pause_page(page: String) -> void:
 			if c is Button and c.visible:
 				(c as Button).grab_focus()
 				break
+	elif from == "online":
+		_online_group.grab_focus()
 	elif from != "":
 		_tut_group.grab_focus()
 
@@ -612,8 +587,6 @@ func update_run(delta: float) -> void:
 
 
 func reset_run() -> void:
-	_impact = 0.0
-	_impact_screen.visible = _impact_warmup > 0
 	_run_time = 0.0
 	_top_speed = 0.0
 	_distance = 0.0
@@ -695,7 +668,13 @@ func refocus() -> void:
 	if is_main_menu_open():
 		_main.refocus()
 	elif is_menu_open() and _first_button:
-		_first_button.grab_focus()
+		if _pause_page_name == "":
+			_first_button.grab_focus()
+		else:                        # back from Community on the Online page: its first row
+			for c in _pause_rows.get_children():
+				if c is Button and c.visible:
+					(c as Button).grab_focus()
+					break
 
 
 func _build_menu() -> void:
@@ -775,15 +754,17 @@ func _build_menu() -> void:
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	list.mouse_filter = Control.MOUSE_FILTER_PASS
 	_pause_list_scroll.add_child(list)
-	# Five rows at most (user 2026-12-20). Everything else has a home already: Restart is
-	# {reset}, the roller line is on the start wheel, the house computer has the Trail Builder,
-	# Community, Multiplayer and the Garage, and Esc in the house is the main menu (Race, maps,
-	# Quit). On the tutorial's course Tutorial takes Trail map's place (skip, pick a step, leave).
+	# Kept short (user 2026-12-20). Everything else has a home already: Restart is {reset}, the
+	# roller line is on the start wheel, the house computer has the Trail Builder and the Garage,
+	# and Esc in the house is the main menu (Race, maps, Quit). Online opens its own rows
+	# (Multiplayer, Community maps), as on the main menu. On the tutorial's course Tutorial takes
+	# Trail map's place (skip, pick a step, leave).
 	_first_button = _menu_button(list, "Ride", toggle_menu)
 	_house_button = _menu_button(list, "House", func() -> void:
 		toggle_menu()
 		house_requested.emit())
 	_set_avail(_house_button, false)
+	_online_group = _menu_button(list, "Online", _open_pause_page.bind("online"))
 	_settings_button = _menu_button(list, "Settings", _show_settings.bind(true))
 	_watch_replay = _menu_button(list, "Replay editor", func() -> void: replay_requested.emit())
 	_watch_replay.disabled = true
@@ -791,6 +772,10 @@ func _build_menu() -> void:
 	_tut_group = _menu_button(list, "Tutorial", _open_pause_page.bind("tutorial"))
 	_set_avail(_tut_group, false)
 	_now_button = _menu_button(list, "Now playing", _show_now.bind(true))    # (pocket player only)
+	# ONLINE's rows: the same as the main menu's
+	_menu_button(list, "Multiplayer", func() -> void: community_requested.emit("multiplayer"), "online")
+	_menu_button(list, "Community maps", func() -> void: community_requested.emit("maps"), "online")
+	_menu_button(list, "Back", _open_pause_page.bind(""), "online")
 	# TUTORIAL's rows: carry on, skip this step, each chapter (✓ when done), leave the course
 	_tut_go = _menu_button(list, "Start the tutorial", func() -> void:
 		toggle_menu()

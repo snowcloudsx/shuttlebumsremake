@@ -758,6 +758,7 @@ class GhostRider extends Node3D:
 	func _merge_bike() -> void:
 		var groups: Array[Node3D] = [_bike]
 		groups.append_array(_parts)
+		groups.append_array(BikeLinkage.nodes(_bike))
 		var verts := {}
 		var normals := {}
 		var indices := {}
@@ -775,7 +776,7 @@ class GhostRider extends Node3D:
 			var owner_group := _bike
 			var walk: Node = mi
 			while walk != null and walk != _bike:
-				if walk in _parts:
+				if walk in groups:
 					owner_group = walk
 					break
 				walk = walk.get_parent()
@@ -973,6 +974,7 @@ class GhostRider extends Node3D:
 			return
 		for k in mini(_parts.size(), (a[2] as Array).size()):
 			_parts[k].transform = (a[2][k] as Transform3D).interpolate_with(b[2][k], w)
+		BikeLinkage.follow(_bike)
 		var sk := _rider.skeleton
 		for k in mini(sk.get_bone_count(), (a[3] as Array).size()):
 			sk.set_bone_pose(k, (a[3][k] as Transform3D).interpolate_with(b[3][k], w))

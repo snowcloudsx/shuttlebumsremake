@@ -1126,6 +1126,7 @@ func _apply_frame(delta: float) -> void:
 	_visual_rider.global_transform = a.rider_pose.interpolate_with(b.rider_pose, rider_weight)
 	for i in mini(_visual_parts.size(), a.parts.size()):
 		_visual_parts[i].transform = a.parts[i].interpolate_with(b.parts[i], weight)
+	BikeLinkage.follow(_visual_bike)
 	var skeleton := _visual_rider.skeleton
 	for i in mini(skeleton.get_bone_count(), mini(a.bones.size(), b.bones.size())):
 		skeleton.set_bone_pose(i, a.bones[i].interpolate_with(b.bones[i], rider_weight))

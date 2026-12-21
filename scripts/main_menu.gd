@@ -1,9 +1,10 @@
 class_name MainMenu
 extends Control
 ## Title screen shown at launch (and from Pause > Main menu): LOAM and the map name top-left, then
-## plain text rows (RIDE, ONLINE, CHANGE MAP, GARAGE, SETTINGS, QUIT): the selected one bright with
-## a short clay bar. ONLINE opens its own rows in place (MULTIPLAYER, COMMUNITY MAPS, BACK), and
-## CHANGE MAP lists the maps.
+## plain text rows, kept short like the pause menu (RIDE, ONLINE, MAPS, GARAGE, SETTINGS, QUIT):
+## the selected one bright with a short clay bar. ONLINE opens its own rows in place (MULTIPLAYER,
+## COMMUNITY MAPS, BACK); MAPS lists the maps, then TUTORIAL, URBAN and CUSTOM MAPS (those two open
+## their own rows, BACK returns to MAPS).
 ## RACE is hidden until the race system is redone. Top right: your profile (account, friends,
 ## your posts).
 ## Roller line and Trail Workshop are in the pause menu; Body position is in the Garage.
@@ -53,6 +54,7 @@ var _online_req := 0
 
 
 var _house_row: Button
+var _tut_row: Button                  # MAPS > TUTORIAL
 const EGG := "jivjibb the goat"         # hidden: click the title five times
 const EGG_BIG := "\"#ILOVEBIGFATSTINKYSWEATYMEN\"\n- WSA_IVY 2026"   # shown with it, big, in the middle
 const EGG_CORNER := "\"I <3 tel aviv\" - rkbcreeper 2026"   # shown with it, bottom left, the same size
@@ -115,8 +117,6 @@ func _ready() -> void:
 	_house_row = _row("THE HOUSE", func() -> void: house_pressed.emit())
 	_house_row.tooltip_text = "Walk around, sit down, see who's there"
 	_house_row.hide()
-	var tut := _row("TUTORIAL" + ("   ·   YOU'RE HERE" if Projects.on_tutorial() else ""), func() -> void: tutorial_pressed.emit())
-	tut.tooltip_text = "Everything in the game, one step at a time, on its own course"
 	_race = _row("RACE", func() -> void: race_pressed.emit())
 	_race.hide()
 	_online_row = _row("ONLINE", _show_online.bind(true))
@@ -125,8 +125,8 @@ func _ready() -> void:
 	_row("BACK", _show_online.bind(false), _online_list)
 	# the generated ground: Green Hills, Ridgelands, Badlands or Forest (your edits on each are kept
 	# separately)
-	_maps_row = _row("CHANGE MAP", _show_maps.bind(true))
-	_maps_row.tooltip_text = "Pick a map. Your trails on each one are kept"
+	_maps_row = _row("MAPS", _show_maps.bind(true))
+	_maps_row.tooltip_text = "Pick a map, the tutorial, street riding or a custom map. Your trails on each one are kept"
 	for st in Terrain.STYLE_NAMES.size():
 		var here := st == cur and not virgin and not on_tut
 		var name_up := String(Terrain.STYLE_NAMES[st]).to_upper()
@@ -155,8 +155,10 @@ func _ready() -> void:
 		var folder: String = b[0]
 		var r := _row(String(b[1]).to_upper(), func() -> void: custom_map_pressed.emit(folder), _maps_list)
 		r.tooltip_text = String(b[2])
-	_row("BACK", _show_maps.bind(false), _maps_list)
-	_urban_row = _row("URBAN", _show_urban.bind(true))
+	var tut := _row("TUTORIAL" + ("   ·   YOU'RE HERE" if on_tut else ""), func() -> void: tutorial_pressed.emit(), _maps_list)
+	_tut_row = tut
+	tut.tooltip_text = "Everything in the game, one step at a time, on its own course"
+	_urban_row = _row("URBAN", _show_urban.bind(true), _maps_list)
 	_urban_row.tooltip_text = "Street riding: your own spot, or a real city"
 	var street := _row("STREET SPOT", func() -> void: urban_pressed.emit(""), _urban_list)
 	street.tooltip_text = "Concrete, rails and wooden ramps, with its own editor"
@@ -166,8 +168,9 @@ func _ready() -> void:
 		r.tooltip_text = "The real streets (OpenStreetMap); add ledges, stairs and rails with B"
 	_row("BACK", _show_urban.bind(false), _urban_list)
 	if OS.get_name() != "Web" and not StoreBuild.steam():
-		_custom_row = _row("CUSTOM MAPS", _show_custom.bind(true))
+		_custom_row = _row("CUSTOM MAPS", _show_custom.bind(true), _maps_list)
 		_custom_row.tooltip_text = "Extra maps, downloaded from the game server"
+	_row("BACK", _show_maps.bind(false), _maps_list)
 	_row("GARAGE", func() -> void: garage_pressed.emit())
 	_row("SETTINGS", func() -> void: settings_pressed.emit())
 	if OS.get_name() != "Web":
@@ -198,10 +201,10 @@ func open(_rollers_available := false) -> void:
 		_show_online(false)
 	if _urban_list.visible:
 		_show_urban(false)
-	if _maps_list.visible:
-		_show_maps(false)
 	if _custom_list.visible:
 		_show_custom(false)
+	if _maps_list.visible:
+		_show_maps(false)
 	_rows[0].grab_focus()
 
 
@@ -216,11 +219,11 @@ func _show_online(open: bool) -> void:
 		_online_row.grab_focus()
 
 
-## URBAN's rows in place of the main ones, or back.
+## URBAN's rows in place of MAPS' rows, or back to them.
 func _show_urban(open: bool) -> void:
 	_urban_list.visible = open
-	_list.visible = not open
-	_sub.text = "Urban" if open else _map_text
+	_maps_list.visible = not open
+	_sub.text = "Urban" if open else "Maps"
 	if open:
 		(_urban_list.get_child(0) as Button).grab_focus()
 	else:
@@ -231,16 +234,19 @@ func _show_urban(open: bool) -> void:
 func _show_maps(open: bool) -> void:
 	_maps_list.visible = open
 	_list.visible = not open
-	_sub.text = "Change map" if open else _map_text
+	_sub.text = "Maps" if open else _map_text
 	if open:
 		# (Virgin Ridges' row comes right after the worlds')
 		var row := Terrain.STYLE_NAMES.size() if Projects.on_virgin() else Terrain.saved_style()
-		(_maps_list.get_child(row) as Button).grab_focus()
+		if Projects.on_tutorial():
+			_tut_row.grab_focus()
+		else:
+			(_maps_list.get_child(row) as Button).grab_focus()
 	else:
 		_maps_row.grab_focus()
 
 
-## CUSTOM MAPS' rows (rebuilt from user://maps/ each time) in place of the main ones, or back.
+## CUSTOM MAPS' rows (rebuilt from user://maps/ each time) in place of MAPS' rows, or back.
 func _show_custom(open: bool) -> void:
 	var keep := -1                 # (rebuilt while open: keep the focused row)
 	for i in _custom_list.get_child_count():
@@ -283,8 +289,8 @@ func _show_custom(open: bool) -> void:
 		fold.tooltip_text = CustomMap.maps_folder()
 		_row("BACK", _show_custom.bind(false), _custom_list)
 	_custom_list.visible = open
-	_list.visible = not open
-	_sub.text = "Custom maps" if open else _map_text
+	_maps_list.visible = not open
+	_sub.text = "Custom maps" if open else "Maps"
 	if open:
 		var n := _custom_list.get_child_count()
 		if n > 0:
@@ -328,7 +334,7 @@ func _map_progress(folder: String, done: int, total: int) -> void:
 	b.text = t + "   ·   %d%%  (%d / %d MB)  PRESS TO STOP" % [roundi(100.0 * done / maxf(total, 1.0)), done / 1048576, maxi(total / 1048576, 1)]
 
 
-## Esc / B: out of the ONLINE, URBAN, CHANGE MAP or CUSTOM MAPS rows. True if it did something.
+## Esc / B: out of the ONLINE or MAPS rows, or from URBAN / CUSTOM MAPS back to MAPS. True if it did something.
 func back() -> bool:
 	if _online_list.visible:
 		_show_online(false)

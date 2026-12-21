@@ -1123,8 +1123,9 @@ func _wrap(t: String) -> Label:
 func _build_bike() -> void:
 	# which bike (shown once bike.gd can switch: set_model)
 	if bike and bike.has_method("set_model"):
-		_choice("Bike", "bike_model", GarageLook.BIKE_MODELS, false, false)
-		_list.add_child(_wrap("Downhill: big travel, stable at speed. Dirt jumper: small, light and quick, for street, ramps and the urban spot."))
+		_choice("Bike", "bike_model", BikeCatalog.names(), false, false)
+		# the picked bike's own line (BikeCatalog "desc"; the tab rebuilds when the bike changes)
+		_list.add_child(_wrap(str(BikeCatalog.at(BikeCatalog.index_for_look(_look)).get("desc", ""))))
 	_kits("Stock paint", GarageLook.BIKE_KITS, "bike_kit", func(i: int) -> void: GarageLook.use_bike_kit(_look, i))
 	_fold("CUSTOM PAINT", true)
 	_paint_row("Frame", "frame_on", "frame")
@@ -1132,6 +1133,7 @@ func _build_bike() -> void:
 	_paint_row("Decals", "decal_on", "decal")
 	_paint_row("Fork & shock accents", "fork_on", "fork")
 	_choice("Finish", "finish", GarageLook.FINISHES, false)
+	_part_colours()
 	_section("PARTS")
 	var hubs: Array = FreehubSynth.PROFILES.map(func(p: Dictionary) -> String: return str(p.name))
 	_choice("Rear hub", "hub", hubs, false, false)
@@ -1411,6 +1413,22 @@ static func _fit_name(x: int) -> String:
 
 ## A colour that can be "stock" (from the kit) or custom: the row says which; the palette has
 ## a Use stock button.
+## One colour row per part this bike has (BikeParts), "stock" until you pick one.
+func _part_colours() -> void:
+	var stock := BikeParts.stock(BikeCatalog.at(BikeCatalog.index_for_look(_look)))
+	if stock.is_empty():
+		return
+	_fold("PART COLOURS", true)
+	var group := ""
+	for p: Array in BikeParts.LIST:
+		if not stock.has(p[0]):
+			continue
+		if p[2] != group:
+			group = p[2]
+			_section(group)
+		_color_row(p[1], BikeParts.key(p[0]), GarageLook.SWATCHES, false, "", str(stock[p[0]]))
+
+
 func _paint_row(label: String, on_key: String, color_key: String, rider := false) -> void:
 	_color_row(label, color_key, GarageLook.SWATCHES, rider, on_key)
 
@@ -1528,6 +1546,8 @@ func _choice(label: String, key: String, items: Array, rider: bool, marks_kit :=
 	ob.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ob.item_selected.connect(func(i: int) -> void:
 		_look[key] = values[i] if not values.is_empty() else i
+		if key == "bike_model":
+			GarageLook.set_bike(_look, i)      # (the id too: it's what picks the bike)
 		if marks_kit:
 			_look["kit" if rider else "bike_kit"] = -1
 		_changed()
@@ -1592,7 +1612,8 @@ func _colors(label: String, key: String, swatches: Array, rider: bool) -> void:
 
 ## One row: the label, the current colour and a chevron. Click it to open its palette
 ## (closing any other), pick a swatch or any colour, and the row updates.
-func _color_row(label: String, key: String, swatches: Array, rider: bool, on_key: String) -> void:
+## stock_hex: for a key that is "" while it's stock (part colours): the colour that is.
+func _color_row(label: String, key: String, swatches: Array, rider: bool, on_key: String, stock_hex := "") -> void:
 	var row := Button.new()
 	row.custom_minimum_size = Vector2(0, 40)
 	_row_style(row)
@@ -1623,8 +1644,8 @@ func _color_row(label: String, key: String, swatches: Array, rider: bool, on_key
 	_list.add_child(palette)
 
 	var show_current := func() -> void:
-		var stock := on_key != "" and not bool(_look[on_key])
-		var c := GarageLook.col(_look, key)
+		var stock: bool = str(_look[key]) == "" if stock_hex != "" else on_key != "" and not bool(_look[on_key])
+		var c := Color.html(stock_hex) if stock and stock_hex != "" else GarageLook.col(_look, key)
 		var st := StyleBoxFlat.new()
 		st.bg_color = c
 		st.set_corner_radius_all(4)
@@ -1643,9 +1664,12 @@ func _color_row(label: String, key: String, swatches: Array, rider: bool, on_key
 			if is_instance_valid(other):
 				other.texture = Icons.tex("chevron_right", 28)
 		if opening and palette.get_child_count() == 0:
-			if on_key != "":
+			if on_key != "" or stock_hex != "":
 				var stock_b := _button("Use stock colour", func() -> void:
-					_look[on_key] = false
+					if stock_hex != "":
+						_look[key] = ""
+					else:
+						_look[on_key] = false
 					_look["kit" if rider else "bike_kit"] = -1
 					_changed()
 					show_current.call(), 13)
@@ -1669,7 +1693,7 @@ func _swatch_grid(parent: Control, key: String, swatches: Array, rider: bool, al
 	flow.add_theme_constant_override("h_separation", 5)
 	flow.add_theme_constant_override("v_separation", 5)
 	parent.add_child(flow)
-	var current := GarageLook.col(_look, key)
+	var current := GarageLook.col(_look, key) if str(_look[key]) != "" else Color(0, 0, 0, 0)     # (a stock part)
 	var buttons: Array[Button] = []
 	var picker := ColorPickerButton.new()
 	var pick := func(c: Color) -> void:
@@ -1692,7 +1716,7 @@ func _swatch_grid(parent: Control, key: String, swatches: Array, rider: bool, al
 		flow.add_child(b)
 		buttons.append(b)
 	picker.custom_minimum_size = Vector2(44, 30)
-	picker.color = current
+	picker.color = Color(current, 1.0)
 	picker.edit_alpha = false
 	picker.tooltip_text = "Any colour"
 	picker.text = "+"

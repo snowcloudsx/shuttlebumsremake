@@ -23,6 +23,22 @@ uniform bool swap_light = false;
 uniform vec3 light : source_color = vec3(1.0);
 uniform float finish = -1.0;          // >= 0 overrides roughness of painted areas (gloss .. matte)
 
+// Part colours (BikeParts): the vertex colour's alpha holds the part's number, part_col its colour.
+// alpha 0 = stock, 1 = painted, 0.75 = painted, but logos and coloured accents stay
+uniform vec4 part_col[32] : source_color;
+uniform bool vertex_tint = false;     // the colour is in the vertices (RemoteRider's plain parts)
+varying flat int part;
+
+void vertex() {
+	if (vertex_tint && !OUTPUT_IS_SRGB) {
+		COLOR.rgb = mix(pow((COLOR.rgb + vec3(0.055)) / 1.055, vec3(2.4)), COLOR.rgb / 12.92, lessThan(COLOR.rgb, vec3(0.04045)));
+	}
+	part = int(COLOR.a * 255.0 + 0.5);
+	if (part > 31) {
+		part = 0;
+	}
+}
+
 vec3 rgb2hsv(vec3 c) {
 	vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
 	vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
@@ -34,7 +50,7 @@ vec3 rgb2hsv(vec3 c) {
 
 void fragment() {
 	vec4 tex = texture(albedo_tex, UV) * albedo_color;
-	vec3 c = tex.rgb;
+	vec3 c = vertex_tint ? COLOR.rgb : tex.rgb;
 	vec3 hsv = rgb2hsv(c);
 	float hue_d = abs(fract(hsv.x - ref_hue + 0.5) - 0.5);
 	float m_paint = smoothstep(0.30, 0.50, hsv.y) * (1.0 - smoothstep(0.06, 0.12, hue_d));
@@ -42,6 +58,16 @@ void fragment() {
 	float m_dark = grey * (1.0 - smoothstep(0.06, 0.16, hsv.z));
 	float m_light = grey * smoothstep(0.45, 0.7, hsv.z);
 	vec3 o = c;
+	float solid = 0.0;
+	vec4 pc = part_col[part];
+	if (pc.a > 0.5) {
+		solid = pc.a > 0.9 ? 1.0 : (1.0 - m_paint) * (1.0 - m_light);
+		// the texture's fine detail (seams, knurling), not its own colour
+		vec3 lum = vec3(0.3, 0.6, 0.1);
+		float here = dot(c, lum);
+		float around = vertex_tint ? here : dot((textureLod(albedo_tex, UV, 5.0) * albedo_color).rgb, lum);
+		o = mix(o, pc.rgb * clamp((here + 0.25) / (around + 0.25), 0.7, 1.25), solid);
+	}
 	if (swap_paint) {
 		// keep the paint's own light/dark variation relative to its average value
 		o = mix(o, paint * clamp(hsv.z / 0.55, 0.5, 1.4), m_paint);
@@ -63,6 +89,7 @@ void fragment() {
 	if (finish >= 0.0) {
 		rough = mix(rough, finish, m_paint + m_dark * 0.5);
 	}
+	metal *= 1.0 - 0.6 * solid;      // (bare metal would show mostly the sky, not the colour)
 	ROUGHNESS = rough;
 	METALLIC = metal;
 	if (has_normal) {

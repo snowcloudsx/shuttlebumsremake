@@ -977,6 +977,17 @@ func _job(keys: Array) -> Array:
 			return ["spin", xf * (hr + Vector3(0.08, 0.12, 0)), xf * saddle]
 		if k in ["frame", "frame_on", "accent", "accent_on", "decal", "decal_on", "finish"]:
 			return ["paint", xf * ((bb + steer + saddle) / 3.0 + near_side), hold]
+		if k.begins_with("p_"):                       # a part's colour (BikeParts)
+			var at: Vector3 = bb + near_side
+			if k in ["p_grips", "p_bar", "p_stem", "p_levers", "p_cables"]:
+				at = Vector3(0.12, grip.y, grip.z)
+			elif k in ["p_saddle", "p_seatpost"]:
+				at = saddle + near_side
+			elif k in ["p_tread", "p_sidewall", "p_rim", "p_spokes", "p_hub", "p_rotor", "p_caliper", "p_cassette"]:
+				at = hr + Vector3(0.08, 0.2, 0)
+			elif k in ["p_lowers", "p_crown", "p_stanchion"]:
+				at = hf.lerp(steer, 0.45) + near_side
+			return ["paint", xf * at, hold]
 		if k == "bike_model":
 			return ["hold", xf * Vector3(float(r.get("grip_half", 0.36)) - 0.05, grip.y, grip.z), xf * Vector3(-float(r.get("grip_half", 0.36)) + 0.05, grip.y, grip.z)]
 	return []

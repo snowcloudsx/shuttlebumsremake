@@ -22,3 +22,6 @@ core/
 
 # reference clips (large, not part of the game)
 inspiration/
+
+# bike source pieces (tools/obj_bike_pieces.py output, ~100-300 MB, rebuilt from the OBJ)
+assets_src/*/*.pieces

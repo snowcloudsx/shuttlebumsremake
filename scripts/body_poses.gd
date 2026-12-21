@@ -66,11 +66,11 @@ const DEFAULTS := {
 	# inspiration clips (downlaod8, day2video3, Download(14)): on the way down the chest is low over
 	# the bars, hips back over the rear wheel, elbows and knees out wide
 	"air": {"chest": -34.0, "fwd": 0.12, "lower": 0.08, "elbow_out_l": 40.0, "elbow_out_r": 40.0,
-		"knee_out_l": 20.0, "knee_out_r": 20.0},
+		"knee_out_l": 13.0, "knee_out_r": 13.0},
 	# just before touchdown the arms and legs reach out and push the bike down to the ground, the
 	# body staying high and back, ready to soak up the landing
 	"air_land": {"chest": -20.0, "fwd": 0.16, "lower": -0.06, "elbow_out_l": 32.0, "elbow_out_r": 32.0,
-		"knee_out_l": 14.0, "knee_out_r": 14.0},
+		"knee_out_l": 8.0, "knee_out_r": 8.0},
 	"air_forward": {"fwd": -0.08, "chest": -12.0},
 	# whips: the hips hang a little off the HIGH side and the legs stay long, pushing the bike out (reference
 	# clips, 2026-12-20). Hang was the other way and lower 0.29 / chest -29: the body sank onto the
@@ -89,9 +89,10 @@ const DEFAULTS := {
 ## upright).
 ## Body params only for the ground poses; the elbow / knee look for every pose.
 const STANCE := {"chest": -13.0, "lower": 0.0, "fwd": 0.14}
-## (knees out like the clips' riders from behind, but 28 splayed the legs too wide (user 2026-12-20);
+## (knees out like the clips' riders from behind, but 28 splayed the legs too wide and 16 still a
+## little (user 2026-12-20; the air poses came in by the same 7);
 ## elbows 40: at 50, once elbow out really swung them out, the arms read as folded chicken wings)
-const STANCE_LOOK := {"elbow_out_l": 40.0, "elbow_out_r": 40.0, "knee_out_l": 16.0, "knee_out_r": 16.0}
+const STANCE_LOOK := {"elbow_out_l": 40.0, "elbow_out_r": 40.0, "knee_out_l": 9.0, "knee_out_r": 9.0}
 
 ## settings toggles ("WHIPS IN THE AIR")
 static var use_whips_in_air := true

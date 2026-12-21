@@ -47,44 +47,18 @@ const SUSP_UP := 0.12
 const SUSP_DOWN := 0.10
 const RAY_LEN := SUSP_UP + SUSP_DOWN + R
 
-# ---- the bikes (Garage > Bike > Bike: GarageLook.BIKE_MODELS, look["bike_model"], set_model)
-# The consts above are the V10's. Code that rides reads the per-bike values below instead
-# (wheel_r, hub_rear, hub_front, wheelbase, susp_up, susp_down, rig).
-# Rig points are in BIKE space: model space minus "drop" in y (the model is mounted topped out,
-# its hubs at _hub_y = -susp_down). Each model uses the same rig node names (see above).
+# ---- the bikes: BikeCatalog (bike_catalog.gd) lists them, with how to add one.
+# The consts above are the reference (downhill) bike's. Code that rides reads the per-bike values
+# below instead (wheel_r, hub_rear, hub_front, wheelbase, susp_up, susp_down, rig).
+# Rig points are in BIKE space: model space minus "down" in y (the model is mounted topped out,
+# its hubs at _hub_y = -susp_down). Each model uses the same rig node names (PART_PATHS).
 # "up" / "down": travel per wheel [rear, fork] above / below the top-out-to-origin line; the
 # spring, damping and bumper are scaled to the stroke so the bike sags the same share of it
-# (travel_scale). The dirt jumper's numbers are measured from its model by
-# tools/prep_dirt_jumper.gd; its travel / springs are a starting point for tuning.
+# (travel_scale).
 const DJ_SCENE := "res://assets/dj/dirt_jumper.scn"
 const PART_PATHS := ["Swingarm", "Swingarm/RearWheel/RearSpin", "Steer", "Steer/ForkLower",
 	"Steer/ForkLower/FrontWheel/FrontSpin", "Cranks", "Cranks/PedalL", "Cranks/PedalR"]
-const MODELS := [
-	{"name": "V10", "scene": V10_SCENE, "r": R, "hub_rear": HUB_REAR, "hub_front": HUB_FRONT,
-		"up": [SUSP_UP, SUSP_UP], "down": SUSP_DOWN, "hardtail": false,
-		"swing_pivot": V10_SWING_PIVOT, "steer_pivot": V10_STEER_PIVOT, "steer_axis": V10_STEER_AXIS,
-		"bb": V10_BB, "crank": V10_CRANK_LEN, "grip": V10_GRIP_CENTER, "grip_half": V10_GRIP_HALF,
-		"saddle": V10_SADDLE},
-	# 26" hardtail, 68.5 deg head angle, 100 mm fork (up 0.07 + down 0.03). The model's rear
-	# wheel is solid with the frame (_update_bike_visual: the frame rides the rear hub). In
-	# physics bike and rider are one body, so the rear "stroke" is the rider's legs: 15 cm (the
-	# V10's 22). Stiffer / shorter (tyre only, any damping tried) hopped the rear off the ground
-	# mid-corner and it spun out (b_carve_dj yaw 95-180 deg); this keeps it planted (yaw 18).
-	# Points are measured in model space (tools/prep_dirt_jumper.gd): "model_space" -> _use_model
-	# takes "down" off their y.
-	{"name": "Dirt jumper", "scene": DJ_SCENE, "r": 0.342, "hub_rear": Vector3(0, 0, 0.521),
-		"hub_front": Vector3(0, 0, -0.521), "up": [0.12, 0.07], "down": 0.03, "hardtail": true, "fork": 0.10,
-		"spring": [1.0, 1.0], "damp": [1.0, 1.0], "model_space": true,
-		"swing_pivot": Vector3(0, -0.0155, 0.1355), "steer_pivot": Vector3(0, 0.423, -0.3207),
-		"steer_axis": Vector3(0, 0.9307, 0.3658), "bb": Vector3(0, -0.0155, 0.1355), "crank": 0.156,
-		"grip": Vector3(0, 0.628, -0.261), "grip_half": 0.362, "saddle": Vector3(0, 0.357, 0.251),
-		# handling (the physics session's DJ plan; missing keys = the V10's, see _use_model):
-		# light street bike, lower closer bars, quicker turn-in, twitchier at speed, a bit more pop,
-		# one gear that spins out ~35 km/h, comes round quicker in the air
-		"bike_mass": 11.5, "rider_com": Vector3(0, 0.57, 0.03), "inertia": Vector3(14, 9.5, 12),
-		"pop": 1.15, "lean_rate": 5.2, "steer_low": 42.0, "countersteer": 0.85,
-		"power": 600.0, "top_speed": 9.7, "air": [1.10, 1.15, 1.14]},
-]
+const MODELS := BikeCatalog.BIKES
 # handling now (set by _use_model from MODELS; defaults = the V10's constants)
 var h_bike_mass := BIKE_MASS
 var h_rider_com := RIDER_COM
@@ -143,6 +117,14 @@ var bottom_x0 := 0.20
 const C_REB := 950.0
 var c_reb := C_REB              # rebound damping (presets may set "reb")
 const K_BOTTOM := 120000.0         # bottom-out bumper past bottom_x0 of travel
+## Hydraulic bottom-out: extra compression damping (N per m/s) that comes in over the last half of
+## the travel, as in a real downhill shock and fork (player: "I bottom out on almost every jump").
+## Without it 2 m to flat used all of the shock on every bike; small bumps don't get this deep.
+## Per bike: BikeCatalog "hbo". The Garage's volume spacers / bottom-out setting scale it.
+const HBO := [2200.0, 1000.0]      # rear, fork
+const HBO_FROM := 0.45             # share of the travel where it starts ...
+const HBO_FULL := 0.95             # ... and where all of it is there
+const BOTTOMED := 0.98             # share of the travel that counts as bottomed out (sound, landing jolt)
 ## After a landing from real air the rider's legs soak up the rebound: for LAND_SOAK_TIME the
 ## rebound damping is up to LAND_SOAK_REB × stronger (the light trail rebound sprang the bike back
 ## off the landing: 5.5 m/s in, 1.8 m/s out, airborne again for 0.15 s; user video Dec 13).
@@ -198,7 +180,7 @@ func apply_suspension(look: Dictionary) -> void:
 			tr = 1.0
 		var full: float = rig["up"][wi] + susp_down
 		susp_up[wi] = rig["up"][wi] if tr == 1.0 else full * tr - susp_down
-		travel_scale[wi] = 1.0 if model == 0 and tr == 1.0 else (susp_up[wi] + susp_down) / (SUSP_UP + SUSP_DOWN)
+		travel_scale[wi] = 1.0 if rig.get("reference", false) and tr == 1.0 else (susp_up[wi] + susp_down) / (SUSP_UP + SUSP_DOWN)
 		susp_spring[wi] = clampf(float(look.get(p + "spring", 100)) / 100.0, 0.5, 2.0)
 		susp_comp[wi] = clampf(float(look.get(p + "comp", 100)) / 100.0, 0.25, 3.0)
 		susp_reb[wi] = clampf(float(look.get(p + "reb", 100)) / 100.0, 0.25, 3.0)
@@ -215,6 +197,51 @@ func _end_prog(wi: int) -> float:
 	return rear_prog if wi == 0 else 1.0
 
 
+## The shock's real curve on bikes that have one (BikeCatalog "rear"): x the preset's force, by share
+## of the stroke. The presets are one generic curve (Trail: 3 x stiffer at the end than at the
+## top, near an air shock on a modern frame). A real rear end is the shock's own spring (a coil is a
+## straight line; air is firm early, soft in the middle and ramps up at the end) behind a leverage
+## ratio that drops through the stroke. Equal to the preset at the bike's sag, so the presets and the
+## Garage's tuning keep their meaning: only the shape round it changes.
+const CURVE_STEPS := 40
+var _rear_curve := PackedFloat32Array()          # empty: the preset's curve as it is
+var _anti_squat := [0.0, 0.0]                    # top / end of the stroke, 1 = pedalling doesn't squat the bike
+var _anti_rise := [0.0, 0.0]                     # ..., 1 = the rear brake doesn't let the back end rise
+
+
+static func rear_shape(rear: Dictionary, u: float) -> float:
+	var l0 := float(rear["lr"][0])
+	var l1 := float(rear["lr"][1])
+	var lr := lerpf(l0, l1, u)
+	var s := log(l0 / lr) / log(l0 / l1)          # the shock's share of its stroke (it moves 1 / lr as fast)
+	var f := s
+	if rear["spring"] == "air":
+		f = pow(1.0 - 0.62 * s, -1.25) - pow(1.0 + 2.5 * s, -1.25)      # the main air chamber less the negative one
+	return f / lr
+
+
+func _make_rear_curve(rear: Dictionary) -> void:
+	_rear_curve = PackedFloat32Array()
+	_anti_squat = rear.get("anti_squat", [0.0, 0.0])
+	_anti_rise = rear.get("anti_rise", [0.0, 0.0])
+	if rear.is_empty():
+		return
+	var sag := float(rear["sag"])
+	var base := func(u: float) -> float: return u * (1.0 + 2.0 * u)
+	var at_sag: float = rear_shape(rear, sag) / base.call(sag)
+	for i in CURVE_STEPS + 1:
+		var u := maxf(float(i) / CURVE_STEPS, 0.01)
+		_rear_curve.append(rear_shape(rear, u) / base.call(u) / at_sag)
+
+
+func _curve(wi: int, u: float) -> float:
+	if wi != 0 or _rear_curve.is_empty():
+		return 1.0
+	var f := clampf(u, 0.0, 1.0) * CURVE_STEPS
+	var i := mini(int(f), CURVE_STEPS - 1)
+	return lerpf(_rear_curve[i], _rear_curve[i + 1], f - i)
+
+
 ## Wheel travel (m) with the Garage's setting.
 func susp_travel(wi: int) -> float:
 	return susp_up[wi] + susp_down
@@ -222,7 +249,7 @@ func susp_travel(wi: int) -> float:
 
 ## Spring rate at the wheel, at the top of the stroke (N/m).
 func susp_rate(wi: int) -> float:
-	return k_spring * _end_k(wi) / travel_scale[wi] * spring_k[wi] * susp_spring[wi]
+	return k_spring * _end_k(wi) / travel_scale[wi] * spring_k[wi] * susp_spring[wi] * _curve(wi, 0.0)
 
 
 ## How far this wheel sinks with the rider stood on the bike on flat ground (m).
@@ -231,7 +258,19 @@ func susp_sag(wi: int) -> float:
 	var load := (RIDER_MASS + h_bike_mass) * GRAVITY * (front if wi == 1 else 1.0 - front)
 	var k := susp_rate(wi)
 	var a := k_prog * _end_prog(wi) * 0.5 / susp_travel(wi)
+	if wi == 0 and not _rear_curve.is_empty():
+		k /= _curve(0, 0.0)
+		var lo := 0.0
+		var hi := susp_travel(0)
+		for it in 20:
+			var x := (lo + hi) * 0.5
+			if k * x * (1.0 + a * x) * _curve(0, x / susp_travel(0)) < load:
+				lo = x
+			else:
+				hi = x
+		return lo
 	return load / k if a < 0.001 else (sqrt(1.0 + 4.0 * a * load / k) - 1.0) / (2.0 * a)
+const LINK_COM_HEIGHT := 1.1    # m off the ground, rider and bike: what anti-squat figures are quoted for
 const K_LAT := 3200.0
 const MU := 1.05
 const LEAN_FLAT := 44.0         # deg, ground lean cap on flat ground (grip limit with margin; was 36 before CORNER_GRIP)
@@ -912,7 +951,7 @@ func _ready() -> void:
 	pm.friction = 0.7
 	pm.bounce = 0.05
 	physics_material_override = pm
-	_use_model(clampi(int(GarageLook.get_look().get("bike_model", 0)), 0, MODELS.size() - 1))
+	_use_model(BikeCatalog.index_for_look(GarageLook.get_look()))
 	_build_shapes()
 	_build_visual()
 	if terrain:   # contact-shadow quad; used whenever sun shadows are off (Graphics settings)
@@ -1383,7 +1422,8 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		# an ever-rising rate there catapults the bike (past full travel the bumper takes over)
 		var stroke := up_w + susp_down
 		var prog := 1.0 + k_prog * _end_prog(wi) * 0.5 * minf(x, stroke) / stroke
-		var fs := k_spring * _end_k(wi) / ts * spring_k[wi] * susp_spring[wi] * x * prog + (compression_damping if x_dot > 0.0 else c_reb * damp_s * susp_reb[wi] * soak) * x_dot
+		compression_damping += float(rig.get("hbo", HBO)[wi]) * susp_bottom[wi] * damp_s * smoothstep(HBO_FROM, HBO_FULL, x / stroke)
+		var fs := k_spring * _end_k(wi) / ts * spring_k[wi] * susp_spring[wi] * _curve(wi, x / stroke) * x * prog + (compression_damping if x_dot > 0.0 else c_reb * damp_s * susp_reb[wi] * soak) * x_dot
 		# bottom-out resistance: a firmer bumper that also starts a little earlier in the travel
 		var bottom_x := (bottom_x0 - 0.03 * clampf(susp_bottom[wi] - 1.0, 0.0, 1.0)) * ts
 		if ctrl and x > bottom_x:
@@ -1393,7 +1433,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			# rates for bike + rider fired the 14 kg bike off at 7 g), capped below a catapult
 			fs = minf(fs * RIDERLESS_SCALE, BIKE_MASS * 9.81 * 6.0)
 		peak_impact = maxf(peak_impact, x_dot)
-		var bo := x > 0.2 * ts
+		var bo := x > BOTTOMED * stroke
 		if bo and not _bottomed[wi]:
 			bottom_outs += 1
 		if bo and landing_contact:
@@ -1461,7 +1501,15 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		if fe.length() > fmax:
 			fe = fe.normalized() * fmax
 		fv = Vector2(fe.x * cg, fe.y)
-		var force := n * fs + s * fv.x + f * fv.y
+		# the linkage's own push: the chain's pull holds the back end up under power (anti-squat),
+		# the brake pulls it down as the weight goes forward (anti-rise). Shares of the weight the
+		# drive / brake moves between the wheels.
+		var push := 0.0
+		if not front and ctrl and not _rear_curve.is_empty():
+			var u := clampf(x / stroke, 0.0, 1.0)
+			push = (fv.y * lerpf(_anti_squat[0], _anti_squat[1], u) if fv.y > 0.0
+				else fv.y * lerpf(_anti_rise[0], _anti_rise[1], u) * signf(v_long)) * LINK_COM_HEIGHT / wheelbase
+		var force := n * maxf(fs + push, 0.0) + s * fv.x + f * fv.y
 		st.apply_force(force, p - xf.origin)
 		if assist > 0.0:
 			# the rider's legs and arms take the sideways part of the landing: the impact and
@@ -4113,9 +4161,10 @@ func _use_model(i: int) -> void:
 	susp_down = rig["down"]
 	for w in 2:
 		susp_up[w] = rig["up"][w]
-		travel_scale[w] = 1.0 if i == 0 else (susp_up[w] + susp_down) / (SUSP_UP + SUSP_DOWN)
+		travel_scale[w] = 1.0 if rig.get("reference", false) else (susp_up[w] + susp_down) / (SUSP_UP + SUSP_DOWN)
 		spring_k[w] = float(rig.get("spring", [1.0, 1.0])[w])
 		damp_k[w] = float(rig.get("damp", [1.0, 1.0])[w])
+	_make_rear_curve(rig.get("rear", {}))
 	h_bike_mass = float(rig.get("bike_mass", BIKE_MASS))
 	h_rider_com = rig.get("rider_com", RIDER_COM)
 	h_inertia = rig.get("inertia", RIDER_INERTIA)
@@ -4171,8 +4220,9 @@ static func visual_copy(i: int) -> Node3D:
 	i = clampi(i, 0, MODELS.size() - 1)
 	if not _templates.has(i):
 		var t := (load(MODELS[i]["scene"]) as PackedScene).instantiate() as Node3D
-		if i == 0:
+		if MODELS[i].get("fix_stanchions", false):
 			_fix_stanchions(t)
+		BikeParts.mark_up(t, MODELS[i])       # which part each surface is (Garage > Part colours)
 		_templates[i] = t
 	var c := (_templates[i] as Node3D).duplicate(0) as Node3D
 	c.position = Vector3(0, -float(MODELS[i]["down"]), 0)
@@ -4188,6 +4238,10 @@ func _make_visual() -> void:
 		# switching bikes: keep the rig nodes themselves (the replay recorder, Net and the race
 		# ghost hold on to replay_parts()) and swap what hangs off them
 		_swap_rig(_v10, fresh, "")
+		if fresh.has_meta("linkage"):
+			_v10.set_meta("linkage", fresh.get_meta("linkage"))
+		elif _v10.has_meta("linkage"):
+			_v10.remove_meta("linkage")
 		fresh.free()
 	_swing = _v10.get_node("Swingarm")
 	_rear_spin = _v10.get_node("Swingarm/RearWheel/RearSpin")
@@ -4205,9 +4259,8 @@ func _make_visual() -> void:
 # ------------------------------------------------------------------ Garage paint
 
 const PAINT_SHADER := preload("res://scripts/garage_paint.gdshader")
-## V10 material -> stock hue of its paint (frame red; fork/shock orange accents)
-const PAINTABLE := {"M_Frame": 0.0, "M_Fox40_1": 0.08, "M_FoxDHX2": 0.08, "M_DJ_Frame": 0.5}
-const PAINT_FRAMES := ["M_Frame", "M_DJ_Frame"]     # frame paint + accents + decals; the rest: fork accents
+## Which materials the Garage repaints, and their stock hues: each bike's "paint" in BikeCatalog
+## (BikeCatalog.paintable(), is_frame_paint()).
 var _paint := {}          # material name -> ShaderMaterial
 const BIKE_KEYS_DEFAULTS := ["frame_on", "frame", "accent_on", "accent", "decal_on", "decal", "fork_on", "fork", "finish"]
 
@@ -4228,6 +4281,7 @@ static func paint_tree(root: Node, look: Dictionary, cache: Dictionary) -> void:
 			look = look.duplicate()
 			look[k] = GarageLook.DEFAULT[k]
 	var finish: float = GarageLook.FINISH_ROUGH[clampi(int(look.get("finish", 0)), 0, 3)]
+	var part_col := BikeParts.palette(look)
 	for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
 		if mi.mesh == null:
 			continue
@@ -4236,10 +4290,22 @@ static func paint_tree(root: Node, look: Dictionary, cache: Dictionary) -> void:
 			if base == null and mi.get_surface_override_material(i) == null:
 				continue
 			var name_key := base.resource_name if base else ""
-			if not PAINTABLE.has(name_key):
+			# parts with their own colour (Garage > Part colours) among what's merged in this surface
+			var own := false
+			var parts_in: Array = mi.mesh.get_meta("parts_in", [])
+			if i < parts_in.size():
+				for n: int in parts_in[i]:
+					own = own or part_col[n].a > 0.0
+			if not BikeCatalog.paintable().has(name_key):
+				if parts_in.is_empty():
+					continue
+				if own:
+					_paint_material(cache, name_key, base as StandardMaterial3D).set_shader_parameter("part_col", part_col)
+				mi.set_surface_override_material(i, cache[name_key] if own else null)
 				continue
 			var sm := _paint_material(cache, name_key, base as StandardMaterial3D)
-			var frame := name_key in PAINT_FRAMES
+			sm.set_shader_parameter("part_col", part_col)
+			var frame := BikeCatalog.is_frame_paint(name_key)
 			var custom := false
 			if frame:
 				sm.set_shader_parameter("swap_paint", bool(look["frame_on"]))
@@ -4254,7 +4320,7 @@ static func paint_tree(root: Node, look: Dictionary, cache: Dictionary) -> void:
 				sm.set_shader_parameter("swap_paint", bool(look["fork_on"]))
 				sm.set_shader_parameter("paint", GarageLook.col(look, "fork"))
 				custom = bool(look["fork_on"])
-			mi.set_surface_override_material(i, sm if custom else null)
+			mi.set_surface_override_material(i, sm if custom or own else null)
 
 
 static func _paint_material(cache: Dictionary, key: String, base: StandardMaterial3D) -> ShaderMaterial:
@@ -4272,7 +4338,8 @@ static func _paint_material(cache: Dictionary, key: String, base: StandardMateri
 		sm.set_shader_parameter("has_normal", base.normal_enabled and base.normal_texture != null)
 		sm.set_shader_parameter("normal_tex", base.normal_texture)
 		sm.set_shader_parameter("normal_depth", base.normal_scale)
-	sm.set_shader_parameter("ref_hue", PAINTABLE[key])
+		sm.set_shader_parameter("vertex_tint", base.vertex_color_use_as_albedo)      # (RemoteRider's plain parts)
+	sm.set_shader_parameter("ref_hue", BikeCatalog.paintable().get(key, 0.0))
 	cache[key] = sm
 	return sm
 
@@ -4375,7 +4442,9 @@ static func _fix_stanchions(root: Node3D) -> void:
 func _batch_static_rig_parts() -> void:
 	var anchors := replay_parts()
 	anchors.append(_v10)
+	anchors.append_array(BikeLinkage.nodes(_v10))
 	var groups := {}
+	var parts_of := {}              # SurfaceTool -> [part number, vertices, ...] in the order they went in
 	for source: MeshInstance3D in _v10.find_children("*", "MeshInstance3D", true, false):
 		if not source.mesh is ArrayMesh or source.skin != null:
 			continue
@@ -4395,8 +4464,10 @@ func _batch_static_rig_parts() -> void:
 				buffer.begin(Mesh.PRIMITIVE_TRIANGLES)
 				buffer.set_material(material)
 				by_material[material] = buffer
+				parts_of[buffer] = PackedInt32Array()
 			var surface: SurfaceTool = by_material[material]
 			surface.append_from(source.mesh, i, relative)
+			parts_of[surface].append_array([BikeParts.of(source.mesh, i), source.mesh.surface_get_array_len(i)])
 		source.hide()
 		source.set_meta("batch_hidden", true)
 	for anchor: Node3D in groups:
@@ -4404,11 +4475,14 @@ func _batch_static_rig_parts() -> void:
 		# far away and in the outer shadow cascades the bike then costs a fraction of that
 		var importer := ImporterMesh.new()
 		var by_material: Dictionary = groups[anchor]
+		var parts := []
 		for material: Material in by_material:
-			importer.add_surface(Mesh.PRIMITIVE_TRIANGLES, (by_material[material] as SurfaceTool).commit_to_arrays(),
-				[], {}, material)
+			var arrays := (by_material[material] as SurfaceTool).commit_to_arrays()
+			parts.append(BikeParts.stamp(arrays, parts_of[by_material[material]]))
+			importer.add_surface(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, material)
 		importer.generate_lods(25.0, 60.0, [])
 		var combined := importer.get_mesh()
+		combined.set_meta("parts_in", parts)     # per surface, for paint_tree
 		var instance := MeshInstance3D.new()
 		instance.mesh = combined
 		instance.set_meta("batched", true)       # RemoteRider rebuilds from the originals
@@ -4464,6 +4538,8 @@ func _update_bike_visual() -> void:
 		if rider:
 			rider.frame_xf = lift
 		tr_f = fork_c
+	elif BikeLinkage.has(_v10):
+		BikeLinkage.pose(_v10, tr_r)
 	else:
 		var piv: Vector3 = rig["swing_pivot"] + drop
 		var arm := hub_rear - piv
