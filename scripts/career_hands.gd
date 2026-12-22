@@ -36,7 +36,7 @@ var _twist := [0.0, 0.0]
 func _init(s: RiderSkin, no_gloves: bool) -> void:
 	skin = s
 	bare = no_gloves
-	if bare and int(s.own_style.get("top_style", 0)) == 1:
+	if bare and int(s.own_style.get("top_style", 0)) in [1, 3]:
 		s.mesh_instance.mesh = _sleeved(s.mesh_instance.mesh)
 	for i in 2:
 		var mi := MeshInstance3D.new()

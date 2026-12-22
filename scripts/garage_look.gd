@@ -19,18 +19,25 @@ const ART := {
 ## Full-face helmet paint keys (reset to stock by every stock kit unless the kit sets them).
 const FH_KEYS := ["fh_shell_on", "fh_shell", "fh_accent_on", "fh_accent", "fh_clean", "fh_stickers", "fh_finish"]
 
-const TOP_STYLES := ["Tee", "Long-sleeve jersey"]
+## (new styles go at the end: the numbers are saved, and sent to other riders)
+const TOP_STYLES := ["Tee", "Long-sleeve jersey", "Long tee", "Hoodie"]
 const TOP_PATTERNS := ["Solid", "Chest band", "Hoops", "Contrast sleeves", "Shoulder yoke",
 	"Side panels", "Sash", "Pinstripes", "Split", "Camo", "Fade"]
 const BOTTOM_PATTERNS := ["Solid", "Side stripe", "Knee panels", "Two-tone", "Camo"]
-const BOTTOM_STYLES := ["Riding pants", "Baggy jeans", "Work pants", "Baggy shorts"]
+const BOTTOM_STYLES := ["Riding pants", "Baggy jeans", "Work pants", "Baggy shorts", "Slim riding pants", "Trail pants", "Shorts"]
+const SHOE_STYLES := ["Riding shoes", "Flat shoes", "MX boots"]
+## What garage_cloth.gdshader draws each of them as ("fabric"), and how freely the anchored ones move.
+const TOP_FABRIC := [0, 0, 0, 2]
+const TOP_CUFF := [RiderSkin.SH_Y - 0.145, RiderSkin.WR_Y + 0.085, 1.235, 0.915]      # how high the cuff's colour reaches
+const BOTTOM_FABRIC := [0, 1, 2, 3, 0, 2, 3]
+const BOTTOM_GIVE := [1.0, 1.0, 1.0, 1.0, 0.42, 1.0, 0.4]      # (shorts: 3 cm of room over the knee)
 const ARMOR := ["None", "Chest protector", "Knee pads", "Chest protector + knee pads"]
 ## Garage keys that change the rider's geometry (RiderSkin.style; a change rebuilds the mesh).
-const GEOMETRY_KEYS := ["top_style", "helmet", "bottom_style", "armor", "hair_style", "beanie_cuff", "top_fit", "bottom_fit"]
+const GEOMETRY_KEYS := ["top_style", "helmet", "bottom_style", "armor", "hair_style", "beanie_cuff", "top_fit", "bottom_fit", "shoe_style"]
 ## Hair (personal: stock kits leave it alone).
 const HAIR_STYLES := ["Buzzed", "Short", "Flow", "Long"]
 ## Gear every stock kit resets unless it sets it.
-const GEAR_KEYS := ["bottom_style", "armor", "armor_a", "armor_b"]
+const GEAR_KEYS := ["bottom_style", "armor", "armor_a", "armor_b", "shoe_style", "shoe_trim"]
 ## Headwear choices as saved / sent ("helmet": 0 full face, 2 beanie, 3 with pom-pom). 1 was the
 ## built half shell, removed 2026-12-20 (user): it shows as the full face (see geometry_style).
 const HELMETS := ["Full face", "Beanie", "Beanie with pom-pom"]
@@ -53,7 +60,7 @@ const DEFAULT := {
 	"top_style": 0, "top_pattern": 0, "top_a": "#f0f0ee", "top_b": "#151618", "top_c": "#f06a1d",
 	"bottom_pattern": 0, "bottom_a": "#121214", "bottom_b": "#3a3d42", "bottom_c": "#f06a1d",
 	"bottom_style": 0, "armor": 0, "armor_a": "#151618", "armor_b": "#f2f2ef",
-	"gloves": "#101010", "shoes": "#101010", "soles": "#404143",
+	"gloves": "#101010", "shoe_style": 0, "shoes": "#101010", "shoe_trim": "#ecece6", "soles": "#404143",
 	"helmet": 0, "helmet_a": "#f2f2f3", "helmet_b": "#0b0b0d",
 	"lens": "#08080a", "goggle": "#0b0b0d",
 	"beanie_a": "#151618", "beanie_b": "#f06a1d", "beanie_pattern": 1, "beanie_cuff": 1, "top_fit": 30, "bottom_fit": 30,
@@ -188,7 +195,7 @@ const BIKE_KITS := [
 ]
 
 const RIDER_KEYS := ["name", "top_style", "top_pattern", "top_a", "top_b", "top_c", "bottom_pattern", "bottom_a",
-	"bottom_b", "bottom_c", "bottom_style", "armor", "armor_a", "armor_b", "gloves", "shoes", "soles", "helmet", "helmet_a", "helmet_b", "lens", "goggle",
+	"bottom_b", "bottom_c", "bottom_style", "armor", "armor_a", "armor_b", "gloves", "shoe_style", "shoes", "shoe_trim", "soles", "helmet", "helmet_a", "helmet_b", "lens", "goggle",
 	"beanie_a", "beanie_b", "beanie_pattern", "beanie_cuff", "top_fit", "bottom_fit", "skin", "hair", "hair_style", "fh_shell_on", "fh_shell", "fh_accent_on", "fh_accent", "fh_clean", "fh_stickers", "fh_finish"]
 const BIKE_KEYS := ["frame_on", "frame", "accent_on", "accent", "decal_on", "decal", "fork_on", "fork", "finish", "hub", "bike_model", "bike",
 	"p_grips", "p_bar", "p_stem", "p_levers", "p_cables", "p_saddle", "p_seatpost", "p_tread", "p_sidewall",
@@ -374,6 +381,8 @@ static func export_outfit() -> Dictionary:
 static func import_outfit(d: Dictionary) -> void:
 	var look := get_look()
 	var src: Dictionary = d.get("look", {})
+	for k: String in ["shoe_style", "shoe_trim"]:      # (an outfit from before there were shoes to pick)
+		look[k] = DEFAULT[k]
 	_take(look, src, RIDER_KEYS)
 	if d.has("name"):
 		look["name"] = str(d["name"]).left(40)
@@ -510,9 +519,11 @@ static func apply_rider_to(look: Dictionary, mat: Callable, with_art: bool, othe
 	shirt.set_shader_parameter("color_a", col(look, "top_a"))
 	shirt.set_shader_parameter("color_b", col(look, "top_b"))
 	shirt.set_shader_parameter("color_c", col(look, "top_c"))
-	shirt.set_shader_parameter("cuff_y", RiderSkin.WR_Y + 0.085 if want["top_style"] == 1 else RiderSkin.SH_Y - 0.145)
+	shirt.set_shader_parameter("cuff_y", TOP_CUFF[clampi(want["top_style"], 0, TOP_CUFF.size() - 1)])
 	shirt.set_shader_parameter("roughness_value", 0.6 if want["top_style"] == 1 else 0.92)
 	shirt.set_shader_parameter("top_long", want["top_style"] == 1)
+	shirt.set_shader_parameter("anchored", RiderSkin.Garments.has_top(want["top_style"]))
+	shirt.set_shader_parameter("fabric", TOP_FABRIC[clampi(want["top_style"], 0, TOP_FABRIC.size() - 1)])
 	for layer: String in ART:
 		var m := mat.call("helmet_fh" if layer == "helmet" else layer) as ShaderMaterial
 		if m == null:
@@ -552,14 +563,22 @@ static func apply_rider_to(look: Dictionary, mat: Callable, with_art: bool, othe
 	pants.set_shader_parameter("color_a", col(look, "bottom_a"))
 	pants.set_shader_parameter("color_b", col(look, "bottom_b"))
 	pants.set_shader_parameter("color_c", col(look, "bottom_c"))
-	pants.set_shader_parameter("fabric", int(look["bottom_style"]))
-	for pair: Array in [["armor", "armor_a"], ["armor_b", "armor_b"], ["glove", "gloves"], ["shoe", "shoes"], ["sole", "soles"], ["skin", "skin"],
+	var cut := clampi(int(look["bottom_style"]), 0, BOTTOM_FABRIC.size() - 1)
+	pants.set_shader_parameter("fabric", BOTTOM_FABRIC[cut])
+	pants.set_shader_parameter("anchored", RiderSkin.Garments.has_bottom(cut))
+	pants.set_shader_parameter("give", BOTTOM_GIVE[cut])
+	pants.set_shader_parameter("in_boots", int(look["shoe_style"]) == RiderSkin.Garments.BOOTS and cut != RiderSkin.Garments.JEANS)
+	for pair: Array in [["armor", "armor_a"], ["armor_b", "armor_b"], ["glove", "gloves"], ["shoe", "shoes"], ["shoe_trim", "shoe_trim"], ["sole", "soles"], ["skin", "skin"],
 			["hair", "hair"], ["brow", "hair"], ["helmet", "helmet_a"], ["hstripe", "helmet_b"], ["stripe", "goggle"], ["lens", "lens"]]:
 		var sm := mat.call(pair[0]) as StandardMaterial3D
 		if sm:
 			sm.albedo_color = col(look, pair[1])
 		elif mat.call(pair[0]) is ShaderMaterial:      # gloves (garage_glove.gdshader)
 			(mat.call(pair[0]) as ShaderMaterial).set_shader_parameter("albedo_color", col(look, pair[1]))
+	var pad := mat.call("shoe_pad") as StandardMaterial3D        # the collar and heel: the shoe, a shade off
+	if pad:
+		var c := col(look, "shoes")
+		pad.albedo_color = c.lightened(0.14) if c.get_luminance() < 0.5 else c.darkened(0.14)
 	var band := mat.call("gband") as ShaderMaterial
 	if band:
 		band.set_shader_parameter("albedo_color", col(look, "goggle"))

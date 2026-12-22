@@ -79,13 +79,16 @@ const GOGGLE_SQUASH := 0.86       # ski goggles are tall: flatten towards an MX 
 const GOGGLE_STRAP := {0: Vector2(0.146, 0.176), 1: Vector2(0.140, 0.162)}
 const GOGGLE_BAND_SHADER := preload("res://scripts/goggle_band.gdshader")
 
+## The clothes made in Loam Studio (hoodie, trail pants, MX boots ...)
+const Garments := preload("res://scripts/rider_garments.gd")
+
 static var _mesh: ArrayMesh
 static var _other_meshes := {}    # other riders' body meshes by outfit shape (for_other_rider)
 static var _mats := {}
 ## Garage choices that change geometry (set by GarageLook before skins are built):
 ## "top_style" 0 tee / 1 long-sleeve jersey, "helmet" 0 full face / 1 half shell,
 ## "bottom_style" (GarageLook.BOTTOM_STYLES), "armor" (GarageLook.ARMOR), "hair_style"
-## (GarageLook.HAIR_STYLES).
+## (GarageLook.HAIR_STYLES), "shoe_style" (GarageLook.SHOE_STYLES).
 static var style := {"top_style": 0, "helmet": 0, "bottom_style": 0, "armor": 0, "hair_style": 1}
 static var _skins: Array[WeakRef] = []
 ## Settings > Misc > Test dummy: your rider drawn as a plain dummy (no clothes, helmet or gear).
@@ -146,7 +149,8 @@ static func has_body_model() -> bool:
 
 ## One surface of the baked body, skinned with the same weight functions as the built shapes
 ## (computed once, cached: they don't depend on the Garage look).
-static func _add_body(am: ArrayMesh, surf: int, key: String) -> void:
+## hem: legs under shorts: drawn in from there up, so they stay inside the cloth when the knee bends.
+static func _add_body(am: ArrayMesh, surf: int, key: String, off := Callable(), hem := INF) -> void:
 	var arr: Array = _body_cache.get(surf, [])
 	if arr.is_empty():
 		var src := load(BODY_PATH) as ArrayMesh
@@ -173,6 +177,17 @@ static func _add_body(am: ArrayMesh, surf: int, key: String) -> void:
 		arr[Mesh.ARRAY_WEIGHTS] = ws
 		arr[Mesh.ARRAY_COLOR] = null
 		_body_cache[surf] = arr
+	if off.is_valid():
+		arr = arr.duplicate()
+		arr[Mesh.ARRAY_INDEX] = Garments.without(arr, off)
+	if hem != INF:
+		arr = arr.duplicate()
+		var v: PackedVector3Array = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
+		for i in v.size():
+			var mid := HIP_X * 0.95 * signf(v[i].x)
+			var k := lerpf(1.0, 0.5, smoothstep(hem - 0.03, hem + 0.03, v[i].y))
+			v[i] = Vector3(mid + (v[i].x - mid) * k, v[i].y, v[i].z * k)
+		arr[Mesh.ARRAY_VERTEX] = v
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	am.surface_set_material(am.get_surface_count() - 1, mat(key))
 
@@ -1015,6 +1030,8 @@ static func mat(key: String) -> Material:
 		"lens": m.albedo_color = LENS; m.roughness = 0.06; m.metallic = 0.5
 		"sole": m.albedo_color = SOLE; m.roughness = 0.85
 		"shoe": m.albedo_color = GLOVE; m.roughness = 0.75
+		"shoe_trim": m.albedo_color = Color("#ecece6"); m.roughness = 0.8
+		"shoe_pad": m.albedo_color = Color("#333338"); m.roughness = 0.9
 		"armor": m.albedo_color = Color("#151618"); m.roughness = 0.32; m.metallic_specular = 0.6
 		"armor_b": m.albedo_color = Color("#f2f2ef"); m.roughness = 0.75
 		"dummy": m.albedo_color = Color(0.12, 0.42, 0.88); m.roughness = 0.6
@@ -1396,10 +1413,13 @@ static func _chest_protector(am: ArrayMesh, w_torso: Callable) -> void:
 
 ## Knee pads: a padded sleeve with a hard cap, strapped above and below the knee (riding
 ## pants: worn over them; shorts: over the bare knee, tucked under the hem).
+const SHORTS := [3, 6]            # GarageLook.BOTTOM_STYLES with bare shins
+
+
 static func _knee_pads(am: ArrayMesh, bottom: int) -> void:
 	var st := _begin()
 	var trim := _begin()
-	var leg_r := 0.095 if bottom == 0 else 0.052      # (over the baggy riding pants' knee)
+	var leg_r := 0.052 if bottom in SHORTS else 0.095      # (over the baggy riding pants' knee)
 	for s: float in [-1.0, 1.0]:
 		var wl := func(p: Vector3) -> Array: return _w_leg(p, s)
 		var lx := HIP_X * s * 0.95
@@ -1854,15 +1874,20 @@ static func build_mesh() -> ArrayMesh:
 	var w_head := func(p: Vector3) -> Array: return _w_head(p)
 
 	# ---------------- shirt: one baggy tee (or a long-sleeve jersey), body + both sleeves
-	var long_sleeves := int(style.get("top_style", 0)) == 1
+	var top := int(style.get("top_style", 0))
+	var long_sleeves := top == 1
 	var bottom := int(style.get("bottom_style", 0))
 	var armor := int(style.get("armor", 0))
+	var shoes := int(style.get("shoe_style", 0))
+	var boots: bool = shoes == Garments.BOOTS and Garments.has_shoes(shoes)
 	var top_fit := int(style.get("top_fit", FIT_DEFAULT))
 	var bottom_fit := int(style.get("bottom_fit", FIT_DEFAULT))
 	var st := _begin()
 	_part = 0.0
 	_set_fit(BODY_TORSO, top_fit, 0.16, 1.0, 0.12)        # hem billows, collar stays near the neck
-	if long_sleeves:
+	if Garments.has_top(top):
+		pass                          # (a modelled one, below)
+	elif long_sleeves:
 		# fitted race jersey: follows the chest, tapers to the waist and ends at the top of the
 		# trousers like the tee (it hung 12 cm lower), just clear of the round seat behind
 		_loft(st, [
@@ -1898,7 +1923,7 @@ static func build_mesh() -> ArrayMesh:
 			[NECK_Y + 0.005, 0.090, 0.074],
 			[NECK_Y + 0.025, 0.068, 0.062],
 		], 30, w_torso, Transform3D(), 0.055, 1.3)
-	for s: float in [-1.0, 1.0]:
+	for s: float in [] if Garments.has_top(top) else [-1.0, 1.0]:
 		var ws := func(p: Vector3) -> Array: return _w_arm(p, s)
 		# sleeve hangs from the shoulder, roughly along the upper arm
 		_part = 1.0
@@ -1927,16 +1952,20 @@ static func build_mesh() -> ArrayMesh:
 				[SH_Y - 0.175, 0.077, 0.073, SH_X * s + 0.008 * s, 0.0],
 			], 22, ws, Transform3D(), 0.07, 0.7 + s, 3, 1)
 	_set_fit([], FIT_DEFAULT)
-	_commit(am, st, "shirt")
+	if Garments.has_top(top):
+		Garments.add_top(am, top, top_fit, armor == 1 or armor == 3)
+	else:
+		_commit(am, st, "shirt")
 	_part = 4.0
 
 	# ---------------- skin: neck, arms, face (the MakeHuman body when it is baked, see
 	# tools/bake_rider_body.gd; the built-in shapes otherwise)
 	var hc := Vector3(0, NECK_Y + 0.185, -0.005)
 	if has_body_model():
-		_add_body(am, 0, "skin")
-		if bottom == 3:
-			_add_body(am, 1, "skin")      # bare shins with shorts
+		# (not the arms in long sleeves: they came through the cloth, bent)
+		_add_body(am, 0, "skin", (func(p: Vector3) -> bool: return absf(p.x) > 0.12 and p.y > WR_Y + 0.08 and p.y < SH_Y + 0.1) if long_sleeves or top == 3 else Callable())
+		if bottom in SHORTS:
+			_add_body(am, 1, "skin", Callable(), 0.61 if bottom == 6 else KNEE_Y - 0.065)      # bare shins with shorts
 		_add_body(am, 2, "eye")
 		_add_body(am, 3, "brow")
 	else:
@@ -1953,7 +1982,7 @@ static func build_mesh() -> ArrayMesh:
 				[ELB_Y - 0.09, 0.047, 0.041, cx], [WR_Y + 0.08, 0.036, 0.030, cx],
 				[WR_Y + 0.03, 0.031, 0.026, cx],
 			], 18, wa)
-		if bottom == 3:
+		if bottom in SHORTS:
 			# baggy shorts: bare shins (knee to the sock)
 			for s: float in [-1.0, 1.0]:
 				var wl := func(p: Vector3) -> Array: return _w_leg(p, s)
@@ -1991,9 +2020,10 @@ static func build_mesh() -> ArrayMesh:
 			[PEL_Y - 0.04, 0.166, 0.128, 0.0, 0.026], [PEL_Y + 0.03, 0.160, 0.118, 0.0, 0.014], [PEL_Y + 0.10, 0.148, 0.106, 0.0, 0.002]]
 	# (shorts use the riding pants' seat)
 	_set_fit(BODY_SEAT, bottom_fit, 0.13, 0.9, 0.75)
-	_loft(st, seat, 24, w_torso)
+	if not Garments.has_bottom(bottom):
+		_loft(st, seat, 24, w_torso)
 	_set_fit(BODY_LEG, bottom_fit, 0.20, 0.65, 1.2)       # legs flare out toward the hem
-	for s: float in [-1.0, 1.0]:
+	for s: float in [] if Garments.has_bottom(bottom) else [-1.0, 1.0]:
 		var wl := func(p: Vector3) -> Array: return _w_leg(p, s)
 		_part = 3.0
 		var cx := HIP_X * s * 0.95
@@ -2029,11 +2059,22 @@ static func build_mesh() -> ArrayMesh:
 					[ANK_Y - 0.02, 0.091, 0.094, cx],
 				], 22, wl, Transform3D(), 0.05, 2.1 + s)
 	_set_fit([], FIT_DEFAULT)
-	_commit(am, st, "pants")
+	var legs := ArrayMesh.new()
+	if Garments.has_bottom(bottom):
+		Garments.add_bottom(legs, bottom, bottom_fit)
+	else:
+		_commit(legs, st, "pants")
+	var arr := legs.surface_get_arrays(0)
+	if Garments.has_top(top):
+		arr[Mesh.ARRAY_VERTEX] = Garments.under(arr[Mesh.ARRAY_VERTEX])
+	if boots and bottom != Garments.JEANS:
+		arr[Mesh.ARRAY_VERTEX] = Garments.tucked(arr[Mesh.ARRAY_VERTEX])
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	am.surface_set_material(am.get_surface_count() - 1, mat("pants"))
 	_part = 4.0
 
 	# ---------------- socks (shorts)
-	if bottom == 3:
+	if bottom in SHORTS and not boots:
 		st = _begin()
 		for s: float in [-1.0, 1.0]:
 			var wl := func(p: Vector3) -> Array: return _w_leg(p, s)
@@ -2044,7 +2085,7 @@ static func build_mesh() -> ArrayMesh:
 	# ---------------- armour: moto chest protector, knee pads
 	if armor == 1 or armor == 3:
 		_chest_protector(am, w_torso)
-	if (armor == 2 or armor == 3) and bottom in [0, 3]:
+	if (armor == 2 or armor == 3) and bottom in [0, 3, 4, 6]:
 		_knee_pads(am, bottom)
 
 	# ---------------- shoes + soles; gloves
@@ -2071,8 +2112,11 @@ static func build_mesh() -> ArrayMesh:
 		_add_hands(am)
 	else:
 		_commit(am, st, "glove")
-	_commit(am, st_sole, "sole")
-	_commit(am, st_shoe, "shoe")
+	if Garments.has_shoes(shoes):
+		Garments.add_shoes(am, shoes, bottom == Garments.JEANS)
+	else:
+		_commit(am, st_sole, "sole")
+		_commit(am, st_shoe, "shoe")
 
 	# ---------------- helmet: shell, black centre stripe, visor; goggles
 	var r := 0.12

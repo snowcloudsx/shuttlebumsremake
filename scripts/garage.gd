@@ -454,11 +454,14 @@ func _build_rider() -> void:
 	if int(_look["armor"]) != 0:
 		_colors("Plates", "armor_a", GarageLook.SWATCHES, true)
 		_colors("Straps & trim", "armor_b", GarageLook.SWATCHES, true)
-		if int(_look["armor"]) >= 2 and int(_look["bottom_style"]) in [1, 2]:
-			_list.add_child(_text("Knee pads go under jeans and work pants.", 12, Color(1, 1, 1, 0.55)))
+		if int(_look["armor"]) >= 2 and int(_look["bottom_style"]) in [1, 2, 5]:
+			_list.add_child(_text("Knee pads go under jeans, work pants and trail pants.", 12, Color(1, 1, 1, 0.55)))
 	_fold("GLOVES & SHOES")
 	_colors("Gloves", "gloves", GarageLook.SWATCHES, true)
+	_choice("Shoe style", "shoe_style", GarageLook.SHOE_STYLES, true)
 	_colors("Shoes", "shoes", GarageLook.SWATCHES, true)
+	if int(_look["shoe_style"]) != 0:
+		_colors("Shoe trim", "shoe_trim", GarageLook.SWATCHES, true)
 	_colors("Soles", "soles", GarageLook.SWATCHES, true)
 	_fold("HEADWEAR & GOGGLES")
 	if int(_look["helmet"]) == 1:
@@ -1595,7 +1598,7 @@ func _choice(label: String, key: String, items: Array, rider: bool, marks_kit :=
 			_preview_hub(i)
 		if key in ["helmet", "armor", "bottom_style", "bike_model"]:
 			_show_tab(_tab)
-		elif key in ["brake_mode", "susp_units"]:      # (far down the list: stay there)
+		elif key in ["brake_mode", "susp_units", "shoe_style"]:      # (far down the list: stay there)
 			var at := _scroll.scroll_vertical
 			_show_tab(_tab)
 			for k in 3:

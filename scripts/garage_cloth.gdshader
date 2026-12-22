@@ -12,7 +12,7 @@ uniform bool pants = false;
 uniform float cuff_y = 1.295;        // bottom of the sleeve (short tee vs long jersey)
 uniform float roughness_value = 0.92;
 // cloth: trousers 0 riding pants, 1 denim jeans, 2 canvas work pants, 3 nylon shorts;
-// tops 0 cotton tee, 1 mesh jersey
+// tops 0 cotton tee, 1 mesh jersey, 2 fleece (hoodie)
 uniform int fabric = 0;
 uniform bool top_long = false;
 // hand-painted artwork over the pattern: front of the body in the left half of the
@@ -27,6 +27,12 @@ uniform vec3 art_rect = vec3(0.34, 0.84, 1.56);
 uniform vec3 cloth_wind = vec3(0.0);
 uniform vec3 cloth_lag = vec3(0.0);
 uniform float cloth_amount = 1.0;
+// modelled clothes (rider_garments.gd): how loose each point is was painted by hand (COLOR.a, 1 pinned),
+// and COLOR.r is the way up from the open end, 0 .. 10 cm; give scales how much they move
+uniform bool anchored = false;
+uniform float give = 1.0;
+uniform bool in_boots = false;       // trouser legs inside tall boots: held still
+varying float end_up;
 
 // Graphics style Real life: a photographed weave (Poly Haven, CC0): cotton jersey for tops and
 // most trousers, denim for jeans, in body space (~6 cm a repeat)
@@ -56,7 +62,7 @@ float band(float lo, float hi, float v) { return st(lo, v) * (1.0 - st(hi, v)); 
 
 vec3 shirt(vec3 p, float part) {
 	vec3 c = color_a;
-	float sleeve = step(0.5, part);
+	float sleeve = step(0.5, part) * step(part, 1.5);
 	if (pattern == 1) {            // chest band with pinlines
 		c = mix(c, color_b, band(1.24, 1.34, p.y) * (1.0 - sleeve));
 		c = mix(c, color_c, (band(1.225, 1.24, p.y) + band(1.34, 1.355, p.y)) * (1.0 - sleeve));
@@ -175,11 +181,13 @@ vec3 trouser_detail(vec3 c, vec3 p, float part, inout float rough) {
 		c *= 1.0 - leg * stitch(p.z, p.y) * 0.4;
 		rough = fabric == 3 ? 0.7 : roughness_value;
 	}
+	if (anchored)
+		c *= 1.0 - 0.35 * leg * stitch(end_up * 0.1 - 0.022, p.x + p.z);      // the hem
 	return c;
 }
 
 vec3 shirt_detail(vec3 c, vec3 p, float part, inout float rough) {
-	float sleeve = step(0.5, part);
+	float sleeve = step(0.5, part) * step(part, 1.5);
 	float fine = noise(p.xy * vec2(260.0, 520.0) + p.z * 80.0);
 	if (top_long) {
 		// mesh jersey: tiny perforation grid, a little sheen
@@ -196,6 +204,20 @@ vec3 shirt_detail(vec3 c, vec3 p, float part, inout float rough) {
 		float pit = (1.0 - sleeve) * (1.0 - smoothstep(0.0, 0.05, abs(p.y - (SH_Y - 0.12)))) * smoothstep(0.13, 0.18, abs(p.x));
 		c *= 1.0 - pit * 0.1;
 		rough = roughness_value;
+	}
+	if (anchored) {
+		float up = end_up * 0.1;                 // from the hem or the cuff
+		if (fabric == 2) {
+			// fleece: soft and matte, ribbed at the waist and the cuffs
+			c *= 0.96 + 0.08 * (noise(p.xy * 420.0 + p.z * 130.0) - 0.5);
+			float rib = 1.0 - st(0.045, up);
+			c *= 1.0 - rib * 0.22 * st(0.5, fract((abs(p.x) > 0.1 && sleeve < 0.5 ? p.z : p.x + p.z * sleeve) * 150.0));
+			c *= 1.0 - 0.3 * band(0.044, 0.048, up);
+			rough = 0.96;
+		} else {
+			c *= 1.0 - 0.35 * stitch(up - 0.018, p.x + p.z);
+		}
+		return c;
 	}
 	// hem, cuff and collar stitching
 	float hem = (1.0 - sleeve) * stitch(p.y - (PEL_Y - (top_long ? 0.105 : 0.155)), p.x + p.z);
@@ -215,7 +237,9 @@ vec4 art(vec3 p) {
 }
 
 // how free this bit of cloth is to move (0 pinned .. 1 loose)
-float looseness(vec3 p, float part) {
+float looseness(vec3 p, float part, float pin) {
+	if (anchored)
+		return (1.0 - pin) * give;
 	if (pants) {
 		if (part < 2.5)
 			return 0.0;                                              // seat / waistband
@@ -240,7 +264,10 @@ void vertex() {
 	// (user: "the pockets go through" the shirt in crouches and whips) the trousers' seat and the
 	// tops of the legs are always under the shirt: tuck them in, and let the shirt's lower half
 	// hang a little looser, so the bent pose doesn't push the seat out through it
-	if (pants) {
+	end_up = COLOR.r;
+	if (anchored && !pants) {
+		// (modelled long enough to cover the waistband)
+	} else if (pants) {
 		// (+NORMAL is inward on these meshes) the legs' tops swing out of the shirt's sides in a
 		// whip, so they tuck in deeper than the seat
 		float under = UV2.y > 2.5 ? -0.045 * smoothstep(PEL_Y - 0.16, PEL_Y - 0.04, p.y)
@@ -249,7 +276,9 @@ void vertex() {
 	} else if (UV2.y < 0.5) {
 		VERTEX -= NORMAL * 0.02 * smoothstep(PEL_Y + 0.22, PEL_Y + 0.02, p.y);
 	}
-	float w = looseness(p, UV2.y) * cloth_amount;
+	float w = looseness(p, UV2.y, COLOR.a) * cloth_amount;
+	if (in_boots)
+		w *= smoothstep(0.44, 0.6, p.y);
 	if (w > 0.001) {
 		float spd = length(cloth_wind);
 		vec3 flow = spd > 0.05 ? cloth_wind / spd : vec3(0.0);
@@ -272,6 +301,8 @@ void vertex() {
 void fragment() {
 	vec3 p = vec3(UV.x, UV.y, UV2.x);
 	vec3 c = pants ? trousers(p, UV2.y) : shirt(p, UV2.y);
+	if (!pants && UV2.y > 4.5)
+		c = color_b;                                               // a hoodie's cords
 	if (has_art) {
 		vec4 a = art(p);
 		c = mix(c, a.rgb, a.a);

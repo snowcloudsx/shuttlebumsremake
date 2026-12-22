@@ -91,6 +91,9 @@
   rest pose and proportions by `tools/bake_rider_body.gd` (`assets/rider/rider_body.res`). The
   gloved hands are the same model's hands, curled round the grip by `tools/bake_rider_hands.gd`
   (`assets/rider/rider_hands.res`).
+  The hoodie, long tee, slim and trail pants, shorts, flat shoes and motocross boots (`assets/garments`)
+  were made for Loam on that same body; models and the fitting tool in `assets_src/garments`, baked by
+  `tools/bake_garments.gd`.
 
 - **Ground textures** for the Real life graphics style, from [Poly Haven](https://polyhaven.com/),
   [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain):
