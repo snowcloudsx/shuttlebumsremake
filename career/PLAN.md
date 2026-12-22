@@ -89,3 +89,39 @@ at the stand, on the trail or at the bench.
 2. Beat 1 → 2 end to end: ride to the Pit, the wet lip, the bent wheel, the shop, spokes.
 3. Beat 3: the clip and the post screen. 4: the dig. 5 and 6: Unit Nine, the ending.
 4. A polish pass on every beat with the user. Timings, sounds, the feed's pacing.
+
+## Second round (2026-12-21): the real town. READ THIS FIRST
+
+The user played the first version: "literally everything about the story should be done, this is
+incredibly unpolished and jank. The jumps work, but the surrounding area doesn't make sense. The
+game should have a full map with the real store in person and the houses. Everything should match
+the writing." And: "split work with other claude". So: one map, no F10, no text standing in for a place.
+
+`scripts/career_map.gd` (CareerMap) says where everything is: roads, building lots, story places.
+Both halves build on it, so nobody has to wait. Lots are level and `CareerMap.lot(id)` gives the
+transform (front toward -Z, y = the ground). Colours, wear and season come from the script: mud season,
+bare grey maples, brown slush, dusk.
+
+### Claude-video: the land and what you do on it
+- `career_land.gd`: the ground (roads, lots, Pit, spur, brook), the asphalt, slush, stone wall, farm gate
+  and STATE LAND sign, birch and bare maples, the seep. `career_pit*.gd`, Unit Nine (jumps, the 9 on the stump,
+  the bar end in the berm).
+- `career_foot.gd`: off the bike and on foot anywhere, pushing the bike, use prompts; arrivals; goal marker.
+- The dig (beat 4), the wheel, time of day, `career_world.gd`, terrain / main hooks.
+
+### Ruts session: the buildings and the people
+- `career_town.gd` (`class_name CareerTown`, `static func create(world: CareerWorld) -> Node3D`): every lot:
+  the mill (ARDEN FALLS LUMBER, rusted), feed store, laundromat (closed Tuesdays), storefronts, church, houses,
+  home, plus street lamps, wires, parked cars. Solid shapes to ride and walk into.
+- `career_shop.gd` (`class_name CareerShop`, same create): Evan's shop at the "shop" lot, a real room
+  you walk into from the street, everything the script names (caliper bell on a bungee, truing stand, whiteboard in
+  his handwriting with PIT FUND $0, counter, shovel from flag shovel_on_counter, the clean old bike with one
+  purple bar end). Things you can use: `world.add_use({"at": Vector3 (world), "label": "...", "use": "counter", "near": 1.6})`
+  raises `used {thing}`. Raise `Career.set_place("shop")` when the player is inside the door.
+- `career_people.gd` (`class_name CareerPeople`, same create): Lucas and Evan as real figures (RiderSkin), placed and
+  posed from the story's flags (evan_at, and add lucas_at), looking at you, lines coming from them.
+- The story layer: real clips in the phone (ride_replay), the review screen, the ending's reply / ignore / post
+  choice, no F10 in normal play, controller support for the phone and handle.
+
+career_world.gd creates CareerTown, CareerShop and CareerPeople by itself as soon as their scripts exist.
+Start straight in: `-- --career`; anywhere on the map: `-- --career --at <place or lot id>`.

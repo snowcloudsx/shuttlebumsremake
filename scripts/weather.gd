@@ -233,6 +233,12 @@ func _real_air(day: float, fog: float, rain: float, gloom: float, hour: float) -
 	var cam := get_viewport().get_camera_3d()
 	env.fog_height = (cam.global_position.y if cam else 0.0) - lerpf(14.0, 4.0, mist)
 	env.fog_height_density = 0.06 * mist
+	if Terrain.career_map != "":
+		# the story's map is small, with a deep bowl and hollows beside the trails: mist under the
+		# camera filled them white. Its mist lies on the low ground instead, a few metres deep,
+		# only when it's misty (mornings, fog), and never thick enough to hide the bottom
+		env.fog_height = Terrain.career_floor + lerpf(0.5, 3.5, mist)
+		env.fog_height_density = 0.05 * smoothstep(0.25, 1.0, mist)
 
 
 ## Bike-mounted lamp for night riding (a child of the bike, so it follows every move).

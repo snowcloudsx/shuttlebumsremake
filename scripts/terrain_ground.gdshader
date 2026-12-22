@@ -84,6 +84,10 @@ global uniform sampler2D rut_tex : filter_linear, repeat_enable;
 global uniform vec3 rut_window;
 // The Forest map in Realistic / Real life: pale sandy soil with pine needles over it (day2video3)
 uniform float forest_floor = 0.0;
+// the forest floor's colours (the story's map: dark wet loam, its line packed brown dirt)
+uniform vec3 ff_soil : source_color = vec3(0.205, 0.180, 0.138);
+uniform vec3 ff_tread : source_color = vec3(0.375, 0.332, 0.265);
+uniform float ff_iron = 1.0;       // how far the ridden line's grain is smoothed toward plain colour
 varying float world_y;
 varying vec2 world_xz;
 varying vec3 world_n;
@@ -162,7 +166,7 @@ vec3 forest_ground(vec3 tint, float dirt, float v, vec2 wp, float fade_mid, floa
 	// the floor: red-brown needle litter, thin enough in patches for the pale soil to show, and
 	// moss / low green where the map's own colour says so
 	vec3 litter = lit / max(lit_avg, vec3(0.02)) * vec3(0.112, 0.079, 0.052);
-	vec3 soil = sand / max(sand_avg, vec3(0.02)) * vec3(0.205, 0.180, 0.138);
+	vec3 soil = sand / max(sand_avg, vec3(0.02)) * ff_soil;
 	// the photos are taken off their own colour cast a little: greyer, not orange
 	soil = mix(vec3(dot(soil, vec3(0.3, 0.55, 0.15))), soil, 0.85);
 	litter = mix(vec3(dot(litter, vec3(0.3, 0.55, 0.15))), litter, 0.8);
@@ -177,9 +181,9 @@ vec3 forest_ground(vec3 tint, float dirt, float v, vec2 wp, float fade_mid, floa
 	vec3 floor_c = mix(litter, soil, bare * 0.85);
 	floor_c = mix(floor_c, floor_c * vec3(0.72, 0.95, 0.42), weeds * 0.65);
 	// the ridden sand: packed smooth, paler, the photo's twigs and clods ironed out of the line
-	vec3 pale = vec3(0.375, 0.332, 0.265) * (0.86 + 0.16 * mid + 0.12 * (1.0 - v));
+	vec3 pale = ff_tread * (0.86 + 0.16 * mid + 0.12 * (1.0 - v));
 	float ride = smoothstep(0.55, 1.0, dirt);
-	vec3 tread = mix(sand / max(sand_avg, vec3(0.02)), vec3(1.0), 0.35 + 0.4 * ride) * pale;
+	vec3 tread = mix(sand / max(sand_avg, vec3(0.02)), vec3(1.0), (0.35 + 0.4 * ride) * ff_iron) * pale;
 	tread *= 1.0 - 0.16 * smoothstep(0.5, 0.75, fbm(wp * 0.45 + vec2(9.0, 31.0)));
 	// no line round it: sand thins out over a couple of metres through needles and weeds
 	float e = dirt + (mid - 0.5) * 0.35 + (small - 0.5) * 0.28 * fade_mid + (rnoise(wp * 7.0, 0.4) - 0.5) * 0.14 * fade_fine;

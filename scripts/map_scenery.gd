@@ -126,6 +126,8 @@ func _spot(p: Vector2, clear: float, dirt: PackedFloat32Array, hs: PackedFloat32
 	var idx := j * Terrain.N + i
 	if hs[idx] < terrain.water_level + 0.7:
 		return -1
+	if Terrain.career_map != "" and not CareerLand.grows(p.x, p.y, clear > 2.0):
+		return -1                        # (the town, the clear-cut, mud season: CareerLand)
 	for o: Vector2i in [Vector2i(0, 0), Vector2i(r, 0), Vector2i(-r, 0), Vector2i(0, r), Vector2i(0, -r)]:
 		if dirt[idx + o.y * Terrain.N + o.x] > 0.05:
 			return -1
@@ -564,6 +566,10 @@ func _build_water() -> void:
 ## flat-topped mesas on the horizon (Badlands). Nothing extra inside the map.
 func _ring_height(x: float, z: float) -> float:
 	var h := terrain.far_height(x, z)
+	if Terrain.career_map != "":           # (the town levelled the map's edge: start from what's there)
+		var out := Vector2(maxf(absf(x) - Terrain.HALF, 0.0), maxf(absf(z) - Terrain.HALF, 0.0)).length()
+		var e := terrain.get_height(clampf(x, -Terrain.HALF + 0.5, Terrain.HALF - 0.5), clampf(z, -Terrain.HALF + 0.5, Terrain.HALF - 0.5))
+		h = lerpf(e, maxf(h, e - 30.0), smoothstep(10.0, 150.0, out))
 	if terrain.is_virgin():
 		return h          # (Virgin Ridges: the real ground round it, as it is)
 	if terrain.style == Terrain.Style.RIDGELANDS:
@@ -604,6 +610,8 @@ func _ring_color(x: float, z: float, h: float, nrm: Vector3) -> Color:
 		return Terrain.R_GRASS.lerp(Terrain.R_GRASS_DARK, clampf(0.3 + v * 0.8 + slope * 0.45, 0.0, 1.0) * 0.85)
 	# forest: tree canopy everywhere above the shore, darker on the shaded slopes
 	var c := CANOPY.lerp(CANOPY_LIGHT, clampf(0.5 + v, 0.0, 1.0) * 0.7)
+	if Terrain.career_map != "":           # (mud season: bare grey hardwoods, a dark stand of pine here and there)
+		c = Color(0.33, 0.285, 0.25).lerp(Color(0.40, 0.355, 0.31), clampf(0.5 + v * 1.2, 0.0, 1.0)).lerp(CANOPY, smoothstep(0.25, 0.45, v) * 0.55)
 	c = c.lerp(Terrain.F_ROCK.darkened(0.2), smoothstep(0.7, 1.0, slope) * 0.5)
 	if h < terrain.water_level + 2.0:
 		c = c.lerp(Terrain.F_SHORE, smoothstep(terrain.water_level + 2.0, terrain.water_level + 0.5, h))
@@ -620,7 +628,8 @@ func _build_ring() -> void:
 		for i in n:
 			var x := -RING_R + i * RING_STEP
 			var z := -RING_R + j * RING_STEP
-			hs[j * n + i] = _ring_height(x, z) - (0.8 if maxf(absf(x), absf(z)) < Terrain.HALF + RING_STEP else 0.0)
+			hs[j * n + i] = _ring_height(x, z) - ((0.8 if Terrain.career_map == "" else 0.25) if maxf(absf(x), absf(z)) < Terrain.HALF + RING_STEP else 0.0) \
+				- (5.0 if Terrain.career_map != "" and maxf(absf(x), absf(z)) < Terrain.HALF - 1.0 else 0.0)
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
 	var cols := PackedColorArray()

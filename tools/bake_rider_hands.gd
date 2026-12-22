@@ -10,6 +10,8 @@ extends SceneTree
 ## COLOR per vertex: r = finger (1) or hand (0), g = palm side (1) or back (0), b = segment
 ## (0 hand, 0.33 / 0.66 / 1.0 the three finger bones) for the glove shader.
 ##   godot --headless --path . --script tools/bake_rider_hands.gd
+## With `-- --poses` it leaves that file alone and saves rider_hand_l.res / rider_hand_r.res instead
+## (CareerHands): one hand each, gripping the bar, with the other POSES as blend shapes.
 
 const SRC := "res://assets/rider/rider.fbx"
 const OUT := "res://assets/rider/rider_hands.res"
@@ -27,6 +29,19 @@ const ADDUCT := 0.8             # how far the splayed fingers close up (1 = para
 const FINGERS := ["index", "middle", "ring", "pinky"]
 const MAX_CURL := [95.0, 105.0, 80.0]      # per joint (knuckle, middle, tip), degrees
 
+## What else a hand does (career mode): degrees per joint (knuckle, middle, tip) from MakeHuman's
+## open hand, for index, middle, ring and little finger; then where the thumb's tip goes (metres from
+## the wrist: x toward the thumb's side, -y toward the fingers, z out of the palm).
+const POSES := {
+	"relax": [[14, 20, 12], [20, 24, 14], [24, 28, 16], [28, 30, 18], Vector3(0.050, -0.074, 0.026)],
+	"flat": [[-2, -4, -2], [-2, -4, -2], [-2, -4, -2], [-2, -4, -2], Vector3(0.066, -0.068, 0.004)],
+	"pinch": [[44, 44, 16], [52, 52, 24], [62, 58, 30], [68, 62, 34], Vector3(0.026, -0.060, 0.044)],
+	"phone": [[-2, 10, 70], [-2, 14, 70], [0, 18, 64], [8, 30, 44], Vector3(0.030, -0.046, 0.036)],
+	"point": [[4, 8, 4], [66, 78, 40], [72, 82, 42], [76, 82, 42], Vector3(0.012, -0.046, 0.036)],
+	"big": [[22, 44, 40], [22, 46, 42], [24, 46, 42], [28, 46, 40], Vector3(0.036, -0.052, 0.058)],
+}
+
+var _kept := {}     # finger -> [pivots, axes, closing-up swing, bone names]
 var sk: Skeleton3D
 var rest := {}      # bone -> Transform3D (MH global rest)
 var g := Vector3(-SH_X, WR_Y - GRIP_PALM, 0.0)     # bar centre (left hand)
@@ -52,6 +67,10 @@ func _initialize() -> void:
 		if not mi.name.begins_with("eyebrow") and not mi.name.begins_with("low-poly"):
 			body = mi
 	var am := _bake(body)
+	if OS.get_cmdline_user_args().has("--poses"):
+		root.free()
+		quit()
+		return
 	err = ResourceSaver.save(am, OUT)
 	print("saved ", OUT, " err=", err)
 	root.free()
@@ -238,6 +257,7 @@ func _bake(body: MeshInstance3D) -> ArrayMesh:
 			for j in 3:
 				if ang[j] >= maxa[j]:
 					active[j] = false
+		_kept[fn] = [piv, ax, ad, chain]
 		tr = _chain(piv, ax, ang, ad)
 		print(fn, " stopped by contact at ", ang)
 		for j in 3:
@@ -331,7 +351,138 @@ func _bake(body: MeshInstance3D) -> ArrayMesh:
 	var am := ArrayMesh.new()
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	print("triangles ", allT.size() / 3)
+	if OS.get_cmdline_user_args().has("--poses"):
+		_bake_poses(P.size(), placed, W, R, N, allT, allP, allN, uv, uv2, allC)
 	return am
+
+
+## One mesh per hand: the grip above as the base, every other pose as a blend shape. The meta "at"
+## has where the fingertips are in each pose (hand space: from the wrist, -y toward the fingers).
+func _bake_poses(n0: int, placed: PackedVector3Array, W: Array, R: Basis, N: PackedVector3Array, tris: PackedInt32Array,
+		grip_p: PackedVector3Array, grip_n: PackedVector3Array, uv: PackedVector2Array, uv2: PackedVector2Array, col: PackedColorArray) -> void:
+	var order := FINGERS + ["thumb"]
+	var shapes := {}
+	var at := {}
+	for id: String in POSES:
+		var T := {}
+		var tips := {}
+		for k in order.size():
+			var fn: String = order[k]
+			var d: Array = _kept[fn]
+			var piv: Array = d[0]
+			var ax: Array = d[1]
+			var pre: Transform3D = d[2]
+			var bend: Array = POSES[id][k] if POSES[id][k] is Array else []
+			if fn == "thumb":
+				var best := _thumb_to(piv, ax, (POSES[id][k] as Vector3) + Vector3(-SH_X, WR_Y, 0))
+				piv = best[0]
+				ax = best[1]
+				pre = best[2]
+				bend = best[3]
+			var tr := _chain(piv, ax, bend, pre)
+			for j in 3:
+				T[d[3][j]] = tr[j]
+			var tip: Vector3 = (piv[2] as Vector3) + ((piv[2] as Vector3) - (piv[1] as Vector3)) * 0.85
+			tips[fn] = (tr[2] as Transform3D) * (pre.affine_inverse() * tip) - Vector3(-SH_X, WR_Y, 0)
+		at[id] = tips
+		var ps := PackedVector3Array()
+		var ns := PackedVector3Array()
+		for i in n0:
+			var p := Vector3.ZERO
+			var n := Vector3.ZERO
+			var tot := 0.0
+			for nm: String in W[i]:
+				var tr: Transform3D = T.get(nm, Transform3D()) if _is_hand_bone(nm) else Transform3D()
+				p += (tr * placed[i]) * W[i][nm]
+				n += (tr.basis * (R * N[i])) * W[i][nm]
+				tot += W[i][nm]
+			p /= maxf(tot, 1e-6)
+			if p.y > WR_Y - 0.01:
+				var c := Vector3(-SH_X, p.y, 0.0)
+				p = c + (p - c) * lerpf(1.0, 1.12, smoothstep(WR_Y - 0.01, WR_Y + 0.02, p.y))
+			ps.append(p)
+			ns.append(n.normalized())
+		# smooth normals from the posed shape, welded by position in the hand as it was modelled
+		var acc := {}
+		for k in range(0, tris.size() / 2, 3):
+			var fnrm := (ps[tris[k + 2]] - ps[tris[k]]).cross(ps[tris[k + 1]] - ps[tris[k]])
+			for m in 3:
+				var kk := Vector3i((placed[tris[k + m]] * 20000.0).round())
+				acc[kk] = acc.get(kk, Vector3.ZERO) + fnrm
+		for i in n0:
+			ns[i] = (acc.get(Vector3i((placed[i] * 20000.0).round()), ns[i]) as Vector3).normalized()
+		shapes[id] = [ps, ns]
+	for side in 2:
+		var am := ArrayMesh.new()
+		am.blend_shape_mode = Mesh.BLEND_SHAPE_MODE_NORMALIZED
+		var sets := []
+		var mir := Vector3(1, 1, 1) if side == 0 else Vector3(-1, 1, 1)
+		for id: String in POSES:
+			am.add_blend_shape(id)
+			var a := []
+			a.resize(Mesh.ARRAY_MAX)
+			var ps := PackedVector3Array()
+			var ns := PackedVector3Array()
+			for i in n0:
+				ps.append(shapes[id][0][i] * mir)
+				ns.append(shapes[id][1][i] * mir)
+			a[Mesh.ARRAY_VERTEX] = ps
+			a[Mesh.ARRAY_NORMAL] = ns
+			sets.append(a)
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = grip_p.slice(side * n0, (side + 1) * n0)
+		arr[Mesh.ARRAY_NORMAL] = grip_n.slice(side * n0, (side + 1) * n0)
+		arr[Mesh.ARRAY_TEX_UV] = uv.slice(side * n0, (side + 1) * n0)
+		arr[Mesh.ARRAY_TEX_UV2] = uv2.slice(side * n0, (side + 1) * n0)
+		arr[Mesh.ARRAY_COLOR] = col.slice(side * n0, (side + 1) * n0)
+		var ix := PackedInt32Array()
+		var half := tris.size() / 2
+		for k in range(side * half, (side + 1) * half):
+			ix.append(tris[k] - side * n0)
+		arr[Mesh.ARRAY_INDEX] = ix
+		var bones := PackedInt32Array()
+		var ws := PackedFloat32Array()
+		var o := 3 * side
+		for p in (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array):
+			var t := smoothstep(WR_Y + 0.05, WR_Y + 0.015, p.y)
+			bones.append_array([RiderSkin.B.FA_L + o, RiderSkin.B.HAND_L + o, 0, 0])
+			ws.append_array([1.0 - t, t, 0.0, 0.0])
+		arr[Mesh.ARRAY_BONES] = bones
+		arr[Mesh.ARRAY_WEIGHTS] = ws
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, sets)
+		am.set_meta("at", at)
+		print("saved hand ", side, " err=", ResourceSaver.save(am, "res://assets/rider/rider_hand_%s.res" % ["l", "r"][side], ResourceSaver.FLAG_COMPRESS))
+	print(at)
+
+
+## The thumb swung about its root and bent so its tip lands on `goal` (a search; bending as little as
+## it can): [pivots, axes, swing, angles].
+func _thumb_to(piv0: Array, ax0: Array, goal: Vector3) -> Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var best := [0.0, 0.0, 5.0, 12.0, 10.0]
+	var best_e := INF
+	var out := []
+	for n in 6000:
+		var v := best.duplicate()
+		var r := 30.0 * (1.0 - n / 6000.0) + 0.5
+		if n > 0:
+			for j in 5:
+				v[j] += rng.randf_range(-r, r)
+		v = [clampf(v[0], -10, 50), clampf(v[1], -25, 60), clampf(v[2], -10, 30), clampf(v[3], 0, 50), clampf(v[4], -5, 45)]
+		var q := _rot_about(piv0[0], Vector3.BACK, deg_to_rad(-v[0])) * _rot_about(piv0[0], Vector3.UP, deg_to_rad(-v[1]))
+		var piv := piv0.map(func(w: Vector3) -> Vector3: return q * w)
+		var ax := ax0.map(func(w: Vector3) -> Vector3: return q.basis * w)
+		var tr := _chain(piv, ax, [v[2], v[3], v[4]])
+		var tip: Vector3 = (tr[2] as Transform3D) * ((piv[2] as Vector3) + ((piv[2] as Vector3) - (piv[1] as Vector3)) * 0.85)
+		var e: float = tip.distance_to(goal) * 1000.0 + 0.02 * (absf(v[0]) + absf(v[1]) + absf(v[2]) + absf(v[3] - 15.0) + absf(v[4] - 12.0))
+		if e < best_e:
+			best_e = e
+			best = v
+			out = [piv, ax, q, [v[2], v[3], v[4]], tip.distance_to(goal)]
+	print("thumb misses by %.1f mm, %s" % [out[4] * 1000.0, best.map(func(x: float) -> float: return snappedf(x, 0.1))])
+	return out
 
 
 ## Wrap a finger round the grip: each joint (and the tip) lands on the circle the finger's centre

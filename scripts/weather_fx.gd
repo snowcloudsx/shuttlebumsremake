@@ -40,13 +40,13 @@ void vertex() {
 }
 void fragment() {
 	// thrown up from the tyres: thickest near the ground, reaching higher as it builds up
-	float reach = 0.35 + 1.0 * mud;
+	float reach = 0.3 + 0.6 * mud;
 	float low = 1.0 - smoothstep(reach * 0.35, reach, h);
 	// turned off the axes, so the blobs don't come out in square steps
 	const mat3 R = mat3(vec3(0.36, 0.48, -0.8), vec3(-0.8, 0.6, 0.0), vec3(0.48, 0.64, 0.6));
 	vec3 q = R * lp;
 	float n = 0.55 * vn(q * 9.0) + 0.3 * vn(R * q * 23.0 + 5.0) + 0.15 * vn(q * 57.0 + 11.0);
-	float a = smoothstep(0.6, 0.68, n + low * 0.55 * mud + mud * 0.25 - 0.1);
+	float a = smoothstep(0.62, 0.7, n + low * 0.45 * mud + mud * 0.15 - 0.1);
 	ALBEDO = mix(vec3(0.20, 0.15, 0.10), vec3(0.33, 0.25, 0.17), vn(q * 41.0));
 	ALPHA = a * 0.95;
 	ROUGHNESS = 0.9;
@@ -144,7 +144,11 @@ func _process(delta: float) -> void:
 		if on and mud_enabled:
 			var dirt := WeatherGround.terrain.trail_surface(p) if WeatherGround.terrain else 0.0
 			var wet_dirt := WeatherGround.wet * (1.0 - WeatherGround.snow) * dirt
-			mud = minf(mud + delta * speed * (0.0035 * wet_dirt + 0.03 * pd + 0.01 * wet_dirt * skid), 1.0)
+			# slow: a few minutes of damp trail for a dirty bike, not seconds; and how caked it can
+			# get follows how wet the ground is (damp loam leaves a splatter, only soaked ground cakes it)
+			var cap := 0.25 + 0.75 * WeatherGround.wet
+			if mud < cap:
+				mud = minf(mud + delta * speed * (0.0006 * wet_dirt + 0.006 * pd + 0.002 * wet_dirt * skid), cap)
 		if bike.grounded[w]:
 			# (in the air it keeps the last value: the wheels hang only a little lower)
 			var ly := (bike.global_transform.affine_inverse() * p).y
@@ -153,7 +157,7 @@ func _process(delta: float) -> void:
 	if not mud_enabled:
 		mud = 0.0
 	elif mud > 0.0:
-		mud = maxf(mud - delta * (1.0 / 900.0 + WeatherGround.rain / 400.0) * (1.0 - WeatherGround.wet * 0.7), 0.0)
+		mud = maxf(mud - delta * (1.0 / 600.0 + WeatherGround.rain / 400.0) * (1.0 - WeatherGround.wet * 0.7), 0.0)
 	_show_mud(delta)
 
 

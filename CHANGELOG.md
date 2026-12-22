@@ -2,6 +2,13 @@
 
 ## Not released yet
 
+## December 21, evening: less mud, steadier replay camera (every platform)
+
+- **Less mud.** Mud builds on the bike and rider about six times slower, only cakes on in soaked
+  weather, and dries off a little faster.
+- **Replay editor: fixed cameras hold still.** Two fixed keyframes in a row no longer slowly pan
+  after the rider over a long gap.
+
 ## December 21: two new bikes, shared ruts, part colours (every platform)
 
 - **Two new bikes in the Garage.** Downhill 27.5, a 200 mm race downhill bike, and Freeride 29, a

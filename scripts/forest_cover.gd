@@ -184,6 +184,8 @@ func _build(key: Vector2i) -> void:
 			var y := terrain.get_height(x, z)
 			if y < terrain.water_level + 0.5:
 				continue
+			if Terrain.career_map != "" and not CareerLand.grows(x, z, false):
+				continue                      # (the town, the clear-cut, mud season)
 			if grow == Grow.NATURAL and absf(terrain.heights[idx] - orig[idx] + Terrain.CLEAR_SINK) < 0.004:
 				continue                      # the Clear brush was here
 			var kn := _kind.get_noise_2d(x, z)
@@ -228,6 +230,27 @@ func _build(key: Vector2i) -> void:
 				cell = ForestPlants.TWIGS
 				size *= 1.2
 				tall = 0.6
+			if Terrain.career_map != "":         # (mud season: last year's grass and bare twigs, nothing green)
+				var woods := CareerLand.road_off(x, z) > 2.5 and CareerPit._outside(x, z) > 4.0
+				var cut := CareerPit._outside(x, z) <= 0.0
+				if cut and absf(x - CareerPit.X) > 7.5 and CareerPitScenery._kept(Vector2(x, z)) > 3.5 \
+						and CareerLand.road_off(x, z) > 2.5 and CareerPitScenery.clear_of_dig(Vector2(x, z)) and r3 < 0.7:
+					cell = ForestPlants.TWIGS            # the cut's thicket: bare birch, popple and raspberry, head high
+					size = lerpf(1.1, 1.9, r4)
+					tall = 1.35
+				elif cell == ForestPlants.LEAFY or cell == ForestPlants.DARK:
+					cell = ForestPlants.TWIGS if r2 < 0.55 else ForestPlants.DRY_GRASS
+					tall = 1.5 if cell == ForestPlants.TWIGS and woods else 0.8      # (maple whips)
+				elif cell == ForestPlants.GREEN_GRASS or cell == ForestPlants.FERN:
+					cell = ForestPlants.DRY_GRASS
+				if woods and kn > 0.3 and r3 < 0.45:
+					cell = ForestPlants.SAPLING          # a stand of spruce and hemlock: green all winter
+					size = lerpf(0.45, 1.05, r4)
+					tall = 2.0
+				if cell == ForestPlants.SAPLING:
+					c = Color(0.50, 0.62, 0.56) * lerpf(0.8, 1.05, r2)     # dark blue-green, not lit-through yellow
+				if cell != ForestPlants.SAPLING:
+					c = (Color(1.0, 0.9, 0.8) if cell == ForestPlants.TWIGS else Color(1.45, 1.35, 2.3)) * lerpf(0.7, 1.1, r2)
 			c.a = 1.0
 			var w := size * 1.25
 			var b := Basis(Vector3.UP, r1 * 37.0).scaled(Vector3(w, size * tall * 1.25, w))

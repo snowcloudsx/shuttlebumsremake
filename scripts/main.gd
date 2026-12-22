@@ -53,6 +53,7 @@ var _auto_dir := ""
 var _auto_t := 0.0
 
 var map_name := "Green Hills"
+var career_world: CareerWorld  # career mode's world, on a career map only (null otherwise)
 var ruts: RutField             # ruts and brake marks dug into the ground
 var canopy: CanopyLight
 var features: Node3D
@@ -88,12 +89,16 @@ func _ready() -> void:
 	var mi := args.find("--map")          # -- --map N: start on this ground (Terrain.Style) if nothing is saved
 	if mi >= 0 and args.size() > mi + 1:
 		Terrain.default_style = clampi(int(args[mi + 1]), 0, Terrain.STYLE_NAMES.size() - 1)
+	if args.has("--pit") or args.has("--career"):   # career's first line, straight in (its test start)
+		CareerWorld.enter("pit")
 	_setup_input()
 	_mark("engine + autoloads")
 	if not _auto and render_job == "":
 		# loading screen: the world is built a step at a time with a frame drawn in between;
 		# nothing rides or reads input until it's done
 		var style := clampi(Terrain.saved_style(), 0, Terrain.STYLE_NAMES.size() - 1)
+		if Terrain.career_map != "":
+			style = Terrain.Style.FOREST
 		_loader = LoadingScreen.new(Race.community_map_name(), style)
 		get_tree().root.add_child.call_deferred(_loader)
 		_was_paused = get_tree().paused
@@ -156,6 +161,9 @@ func _ready() -> void:
 	# TireTracks and CarveRuts, are no longer added)
 	ruts = RutField.new(bike)
 	add_child(ruts)
+	if Terrain.career_map != "":
+		career_world = CareerWorld.new(self)
+		add_child(career_world)
 	bike.crashed.connect(_on_crash)
 	bike.crashed.connect(func(_r: String) -> void: _rumble(0.6, 1.0, 0.45))
 	bike.landed.connect(func(load: float) -> void:
@@ -405,6 +413,15 @@ func _ready() -> void:
 			_start_ride(false)
 			if terrain.is_tutorial():
 				tutorial.start(Tutorial.step_index(Tutorial.pending_from) if Tutorial.pending_from != "" else -1)
+	elif (args.has("--pit") or Career.wanted or args.has("--career")) and not _auto:
+		_start_ride(false)
+		if Career.wanted or args.has("--career"):    # career mode's story on the Pit (career.gd)
+			Career.attach(self)
+		career_world.begin()
+		if args.has("--pit-check"):
+			var pit_bot := CareerPitBot.new()
+			pit_bot.main = self
+			add_child(pit_bot)
 	elif not _auto:
 		if bool(hud.settings.get("start_house", true)):
 			_touch_was_visible = touch.visible
@@ -950,6 +967,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif house.walker.control and house.handle(event):
 			get_viewport().set_input_as_handled()
 		return
+	if career_world and not hud.is_menu_open() and not build.active:
+		if career_world.foot.handle(event):
+			get_viewport().set_input_as_handled()
+			return
+		if (career_world.foot.active or career_world.busy()) and not event.is_action_pressed("menu"):
+			return                         # on foot: none of the riding keys
+		if Pad.using_pad and career_world.panel_open() and event is InputEventJoypadButton and not event.is_action_pressed("menu"):
+			return                         # the phone / a choice is up: the pad's buttons are for it
 	if event.is_action_pressed("camera_cycle") and not build.active and not hud.is_menu_open():
 		var next := (cam.mode + 1) % ChaseCam.Mode.size()
 		hud.settings["cam_mode"] = next
@@ -1269,7 +1294,8 @@ func _physics_process(delta: float) -> void:
 		bike.in_pop = Input.is_action_pressed("pop") or flick
 		bike.in_tuck = Input.is_action_pressed("tuck")
 		_rumble_ride(delta)
-		if net_hud.typing:
+		if net_hud.typing or (career_world != null and (career_world.busy() or CareerWorld.typing() \
+				or (Pad.using_pad and career_world.panel_open()))):     # (the stick and A are the phone's then)
 			bike.in_throttle = 0.0      # typing a chat message: the keys are for the text box
 			bike.in_brake = 0.0
 			bike.in_brake_front = 0.0
@@ -1390,6 +1416,8 @@ func train_place(xf: Transform3D, velocity: Vector3, hold: bool) -> void:
 
 func _place_bike(xf: Transform3D, velocity: Vector3) -> void:
 	_leave_house()                     # (every way of starting a ride comes through here)
+	if career_world:
+		career_world.foot.stop()
 	if ragdoll:
 		ragdoll.queue_free()
 		ragdoll = null
@@ -1612,6 +1640,8 @@ var _pre_build := Transform3D()
 
 
 func _enter_build() -> void:
+	if Terrain.career_map != "":
+		return                             # (not a map to edit: it isn't saved)
 	var f := -bike.global_transform.basis.z
 	_enter_build_at(bike.global_position, Vector3(f.x, 0, f.z).normalized() if Vector2(f.x, f.z).length() > 0.1 else Vector3.FORWARD)
 

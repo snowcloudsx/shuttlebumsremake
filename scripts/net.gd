@@ -131,6 +131,14 @@ func server_url() -> String:
 func _process(delta: float) -> void:
 	if not want:
 		_kicked = false
+	if Career.running():                 # (the story is yours alone)
+		if state != State.OFF:
+			_disconnect("")
+		if status != "":
+			status = ""
+			changed.emit()
+		_hide_all()
+		return
 	var should := want and enabled and Account.signed_in() and server_url() != "" and not _kicked
 	if not should:
 		if state != State.OFF:

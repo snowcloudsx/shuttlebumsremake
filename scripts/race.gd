@@ -344,6 +344,8 @@ static func map_identity(t: Terrain) -> Dictionary:
 	# can differ between its members, e.g. one has the map tracked as a community download)
 	if CoEdit.instance and CoEdit.instance.ride_key() != "":
 		return {"key": CoEdit.instance.ride_key(), "name": "Build session " + CoEdit.instance.code, "id": 0}
+	if Terrain.career_map != "":
+		return {"key": "career-" + Terrain.career_map, "name": "The Pit", "id": 0}
 	var now := signature(t)
 	var cf := ConfigFile.new()
 	if cf.load(TRACK_FILE) == OK:

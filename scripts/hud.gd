@@ -127,7 +127,7 @@ func _ready() -> void:
 	var first_launch := not FileAccess.file_exists("user://settings.cfg")
 	_load()
 	var cl := OS.get_cmdline_user_args()
-	if first_launch and not (cl.has("--autotest") or cl.has("--tour") or cl.has("--bench") or cl.has("--tutorial-check")):
+	if first_launch and not (cl.has("--autotest") or cl.has("--tour") or cl.has("--bench") or cl.has("--tutorial-check") or cl.has("--pit-check") or cl.has("--career-check") or cl.has("--career-shots") or cl.has("--career-poses")):
 		_ask_input.call_deferred()
 	# control hints: one row of key caps, bottom right, faded out a few seconds into a run
 	_controls = HBoxContainer.new()
@@ -380,6 +380,11 @@ func _build_main_menu() -> void:
 		_leave_main_menu()
 		if tutorial:
 			tutorial.open(""))
+	_main.career_pressed.connect(func() -> void:
+		WeatherFx.wash()
+		_leave_main_menu()
+		Career.begin()
+		get_tree().reload_current_scene.call_deferred())
 	_main.race_pressed.connect(func() -> void:
 		WeatherFx.wash()
 		_leave_main_menu()

@@ -164,7 +164,7 @@ func generate(sd: int) -> void:
 	pm.friction = 0.9
 	pm.bounce = 0.0
 	physics_material_override = pm
-	style = saved_style()
+	style = Style.FOREST if career_map != "" else saved_style()
 	_seed = sd
 	_init_noise(sd)
 	_spawn_h = _raw_height(SPAWN.x, SPAWN.y)
@@ -195,7 +195,10 @@ func generate(sd: int) -> void:
 		_carve_trail(_plan_ridge_trail(0, 4.0, 300.0), 1e9, 1e9, 8)
 	elif style == Style.FOREST:
 		_forest_heights(sd)
-		_carve_trail(_plan_ridge_trail(0, 0.8, 320.0), 1e9, 1e9, 16)
+		if career_map != "":
+			career_floor = CareerLand.carve(heights, dirt, water_level)
+		else:
+			_carve_trail(_plan_ridge_trail(0, 0.8, 320.0), 1e9, 1e9, 16)
 	else:
 		_carve_trail(TRAIL_CTRL)
 	var green_heights := heights.duplicate()
@@ -211,8 +214,11 @@ func generate(sd: int) -> void:
 	_sparse_save = true
 	_loaded_dense = false
 	stock = false
-	var edited := _load_edits(green_heights, green_dirt)
-	if not _loaded_dense and _modified.is_empty() and editor_data.is_empty() and not has_roller_line:
+	# (a career map is the game's own: nothing saved is read into it)
+	var edited := career_map == "" and _load_edits(green_heights, green_dirt)
+	if career_map != "":
+		editor_data = {"home": CareerPit.home()}
+	elif not _loaded_dense and _modified.is_empty() and editor_data.is_empty() and not has_roller_line:
 		stock = true
 		if START_LINES.has(style):
 			edited = _load_start(green_heights, green_dirt)
@@ -2387,6 +2393,8 @@ func _coarse_collision() -> PackedFloat32Array:
 
 
 func save_edits(to := SAVE_PATH) -> bool:
+	if career_map != "":
+		return false              # (the save is the player's own map, not this one)
 	if to == SAVE_PATH:
 		stock = false
 	var pending := to + ".tmp"
@@ -2550,6 +2558,8 @@ static func clear_saved_edits() -> void:
 
 
 func map_title() -> String:
+	if career_map != "":
+		return "The Pit"
 	return "Virgin Ridges" if is_virgin() else STYLE_NAMES[style]
 
 
@@ -2677,6 +2687,10 @@ static func template_ground(kind: String) -> Array:
 ## the USGS 3D Elevation Program (public domain; see CREDITS.md; rebuilt by tools/make_virgin_ridges.py).
 ## Heights above the box's lowest point. Empty if the file is missing.
 const VIRGIN_TEMPLATE := "virgin"
+## Career mode's map ("pit"; "" = not in career): set before the scene loads (CareerWorld.enter), built
+## into the Forest world's land in memory. The player's own map save is neither read nor written.
+static var career_map := ""
+static var career_floor := 0.0      # the height of the Pit's floor
 const VIRGIN_FILE := "res://assets/maps/virgin_ridges.bin"
 const VIRGIN_HOME := {"point": Vector3(-230.0, 0.0, 56.0), "heading": Vector3(1.0, 0.0, 0.0), "name": "Top of the ridge"}
 static var _virgin := PackedFloat32Array()
@@ -2770,7 +2784,8 @@ func _vertex_color(idx: int, nrm: Vector3) -> Color:
 	if style == Style.FOREST:
 		var x := float(idx % N) - HALF
 		var z := float(idx / N) - HALF
-		return forest_color(heights[idx], v, _n_mid.get_noise_2d(x * 1.7 + 91.0, z * 1.7 - 33.0), slope)
+		var fc := forest_color(heights[idx], v, _n_mid.get_noise_2d(x * 1.7 + 91.0, z * 1.7 - 33.0), slope)
+		return CareerLand.ground_color(x, z, fc, v) if career_map != "" else fc
 	var g := GRASS.lerp(GRASS_DARK, clampf(0.35 + v * 0.6 + slope * 0.3, 0.0, 1.0) * 0.6)
 	# the dirt is mixed in per pixel by terrain_ground.gdshader (UV = dirt, noise)
 	return g
@@ -2970,6 +2985,14 @@ func _build_mesh() -> void:
 		_mat.set_shader_parameter("dirt_color", Color(0.60, 0.54, 0.46))
 		_mat.set_shader_parameter("dirt_dark", Color(0.45, 0.39, 0.32))
 		_mat.set_shader_parameter("loam_color", Color(0.36, 0.30, 0.23))
+	if career_map != "":
+		# Vermont in mud season: dark, damp brown loam, not the forest world's grey-beige
+		_mat.set_shader_parameter("dirt_color", Color(0.50, 0.39, 0.28))
+		_mat.set_shader_parameter("dirt_dark", Color(0.36, 0.27, 0.19))
+		_mat.set_shader_parameter("loam_color", Color(0.25, 0.20, 0.15))
+		_mat.set_shader_parameter("ff_soil", Color(0.185, 0.152, 0.115))
+		_mat.set_shader_parameter("ff_tread", Color(0.335, 0.27, 0.205))
+		_mat.set_shader_parameter("ff_iron", 0.6)
 	_mat.set_shader_parameter("ground_kind", [0, 0, 1, 2][style])
 	Graphics.style_material(_mat)          # again: the forest floor's photos depend on the kind
 	for cj in range(0, N - 1, _chunk_size):

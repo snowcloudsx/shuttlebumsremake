@@ -42,6 +42,10 @@ var goal_yaw := NAN              # ... and then face this way
 var work := {}                   # at the bike: {kind, hand, hold} (world points), see House._job
 var work_k := 0.0
 var _work_last := {}
+var hands: CareerHands            # career mode: real hands (null: the riding fists)
+var stoop := 0.0                  # 1 = bent over a shovel
+var _stoop := 0.0
+var holding: Array = [null, null] # what each has hold of: [CareerHands.hold(..) in the world, shape, key, seconds] or null
 var _tool: MeshInstance3D
 var _tools := {}
 
@@ -396,8 +400,11 @@ func _pose() -> Vector3:
 		var g := _dir * f.x * w + Vector3(side * 0.105, 0.11 + f.y * w, 0.02)
 		feet.append(g.lerp(Vector3(side * 0.11, 0.30 if i == 0 else 0.19, 0.16 if i == 0 else -0.08) + Vector3(0, 0.05, 0), _air))
 		tips.append(lerpf(f.z * w * clampf(-_dir.z, -0.3, 1.0), -0.45, _air))
+	_stoop = lerpf(_stoop, stoop, 1.0 - exp(-7.0 * get_process_delta_time()))
+	lean += 0.80 * _stoop
+	pel += Vector3(0, -0.07, 0.13) * _stoop
 	var tdir := Vector3(0, cos(lean), -sin(lean))
-	var hands: Array[Vector3] = []
+	var hand_at: Array[Vector3] = []
 	for i in 2:
 		var side := -1.0 if i == 0 else 1.0
 		var sw := sin((_phase + 0.5 * i) * TAU + 0.5) * w * clampf(-_dir.z + 0.4, 0.25, 1.0)
@@ -405,7 +412,7 @@ func _pose() -> Vector3:
 		var hang := Vector3(side * (0.27 + breathe), -0.575, -0.05 - 0.17 * sw)
 		var run := Vector3(side * 0.20, -0.34 + 0.10 * sw, -0.20 - 0.22 * sw)
 		var h := hang.lerp(run, _fast * w).lerp(Vector3(side * 0.40, -0.36, -0.16), _air * 0.8)
-		hands.append(pel + tdir * 0.44 + h)
+		hand_at.append(pel + tdir * 0.44 + h)
 	var head_b := Basis(Vector3.UP, _look_yaw) * Basis(Vector3.RIGHT, _look_pitch)
 	var k := smoothstep(0.0, 1.0, sit_k)
 	if k > 0.0:
@@ -423,7 +430,7 @@ func _pose() -> Vector3:
 			var side := -1.0 if i == 0 else 1.0
 			feet[i] = feet[i].lerp(Vector3(side * 0.13, 0.11 + rest, -out - 0.03 * side), k)
 			tips[i] = lerpf(tips[i], 0.0, k)
-			hands[i] = hands[i].lerp(sp + Vector3(side * 0.15, 0.10 + breathe, -0.30), k)
+			hand_at[i] = hand_at[i].lerp(sp + Vector3(side * 0.15, 0.10 + breathe, -0.30), k)
 	# lying down (a seat with "lie"): flat on the back, head on the pillow, the left knee up, the left
 	# hand behind the head and the right one on the belly, toes up, looking at the ceiling
 	var lk := k if bool(seat.get("lie", false)) else 0.0
@@ -438,8 +445,8 @@ func _pose() -> Vector3:
 		feet[1] = feet[1].lerp(Vector3(0.14, sh + 0.05, -0.93), lk)
 		tips[0] = lerpf(tips[0], 0.05, lk)
 		tips[1] = lerpf(tips[1], 1.25, lk)
-		hands[0] = hands[0].lerp(lneck + Vector3(-0.04, 0.06, 0.16), lk)
-		hands[1] = hands[1].lerp(lp + ld * 0.22 + Vector3(0.02, 0.13 + breathe, 0), lk)
+		hand_at[0] = hand_at[0].lerp(lneck + Vector3(-0.04, 0.06, 0.16), lk)
+		hand_at[1] = hand_at[1].lerp(lp + ld * 0.22 + Vector3(0.02, 0.13 + breathe, 0), lk)
 		var lie_head := Basis(Vector3.RIGHT, ld, Vector3.RIGHT.cross(ld)) * Basis(Vector3.RIGHT, -0.30) \
 			* Basis(Vector3.UP, clampf(_look_yaw, -0.6, 0.6) * 0.5)
 		head_b = head_b.slerp(lie_head, lk)
@@ -463,8 +470,8 @@ func _pose() -> Vector3:
 			"paint": off = Vector3(0, sin(t * 1.7) * 0.05, sin(t * 2.3) * 0.24)
 			"lever": off = Vector3(0, -absf(sin(t * 2.6)) * 0.025, 0)
 		var main_i := 1 if hp.x >= -0.05 else 0
-		hands[main_i] = hands[main_i].lerp(hp + off, wk)
-		hands[1 - main_i] = hands[1 - main_i].lerp(hold, wk)
+		hand_at[main_i] = hand_at[main_i].lerp(hp + off, wk)
+		hand_at[1 - main_i] = hand_at[1 - main_i].lerp(hold, wk)
 		for i in 2:
 			var side := -1.0 if i == 0 else 1.0
 			feet[i] = feet[i].lerp(Vector3(side * lerpf(0.13, 0.21, low), 0.11, 0.04 * low - 0.06 * side * (1.0 - low)), wk)
@@ -474,11 +481,23 @@ func _pose() -> Vector3:
 		head_b = head_b.slerp(lb, wk)
 	var neck := pel + tdir * Rider.L_TORSO
 	var seg := {"torso": [pel, neck], "head": [neck, neck]}
+	var into := skin.global_transform.affine_inverse()
+	var arms := []
 	for i in 2:
 		var side := -1.0 if i == 0 else 1.0
 		var sn := "l" if i == 0 else "r"
 		var shoulder := neck - tdir * 0.06 + Vector3(side * 0.19, 0, 0)
-		var arm := U.ik(shoulder, hands[i], Rider.L_UA, Rider.L_FA, Vector3(0.35 * side, -0.4, 1.0).lerp(Vector3(side, 0.5, 0.1), lk))
+		var pole := Vector3(0.35 * side, -0.4, 1.0).lerp(Vector3(side, 0.5, 0.1), lk)
+		var arm: Array
+		if hands:
+			var does: Array = [null, "relax", "hang", 0.35]
+			if holding[i] != null:
+				does = (holding[i] as Array).duplicate()
+				does[0] = into * (does[0] as Transform3D)
+			arm = hands.arm(i, shoulder, pole, does, hand_at[i], get_process_delta_time())
+			arms.append(arm)
+		else:
+			arm = U.ik(shoulder, hand_at[i], Rider.L_UA, Rider.L_FA, pole)
 		seg["ua_" + sn] = [shoulder, arm[0]]
 		seg["fa_" + sn] = [arm[0], arm[1]]
 		var hip := pel + Vector3(0.1 * side, 0, 0)
@@ -500,6 +519,8 @@ func _pose() -> Vector3:
 	skin._set_bone(RiderSkin.B.HEAD, head_b, top - head_b * Vector3(0, RiderSkin.NECK_TOP, 0))
 	for i in 2:
 		skin._set_bone(RiderSkin.B.FOOT_L + 3 * i, Basis(Vector3.RIGHT, tips[i]), feet[i])
+	for i in arms.size():
+		hands.finish(i, arms[i])
 	return top + Vector3(0, 0.10, 0)
 
 

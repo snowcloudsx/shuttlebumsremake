@@ -22,6 +22,7 @@ const TAGLINES := {
 	"ridgelands": "Long ridgelines and big views",
 	"badlands": "Bare clay ridges in the desert",
 	"forest": "Pine forest, a lake and a jump line",
+	"arden_falls": "Vermont, mud season",
 	"virgin": "Steep desert ridges from real terrain data",
 }
 
@@ -40,6 +41,7 @@ const TIPS := [
 	"Share your trails in Community Maps, or ride someone else's.",
 ]
 
+static var up := false            # one is over the game right now
 var _root: Control
 var _progress: Label
 var _tip: Label
@@ -62,6 +64,11 @@ func _init(community_name: String, style: int) -> void:
 	var map_name := community_name if community_name != "" else \
 		("Virgin Ridges" if virgin else ("Tutorial course" if tut else str(Terrain.STYLE_NAMES[style])))
 	var key: String = "virgin" if virgin else Terrain.STYLE_KEYS[style]
+	if Terrain.career_map != "":
+		map_name = "Arden Falls"
+		key = "arden_falls"
+	up = true
+	tree_exiting.connect(func() -> void: up = false)
 	layer = 128
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_tip_i = randi() % TIPS.size()

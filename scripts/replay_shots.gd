@@ -470,8 +470,14 @@ func keyframed(keys: Array, t: float, subject: Vector3, subject_at: Callable = C
 		var loa := _key_framing(a, la, subject, subject_at, lh)
 		var lob := _key_framing(b, lb, subject, subject_at, lh)
 		var loff := loa.slerp(lob if loa.dot(lob) >= 0.0 else -lob, u).normalized()
-		return {"xf": Transform3D(Basis((_aim(lpos, subject, lh) * loff).normalized()), lpos),
-			"fov": lerpf(float(a.fov), float(b.fov), u)}
+		var lq := (_aim(lpos, subject, lh) * loff).normalized()
+		var lstill := _still(a, b)
+		if lstill > 0.0:
+			var ra := la.basis.get_rotation_quaternion()
+			var rb := lb.basis.get_rotation_quaternion()
+			var rq := ra.slerp(rb if ra.dot(rb) >= 0.0 else -rb, u).normalized()
+			lq = lq.slerp(rq if lq.dot(rq) >= 0.0 else -rq, lstill).normalized()
+		return {"xf": Transform3D(Basis(lq), lpos), "fov": lerpf(float(a.fov), float(b.fov), u)}
 	# the keys either side; at the ends the far key mirrored, so the move starts / ends at rest
 	# (a cut is an end too: the curve doesn't bend toward a view it teleports from / to)
 	var has_pre := i > 0 and int(a.get("into", Into.SMOOTH)) != Into.INSTANT
@@ -504,14 +510,40 @@ func keyframed(keys: Array, t: float, subject: Vector3, subject_at: Callable = C
 	if ob.dot(on) < 0.0:
 		on = -on
 	var off := oa.spherical_cubic_interpolate_in_time(ob, op, on, u, dt, pre_t, post_t).normalized()
-	pos += _swerve(xa.origin, xb.origin, xp.origin, xn.origin, float(a.t), u, dt, pre_t, post_t, subject_at)
+	# two fixed keys where the camera stands (nearly) still: it holds still, turning only from one
+	# key's view to the other's, not after the rider (over a long gap that turn read as following),
+	# and doesn't sidestep a rider passing close
+	var still := _still(a, b)
+	if still < 1.0:
+		pos += _swerve(xa.origin, xb.origin, xp.origin, xn.origin, float(a.t), u, dt, pre_t, post_t, subject_at) * (1.0 - still)
 	var aim := _aim(pos, subject, h)
 	var q := (aim * off).normalized()
+	if still > 0.0:
+		var ra := xa.basis.get_rotation_quaternion()
+		var rb := xb.basis.get_rotation_quaternion()
+		var rp := xp.basis.get_rotation_quaternion()
+		var rn := xn.basis.get_rotation_quaternion()
+		if ra.dot(rb) < 0.0:
+			rb = -rb
+		if ra.dot(rp) < 0.0:
+			rp = -rp
+		if rb.dot(rn) < 0.0:
+			rn = -rn
+		var rq := ra.spherical_cubic_interpolate_in_time(rb, rp, rn, u, dt, pre_t, post_t).normalized()
+		q = q.slerp(rq if q.dot(rq) >= 0.0 else -rq, still).normalized()
 	var fov := cubic_interpolate_in_time(float(a.fov), float(b.fov), float(pre.fov), float(post.fov), u, dt, pre_t, post_t)
 	return {"xf": Transform3D(Basis(q), pos), "fov": clampf(fov, minf(a.fov, b.fov) - 5.0, maxf(a.fov, b.fov) + 5.0)}
 
 
 const KEY_NEAR := 3.0      # m: closer than this a keyframed camera stops staring at the rider
+
+
+## 1 when keys a and b are both fixed and stand within ~1 m of each other (a camera on a tripod:
+## it holds its view), down to 0 by 4 m apart (a camera move, which keeps the rider framed).
+func _still(a: Dictionary, b: Dictionary) -> float:
+	if int(a.mode) != Key.FIXED or int(b.mode) != Key.FIXED:
+		return 0.0
+	return 1.0 - smoothstep(1.0, 4.0, (a.pos as Vector3).distance_to(b.pos))
 
 
 ## Keys either side of the trail can put the camera's path straight through the rider, and a

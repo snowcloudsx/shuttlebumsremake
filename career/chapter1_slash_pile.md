@@ -65,7 +65,7 @@ Post. The view count starts moving. The first comments:
 
 who is this, genuinely. i know everyone who rides in vermont
 flats?? ok
-is that dunmore? my uncle cut timber up there in the 90s
+is that dunmore? my uncle cut timber up there in the 80s
 the trees in the background go hard
 pause at 0:04
 
@@ -103,7 +103,7 @@ Evan points with his chin before he leaves. He doesn't walk you there. (He just 
 
 EVAN: Back of the Pit, past the big stump. Don't ride that one wet either.
 
-The line's name is on the stump at the top: a faded timber-crew blaze, a painted 9. Unit Nine. A long run-in, three tabletops that get bigger, a gap over the brook, and a berm landing so steep it looks like nobody planned it. Half-buried in the berm is a bent purple bar end, older than you.
+The line's name is on the stump at the top: a faded timber-crew blaze, a painted 9. Unit Nine. A long run-in, three tabletops that get bigger, a gap over the brook, and a berm landing so steep it looks like nobody planned it. Half-buried in the berm is a bent purple bar end, ten years in the dirt.
 
 Lucas is on the rise above it, phone up.
 

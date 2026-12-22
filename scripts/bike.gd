@@ -752,6 +752,8 @@ var bottom_outs := 0
 var contact_speed := Vector2.ZERO             # rear / front, metres per second
 var contact_skid := Vector2.ZERO
 var contact_position := [Vector3.ZERO, Vector3.ZERO]
+var tail_heavy := 0.0                   # career: rad the nose rides high in the air (a soft lip took the back wheel's pop)
+var rear_bend := 0.0                    # career: how bent the back wheel is, 0..1 (drawn here; CareerWorld rides it)
 var contact_terrain := [false, false]   # each tyre is on the ground itself (RutField digs only there)
 const RUT_WALL := 0.35         # how much of a rut wall's slope across the tyre it pushes against (0.7
 							   # with the whole slope threw the bike over riding across a groove)
@@ -1559,7 +1561,10 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		var steep := 1.0 - smoothstep(0.55, 0.8, avg_normal.dot(Vector3.UP))
 		st.apply_central_force(-avg_normal * mass * WALL_STICK * steep * smoothstep(3.0, 7.0, spd))
 	if n_ground > 0 and since_ground < 0.25 and LEAN_NORMAL_TC > 0.0:
-		lean_normal = lean_normal.slerp(avg_normal, 1.0 - exp(-dt / LEAN_NORMAL_TC)).normalized()
+		var k := 1.0 - exp(-dt / LEAN_NORMAL_TC)
+		# (slerp can't find an axis between two normals this close, and says so every tick)
+		lean_normal = (lean_normal.lerp(avg_normal, k) if lean_normal.dot(avg_normal) > 0.99999 \
+			else lean_normal.slerp(avg_normal, k)).normalized()
 	else:
 		lean_normal = avg_normal
 	if _land_k > 0.0 and n_ground > 0:
@@ -2674,6 +2679,7 @@ func _air_control(st: PhysicsDirectBodyState3D, fwd: Vector3, right: Vector3, up
 			var along := Vector3(lv.x, 0.0, lv.z).normalized() if Vector2(lv.x, lv.z).length() > 1.0 else Vector3(fwd.x, 0.0, fwd.z).normalized()
 			var land_pitch := -atan2(along.dot(land_n), land_n.y)
 			aim = maxf(aim, land_pitch - deg_to_rad(LAND_NOSE_PAST))
+	aim += tail_heavy
 	var hold_pitch := clampf((aim - pitch) * follow_gain, -2.4, 2.4) * upright * air_assist
 	# whip swinging back (input let go, bike still rolled / yawed off): keep the nose exactly where
 	# it was when the whip was let go: no lift from the swing, no pull toward the flight path (user)
@@ -4548,6 +4554,8 @@ func _update_bike_visual() -> void:
 		var want := asin(clampf((hub_rear.y + tr_r - piv.y) / arm_len, -1.0, 1.0))
 		_swing.basis = Basis(Vector3.RIGHT, -(want - rest))
 	_rear_spin.basis = Basis(Vector3.RIGHT, _spin[0])
+	if rear_bend > 0.0:              # (a bent rim: it wobbles side to side as it turns)
+		_rear_spin.basis *= Basis(Vector3.UP, rear_bend * 0.11)
 	# front: steer about the head-tube axis; lowers + wheel slide up the stanchions along it
 	var axis: Vector3 = rig["steer_axis"]
 	var bars := 0.0
