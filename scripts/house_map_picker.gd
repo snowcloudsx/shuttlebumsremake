@@ -178,12 +178,12 @@ func _highlight(i: int) -> void:
 	if i == _hi:
 		return
 	_hi = i
-	var here := i == Terrain.saved_style()
+	var here := i == Projects.world_here()
 	var more := i >= _names().size()
 	var world := i < Terrain.STYLE_NAMES.size()
 	_title.text = "MORE MAPS" if more else String(_names()[i]).to_upper()
 	if more:
-		_sub.text = "Custom maps and the street spot"
+		_sub.text = "Flat grass to build on, custom maps and the street spot"
 	elif world:
 		_sub.text = BLURB[i] + ("   ·   YOU'RE HERE" if here else "   ·   your trails here are kept")
 	else:
@@ -228,7 +228,7 @@ func _process(dt: float) -> void:
 		_bg[1].scale *= 1.0 + dt * 0.6          # dive in
 		if _black.color.a >= 1.0:
 			_going = false
-			Terrain.switch_style(_hi)
+			Projects.open_world(_hi)
 			get_tree().reload_current_scene()
 
 
@@ -241,7 +241,7 @@ func _pick(i: int) -> void:
 	elif i >= Terrain.STYLE_NAMES.size():
 		visible = false
 		built_in_map.emit(String(CustomMap.built_in()[i - Terrain.STYLE_NAMES.size()][0]))
-	elif i == Terrain.saved_style():
+	elif i == Projects.world_here():
 		visible = false
 		ride_here.emit()
 	else:

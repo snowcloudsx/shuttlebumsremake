@@ -91,6 +91,8 @@ static var _skins: Array[WeakRef] = []
 ## Settings > Misc > Test dummy: your rider drawn as a plain dummy (no clothes, helmet or gear).
 ## Only your own rider; other riders keep their looks.
 static var dummy := false
+## The hidden bunny instead of your rider (rider_bunny.gd, found at career_shrine.gd). Only your own, like the dummy.
+static var bunny := false
 static var _helmet_mat: ShaderMaterial
 static var helmet_center := Vector3.ZERO     # lid frame in the model's mesh space (for the art wrap)
 static var helmet_half := Vector3.ONE
@@ -130,6 +132,7 @@ func _init() -> void:
 		_attach_helmet(rests[B.HEAD])
 	_attach_goggles(rests[B.HEAD])
 	_skins.append(weakref(self))
+	_as_bunny()
 
 
 ## Helmet choice 2 / 3: a knit beanie (no helmet, no goggles), 3 with a pom-pom.
@@ -198,8 +201,21 @@ static func _add_hands(am: ArrayMesh) -> void:
 	am.surface_set_material(am.get_surface_count() - 1, mat("glove"))
 
 
+## Your own body and what hangs on it out of sight, and the bunny on this skeleton in their place; or back again.
+func _as_bunny() -> void:
+	var there := get_node_or_null("Bunny")
+	if bunny == (there != null):
+		return
+	mesh_instance.visible = not bunny
+	if bunny:
+		add_child((load("res://scripts/rider_bunny.gd") as GDScript).new(self))
+	else:
+		remove_child(there)
+		there.queue_free()
+
+
 static func has_helmet_model() -> bool:
-	return not dummy and int(style.get("helmet", 0)) == 0 and _helmet_loads()
+	return not dummy and not bunny and int(style.get("helmet", 0)) == 0 and _helmet_loads()
 
 
 ## The full-face model is there AND actually loads with meshes in it (a playtester got no helmet
@@ -247,6 +263,7 @@ static func rebuild_all() -> void:
 			sk.skeleton.remove_child(og)
 			og.queue_free()
 		sk._attach_goggles(rest_poses()[B.HEAD])
+		sk._as_bunny()
 	_skins = live
 
 
@@ -258,7 +275,9 @@ static func for_other_rider(their_style: Dictionary) -> RiderSkin:
 	var keep_style := style
 	var keep_mesh := _mesh
 	var keep_dummy := dummy
+	var keep_bunny := bunny
 	dummy = false                             # (the dummy is only ever your own rider)
+	bunny = false
 	style = GarageLook.geometry_style(their_style)
 	# the body mesh is built in GDScript (~0.4 s): one per outfit shape, shared by riders wearing it
 	var shape_key := JSON.stringify(style, "", true) + "|%s|%s" % [_fit_val, _fit_extra]
@@ -272,6 +291,7 @@ static func for_other_rider(their_style: Dictionary) -> RiderSkin:
 	style = keep_style
 	_mesh = keep_mesh
 	dummy = keep_dummy
+	bunny = keep_bunny
 	var by_mat := {}
 	for key: String in _mats:
 		by_mat[_mats[key]] = key
@@ -339,7 +359,7 @@ static func _bend_strap(src: Mesh, xf: Transform3D, x0: float, x_back: float, sx
 ## Hang the goggles model on the head bone: frame on the face at eye level, strap stretched
 ## round the helmet that is on.
 func _attach_goggles(head_rest: Transform3D) -> void:
-	if dummy:
+	if dummy or bunny:
 		return
 	if not has_goggles_model() or wears_beanie():
 		return
@@ -537,6 +557,8 @@ static func _hull_radius(hull: PackedVector2Array, dir: Vector2) -> float:
 ## copy with every head triangle left out (same surfaces and materials, so nothing else
 ## notices); set_pov(false) puts the whole body back. Cheap to call every frame.
 func set_pov(on: bool) -> void:
+	if bunny and own_style.is_empty():          # (its head is left out by its layer, like a helmet)
+		return
 	var m := mesh_instance.mesh
 	if m == null:
 		return

@@ -30,6 +30,13 @@ class Body extends Rider:
 		update_pose()
 		_process(0.0)
 
+	## His own clothes when he comes off (a stranger knocked down), not yours.
+	func make_ragdoll_skin(bodies: Dictionary) -> RiderSkin:
+		var rs := RiderSkin.for_other_rider(look)
+		GarageLook.apply_rider_to(look, func(key: String) -> Material: return rs.own_mats.get(key), false)
+		rs.follow_bodies(bodies, seg)
+		return rs
+
 var world: CareerWorld
 var man: CareerPerson              # him on foot
 var job := ""
@@ -80,13 +87,18 @@ var _side_t := 0.0                 # s you've been on his side of the way
 static func create(w: CareerWorld, person: CareerPerson, look: Dictionary) -> CareerBuddy:
 	var b := CareerBuddy.new()
 	b.name = "Lucas on his bike"
+	return dress(b, w, person, look, BIKE, "#c98a2b")
+
+
+## Anybody on a bike: `b` (new) gets the bike and the body in `look`.
+static func dress(b: CareerBuddy, w: CareerWorld, person: CareerPerson, look: Dictionary, bike_id: String, frame: String) -> CareerBuddy:
 	b.world = w
 	b.man = person
-	var i := BikeCatalog.index_of(BIKE)
+	var i := BikeCatalog.index_of(bike_id)
 	b._rig = BikeCatalog.at(i)
 	var full := GarageLook.DEFAULT.duplicate()
 	full.merge(look, true)
-	full.merge({"bike": BIKE, "frame_on": true, "frame": "#c98a2b", "p_grips": "#1a1b1c"}, true)
+	full.merge({"bike": bike_id, "frame_on": true, "frame": frame, "p_grips": "#1a1b1c"}, true)
 	b._bike = RemoteRider.new()
 	b._bike.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	b.add_child(b._bike)
@@ -150,6 +162,19 @@ func _way(id: String) -> Array:
 		"in": return [[_road(70.0), 2.4], woods]
 		"in3", "in4": return [woods]
 		"out": return [climb, [_back(woods[0]), 1.15]]
+		"gate":                                # from the shop, up the street and out to the farm gate
+			var road := _road(-150.0)
+			var g := Vector2(CareerMap.GATE[0], CareerMap.GATE[1])
+			for p: Vector3 in woods[0]:
+				if p.x > g.x - 7.0:
+					break
+				road.append(p)
+			return [[road, 2.4]]
+		"home":                                # out of the Pit, down the woods road and off up the street
+			var road := _road(-60.0)
+			return [climb, [_back(woods[0]), 1.15], [_back(road), 2.2]]
+		"old": return [[CareerMap.line(CareerMap.OLD_WAY), 0.12]]
+		"old_out": return [[_back(CareerMap.line(CareerMap.OLD_WAY)), 0.12]]
 		"nine": return [climb, [CareerMap.line(CareerLand.rim()), 0.45]]
 	return []
 
@@ -189,6 +214,8 @@ func ride_line(id: String, at: Callable, s0: float, s1: float, speeds: Array, li
 	var s := s0
 	while s <= s1:
 		var p: Vector2 = at.call(s)
+		if is_inf(p.x):                        # (the way's own end)
+			break
 		pts.append(Vector3(p.x, 0, p.y))
 		ls.append(s)
 		s += 1.0
@@ -390,6 +417,47 @@ func get_off(spot: Transform3D, pose: String, hold: String, there: Callable) -> 
 			there.call())
 
 
+## Pushing it: he walks these points (heights unused) with the bike on his right, one hand on the
+## bar and one on the saddle. `then` when he's there. Call _pushing() every frame while he does.
+func push(points: PackedVector3Array, pace: float, then: Callable) -> void:
+	riding = false
+	_air = false
+	_park()
+	man.show_person(true)
+	man.put(Transform3D(Basis(Vector3.UP, _yaw), _beside()), "stand")
+	man.speed = pace
+	man.walk_to(Array(points), func() -> void:
+		man.holds = []
+		man.speed = 1.35
+		then.call())
+	_push_at = man.global_position
+
+
+func _pushing(dt: float) -> void:
+	var fwd := -man.global_basis.z
+	var right := man.global_basis.x
+	var went := (man.global_position - _push_at).dot(fwd)
+	_push_at = man.global_position
+	speed = clampf(went / maxf(dt, 0.001), 0.0, 3.0)
+	_yaw = lerp_angle(_yaw, man.rotation.y, 1.0 - exp(-6.0 * dt))
+	var f := Basis(Vector3.UP, _yaw) * Vector3.FORWARD
+	var p := man.global_position + right * 0.56 + f * 0.30
+	var g := _ground(p, f)
+	_y = g[0]
+	_pitch = lerpf(_pitch, g[1], 1.0 - exp(-14.0 * dt))
+	_roll = lerpf(_roll, 0.05, 1.0 - exp(-6.0 * dt))
+	_steer = 0.0
+	_spin = wrapf(_spin - went / float(_rig["r"]), -TAU, TAU)
+	var up := float(_rig["r"]) + float(_rig["down"])
+	var b := Basis(Vector3.UP, _yaw) * Basis(Vector3.RIGHT, _pitch) * Basis(Vector3.BACK, _roll)
+	_x = Transform3D(b, Vector3(p.x, _y, p.z) + b.y * up)
+	_put_bike()
+	man.holds = [[_x * Vector3(-0.33, 0.62, -0.40), _x.basis.x], [_x * Vector3(-0.02, 0.47, 0.28), _x.basis.z]]
+
+
+var _push_at := Vector3.ZERO
+
+
 # ------------------------------------------------------------------ along the way
 
 func _at(s: float) -> int:
@@ -408,16 +476,32 @@ func _dir(s: float) -> Vector3:
 	return d.normalized() if d.length() > 0.01 else Vector3.FORWARD
 
 
+## Is he looking back at you now, riding?
+func _glancing() -> bool:
+	return fmod(_t, 7.0) < 1.3
+
+
+## Where the foot he puts down goes (its ankle, world).
+func _foot_spot() -> Vector3:
+	var at := _x * Vector3(-0.27, 0, 0.02)
+	at.y = world.terrain.get_height(at.x, at.z) + 0.11
+	return at
+
+
 func _spot() -> Vector3:
 	var f := _dir(_s)
 	return _on(_s) + Vector3(-f.z, 0, f.x) * _lat
 
 
 ## [the ground under both wheels' middle, its slope along f (rad, + up)].
+## The ground there, and the log across the old way.
+func _high(x: float, z: float) -> float:
+	return world.terrain.get_height(x, z) + CareerLand.log_top(x, z)
+
+
 func _ground(p: Vector3, f: Vector3) -> Array:
-	var t := world.terrain
-	var a := t.get_height(p.x + f.x * 0.52, p.z + f.z * 0.52)
-	var b := t.get_height(p.x - f.x * 0.52, p.z - f.z * 0.52)
+	var a := _high(p.x + f.x * 0.52, p.z + f.z * 0.52)
+	var b := _high(p.x - f.x * 0.52, p.z - f.z * 0.52)
 	return [(a + b) * 0.5, atan2(a - b, 1.04)]
 
 
@@ -512,7 +596,7 @@ func _process(dt: float) -> void:
 		return
 	dt = minf(dt, 0.2)
 	_t += dt
-	var left := _len[-1] - _s
+	var left := _room()
 	var want := 0.0
 	if _wait > 0.0:
 		_wait -= dt
@@ -522,7 +606,7 @@ func _process(dt: float) -> void:
 		want = _speed_at(_ls[_at(_s)])
 	else:
 		want = _with_you(dt)
-		left = _len[-1] - _s
+		left = _room()
 	# riding with you he eases toward the pace he wants, he doesn't chase every wobble of yours
 	_want_f = want if _run else lerpf(_want_f, want, 1.0 - exp(-1.8 * dt))
 	want = minf(_want_f, sqrt(maxf(2.0 * BRAKE * 0.6 * left, 0.0)))
@@ -548,16 +632,17 @@ func _process(dt: float) -> void:
 		var ls0 := _ls[_at(s0)]
 		var ls1 := _ls[_at(_s)] if _at(_s) != _at(s0) else ls0
 		for lip: Dictionary in _lips:
-			if ls0 < float(lip["s"]) and ls1 >= float(lip["s"]):
+			if ls0 < float(lip["s"]) and ls1 >= float(lip["s"]) and speed >= float(lip["v"]) * _lip_min:
 				_air = true
 				speed = float(lip["v"]) * cos(float(lip["a"]))
 				_vy = float(lip["v"]) * sin(float(lip["a"]))
 	if _air:
-		_vy -= 9.81 * dt
+		_vy -= Bike.stock_gravity(_vy) * dt      # (falls as your bike does: the landings are laid for it)
 		_y += _vy * dt
 		if _y <= float(g[0]) and _vy < 0.0:
 			_air = false
 			_squat = clampf(-_vy * 0.10, 0.2, 0.9)
+			_down(speed * tan(float(g[1])) - _vy)
 			_y = g[0]
 	else:
 		_y = lerpf(_y, g[0], 1.0 - exp(-30.0 * dt)) if absf(_y - float(g[0])) < 0.5 else float(g[0])
@@ -596,6 +681,17 @@ func _process(dt: float) -> void:
 			_then.call()
 
 
+## How far he may go before he has to have stopped (m along the way).
+func _room() -> float:
+	return _len[-1] - _s
+
+
+## He's just landed, this hard into the ground's slope (m/s).
+func _down(_hard: float) -> void:
+	pass
+
+
+var _lip_min := 0.0                # the share of a lip's speed he needs to leave the ground there
 var _lat_was := 0.0
 var _turn := 0.0
 
@@ -633,6 +729,12 @@ func _place() -> void:
 	var up := float(_rig["r"]) + drop
 	var b := Basis(Vector3.UP, _yaw) * Basis(Vector3.RIGHT, _pitch) * Basis(Vector3.BACK, _roll)
 	_x = Transform3D(b, Vector3(p.x, _y, p.z) + b.y * up)
+	_put_bike()
+
+
+## The bike (and the body on it) where _x says.
+func _put_bike() -> void:
+	var drop := float(_rig["down"])
 	_bike._bike.global_transform = _x * Transform3D(Basis(), Vector3(0, -drop, 0))
 	_body.global_transform = _x
 	var parts := _bike._parts
@@ -661,7 +763,7 @@ func _pose(_dt: float) -> void:
 	var at := _on(minf(_s + 7.0, _len[-1])) if _pts.size() > 1 else _x.origin + _x.basis.z * -6.0
 	at.y = _y + 1.1
 	var you := world.where() + Vector3.UP * 1.2
-	if speed < 2.5 and you.distance_to(_x.origin) < 40.0 or (fmod(_t, 7.0) < 1.3 and not _air and not _run):
+	if speed < 2.5 and you.distance_to(_x.origin) < 40.0 or (_glancing() and not _air and not _run):
 		at = you
 	var l := _x.affine_inverse() * at - Vector3(0, 1.15, 0)
 	if l.length() > 0.3:
@@ -670,8 +772,7 @@ func _pose(_dt: float) -> void:
 	if _dab > 0.01:
 		var k := smoothstep(0.0, 1.0, _dab)
 		var inv := _x.affine_inverse()
-		var foot := _x * Vector3(-0.27, 0, 0.02)
-		foot.y = world.terrain.get_height(foot.x, foot.z) + 0.11
+		var foot := _foot_spot()
 		b.trick = {"w": k, "pel": Vector3(-0.045, 0.545, 0.10), "alpha": deg_to_rad(24.0), "yaw": 0.0, "roll": 0.06, "seat_hand": 0,
 			"hand_off": Vector2.ZERO, "hand_at": [Vector3.ZERO, Vector3.ZERO], "foot_off": Vector2(k, 0.0),
 			"foot_at": [inv * foot, Vector3.ZERO], "toes": 0.0, "bars": 0.0, "frame": 0.0, "cranks": 0.0}

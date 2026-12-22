@@ -193,7 +193,7 @@ func _flight(start: Vector3, velocity: Vector3) -> Dictionary:
 	var peak := launch_speed
 	for tick in range(1, 120 * 4 + 1):
 		var before := current
-		velocity += (Vector3.DOWN * Bike.air_gravity(velocity.y) - velocity * velocity.length() * DRAG) * STEP
+		velocity += (Vector3.DOWN * Bike.stock_gravity(velocity.y) - velocity * velocity.length() * DRAG) * STEP
 		current += velocity * STEP
 		if absf(current.x) > Terrain.HALF or absf(current.z) > Terrain.HALF:
 			break

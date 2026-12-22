@@ -71,6 +71,8 @@ pause at 0:04
 
 212 views. Small. It feels huge anyway. Lucas's phone buzzes with the same notification and he yells loud enough that a dog starts barking somewhere up the ridge.
 
+(The view counts here are what an ordinary run gets. How yours was ridden moves them: how clean each landing was, your score, how many tries it took. Lucas and Evan say the number your clip really got.)
+
 LUCAS: Two hundred! You're famous in the slash pile.
 
 BEAT 4: THE SHOVEL

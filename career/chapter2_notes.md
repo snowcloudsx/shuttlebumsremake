@@ -6,6 +6,15 @@ None of the story text here is written by the user: every quoted line is a place
 
 ---
 
+## Decided later (2026-12-21 evening, by the user)
+
+- **DECIDED:** acct_0408 is someone from Evan's old crew, and Lucas told them the name.
+- **DECIDED:** chapter 2 ends on the state notice on the gate. The fight over it is chapter 3.
+- **DECIDED:** damage in chapter 2 is the core parts done well (tires, wheels, bars, hanger and chain, brakes) plus one level of rider injury. The rest of the parts list comes in later chapters.
+- **DECIDED:** Claude drafts the script as a Story room page; the user reads it before any line goes in the game. Draft 1: `chapter2_draft.md`.
+
+---
+
 ## Chapter 2: story
 
 - Working title "Location Tag" (IDEA).
@@ -567,3 +576,6 @@ I used the real name "Garbaruk" here, not a parody, so it still needs one.
 ### Note on the names
 
 The names are clearly parodies, which is the usual practice. But the closer a name is to the real brand (Chris Kong, KNC), the more risk it carries. If the game is ever sold, it's safer to move a few of those further from the original.
+
+## Decided 2026-12-21: buying parts and how they break are built now
+The user asked for both. What there is and how it works: "Parts" in PLAN.md. Prices are ours. Still only notes: repairs out of a pack, more injuries, helmets and pads, doctor's bills.

@@ -58,7 +58,7 @@ func _build() -> void:
 			var yaw := rng.randf() * TAU
 			var v := rng.randi() % 4
 			x += step
-			if roll > 0.60 + wood.get_noise_2d(px, pz) * 0.55 or not stands(px, pz):
+			if roll > 0.60 + wood.get_noise_2d(px, pz) * 0.55 or not stands(px, pz) or CareerLand.in_the_way(px, pz, 0.9):
 				continue
 			var y := terrain.get_height(px, pz)
 			if y < terrain.water_level + 1.0 or _steep(px, pz) > 1.25:
@@ -213,7 +213,7 @@ static func bark() -> StandardMaterial3D:
 
 ## A tree's mesh, standing on the origin (maple ~13 m, birch ~11 m tall): "m0".. or "b0"..
 static func shape(key: String, far: bool) -> ArrayMesh:
-	var id := key + ("f" if far else "n")
+	var id := key + ("f" if far else "n") + ("d" if CareerSeason.dry() else "")
 	if not _shapes.has(id):
 		var rng := RandomNumberGenerator.new()
 		rng.seed = hash(key) & 0xffff
@@ -291,6 +291,21 @@ static func _seg(g: TrailRocks.Geo, a: Vector3, b: Vector3, ra: float, rb: float
 		g.tri(a + n0 * ra, b + n1 * rb, a + n1 * ra, n0, n1, n1, col, col, col)
 
 
+const BUD := Color(0.50, 0.17, 0.13)
+
+## The first buds: red, a pair and one at the tip of every twig. (No random numbers drawn: the tree
+## keeps the shape it had in mud season.)
+static func _buds(g: TrailRocks.Geo, a: Vector3, b: Vector3, d: Vector3) -> void:
+	var u := d.cross(Vector3.UP if absf(d.y) < 0.9 else Vector3.RIGHT).normalized()
+	for e: Array in [[1.0, 0.0], [0.45, 1.0], [0.55, -1.0]]:
+		var at := a.lerp(b, float(e[0])) + u * float(e[1]) * 0.02
+		var tip := at + (d + u * float(e[1]) * 0.8).normalized() * 0.062
+		var w := d.cross(u) * 0.021
+		var c := BUD.lightened(0.12 * absf(float(e[1])))
+		g.flat(at - w, at + w, tip, u, c, c, c)
+		g.flat(at - u * 0.021, at + u * 0.021, tip, w.normalized(), c, c, c)
+
+
 ## A branch: two or three bends, side branches off it, twigs at the ends (near only). The far one
 ## draws the same random numbers down to the twigs, so a tree keeps its shape when it changes.
 static func _branch(g: TrailRocks.Geo, rng: RandomNumberGenerator, from: Vector3, dir: Vector3, length: float,
@@ -308,9 +323,11 @@ static func _branch(g: TrailRocks.Geo, rng: RandomNumberGenerator, from: Vector3
 			if depth < 2:
 				_seg(g, p, q, maxf(ra, 0.022), maxf(rb, 0.014), col, true)
 			elif k == 0:                                     # (one thick twig stands for the spray of them)
-				_seg(g, p, p + d * length, 0.013, 0.005, col.lightened(0.05), true)
+				_seg(g, p, p + d * length, 0.013, 0.005, col.lightened(0.05) if not CareerSeason.dry() else col.lerp(BUD, 0.5), true)
 		else:
 			_seg(g, p, q, ra, rb, col, depth > 0)
+			if depth == 2 and CareerSeason.dry():
+				_buds(g, p, q, d)
 		if depth < 2:
 			for s in 2:
 				var side := Vector3(rng.randfn(0, 1), rng.randf_range(0.0, 0.7), rng.randfn(0, 1)).normalized()

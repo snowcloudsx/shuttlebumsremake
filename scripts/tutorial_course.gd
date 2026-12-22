@@ -7,7 +7,7 @@ extends RefCounted
 ##
 ## A jump is set by its lip angle, the speed it's built for and how long the air it gives is
 ## (what its trick needs). Its landing is laid along the path a bike really flies at that speed
-## (Bike.air_gravity): a straight slope through the sweet spot, where that speed comes down, a little
+## (Bike.stock_gravity): a straight slope through the sweet spot, where that speed comes down, a little
 ## shallower than the flight there, then a circle out onto the flat. How tall the deck is (or a tabletop's table)
 ## comes out of that. The ground round the lanes grows into a smooth hill (a wide blur of the lanes'
 ## heights) so the tall decks sit in mounds instead of on stilts.
@@ -343,7 +343,7 @@ static func design(jmp: Array) -> Dictionary:
 	var path := PackedVector2Array([Vector2(x, y)])
 	var k := 0
 	while t < float(jmp[4]):
-		vy -= Bike.air_gravity(vy) * dt
+		vy -= Bike.stock_gravity(vy) * dt
 		x += vx * dt
 		y += vy * dt
 		t += dt

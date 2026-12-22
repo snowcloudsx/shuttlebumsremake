@@ -17,7 +17,29 @@ const POSES := {
 	"film": [0.0, 0.0, [0.08, -0.10], 1.0, 0.0],
 	"wave": [0.0, -0.05, [0.05, -0.05], 1.0, 0.0],
 	"tire": [0.0, 0.0, [0.02, -0.04], 1.0, 0.0],
+	"lift": [0.16, 0.85, [0.16, -0.14], 0.0, -0.45],
+	"sit": [0.0, 0.16, [0.0, 0.0], 1.0, -0.12],
+	"perch": [0.0, 0.10, [0.0, 0.0], 1.0, -0.05],
+	"crouch": [0.0, 0.62, [0.0, 0.0], 0.0, -0.75],
+	"scrape": [0.0, 0.80, [0.0, 0.0], 0.0, -0.80],
+	"show": [0.0, -0.03, [0.06, -0.08], 1.0, 0.1],
+	"wipe": [0.0, 0.06, [0.04, -0.06], 0.0, 0.0],
+	"camera": [0.02, 0.03, [0.10, -0.12], 1.0, 0.0],
+	"dig": [0.13, 0.46, [-0.22, 0.16], 0.0, -0.55],
+	"pay": [0.0, 0.10, [0.0, 0.05], 0.0, -0.35],
+	"bag": [0.0, 0.20, [0.0, 0.05], 0.0, -0.35],
+	"drawer": [0.10, 0.42, [0.10, -0.12], 0.0, -0.45],
+	"unhook": [0.0, 0.08, [0.04, -0.04], 0.0, 0.35],
 	"boot": [0.03, 0.08, [0.10, -0.40], 0.0, -0.55],
+}
+
+## Off his feet: [pelvis, left foot, right foot, where the hands rest from the pelvis (right one),
+## how far down the feet may reach for the ground (m), heels up (rad, l / r)].
+const SEATS := {
+	"sit": [Vector3(0, 0.13, 0.04), Vector3(-0.15, 0.11, -0.60), Vector3(0.13, 0.11, -0.52), Vector3(0.15, 0.17, -0.30), 0.8, [0.0, 0.0]],
+	"perch": [Vector3(0, 0.755, 0.05), Vector3(-0.15, 0.11, -0.46), Vector3(0.15, 0.11, -0.38), Vector3(0.14, 0.13, -0.30), 0.3, [0.0, 0.0]],
+	"crouch": [Vector3(0, 0.40, 0.14), Vector3(-0.15, 0.11, -0.10), Vector3(0.14, 0.17, 0.24), Vector3(0.19, 0.12, -0.36), 0.45, [0.0, -0.6]],
+	"scrape": [Vector3(0, 0.44, 0.16), Vector3(-0.19, 0.11, -0.06), Vector3(0.19, 0.11, 0.0), Vector3(0.14, 0.12, -0.30), 0.45, [0.0, 0.0]],
 }
 
 var who := ""
@@ -36,10 +58,18 @@ var going: Array = []              # [Vector3 world, ...]: a walk in progress
 var arrived := Callable()
 var speed := 1.35
 var talking := false
+var holds: Array = []              # [[Vector3 world, axis world] or null, ...] left, right: what his hands are on
 var nod_t := -1.0
 var chin_t := -1.0                 # pointing with his chin (beat 5)
 var ground := Callable()           # (x, z) -> y
 
+var touch := Vector3.INF           # what a crouching hand is on (world)
+var carry: Node3D                  # something in his right hand (a child of his; set by who gives it him)
+var carry_xf := Transform3D()      # ... in the hand's own space
+var lean_to := -1.0                # how far he leans in just now, when what he's at says so (rad)
+var tool_xf: Variant = null        # where a pose wants what he carries (his space), or null: in his hand
+var _seat: Array = SEATS["sit"]
+var _seat_k := 0.0
 var _k: Array = []                 # the pose as blended now
 var _look := Vector2.ZERO          # yaw, pitch
 var _phase := 0.0
@@ -109,6 +139,7 @@ func put(xf: Transform3D, p := "") -> void:
 	if p != "":
 		pose = p
 		_k = _numbers(p)
+		_seat_k = 1.0 if SEATS.has(p) else 0.0
 
 
 func walk_to(points: Array, done := Callable()) -> void:
@@ -137,7 +168,7 @@ func _process(dt: float) -> void:
 	_t += dt
 	pose_t += dt
 	var cam := get_viewport().get_camera_3d()
-	if cam and cam.global_position.distance_to(global_position) > 160.0:
+	if cam and cam.global_position.distance_to(global_position) > 160.0 and going.is_empty():      # (a walk is finished, seen or not)
 		return
 	# ---- walking
 	var gait := 0.0
@@ -158,7 +189,9 @@ func _process(dt: float) -> void:
 	_walk = move_toward(_walk, gait, dt * 3.0)
 	_phase = fposmod(_phase + dt * speed * _walk / 1.42, 1.0)
 	# ---- the pose, blended
-	var want := _numbers(pose)
+	var want := _numbers(pose).duplicate()
+	if lean_to >= 0.0:
+		want[1] = lean_to
 	var e := 1.0 - exp(-5.0 * dt)
 	for i in _k.size():
 		_k[i] = _k[i].lerp(want[i], e) if not (_k[i] is float) else lerpf(_k[i], want[i], e)
@@ -170,6 +203,12 @@ func _process(dt: float) -> void:
 	pel.x += sin(_phase * TAU) * 0.018 * _walk
 	var lean := float(_k[1]) * (1.0 - 0.6 * _walk) + 0.05 * _walk
 	var tdir := Vector3(0, cos(lean), -sin(lean))
+	if SEATS.has(pose):
+		_seat = SEATS[pose]
+	_seat_k = move_toward(_seat_k, 1.0 if SEATS.has(pose) and _walk < 0.05 else 0.0, dt * 1.5)
+	var sk := smoothstep(0.0, 1.0, _seat_k)
+	if sk > 0.0:
+		pel = pel.lerp((_seat[0] as Vector3) + sway * 0.4 + Vector3(0, breathe * 0.5, 0), sk)
 	var feet: Array[Vector3] = []
 	var tips: Array[float] = []
 	for i in 2:
@@ -187,12 +226,14 @@ func _process(dt: float) -> void:
 			g.z = lerpf(0.36, -0.33, smoothstep(0.0, 1.0, u))
 			g.y += 0.09 * (1.0 - u) + 0.06 * sin(u * PI)
 			tip = lerpf(-0.5, 0.25, u)
+		still = still.lerp(_seat[1 + i], sk)
+		tip = lerpf(tip, float((_seat[5] as Array)[i]), sk * (1.0 - _walk))
 		var at := still.lerp(g, _walk)
 		if ground.is_valid():                              # each boot on the ground it's over
 			var w := global_transform * Vector3(at.x, 0, at.z)
-			at.y += clampf(float(ground.call(w.x, w.z)) - global_position.y, -0.3, 0.35)
+			at.y += clampf(float(ground.call(w.x, w.z)) - global_position.y, -lerpf(0.3, float(_seat[4]), sk), 0.35)
 		feet.append(at)
-		tips.append(tip * _walk)
+		tips.append(tip * maxf(_walk, sk))
 	var neck := pel + tdir * Rider.L_TORSO
 	var does: Array = acts.hands(dt) if acts and _walk < 0.01 else []
 	if does.is_empty():
@@ -235,12 +276,15 @@ func _process(dt: float) -> void:
 		var pole := Vector3(0.45 * side, -0.6, 0.8)
 		var swing := sin((_phase + 0.5 * i) * TAU + 0.5) * _walk
 		var rest := pel + Vector3(side * 0.255, -0.165 + breathe + 0.03 * absf(swing), -0.04 - 0.17 * swing)
+		if sk > 0.0:                                       # on his knees
+			var lap: Vector3 = _seat[3]
+			rest = rest.lerp(pel + Vector3(lap.x * side, lap.y, lap.z), sk)
 		var arm := hands.arm(i, shoulder, pole, does[i], rest, dt)
 		arms.append(arm)
 		seg["ua_" + sn] = [shoulder, arm[0]]
 		seg["fa_" + sn] = [arm[0], arm[1]]
 		var hip := pel + Vector3(0.1 * side, 0, 0)
-		var leg := U.ik(hip, feet[i], Rider.L_TH, Rider.L_SH, Vector3(0.12 * side, 0.15, -1.0))
+		var leg := U.ik(hip, feet[i], Rider.L_TH, Rider.L_SH, Vector3(lerpf(0.12, 0.30, sk) * side, lerpf(0.15, 0.9, sk), -1.0))
 		seg["th_" + sn] = [hip, leg[0]]
 		seg["sh_" + sn] = [leg[0], leg[1]]
 		feet[i] = leg[1]
@@ -265,6 +309,10 @@ func _process(dt: float) -> void:
 		_phone.transform = hands.hand(1) * CareerHands.PHONE
 	if hold == "tire":
 		_tire.transform = _tire_on(neck)
+	if carry and carry.visible:
+		carry.transform = hands.hand(1) * carry_xf if tool_xf == null else tool_xf
+	if acts:
+		acts.after_hands()
 
 
 ## The tyre over his right shoulder, his arm through it.
@@ -278,10 +326,95 @@ func talk_hand(at: Vector3) -> Array:
 	return [CareerHands.hold(1, "relax", at + w, Vector3(-0.35, 0.3 + w.y * 4.0, -1), Vector3(-0.8, 0.6, 0.1)), "relax", "talk", 0.5]
 
 
+## Digging, and no good at it: he stabs, it glances off, he stabs again and throws half of it too soon.
+## `dig_hit` hears "stab" and "throw".
+signal dig_hit(what: String)
+const DIG_SECS := 2.9
+var _dig_was := 0.0
+var _dig_low := 1.0
+
+func _dig_hands(neck: Vector3) -> Array:
+	var u := fposmod(pose_t / DIG_SECS, 1.0)
+	var k := [[0.0, Vector3(0.14, 0.20, -0.74), Vector3(0.12, 1.12, -0.24)], [0.16, Vector3(0.05, 0.02, -1.02), Vector3(0.05, 1.02, -0.46)],
+		[0.24, Vector3(0.10, 0.06, -1.22), Vector3(0.05, 0.98, -0.52)], [0.36, Vector3(0.10, 0.17, -0.86), Vector3(0.09, 1.10, -0.28)],
+		[0.48, Vector3(0.03, -0.03, -1.05), Vector3(0.03, 1.00, -0.48)], [0.62, Vector3(0.07, 0.10, -1.08), Vector3(0.07, 0.84, -0.26)],
+		[0.76, Vector3(0.30, 0.42, -1.10), Vector3(0.12, 0.94, -0.20)], [0.84, Vector3(0.80, 0.40, -0.90), Vector3(0.06, 0.96, -0.24)],
+		[1.0, Vector3(0.14, 0.20, -0.74), Vector3(0.12, 1.12, -0.24)]]
+	var p := CareerDig._keys(k, u)
+	for e: Array in [[0.16, "stab"], [0.48, "stab"], [0.80, "throw"]]:
+		if _dig_was < float(e[0]) and u >= float(e[0]):
+			dig_hit.emit(e[1])
+	_dig_was = u
+	var blade: Vector3 = p[0]
+	var grip: Vector3 = p[1]
+	var y := (grip - blade).normalized()
+	var z := Vector3.RIGHT.cross(y).normalized()
+	var spill := 0.55 * smoothstep(0.66, 0.80, u) * (1.0 - smoothstep(0.88, 1.0, u))       # (it tips before he means it to)
+	var t := Transform3D(Basis(y.cross(z).normalized(), y, z) * Basis(Vector3.UP, spill), grip - y * 1.31)
+	tool_xf = t
+	var sl := neck + Vector3(-0.19, 0, 0)
+	var sr := neck + Vector3(0.19, 0, 0)
+	var s := 0.92
+	while s < 1.14 and (t * Vector3(0, s, 0.012)).distance_to(sl) > 0.60:
+		s += 0.01
+	_dig_low = lerpf(_dig_low, s, 0.25)
+	var at := t * Vector3(0, _dig_low, 0.012)
+	var top := t * Vector3(0, 1.31, 0.012)
+	return [[CareerHands.on_bar(0, "grip", at, t.basis.y, at - sl + Vector3(0.25, 0, 0), Vector3(0.3, 0.6, -0.2)), "grip", "shaft", 0.25],
+		[CareerHands.on_bar(1, "grip", top, t.basis.x, top - sr + Vector3(0, 0.1, -0.45), Vector3(0, -1, 0.2)), "grip", "handle", 0.25]]
+
+
 ## Both hands when he isn't at something in the shop: [hand space or null, shape, what, seconds].
 func _hands_for(neck: Vector3) -> Array:
 	var out := [[null, "relax", "hang", 0.45], [null, "relax", "hang", 0.45]]
-	if pose == "film":                         # his phone up before his face, following you
+	if not holds.is_empty():                   # a bike he's picking up
+		var inv := global_transform.affine_inverse()
+		for i in 2:
+			if holds[i] != null:
+				var p: Vector3 = inv * (holds[i][0] as Vector3)
+				var ax: Vector3 = (inv.basis * (holds[i][1] as Vector3)).normalized()
+				var sh := neck + Vector3(-0.19 if i == 0 else 0.19, 0, 0)
+				out[i] = [CareerHands.on_bar(i, "big", p, ax, (p - sh).normalized(), Vector3.DOWN), "big", "bike", 0.35]
+		return out
+	tool_xf = null
+	if pose == "camera":                       # at his eye, both hands on it
+		var turn := Basis(Vector3.UP, _look.x) * Basis(Vector3.RIGHT, _look.y * 0.8)
+		var cam := Transform3D(turn, neck + Vector3(0, 0.13, 0) + turn * Vector3(0.035, -0.055 + 0.003 * sin(_t * 1.4), -0.30))
+		tool_xf = cam
+		return [[CareerHands.hold(0, "flat", cam * Vector3(-0.005, -0.075, -0.05), turn * Vector3(0.35, 0.1, -1), turn * Vector3(0, 1, 0)), "flat", "camera", 0.5],
+			[CareerHands.hold(1, "big", cam * Vector3(0.058, 0.0, 0.0), turn * Vector3(-0.1, 0.35, -1), turn * Vector3(-1, 0, 0)), "big", "camera", 0.5]]
+	if pose == "dig":
+		return _dig_hands(neck)
+	if hold == "camera":                       # down: on his knee sitting, by its handle standing
+		if _seat_k > 0.5:
+			var cam := Transform3D(Basis(Vector3.UP, 0.35), Vector3(0.13, (_seat[0] as Vector3).y + 0.215, -0.33))
+			tool_xf = cam
+			out[1] = [CareerHands.hold(1, "big", cam * Vector3(0.058, 0.01, 0.02), cam.basis * Vector3(0, -0.2, -1), cam.basis * Vector3(-1, 0, 0)), "big", "camera", 0.5]
+		else:
+			var cam := Transform3D(Basis(Vector3.UP, 0.08), neck + Vector3(0.30, -0.76, -0.03 - 0.10 * sin(_phase * TAU) * _walk))
+			tool_xf = cam
+			out[1] = [CareerHands.on_bar(1, "grip", cam * Vector3(0, 0.095, 0), cam.basis.z, Vector3.DOWN, Vector3.LEFT), "grip", "camera", 0.5]
+		if talking and _walk < 0.3 and _seat_k < 0.5:
+			var h := talk_hand(neck + Vector3(0.22, -0.36, -0.30))
+			var m: Transform3D = h[0]
+			m.origin.x *= -1.0
+			out[0] = [CareerHands.hold(0, "relax", m.origin, Vector3(0.35, 0.3, -1), Vector3(0.8, 0.6, 0.1)), "relax", "talk", 0.5]
+		return out
+	if pose == "pay" and touch != Vector3.INF:
+		var p := global_transform.affine_inverse() * touch
+		out[1] = [CareerHands.hold(1, "flat", p, Vector3(-0.1, -0.35, -1.0), Vector3.DOWN), "flat", "pay", 0.6]
+	elif pose == "crouch" and touch != Vector3.INF:       # two fingers in it
+		var p := global_transform.affine_inverse() * touch
+		out[1] = [CareerHands.hold(1, "point", p, Vector3(0.0, -1.0, -0.35), Vector3(-0.2, -0.3, 1.0)), "point", "touch", 0.9]
+	elif pose == "scrape" and touch != Vector3.INF:     # both hands in the dirt, pulling it back
+		var p := global_transform.affine_inverse() * touch
+		for i in 2:
+			var u := fposmod(_t * 0.85 + 0.5 * i, 1.0)
+			var pull := Vector3(-0.045 if i == 0 else 0.045, 0.05 * maxf(sin((u - 0.5) * TAU), 0.0), 0.17 * (u * 2.0 if u < 0.5 else 2.0 - u * 2.0))
+			out[i] = [CareerHands.hold(i, "relax", p + pull, Vector3(0, -0.75, -0.6), Vector3(0, -0.5, 1.0)), "relax", "scrape", 0.4]
+	elif pose == "show":                       # held up for them to see
+		out[1] = [CareerHands.hold(1, "pinch", neck + Vector3(0.40 + 0.03 * sin(_t * 2.1), 0.26, -0.24), Vector3(0.1, 1.0, -0.2), Vector3(-0.3, 0.1, 1.0)), "pinch", "show", 0.6]
+	elif pose == "film":                         # his phone up before his face, following you
 		var turn := Basis(Vector3.UP, _look.x) * Basis(Vector3.RIGHT, _look.y * 0.8)
 		var at := neck + Vector3(0, 0.12, 0) + turn * Vector3(0.03, -0.01, -0.36)
 		# (its top at his thumb: -x up)

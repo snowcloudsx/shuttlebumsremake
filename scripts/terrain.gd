@@ -165,6 +165,8 @@ func generate(sd: int) -> void:
 	pm.bounce = 0.0
 	physics_material_override = pm
 	style = Style.FOREST if career_map != "" else saved_style()
+	if career_map != "":
+		CareerSeason.read()
 	_seed = sd
 	_init_noise(sd)
 	_spawn_h = _raw_height(SPAWN.x, SPAWN.y)
@@ -2560,6 +2562,8 @@ static func clear_saved_edits() -> void:
 func map_title() -> String:
 	if career_map != "":
 		return "The Pit"
+	if is_flat_grass():
+		return "Flat Grass"
 	return "Virgin Ridges" if is_virgin() else STYLE_NAMES[style]
 
 
@@ -2719,6 +2723,16 @@ static var _tutorial_ground: Array = []
 
 func is_tutorial() -> bool:
 	return str(editor_data.get(TEMPLATE, "")) == TUTORIAL_TEMPLATE
+
+
+## Flat Grass (menu > Maps): level grass with nothing on it, to build on. A project on Green Hills.
+## (Not "flat", the Workshop's own New project: maps people already made from that stay as they are.
+## template_ground gives level ground for both, in older versions too.)
+const GRASS_TEMPLATE := "grass"
+
+
+func is_flat_grass() -> bool:
+	return str(editor_data.get(TEMPLATE, "")) == GRASS_TEMPLATE
 
 
 func is_virgin() -> bool:
@@ -2993,6 +3007,13 @@ func _build_mesh() -> void:
 		_mat.set_shader_parameter("ff_soil", Color(0.185, 0.152, 0.115))
 		_mat.set_shader_parameter("ff_tread", Color(0.335, 0.27, 0.205))
 		_mat.set_shader_parameter("ff_iron", 0.6)
+		if CareerSeason.dry():             # chapter 2: it's dried out, pale and dusty
+			_mat.set_shader_parameter("dirt_color", Color(0.64, 0.565, 0.465))
+			_mat.set_shader_parameter("dirt_dark", Color(0.495, 0.425, 0.335))
+			_mat.set_shader_parameter("loam_color", Color(0.40, 0.325, 0.24))
+			_mat.set_shader_parameter("ff_soil", Color(0.325, 0.275, 0.212))
+			_mat.set_shader_parameter("ff_tread", Color(0.530, 0.468, 0.385))
+			_mat.set_shader_parameter("ff_iron", 0.85)
 	_mat.set_shader_parameter("ground_kind", [0, 0, 1, 2][style])
 	Graphics.style_material(_mat)          # again: the forest floor's photos depend on the kind
 	for cj in range(0, N - 1, _chunk_size):

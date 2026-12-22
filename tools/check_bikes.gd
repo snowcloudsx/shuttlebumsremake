@@ -6,6 +6,8 @@ extends SceneTree
 ##   - the materials it lists under "paint" are in the model
 ##   - the reference bike's entry still matches bike.gd's constants
 ##   - the wheels in the model sit on the catalog's hubs and are about the catalog's size
+##   - a motorbike ("moto"): pegs instead of cranks and pedals, a motor and an "mx" linkage with
+##     sane numbers
 ##
 ##   godot --headless --path . --script tools/check_bikes.gd
 ## Prints one line per bike and exits 1 if anything is wrong. Warnings (a model's tyres a
@@ -41,10 +43,14 @@ func _initialize() -> void:
 			_bad(who, "wheel radius %.3f m looks wrong" % float(b["r"]))
 		if b.has("hub_rear") and b.has("hub_front"):
 			var wb: float = (b["hub_rear"] as Vector3).z - (b["hub_front"] as Vector3).z
-			if wb < 0.9 or wb > 1.5:
+			if wb < 0.9 or wb > (1.6 if b.has("moto") else 1.5):
 				_bad(who, "wheelbase %.2f m looks wrong (rear hub +z, front -z)" % wb)
 		if b.has("steer_axis") and absf((b["steer_axis"] as Vector3).length() - 1.0) > 0.01:
 			_bad(who, "steer_axis isn't a unit vector")
+		if b.has("moto"):
+			_check_moto(who, b)
+		elif b.has("crank") and float(b["crank"]) < 0.14:
+			_bad(who, "crank length %.3f m looks wrong" % float(b["crank"]))
 		if b.get("hardtail", false) and not b.has("fork"):
 			_bad(who, "a hardtail needs \"fork\" (fork travel, m)")
 		if b.has("scene"):
@@ -77,6 +83,63 @@ func _check_reference(who: String, b: Dictionary) -> void:
 			_bad(who, "reference \"%s\" is %s, bike.gd has %s" % [k, str(b.get(k)), str(want[k])])
 	if b.get("up") != [Bike.SUSP_UP, Bike.SUSP_UP]:
 		_bad(who, "reference \"up\" doesn't match bike.gd SUSP_UP")
+
+
+const MOTO_KEYS := ["torque", "hp", "hp_min", "hp_max", "regen", "reduction", "top_speed"]
+
+## A motorbike: no cranks or pedals, footpegs, a motor and a long-travel linkage that make sense.
+func _check_moto(who: String, b: Dictionary) -> void:
+	var m: Dictionary = b["moto"]
+	for k: String in MOTO_KEYS:
+		if not (m.get(k) is int or m.get(k) is float) or float(m[k]) <= 0.0:
+			_bad(who, "moto \"%s\" is missing or not a number above 0" % k)
+			return
+	if not (m["hp_min"] <= m["hp"] and m["hp"] <= m["hp_max"]):
+		_bad(who, "moto stock %s hp isn't between hp_min and hp_max" % str(m["hp"]))
+	if float(m["regen"]) > 100.0:
+		_bad(who, "moto \"regen\" is a percentage (0..100)")
+	if float(m["torque"]) < 100.0 or float(m["torque"]) > 1500.0:
+		_bad(who, "moto torque %.0f Nm at the wheel looks wrong" % float(m["torque"]))
+	if float(m["top_speed"]) < 15.0 or float(m["top_speed"]) > 60.0:
+		_bad(who, "moto top speed %.0f km/h looks wrong" % (float(m["top_speed"]) * 3.6))
+	if float(b.get("crank", 0.0)) != 0.0:
+		_bad(who, "a motorbike has no cranks: \"crank\" must be 0")
+	if not b.get("pegs") is Vector3 or (b["pegs"] as Vector3).x < 0.08 or (b["pegs"] as Vector3).x > 0.30:
+		_bad(who, "a motorbike needs \"pegs\" (the right footpeg, m)")
+	if float(b.get("bike_mass", 0.0)) < 60.0 or float(b.get("bike_mass", 0.0)) > 160.0:
+		_bad(who, "a motorbike needs its \"bike_mass\" (kg)")
+	for w in 2:
+		var travel := float(b["up"][w]) + float(b["down"])
+		if travel < 0.20 or travel > 0.35:
+			_bad(who, "%s travel %.0f mm looks wrong for a motorbike" % [["rear", "fork"][w], travel * 1000.0])
+	# pedals: empty nodes in the rig. Its Cranks node is the front sprocket. Its shock sits on an "mx" linkage
+	var n := (load(b["scene"]) as PackedScene).instantiate() as Node3D
+	for path: String in ["Cranks/PedalL", "Cranks/PedalR"]:
+		var p := n.get_node_or_null(path) as Node3D
+		if p and _bounds(p).size != Vector3.ZERO:
+			_bad(who, "%s has a mesh: a motorbike has no pedals" % path)
+	var sprocket := n.get_node_or_null("Cranks") as Node3D
+	if sprocket and _bounds(sprocket).size.length() > 0.25:
+		_bad(who, "Cranks is %.2f m across: on a motorbike it's only the front sprocket" % _bounds(sprocket).size.length())
+	var link: Dictionary = n.get_meta("linkage", {})
+	if str(link.get("kind", "")) != "mx":
+		_bad(who, "needs a linkage of kind \"mx\" (has \"%s\")" % link.get("kind", ""))
+	else:
+		var travel := float(b["up"][0]) + float(b["down"])
+		var stroke: float = BikeLinkage.stroke(link, travel)
+		var top: float = BikeLinkage.leverage(link, 0.0)
+		var end: float = BikeLinkage.leverage(link, travel)
+		var table: Array = (b.get("springs", {}) as Dictionary).get("rear", {}).get("stroke_mm", [])
+		for i in table.size():        # (the riding's springs are worked out from this list: it has to be this linkage's)
+			var is_mm := BikeLinkage.stroke(link, travel * i / (table.size() - 1)) * 1000.0
+			if absf(is_mm - float(table[i])) > 0.4:
+				_bad(who, "springs: stroke_mm[%d] is %.1f, the linkage says %.1f" % [i, table[i], is_mm])
+		print("  %s: shock %.0f mm over %.0f mm of travel, leverage %.2f to %.2f" % [who, stroke * 1000.0, travel * 1000.0, top, end])
+		if stroke < 0.09 or stroke > 0.16:
+			_bad(who, "shock stroke %.0f mm looks wrong" % (stroke * 1000.0))
+		if top < 1.5 or top > 4.0 or end < 1.2 or end > top:
+			_bad(who, "leverage %.2f to %.2f: should fall through the travel, from 2 to 3.5 or so" % [top, end])
+	n.free()
 
 
 func _check_scene(who: String, b: Dictionary) -> void:

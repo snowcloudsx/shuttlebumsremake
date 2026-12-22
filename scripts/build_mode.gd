@@ -858,7 +858,7 @@ func _finish_edit() -> void:
 		_edit_label = ""
 		_edit_reverts = {}
 		return
-	var diff := _data_diff(_metadata_before, terrain.editor_data)
+	var diff := _data_diff(_metadata_before, terrain.editor_data, _undo_lists)
 	var entry := {"patch": patch, "data": diff, "label": _edit_label if _edit_label != "" else _auto_label(diff),
 		"time": Time.get_unix_time_from_system()}
 	if not _edit_reverts.is_empty():
@@ -981,13 +981,19 @@ func revert_step(entry: Dictionary) -> void:
 			var b: Array = before if before is Array else []
 			var a: Array = after if after is Array else []
 			var cur: Array = (now as Array).duplicate(true) if now is Array else []
+			var in_b := {}
+			var in_a := {}
+			for item: Variant in b:
+				in_b[item] = true
 			for item: Variant in a:
-				if not b.has(item):
+				in_a[item] = true
+			for item: Variant in a:
+				if not in_b.has(item):
 					var at := cur.find(item)
 					if at >= 0:
 						cur.remove_at(at)
 			for item: Variant in b:
-				if not a.has(item) and not cur.has(item):
+				if not in_a.has(item) and not cur.has(item):
 					cur.append(_copy(item))
 			if cur.is_empty() and not (now is Array):
 				terrain.editor_data.erase(key)
@@ -1036,7 +1042,12 @@ const DICT := "@@undo:dict@@"
 const UNDO_STEPS := 100
 
 
-static func _data_diff(before: Dictionary, after: Dictionary) -> Dictionary:
+## A list (objects, jumps) keeps the entries it has in common with the step before as the same
+## ones, not copies (`lists`: key -> that step's list): maps have no limit on objects, and 100
+## steps with every one of them twice would fill the memory. History entries are never changed.
+var _undo_lists := {}
+
+static func _data_diff(before: Dictionary, after: Dictionary, lists := {}) -> Dictionary:
 	var out := {}
 	for key: Variant in before.keys() + after.keys():
 		if out.has(key):
@@ -1055,8 +1066,33 @@ static func _data_diff(before: Dictionary, after: Dictionary) -> Dictionary:
 					bd[k] = _copy(bv)
 					ad[k] = _copy(av)
 			out[key] = [DICT, bd, ad]
+		elif b is Array or a is Array:
+			var shared_b: Variant = _share_list(b, lists.get(key, [])) if b is Array else b
+			var shared_a: Variant = _share_list(a, shared_b if b is Array else []) if a is Array else a
+			if a is Array:
+				lists[key] = shared_a
+			out[key] = [shared_b, shared_a]
 		else:
 			out[key] = [_copy(b), _copy(a)]
+	return out
+
+
+## A copy of `list` that takes the entries equal to `with`'s, from the start and from the end,
+## from there instead of copying them.
+static func _share_list(list: Array, with: Array) -> Array:
+	var out := list.duplicate()
+	var n := list.size()
+	var m := with.size()
+	var a := 0
+	while a < n and a < m and typeof(list[a]) == typeof(with[a]) and list[a] == with[a]:
+		out[a] = with[a]
+		a += 1
+	var b := 0
+	while b < n - a and b < m - a and typeof(list[n - 1 - b]) == typeof(with[m - 1 - b]) and list[n - 1 - b] == with[m - 1 - b]:
+		out[n - 1 - b] = with[m - 1 - b]
+		b += 1
+	for i in range(a, n - b):
+		out[i] = _copy(list[i])
 	return out
 
 
@@ -1395,7 +1431,7 @@ func _fit_knuckle(kicker: Dictionary, dir: Vector3, v: float) -> Vector3:
 	var x := 0.0
 	var dt := 0.01
 	for i in 600:
-		var g := Bike.air_gravity(vy)
+		var g := Bike.stock_gravity(vy)
 		y += (vy - g * dt * 0.5) * dt
 		vy -= g * dt
 		x += vx * dt
@@ -1686,10 +1722,6 @@ func _commit_draft() -> void:
 		_build_line_ground(line, true)
 	elif tool == Terrain.Tool.ROCKS:
 		var objects: Array = terrain.editor_data.get("objects", [])
-		if objects.size() >= 150:
-			_finish_edit()
-			_message = "Placement limit reached."
-			return
 		objects.append({"kind": "garden", "style": int(_field["rock_kind"]), "points": points.duplicate(),
 			"width": float(_field["width"]), "size": float(_field["rock_size"]), "density": float(_field["rock_density"]),
 			"seed": randi() % 1000000})
@@ -1697,10 +1729,6 @@ func _commit_draft() -> void:
 		features.rebuild()
 	elif tool == Terrain.Tool.WOOD or kicker:
 		var objects: Array = terrain.editor_data.get("objects", [])
-		if objects.size() >= 150:
-			_finish_edit()
-			_message = "Placement limit reached."
-			return
 		var anchors := points.duplicate()
 		var bank: float = _field["bank"]
 		var style: int = _field["wood_style"]
@@ -1899,7 +1927,7 @@ func _dress_line() -> void:
 	var side := 1.0
 	var n := 0
 	for rec: Dictionary in _line_recs:
-		if rec["role"] != "landing" or objects.size() > 140:
+		if rec["role"] != "landing":
 			continue
 		var f: Vector3 = rec["forward"]
 		var r := Vector3(-f.z, 0, f.x) * side
@@ -2073,9 +2101,6 @@ func _place_object(hit: Vector3, reverse: bool) -> void:
 			it["name"] = start_name(items, near)
 			items[near] = it
 			_message = "%s re-aimed: %.0f km/h run-in." % [it["name"], it["speed"]]
-		elif items.size() >= 24:
-			_message = "Placement limit reached (24 start flags)."
-			return
 		else:
 			var n := 1
 			var used := {}
@@ -2085,9 +2110,6 @@ func _place_object(hit: Vector3, reverse: bool) -> void:
 				n += 1
 			items.append({"point": hit, "heading": heading, "speed": float(_field["run_in"]), "name": "Start %d" % n})
 			_message = "Placed Start %d." % n
-	elif items.size() >= 150:
-		_message = "Placement limit reached."
-		return
 	else:
 		items.append({"kind": "prop", "type": _field["prop_type"], "point": hit,
 			"size": _field["scale"], "yaw": yaw + deg_to_rad(_field["rotation"])})
@@ -2136,9 +2158,6 @@ func _place_gate(hit: Vector3, reverse: bool) -> void:
 				race["start"] = gate
 				_message = "Start gate placed."
 			1:
-				if checkpoints.size() >= 16:
-					_message = "Checkpoint limit reached."
-					return
 				checkpoints.append(gate)
 				_message = "Checkpoint %d placed (ride them in this order)." % checkpoints.size()
 			_:
@@ -2224,7 +2243,9 @@ func _placed_target(at: Vector3) -> Dictionary:
 			found.d = d
 			found.out = {"key": key, "index": index, "name": name, "points": pts, "d": d}
 	var objects: Array = terrain.editor_data.get("objects", [])
-	for i in objects.size():
+	for i in features.near(at, DELETE_REACH, _ray_from, _ray_dir):
+		if i >= objects.size():
+			break
 		var item: Dictionary = objects[i]
 		var pts: PackedVector3Array = item["points"] if item.has("points") else PackedVector3Array([item.get("point", Vector3.INF)])
 		var name := "object"
@@ -2324,6 +2345,7 @@ static func _item_sig(t: Dictionary) -> String:
 
 
 var _hl_sig := ""
+var _hl_rev := -1                    # features.revision it was put on at
 var _hl_nodes: Array = []            # placed parts wearing the outline as material_overlay
 var _hl_piece: MeshInstance3D        # a copy of the scenery piece, drawn as the outline
 
@@ -2331,9 +2353,10 @@ var _hl_piece: MeshInstance3D        # a copy of the scenery piece, drawn as the
 ## Outlines what Delete points at (t from _delete_target; {} clears it).
 func _set_highlight(t: Dictionary) -> void:
 	var sig := _item_sig(t)
-	if sig == _hl_sig and _hl_nodes.all(func(n: Variant) -> bool: return is_instance_valid(n)):
+	if sig == _hl_sig and _hl_rev == features.revision and _hl_nodes.all(func(n: Variant) -> bool: return is_instance_valid(n)):
 		return
 	_hl_sig = sig
+	_hl_rev = features.revision
 	for n: Variant in _hl_nodes:
 		if is_instance_valid(n):
 			(n as GeometryInstance3D).material_overlay = null
@@ -2949,9 +2972,9 @@ func _paint(hit: Vector3, reverse: bool, delta: float) -> void:
 
 
 ## Naturalize brush: a light roughen (small bumps and ruts) on the tread, and now and then a small
-## rock or root at the trail's sides (one "scatter" record per map). Shift wears it smooth and
+## rock or root at the trail's sides ("scatter" records of SCATTER_CHUNK pieces). Shift wears it smooth and
 ## takes the scattered pieces under the brush away.
-const SCATTER_MAX := 600
+const SCATTER_CHUNK := 150             # then a new record: a new piece remakes only its own
 var _nat_t := 0.0
 
 func _naturalize(hit: Vector3, reverse: bool, delta: float) -> void:
@@ -2960,39 +2983,45 @@ func _naturalize(hit: Vector3, reverse: bool, delta: float) -> void:
 		minf(delta, 0.05), _flat_h, _field["edge"], 0.0, reverse)
 	_dirty_preview = true
 	var objects: Array = (terrain.editor_data.get("objects", []) as Array).duplicate()
-	var k := -1
-	for i in objects.size():
-		if objects[i].get("kind", "") == "scatter":
-			k = i
 	if reverse:
-		if k < 0:
-			return
-		var rec: Dictionary = (objects[k] as Dictionary).duplicate(true)
-		var pts: PackedVector3Array = rec.points
-		var kinds: PackedByteArray = rec.kinds
-		var keep := PackedVector3Array()
-		var keep_k := PackedByteArray()
-		for i in pts.size():
-			if _flat(pts[i] - hit).length() > radius:
-				keep.append(pts[i])
-				keep_k.append(kinds[i])
-		if keep.size() != pts.size():
-			rec["points"] = keep
-			rec["kinds"] = keep_k
-			objects[k] = rec
-			terrain.editor_data["objects"] = objects
+		var kept: Array = []
+		var changed := false
+		for item: Dictionary in objects:
+			if item.get("kind", "") != "scatter":
+				kept.append(item)
+				continue
+			var pts: PackedVector3Array = item.points
+			var kinds: PackedByteArray = item.kinds
+			var keep := PackedVector3Array()
+			var keep_k := PackedByteArray()
+			for i in pts.size():
+				if _flat(pts[i] - hit).length() > radius:
+					keep.append(pts[i])
+					keep_k.append(kinds[i] if i < kinds.size() else 0)   # (older maps: none written)
+			if keep.size() == pts.size():
+				kept.append(item)
+				continue
+			changed = true
+			if not keep.is_empty():
+				var rest := item.duplicate(true)
+				rest["points"] = keep
+				rest["kinds"] = keep_k
+				kept.append(rest)
+		if changed:
+			terrain.editor_data["objects"] = kept
 			features.rebuild()
 		return
 	_nat_t -= delta
 	if _nat_t > 0.0 or not (bool(_field["nat_rocks"]) or bool(_field["nat_roots"])):
 		return
 	_nat_t = 0.35
+	var k := -1                                  # the last record, while it has room
+	for i in objects.size():
+		if objects[i].get("kind", "") == "scatter":
+			k = i if (objects[i].points as PackedVector3Array).size() < SCATTER_CHUNK else -1
 	var rec: Dictionary = {"kind": "scatter", "points": PackedVector3Array(), "kinds": PackedByteArray()} if k < 0 \
 		else (objects[k] as Dictionary).duplicate(true)
 	var pts: PackedVector3Array = rec.points
-	if pts.size() >= SCATTER_MAX:
-		_message = "Naturalize: the map has as many scattered rocks and roots as it can take."
-		return
 	# the sides of the tread: where the dirt fades into the ground (or anywhere, off a trail)
 	for attempt in 6:
 		var a := randf() * TAU
@@ -3006,13 +3035,14 @@ func _naturalize(hit: Vector3, reverse: bool, delta: float) -> void:
 			continue                          # keep the middle of the tread mostly clean
 		var root := bool(_field["nat_roots"]) and (not bool(_field["nat_rocks"]) or randf() < 0.4)
 		p.y = terrain.get_height(p.x, p.z)
+		var kinds: PackedByteArray = rec.kinds       # (appending through `as` fills a copy)
+		kinds.resize(pts.size())                     # older maps have pieces without a kind: rocks
+		kinds.append(1 if root else 0)
+		rec["kinds"] = kinds
 		pts.append(p)
-		(rec.kinds as PackedByteArray).append(1 if root else 0)
 		break
 	rec["points"] = pts
 	if k < 0:
-		if objects.size() >= 150:
-			return
 		objects.append(rec)
 	else:
 		objects[k] = rec

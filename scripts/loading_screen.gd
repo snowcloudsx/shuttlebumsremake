@@ -24,6 +24,7 @@ const TAGLINES := {
 	"forest": "Pine forest, a lake and a jump line",
 	"arden_falls": "Vermont, mud season",
 	"virgin": "Steep desert ridges from real terrain data",
+	"flat_grass": "Level grass, nothing on it: build your own trails",
 }
 
 const TIPS := [
@@ -61,9 +62,10 @@ var _pic_t := 0.0
 func _init(community_name: String, style: int) -> void:
 	var virgin := community_name == "" and Projects.on_virgin()
 	var tut := community_name == "" and Projects.on_tutorial()
+	var flat := community_name == "" and Projects.on_flat_grass()
 	var map_name := community_name if community_name != "" else \
-		("Virgin Ridges" if virgin else ("Tutorial course" if tut else str(Terrain.STYLE_NAMES[style])))
-	var key: String = "virgin" if virgin else Terrain.STYLE_KEYS[style]
+		("Virgin Ridges" if virgin else ("Tutorial course" if tut else ("Flat Grass" if flat else str(Terrain.STYLE_NAMES[style]))))
+	var key: String = "virgin" if virgin else ("flat_grass" if flat else Terrain.STYLE_KEYS[style])
 	if Terrain.career_map != "":
 		map_name = "Arden Falls"
 		key = "arden_falls"
@@ -127,6 +129,8 @@ func _init(community_name: String, style: int) -> void:
 	var title := UiStyle.heading(map_name, 44)
 	info.add_child(title)
 	var line: String = "Learn every move, one step at a time" if tut else str(TAGLINES.get(key, ""))
+	if key == "arden_falls" and CareerSeason._wanted() == "dry":      # (chapter 2: the mud's gone)
+		line = "Vermont"
 	if community_name == "" and line != "":
 		info.add_child(UiStyle.label(line, 17, Color(UiStyle.TEXT, 0.78)))
 	_progress = UiStyle.label("", 15, UiStyle.DIM)

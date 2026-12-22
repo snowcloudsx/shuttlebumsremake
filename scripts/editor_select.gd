@@ -610,14 +610,10 @@ func _add_record(key: String, rec: Dictionary) -> bool:
 	match key:
 		"objects":
 			var arr: Array = (terrain.editor_data.get("objects", []) as Array).duplicate()
-			if arr.size() >= 150:
-				return false
 			arr.append(rec)
 			terrain.editor_data["objects"] = arr
 		"spawns":
 			var arr: Array = (terrain.editor_data.get("spawns", []) as Array).duplicate()
-			if arr.size() >= 24:
-				return false
 			var used := {}
 			for i in arr.size():
 				used[BuildMode.start_name(arr, i)] = true
@@ -643,8 +639,6 @@ func _add_record(key: String, rec: Dictionary) -> bool:
 		"checkpoint":
 			var race: Dictionary = terrain.editor_data.get("race", {}).duplicate(true)
 			var cps: Array = race.get("checkpoints", [])
-			if cps.size() >= 16:
-				return false
 			cps.append(rec)
 			race["checkpoints"] = cps
 			terrain.editor_data["race"] = race
@@ -953,8 +947,6 @@ static func _clean(v: Dictionary) -> Dictionary:
 	for r: Variant in v.get("records", []):
 		if r is Dictionary and str(r.get("key", "")) in RECORD_KEYS and r.get("rec") is Dictionary:
 			recs.append({"key": str(r.key), "rec": r.rec})
-		if recs.size() >= 150:
-			break
 	out["records"] = recs
 	out["angle0"] = 0.0
 	if v.get("trail") is Dictionary:
@@ -1141,7 +1133,7 @@ func draw(hit: Variant) -> void:
 
 
 func _highlight(list: Array) -> void:
-	var sig := str(list)
+	var sig := "%d %s" % [editor.features.revision, list]
 	if sig == _hl_sig:
 		return
 	_hl_sig = sig

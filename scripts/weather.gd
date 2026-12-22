@@ -449,6 +449,9 @@ func _update(delta: float) -> void:
 	env.ambient_light_energy = lerpf(0.55, 0.24, day) + _flash * 1.5   # day2video3 #23: darker sun shadows on bright dirt
 	if Graphics.ultra:
 		env.ambient_light_energy *= Graphics.ULTRA_AMBIENT
+	# what chrome on a bike mirrors below the sky
+	var on_flat := maxf(sun.global_basis.z.y, 0.0) * sun.light_energy
+	BikeParts.daylight(sun.light_color * on_flat, env.ambient_light_color * maxf(env.ambient_light_energy, 0.12))
 	# Ultra: screen-space reflections on the wet ground and puddles (off when it's dry: no cost)
 	env.ssr_enabled = Graphics.ultra and WeatherGround.wet > 0.05
 	env.fog_light_color = fog_col

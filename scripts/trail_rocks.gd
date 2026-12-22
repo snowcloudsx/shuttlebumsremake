@@ -78,7 +78,7 @@ func build() -> void:
 	_rng.seed = SEED
 	_big_rng.seed = SEED + 1
 	var loop := _loop_line()
-	if terrain.is_tutorial() or Terrain.career_map != "":
+	if terrain.is_tutorial() or terrain.is_flat_grass() or Terrain.career_map != "":
 		pass                     # (the tutorial's course: its lanes, no ridge rock gardens across them)
 	elif terrain.style == Terrain.Style.GREEN_HILLS:    # Ridgelands / Badlands: a clean line
 		var ridge := _ridge_line()

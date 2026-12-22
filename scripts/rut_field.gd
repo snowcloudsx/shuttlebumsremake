@@ -28,6 +28,8 @@ const SKID_DIG := 0.018           # m a full skid / hard carve digs per pass
 const SKID_CAP := 0.055
 const LIP := 0.012                # m of soil pushed up beside a skid / carve
 const LIP_CAP := 0.03
+const MOTO_WIDE := 1.45           # a motocross tyre's groove against a bicycle's
+const MOTO_DIG := 0.75            # its motor flat out digs this share of a full skid
 const CHUNK := 32                 # cells a side of one stored / sent chunk (2.4 m)
 const CHUNK_CELLS := CHUNK * CHUNK
 const APPLY_PER_FRAME := 24       # chunks from the server merged in a frame (a join brings many)
@@ -199,13 +201,18 @@ func _physics_process(_delta: float) -> void:
 		var skid: float = bike.contact_skid[w]
 		var soft := lerpf(0.2, 1.0, smoothstep(0.2, 0.7, dirt)) * (1.0 + 1.2 * WeatherGround.wet)
 		var hard := clampf(maxf(skid, smoothstep(0.2, 0.6, scrub)), 0.0, 1.0)
+		var wide := 1.0
+		if not bike.moto.is_empty():
+			wide = MOTO_WIDE
+			if w == 0:
+				hard = maxf(hard, smoothstep(0.25, 1.0, Bike.TireDust.motor_dig(bike)) * MOTO_DIG)
 		if w == 1:
 			hard *= 0.7               # the front ploughs less than a locked / drifting rear
 		# which side the soil is thrown to in a carve: away from the way the bike's leaning
 		var side := bike.global_transform.basis.x
 		side = Vector3(side.x, 0.0, side.z).normalized()
 		var lean_side := signf(bike.lean)
-		_dig(last, p, soft, hard, side, lean_side)
+		_dig(last, p, soft, hard, side, lean_side, wide)
 		_last[w] = p
 
 
@@ -225,14 +232,14 @@ func _process(delta: float) -> void:
 
 ## Dig the groove along one stretch of a tyre's path: every cell whose foot on the path falls in
 ## [a, b) gets the profile once (the stretches tile the path, so a cell is dug once a pass).
-func _dig(a: Vector3, b: Vector3, soft: float, hard: float, side: Vector3, lean_side: float) -> void:
+func _dig(a: Vector3, b: Vector3, soft: float, hard: float, side: Vector3, lean_side: float, wide := 1.0) -> void:
 	var d := Vector2(b.x - a.x, b.z - a.z)
 	var length := d.length()
 	if length < 1e-4:
 		return
 	var dir := d / length
 	var across := Vector2(-dir.y, dir.x)
-	var half := lerpf(0.05, 0.09, hard)                  # groove half-width, m
+	var half := lerpf(0.05, 0.09, hard) * wide                  # groove half-width, m
 	var reach := half * (1.0 + 1.0 * hard)               # out to the lips
 	var dig := (ROLL_DIG * (1.0 - hard) + SKID_DIG * hard) * soft
 	var cap := lerpf(ROLL_CAP, SKID_CAP, hard) * minf(soft, 1.4)

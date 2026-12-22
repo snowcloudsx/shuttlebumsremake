@@ -3942,7 +3942,7 @@ func _pack_frame(fr: Frame) -> Array:
 	for list: Array in [fr.dust.contacts, fr.dust.landings]:
 		var packed := []
 		for s: TireDust.Sample in list:
-			packed.append(null if s == null else [s.point, s.direction, s.strength, s.dirt])
+			packed.append(null if s == null else [s.point, s.direction, s.strength, s.dirt, s.drive])
 		dust.append(packed)
 	return [fr.bike_pose, fr.rider_pose, fr.parts, fr.bones, fr.heading, fr.speed, fr.crashed,
 		fr.steer, fr.steer_y, fr.body, fr.body_y, fr.susp, _pack_object(fr.audio), dust, fr.head, fr.chest, fr.head_basis,
@@ -3986,6 +3986,7 @@ func _unpack_frame(d: Array) -> Frame:
 			s.direction = sd[1]
 			s.strength = sd[2]
 			s.dirt = sd[3]
+			s.drive = sd[4] if (sd as Array).size() > 4 else 0.0      # (clips from before the electric bike)
 			target.append(s)
 	return fr
 

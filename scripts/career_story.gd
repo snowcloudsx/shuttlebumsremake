@@ -11,9 +11,11 @@ extends Node
 ## (`waiting_for`), so the whole chapter can be played through on any map.
 
 signal chapter_ended
+signal _never                    # (nothing sends it: what waits on it stays where it is, _frame)
 
 const LOCATION := "DUNMORE CUT, ARDEN FALLS, VT"
 const BEATS := 6
+const CareerViews := preload("res://scripts/career_views.gd")      # how many views a run gets (the script's, for an ordinary one)
 
 var career: Career
 var phone: CareerPhone
@@ -31,11 +33,11 @@ func _init(c: Career, p: CareerPhone, d: CareerDialogue) -> void:
 func run() -> void:
 	world = get_parent().get("career_world")
 	while LoadingScreen.up:            # (nobody talks over the loading screen)
-		await get_tree().process_frame
+		await _frame()
 	if career.handle == "":
 		await _pick_handle()
 	while world and world.opening():   # (nor over the black it opens from)
-		await get_tree().process_frame
+		await _frame()
 	while career.beat <= BEATS:
 		career.save()
 		match career.beat:
@@ -49,6 +51,16 @@ func run() -> void:
 		career.flags["step"] = ""
 	career.save()
 	chapter_ended.emit()
+	if not CareerCheck.wanted():
+		_next_chapter()
+
+
+## Straight on into chapter 2: three weeks later, on dry ground (the map's built again for it).
+func _next_chapter() -> void:
+	if world:
+		await create_tween().tween_property(world._fade, "modulate:a", 1.0, 0.8).finished
+	CareerStory2.open(career)
+	CareerSeason.turn(get_parent())
 
 
 # ------------------------------------------------------------------ BEAT 1: DUSK
@@ -92,7 +104,7 @@ func _beat2() -> void:
 	var waited := 0.0
 	while phone.is_open and waited < (3.0 if CareerCheck.wanted() else 40.0):
 		waited += get_process_delta_time()
-		await get_tree().process_frame
+		await _frame()
 	phone.close()
 	_objective("Go to bed")
 	await _wait("used", {"thing": "bed"})
@@ -126,18 +138,19 @@ func _beat3() -> void:
 	_world({"time": "6:41", "day": "Wednesday, April 3", "evening": true, "evan_at": "", "rope": true})
 	_objective("Meet Lucas at the Pit")
 	await _wait("arrived", {"place": "pit"})
+	_expect_line("pit_line")
 	await _say("LUCAS", "Okay. You're gonna hit it clean, and then you're gonna look at me like you didn't see me. Do it.")
 	_objective("Ride the line while Lucas films")
 	await _wait("line_cleared", {"id": "pit_line"})
 	_objective("")
 	await _pause(2.2)
 	var i: int = await _post(3)
-	await _feed(i, 212, ["who is this, genuinely. i know everyone who rides in vermont", "flats?? ok",
+	await _feed(i, CareerViews.got(career, i, 212), ["who is this, genuinely. i know everyone who rides in vermont", "flats?? ok",
 		"is that dunmore? my uncle cut timber up there in the 80s", "the trees in the background go hard",
 		"pause at 0:04"], 16.0)
 	await _pause(1.5)
 	_scene("dog")
-	await _say("LUCAS", "Two hundred! You're famous in the slash pile.")
+	await _say("LUCAS", "%s! You're famous in the slash pile." % CareerViews.said(CareerViews.got(career, i, 212)))
 	await _pause(2.0)
 	phone.close()
 
@@ -168,7 +181,7 @@ func _beat4_shop() -> void:
 	_objective("Go see Evan")
 	await _wait("arrived", {"place": "shop"})
 	_objective("")
-	await _say("EVAN", "Two hundred views. That's a number that wants something.")
+	await _say("EVAN", "%s views. That's a number that wants something." % CareerViews.said(CareerViews.got(career, career.posts.size() - 1, 212)))
 	await _say("EVAN", "Here's what I want. You put a rut in my lip. You fix my lip.")
 	await _say("EVAN", "Do it right and I'll sell you parts at cost. Cost is what I paid. Not what the internet thinks it's worth.")
 	await _scene("slide_shovel")
@@ -189,6 +202,7 @@ func _beat5() -> void:
 		_objective("Find the line at the back of the Pit")
 		await _wait("arrived", {"place": "unit9"})
 		_step("nine")
+	_expect_line("unit9")
 	await _say("LUCAS", "Nobody's cleared that since he built it.")
 	await _say("LUCAS", "Including him.")
 	_objective("Ride Unit Nine")
@@ -214,7 +228,7 @@ func _beat6() -> void:
 	await _pause(2.0)
 	await _scene("bell_wind")                 # the bell over the door moves once; nobody looks up
 	await _pause(3.0)
-	career.update_post(i, 2000, "acct_0408: where is the pit")
+	career.update_post(i, CareerViews.got(career, i, 2000), "acct_0408: where is the pit")
 	phone.banner("acct_0408", "commented: where is the pit", 8.0, "clips")
 	phone.open_app("clips")
 	await _pause(5.0)
@@ -229,12 +243,12 @@ func _beat6() -> void:
 func _beat6_post() -> int:
 	await _pause(2.6)
 	var i: int = await _post(6)
-	await _feed(i, 640, ["who is this", "unit nine??? someone cleared unit nine", "pause at 0:22", "where is that"], 14.0)
+	await _feed(i, CareerViews.got(career, i, 640), ["who is this", "unit nine??? someone cleared unit nine", "pause at 0:22", "where is that"], 14.0)
 	await _pause(2.0)
 	# by morning
 	_world({"time": "7:15", "day": "Friday, April 5", "evening": false, "evan_at": "bench"})
-	career.update_post(i, 2000)
-	phone.banner("CLIPS", "Your clip passed 2,000 views.", 4.0)
+	career.update_post(i, CareerViews.got(career, i, 2000))
+	phone.banner("CLIPS", "Your clip passed %s views." % CareerViews.passed(CareerViews.got(career, i, 2000)), 4.0)
 	await _pause(1.6)
 	phone.banner("newengland.dirt", "reposted your clip: \"arden falls?? anyone know this spot\"", 5.0, "clips")
 	await _pause(1.6)
@@ -258,8 +272,9 @@ func _post(clip: int) -> int:
 	var out := [null]
 	phone.open_post(LOCATION, func(cap: String, tag: String) -> void: out[0] = career.add_post(str(clip), cap, tag), clip)
 	while out[0] == null:
-		await get_tree().process_frame
+		await _frame()
 	_objective("")
+	CareerViews.give(career, int(out[0]))
 	return int(out[0])
 
 
@@ -276,7 +291,7 @@ func _feed(i: int, views: int, comments: Array, secs: float) -> void:
 			c = str(comments[next])
 			next += 1
 		career.update_post(i, v, c)
-		await get_tree().process_frame
+		await _frame()
 	while next < comments.size():
 		career.update_post(i, views, str(comments[next]))
 		next += 1
@@ -314,8 +329,20 @@ func _scene(what: String) -> void:
 		await world.scene(what)
 
 
+## The next frame. Once you've left the story (it's out of the tree) this never comes back, so nothing after
+## it runs: the wait goes when the story's freed.
+func _frame() -> void:
+	if is_inside_tree():
+		await get_tree().process_frame
+	if not is_inside_tree():
+		await _never
+
+
 func _pause(s: float) -> void:
-	await get_tree().create_timer(s).timeout
+	if is_inside_tree():
+		await get_tree().create_timer(s).timeout
+	if not is_inside_tree():               # (as in _frame)
+		await _never
 
 
 ## Texts arrive one by one: a typing bubble, then the text, then a beat before the next.
@@ -337,10 +364,36 @@ func _pay(amount: int, why: String) -> bool:
 	return true
 
 
+var line_next := ""               # the line to ride now: it counts (and he films it) from here, talking or not
+var _line_ridden := false
+var _rides: Node                  # CareerViews, watching how you ride it
+
+
+func _expect_line(id: String) -> void:
+	line_next = id
+	_line_ridden = false
+	if not career.happened.is_connected(_on_line):
+		career.happened.connect(_on_line)
+	if world:
+		if _rides == null:
+			_rides = CareerViews.new(career, get_parent())
+			add_child(_rides)
+		_rides.watch(id)
+
+
+func _on_line(what: String, d: Dictionary) -> void:
+	if what == "line_cleared" and line_next != "" and str(d.get("id", "")) == line_next:
+		_line_ridden = true
+		line_next = ""
+
+
 ## Wait for the world's event `name` whose data contains `want`. Waiting to arrive somewhere the
 ## rider already is: done at once.
 func _wait(name: String, want := {}) -> Dictionary:
 	if name == "arrived" and career.place == str(want.get("place", "")):
+		return want
+	if name == "line_cleared" and _line_ridden:          # (while somebody was still talking)
+		_line_ridden = false
 		return want
 	waiting_for = [name, want]
 	while true:
@@ -353,6 +406,7 @@ func _wait(name: String, want := {}) -> Dictionary:
 			ok = ok and d.get(k) == want[k]
 		if ok:
 			waiting_for = []
+			_line_ridden = false
 			return d
 	return {}
 
@@ -415,6 +469,6 @@ func _pick_handle() -> void:
 		else:
 			done[0] = h)
 	while done[0] == "":
-		await get_tree().process_frame
+		await _frame()
 	career.handle = done[0]
 	layer.queue_free()

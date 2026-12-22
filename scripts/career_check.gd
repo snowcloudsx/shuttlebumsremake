@@ -21,6 +21,8 @@ static func wanted() -> bool:
 
 func _ready() -> void:
 	var a := OS.get_cmdline_user_args()
+	if a.has("--repair-check") or a.has("--pack-check"):         # (career_repair_check.gd drives this one)
+		return
 	var i := a.find("--career-check")
 	dir = a[i + 1] if i + 1 < a.size() and not a[i + 1].begins_with("--") else "user://career_check"
 	DirAccess.make_dir_recursive_absolute(dir)
@@ -43,6 +45,9 @@ static func seed_beat(c: Career) -> void:
 	if not wanted() or not a.has("--beat"):
 		return
 	c.beat = int(a[a.find("--beat") + 1])
+	if a.has("--chapter"):             # (chapter 2: also --season dry, the map's made before the save's read)
+		_seed_two(c, a)
+		return
 	c.handle = "pinecone_rider"
 	if c.beat > 1:
 		c.flags = {"lip": "wet" if c.beat == 2 else ("rutted" if c.beat < 5 else "rebuilt"), "wheel": "ok", "rope": c.beat in [3, 4], "evan_at": "pit" if c.beat == 5 else "",
@@ -55,6 +60,197 @@ static func seed_beat(c: Career) -> void:
 			c.flags.merge({"lip": "rutted", "wheel": "bent"}, true)
 		if c.beat == 4:
 			c.flags.merge({"evening": false, "day": "Thursday, April 4", "time": "4:12", "has_shovel": true, "dig_cuts": 3, "dig_layers": [0.5]}, true)
+
+
+## Chapter 2 at beat n [--step s] [--tag off|deleted] [--acct reply|ignore|post], as chapter 1 leaves it.
+static func _seed_two(c: Career, a: PackedStringArray) -> void:
+	c.handle = "pinecone_rider"
+	c.money = 214
+	c.flags = {"acct_0408": a[a.find("--acct") + 1] if a.has("--acct") else "reply", "parts_at_cost": true, "sponsor_msg": true}
+	c.add_post("3", "first try", CareerStory.LOCATION)
+	c.update_post(0, 212)
+	c.add_post("6", "unit nine.", CareerStory.LOCATION)
+	c.update_post(1, 2000, "acct_0408: where is the pit")
+	var beat := c.beat
+	CareerStory2.open(c)
+	c.beat = beat
+	if beat > 1:
+		c.flags["bike"] = {"tire_r": "flat"} if beat == 2 else {}
+	if beat > 2:
+		c.flags.merge({"post_options": true, "board_lol": "wiped", "receipts": ["mom"]}, true)
+		for t: String in ["Ava at work showed me your video", "I didn't know you could do that", "Be safe. Proud of you. In that order"]:
+			c.add_message("mom", "Mom", t)
+	if beat > 3:
+		c.flags.merge({"bar_end": "gone", "hurt": {"wrist": 0.8}}, true)
+	if beat > 4:
+		c.flags.merge({"board_oos": true, "pit_fund": 38, "old_bike_turned": true}, true)
+	if a.has("--tag"):
+		if a[a.find("--tag") + 1] == "off":
+			c.set_post_tag(1, false)
+		else:
+			c.delete_post(1)
+	if a.has("--step"):
+		c.flags["step"] = a[a.find("--step") + 1]
+
+
+# ------------------------------------------------------------------ --live: chapter 2, where it happens
+
+## You're put at the real place for each step, and the people there have to do their part by themselves:
+## nothing `cast` is ever faked. Only your own riding, digging and pressing is.
+func _live(w: Array) -> void:
+	_doing = true
+	var world: CareerWorld = _main.career_world
+	var what := str(w[0])
+	var d: Dictionary = w[1]
+	var arg := str(d.get("place", d.get("thing", d.get("id", d.get("who", d.get("job", ""))))))
+	var t0 := Time.get_ticks_msec()
+	while world.busy():
+		await get_tree().process_frame
+	await get_tree().create_timer(0.8).timeout
+	if story.career.chapter > 1 and not (Career.flag("feed", []) as Array).is_empty() and not _shot_at.has("feed"):
+		phone.open_app("clips")
+		await get_tree().create_timer(2.5).timeout
+		await _shot("feed")
+		phone.close()
+	match what:
+		"arrived":
+			if arg == "shop":
+				_stand(world.shop.global_transform * Vector3(-1.6, 0.05, -2.4), world.shop.global_transform * Vector3(-3.4, 0, 1.0))
+			else:
+				world.foot.stop()
+				world._start_at(arg)
+		"near":
+			var to: Vector3 = {"woods road": Vector3(-120, 0, 196), "gate": Vector3(CareerMap.OLD_WAY[0][0], 0, CareerMap.OLD_WAY[0][1])}.get(arg, Vector3.ZERO)
+			if arg == "stump":
+				to = world.cast.stump_spot().origin
+			elif arg == "berm":
+				to = world.cast.berm_hole()
+				while not world.cast.guide.riding:          # (people stand still with the camera far off)
+					await get_tree().process_frame
+				await get_tree().create_timer(1.0).timeout
+			elif arg == "lucas":
+				to = story.get("goal_at")
+			_stand(to + Vector3(3.2, 0, 3.2) if arg != "gate" else to + Vector3(-6, 0, -3), to)
+		"hit_stranger":
+			await _down_nine(world)
+		"line_cleared":
+			await _ride_line(CareerUnit9, 1.0)
+		"hit_can":
+			var hear := func(n: String, e: Dictionary) -> void:
+				if n.begins_with("jump_") or n.begins_with("hit_"):
+					print("CAREER CHECK:   %s %s (can %s)" % [n, e, Career.flag("can", false)])
+			story.career.happened.connect(hear)
+			await _ride_line(CareerPit, 0.0)
+			story.career.happened.disconnect(hear)
+		"dig_done":
+			await _dig()
+		"used" when arg in ["clinic", "notice", "day_over"]:             # walked up to, and E
+			var to: Vector3 = story.get("goal_at")
+			var side: Vector3 = ((world.find_child("CareerGate", true, false) as CareerGate).notice_at().basis.z if arg == "notice" else -CareerMap.lot("store_e2").basis.z) * 1.3
+			_stand(to + side - Vector3.UP * 1.1, to)
+			await get_tree().create_timer(0.8).timeout
+			print("CAREER CHECK: prompt at the %s: %s" % [arg, world.foot.target.get("label", "nothing")])
+			await _key(KEY_E)
+			if arg == "notice":
+				await get_tree().create_timer(9.0).timeout
+				await _shot("printout")
+				await get_tree().create_timer(6.0).timeout
+				await _shot("printout_tag")
+		"cast":
+			# along with whoever's leading, a few metres back
+			var near_shop: bool = arg == "nora" and str((Career.flag("cast", {}) as Dictionary).get("nora", "")) in ["counter", "pay", "stand", "out"]
+			var said := 0
+			Engine.time_scale = 1.0 if near_shop else 4.0        # (600 m behind somebody)
+			while story.waiting_for == w:
+				var lead: Node = world.cast.guide if arg == "nora" else world.cast.evan_bike
+				if lead and not near_shop and d.get("what") != "seen_hole" and lead.here and not lead._pts.is_empty():
+					_along_behind(world, lead)
+				if Time.get_ticks_msec() - t0 > 2500 and not _shot_at.has("live_%s_%s" % [arg, d.get("what")]):
+					await _shot("live_%s_%s" % [arg, d.get("what")])
+				if lead and not near_shop and Time.get_ticks_msec() - t0 > said:
+					said += 12000
+					print("CAREER CHECK:   %s at %.2f of %.2f m, done %s riding %s waiting %s run %s going %s pose %s, %.1f m/s, you're %.1f m off, %d fps" % [arg, lead._s, lead._len[-1], lead.done, lead.riding, lead.get("waiting"), lead._run, lead.man.going.size(), lead.man.pose, lead.speed, lead.where().distance_to(world.where()), Engine.get_frames_per_second()])
+				if Time.get_ticks_msec() - t0 > 80000:
+					print("CAREER CHECK: STUCK waiting for %s %s" % [arg, d.get("what")])
+					Career.event(what, d)
+				if near_shop:
+					await get_tree().create_timer(0.1).timeout
+				else:
+					await get_tree().physics_frame
+			Engine.time_scale = 1.0
+			if arg == "nora" and world.cast.nora.visible:
+				await _of_person(world.cast.nora, "face_" + str(d.get("what")))
+			world.bike.linear_velocity = Vector3.ZERO
+		_:
+			Career.event(what, d)
+	await get_tree().create_timer(1.2).timeout
+	await _shot("live_%s_%s_b%d" % [what, arg, story.career.beat])
+	if arg == "lucas":
+		await _of_person(world.people.lucas, "face_lucas")
+	print("CAREER CHECK: %s %s %.1f s" % [what, arg, (Time.get_ticks_msec() - t0) / 1000.0])
+	_doing = false
+
+
+## The bike carried down the leader's own line at 5 m/s, a few metres back (they go at your pace).
+func _along_behind(world: CareerWorld, lead: Node) -> void:
+	var pts: PackedVector3Array = lead._pts
+	if world.foot.active:
+		world.foot.stop()
+		_ride_s = maxf(float(lead._s) - 7.0, 0.0)
+	_ride_s = minf(_ride_s + 4.6 * get_physics_process_delta_time(), minf(float(lead._len[-1]) - 3.0, float(lead._s) - 4.0 if lead is CareerGuide else INF))
+	var i := 0
+	while i < pts.size() - 2 and float(lead._len[i + 1]) < _ride_s:
+		i += 1
+	var u := clampf((_ride_s - float(lead._len[i])) / maxf(float(lead._len[i + 1]) - float(lead._len[i]), 0.01), 0.0, 1.0)
+	var at := pts[i].lerp(pts[i + 1], u)
+	at.y = world.terrain.get_height(at.x, at.z) + 0.45
+	var f := ((pts[i + 1] - pts[i]) * Vector3(1, 0, 1)).normalized()
+	world.bike.global_transform = Transform3D(Basis.looking_at(f), at)
+	world.bike.linear_velocity = f * (4.6 if _ride_s < float(lead._len[-1]) - 3.1 else 0.0)
+	world.bike.angular_velocity = Vector3.ZERO
+
+
+var _ride_s := 0.0
+
+
+func _of_person(m: Node3D, what: String) -> void:
+	var old := get_viewport().get_camera_3d()
+	var cam := Camera3D.new()
+	add_child(cam)
+	cam.fov = 50.0
+	cam.look_at_from_position(m.global_transform * Vector3(0.9, 1.5, -1.9), m.global_position + Vector3.UP * 1.0)
+	cam.make_current()
+	for k in 3:
+		await get_tree().process_frame
+	await _shot(what)
+	cam.queue_free()
+	if is_instance_valid(old):
+		old.make_current()
+
+
+func _stand(at: Vector3, look: Vector3) -> void:
+	var world: CareerWorld = _main.career_world
+	at.y = maxf(at.y if world.shop.inside(at) else -INF, world.terrain.get_height(at.x, at.z)) + 0.05
+	var f := Vector3(look.x - at.x, 0, look.z - at.z)
+	world.foot.start(Transform3D(Basis.looking_at(f.normalized() if f.length() > 0.1 else Vector3.FORWARD), at))
+
+
+## Off the last lip of Unit Nine and down onto the one in the landing.
+func _down_nine(world: CareerWorld) -> void:
+	world.foot.stop()
+	world._start_at("unit9")
+	await get_tree().create_timer(1.5).timeout
+	var hole: Vector3 = world.cast.berm_hole()
+	var from := hole + Vector3(0, 0, 9.0 * signf(CareerUnit9.home()["point"].z - hole.z))
+	from = hole + Vector3(0.6, 2.4, signf(from.z - hole.z) * 6.5)
+	var f := (hole - from) * Vector3(1, 0, 1)
+	_stand(hole + Vector3(4.5, 0, -2.0), hole)
+	await get_tree().create_timer(1.0).timeout
+	await _shot("live_him_digging")
+	world.foot.stop()
+	world.bike.reset_to(Transform3D(Basis.looking_at(f.normalized()), from)) if world.bike.has_method("reset_to") else world.bike.set_global_transform(Transform3D(Basis.looking_at(f.normalized()), from))
+	world.bike.linear_velocity = f.normalized() * 9.0 + Vector3.DOWN * 2.0
+	await get_tree().create_timer(2.0).timeout
 
 
 # ------------------------------------------------------------------ --real: do it, don't fake it
@@ -342,6 +538,10 @@ func _ride_line(line: GDScript, throttle: float) -> void:
 			var off := wrapf(atan2(-to.x, -to.y) - atan2(-f.x, -f.z), -PI, PI) if b.grounded[0] and b.grounded[1] else 0.0
 			_press("steer_left", clampf(off * 1.2, 0.0, 0.5))
 			_press("steer_right", clampf(-off * 1.2, 0.0, 0.5))
+			if story.career.chapter > 1 and fmod(t1, 4.0) < get_physics_process_delta_time():
+				_shot("ride%d_%02d" % [go + 1, int(t1)])
+				var cam := get_viewport().get_camera_3d()
+				_log("s %.0f, %.1f m/s, camera %.1f m off, %s" % [s, b.speed, cam.global_position.distance_to(b.global_position), cam.get("mode")])
 			if not shot and t1 > 9.0:
 				shot = true
 				await _shot("ride_b%d" % story.career.beat)
@@ -473,6 +673,13 @@ func _dig() -> void:
 func _drive() -> void:
 	var args := OS.get_cmdline_user_args()
 	_real = args.has("--real")
+	# somebody may be playing something else with the controller: it isn't for this window
+	for act in InputMap.get_actions():
+		for e in InputMap.action_get_events(act):
+			if e is InputEventJoypadButton or e is InputEventJoypadMotion:
+				InputMap.action_erase_event(act, e)
+	get_window().unfocusable = true            # (nor is the keyboard: an Esc meant for something else paused it)
+	print("CAREER CHECK: controllers seen %s" % [Input.get_connected_joypads()])
 	_main = get_parent()
 	_t0 = Time.get_ticks_msec()
 	var only := int(args[args.find("--beat") + 1]) if args.has("--beat") else 0
@@ -483,9 +690,17 @@ func _drive() -> void:
 	while true:
 		await get_tree().create_timer(0.25).timeout
 		var c := story.career
-		if only > 0 and c.beat > only:
+		for n in story.get_children():
+			if n is CareerCamcorder.Playback:
+				await _shot("tape")
+				if int(Time.get_ticks_msec() / 1000.0) % 4 == 0:
+					await _shot("tape_later")
+		if only > 0 and (c.beat > only or args.has("--until") and str(c.flags.get("step", "")) == args[args.find("--until") + 1]):
 			await _shot("end")
 			print("CAREER CHECK: DONE beat %d, money %d, posts %d" % [only, c.money, c.posts.size()])
+			if args.has("--chapter"):               # (a clean quit takes 20 s to put everything away)
+				await get_tree().create_timer(0.3).timeout
+				OS.kill(OS.get_process_id())
 			get_tree().quit()
 			return
 		if c.beat != beat and c.beat <= CareerStory.BEATS:
@@ -510,6 +725,12 @@ func _drive() -> void:
 			await get_tree().create_timer(3.0).timeout
 			await _shot("clips_b%d" % beat)
 			continue
+		if args.has("--early") and story.line_next != "" and story.waiting_for.is_empty():      # done before he's stopped talking
+			print("CAREER CHECK: %s ridden while he's talking" % story.line_next)
+			Career.event("line_cleared", {"id": story.line_next})
+			continue
+		if args.has("--early") and not story.waiting_for.is_empty() and str(story.waiting_for[0]) == "line_cleared":
+			print("CAREER CHECK: MISSED IT, still waiting for %s" % [story.waiting_for])
 		var choice := story.talk.get("_choices") as VBoxContainer
 		if choice.get_child_count() > 0:
 			await _shot("choice_b%d" % beat)
@@ -518,6 +739,10 @@ func _drive() -> void:
 		if _real and not (story.talk.get("_box") as Control).visible and not story.waiting_for.is_empty():
 			if not _doing:
 				_really(story.waiting_for.duplicate())
+			continue
+		if args.has("--live") and not (story.talk.get("_box") as Control).visible and not story.waiting_for.is_empty():
+			if not _doing:
+				_live(story.waiting_for.duplicate())
 			continue
 		if not (story.talk.get("_box") as Control).visible and not story.waiting_for.is_empty():
 			idle += 0.25

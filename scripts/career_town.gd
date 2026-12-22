@@ -26,7 +26,10 @@ func _build() -> void:
 	_store("laundromat", "brick", Color("#8d6a4d"), 5.2, "LAUNDROMAT", Color("#2f5a6b"), "laundromat")
 	_store("store_w", "clap_old", Color("#8f9a8a"), 7.0, "", Color("#4c443b"), "empty")
 	_store("store_e1", "brick", Color("#6c3a30"), 8.4, "HARDWARE", Color("#7a2a22"), "open")
-	_store("store_e2", "clap", Color("#b7a98a"), 6.8, "", Color("#4b4f45"), "empty")
+	if CareerSeason.dry():                                # (somebody's taken it since: chapter 2)
+		_store("store_e2", "clap", Color("#c9c6ba"), 6.8, "WALK-IN CLINIC", Color("#2f6a68"), "clinic")
+	else:
+		_store("store_e2", "clap", Color("#b7a98a"), 6.8, "", Color("#4b4f45"), "empty")
 	_store("store_e3", "brick", Color("#8a5341"), 7.4, "", Color("#3c3f44"), "rent")
 	_church()
 	_house("house_w1", WHITE, Color("#3c4247"), Color("#26342e"), 0, true, false)
@@ -89,12 +92,12 @@ func _store(id: String, mat: String, col: Color, h: float, title: String, trim: 
 	k.box("paint", trim.lightened(0.12), Vector3(x0 + 0.2, top + 0.72, z0 - 0.26), Vector3(x1 - 0.2, top + 0.84, z0), false, "flrtd")
 	k.box("paint", trim.darkened(0.15), Vector3(x0 + 0.3, 0, z0 - 0.08), Vector3(x1 - 0.3, 0.55, z0), false, "flrt")
 	var bays := 3 if w < 16.0 else 4
-	var lit := kind in ["feed", "open"]
+	var lit := kind in ["feed", "open", "clinic"]
 	for b in bays:
 		var bw := (w - 0.9) / bays
 		var cx: float = -w * 0.5 + 0.45 + bw * (b + 0.5)
 		if b == 1:
-			k.box("paint", trim.darkened(0.45), Vector3(cx - bw * 0.5 + 0.1, 0, z0 - 0.07), Vector3(cx + bw * 0.5 - 0.1, top, z0), false, "f")
+			k.box("clap" if kind == "clinic" else "paint", trim.darkened(0.45), Vector3(cx - bw * 0.5 + 0.1, 0, z0 - 0.07), Vector3(cx + bw * 0.5 - 0.1, top, z0), false, "f")
 			k.door(cx, 0.0, 1.05, 2.2, z0 - 0.09, trim, trim.lightened(0.18))
 			k.window(cx, 2.55, 1.0, 0.55, z0 - 0.08, lit, trim.lightened(0.18), Vector2i(1, 1))
 			k.box("stone", Color("#8b867c"), Vector3(cx - 0.9, 0.0, z0 - 0.5), Vector3(cx + 0.9, 0.07, z0), true, "flrt")
@@ -140,6 +143,31 @@ func _store(id: String, mat: String, col: Color, h: float, title: String, trim: 
 					k.box("paint", Color("#74797a"), Vector3(mx - 0.32, 0.72, z0 - 0.094), Vector3(mx + 0.32, 1.66, z0 - 0.092), false, "f")
 					k.ring("paint", Color("#3b4144"), Vector3(mx, 1.16, z0 - 0.096), Vector3.FORWARD, 0.19, 0.022, 16, 4)
 			_bench(k, Vector3(3.6, 0, z0 - 0.75))
+		"clinic":
+			# blinds halfway, frosted below; a ramp up to the door with a rail; its cross out over the walk
+			for b in bays:
+				if b == 1:
+					continue
+				var bw := (w - 0.9) / bays
+				var cx: float = -w * 0.5 + 0.45 + bw * (b + 0.5)
+				var hw := (bw - 0.55) * 0.5 - 0.05
+				k.box("paint", Color("#cfd6d4"), Vector3(cx - hw, 0.73, z0 - 0.096), Vector3(cx + hw, 1.55, z0 - 0.093), false, "f")
+				for m in 9:
+					k.box("paint", Color("#e2dfd4"), Vector3(cx - hw, 2.93 - m * 0.075, z0 - 0.099), Vector3(cx + hw, 2.98 - m * 0.075, z0 - 0.093), false, "fd")
+				k.rod("paint", Color("#d8d4c8"), Vector3(cx + hw - 0.12, 2.3, z0 - 0.10), Vector3(cx + hw - 0.12, 1.75, z0 - 0.10), 0.006, 5)
+			var door_x: float = -w * 0.5 + 0.45 + (w - 0.9) / bays * 1.5
+			k.quad("stone", Color("#8f8b82"), Vector3(door_x + 2.5, 0.005, z0 - 0.45), Vector3(door_x + 0.9, 0.075, z0 - 0.45),
+				Vector3(door_x + 0.9, 0.075, z0 - 1.55), Vector3(door_x + 2.5, 0.005, z0 - 1.55))
+			for x: float in [door_x + 0.95, door_x + 1.7, door_x + 2.45]:
+				k.rod("in_paint", Color("#9da3a4"), Vector3(x, 0.0, z0 - 0.42), Vector3(x, 0.95, z0 - 0.42), 0.022, 8)
+			k.rod("in_paint", Color("#9da3a4"), Vector3(door_x + 0.8, 0.95, z0 - 0.42), Vector3(door_x + 2.6, 0.90, z0 - 0.42), 0.024, 8)
+			k.rod("in_paint", Color("#33393b"), Vector3(-w * 0.5 + 0.55, 3.0, z0), Vector3(-w * 0.5 + 0.55, 3.0, z0 - 1.05), 0.025, 6)
+			k.box("paint", Color("#e6e4da"), Vector3(-w * 0.5 + 0.51, 2.1, z0 - 1.0), Vector3(-w * 0.5 + 0.59, 2.9, z0 - 0.2))
+			for s: float in [-1.0, 1.0]:
+				var x := -w * 0.5 + 0.55 + s * 0.044
+				k.box("in_paint", Color("#2f7f6a"), Vector3(x - 0.004, 2.42, z0 - 0.88), Vector3(x + 0.004, 2.58, z0 - 0.32))
+				k.box("in_paint", Color("#2f7f6a"), Vector3(x - 0.004, 2.22, z0 - 0.68), Vector3(x + 0.004, 2.78, z0 - 0.52))
+			_bench(k, Vector3(4.4, 0, z0 - 0.75))
 		"open":
 			for m in 5:
 				k.bar("wood", Color("#8a6a45"), Vector3(3.0 + m * 0.28, 0.75, z0 - 0.42), Vector3(0.05, 1.5, 0.05), Basis(Vector3.RIGHT, 0.24))
@@ -563,7 +591,8 @@ func _parked() -> void:
 
 ## A car, nose toward -z, wheels on y 0: its side drawn as an outline and pulled across, the cabin
 ## narrower at the roof.
-static func car(k: CareerKit, kind: String, col: Color) -> void:
+## `plate`: [its ground, its band] for one that isn't Vermont's plain green.
+static func car(k: CareerKit, kind: String, col: Color, plate := [], wheels := true) -> void:
 	var pickup := kind == "pickup"
 	var l := 2.55 if pickup else 2.25                      # half its length
 	var w := 0.93 if pickup else 0.86
@@ -620,12 +649,17 @@ static func car(k: CareerKit, kind: String, col: Color) -> void:
 		k.box("in_paint", Color("#74787a"), Vector3(-w - 0.02, sill, e * l - 0.08), Vector3(w + 0.02, sill + 0.17, e * l + 0.08))
 		for s: float in [-1.0, 1.0]:
 			k.bar("in_paint", Color("#c9c6b4") if e < 0.0 else Color("#7a1d18"), Vector3(s * (w - 0.2), belt - 0.33, e * (l + 0.012)), Vector3(0.28, 0.15, 0.03))
-		k.bar("in_paint", Color("#2f5a41"), Vector3(0, sill + 0.09, e * (l + 0.09)), Vector3(0.31, 0.15, 0.01))
+		k.bar("in_paint", Color("#2f5a41") if plate.is_empty() else plate[0], Vector3(0, sill + 0.09, e * (l + 0.09)), Vector3(0.31, 0.15, 0.01))
+		if not plate.is_empty():
+			for y: float in [0.055, -0.058]:
+				k.bar("in_paint", plate[1], Vector3(0, sill + 0.09 + y, e * (l + 0.0955)), Vector3(0.29, 0.026 if y > 0.0 else 0.012, 0.002))
 	k.box("in_paint", Color("#1b1c1d"), Vector3(-w + 0.45, belt - 0.42, -l - 0.012), Vector3(w - 0.45, belt - 0.24, -l), false, "f")
 	var r := 0.37 if pickup else 0.32
 	for z: float in [-l + 0.88, l - 0.92]:
 		for s: float in [-1.0, 1.0]:
 			k.rod("in_paint", Color("#111213"), Vector3(s * (w - 0.2), r + 0.06, z), Vector3(s * (w + 0.004), r + 0.06, z), r + 0.07, 16)     # the arch's shadow
+			if not wheels:                                  # (it's moving: its wheels are its own, CareerTraffic)
+				continue
 			k.rod("in_paint", Color("#1d1d1e"), Vector3(s * (w - 0.22), r, z), Vector3(s * (w + 0.012), r, z), r, 18)
 			k.rod("in_paint", Color("#8e8f8c"), Vector3(s * (w - 0.1), r, z), Vector3(s * (w + 0.02), r, z), r * 0.55, 12)
 	k.box("in_paint", Color("#101112"), Vector3(-w + 0.1, sill - 0.1, -l + 0.2), Vector3(w - 0.1, sill + 0.08, l - 0.2))

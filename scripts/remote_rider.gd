@@ -17,6 +17,8 @@ const TAG_FADE := 20.0             # m the far fade takes
 const TAG_NEAR := 3.0              # closer than this: no tag
 const TAG_HEIGHT := 2.05           # m above the rider's feet (clear of the helmet)
 const SHADOW_NEAR := 35.0         # shadows only this close to the camera
+const MOTOR_NEAR := 45.0          # an electric motocross bike is heard this close ...
+const MOTORS := 2                 # ... but only this many at once (each is made live; 1 on web)
 const WHEEL_NEAR := 30.0          # spoked wheels this close; a plain tyre and hub beyond
 
 var rider_name := ""
@@ -31,6 +33,13 @@ var _look := {}
 var _art := {}                    # layer -> ImageTexture: their painted / uploaded artwork
 var _shadows := true
 var _model := -1                  # Bike.MODELS index of the bike they ride
+static var ride_volume := 0.8       # Settings > Sound, the ride (main.gd)
+var _motor: MotorSynth
+var _was_at := Vector3.INF
+var _was_t := 0
+var _going := 0.0                 # m/s along the bike, smoothed
+var _push := 0.0                  # its motor's load, guessed from how it speeds up
+static var _heard: Array[RemoteRider] = []        # whose motors are on now
 static var _plain: StandardMaterial3D        # untextured parts, coloured per vertex
 static var _tyre: StandardMaterial3D
 static var _hub: StandardMaterial3D
@@ -147,6 +156,8 @@ func pose(fr: Array, eye: Vector3) -> void:
 	_rider.global_transform = fr[1]
 	_tag.global_position = (fr[1] as Transform3D).origin + Vector3.UP * TAG_HEIGHT
 	var d2 := bike_pose.origin.distance_squared_to(eye) if eye != Vector3.INF else 0.0
+	if eye != Vector3.INF:
+		_run_motor(bike_pose, sqrt(d2))
 	var near := d2 < SHADOW_NEAR * SHADOW_NEAR
 	if near != _shadows:
 		_shadows = near
@@ -160,6 +171,62 @@ func pose(fr: Array, eye: Vector3) -> void:
 	var sk := _rider.skeleton
 	for k in mini(sk.get_bone_count(), (fr[3] as Array).size()):
 		sk.set_bone_pose(k, fr[3][k])
+
+
+## Their motor, if it's an electric motocross bike. Nothing about it is sent: its pitch is how fast
+## they go, its load how they speed up or slow down (and climb).
+func _run_motor(at: Transform3D, far: float) -> void:
+	var moto: Dictionary = BikeCatalog.at(_model).get("moto", {})
+	if moto.is_empty():
+		_stop_motor()
+		return
+	var now := Time.get_ticks_usec()
+	var dt := (now - _was_t) / 1e6
+	if _was_at == Vector3.INF or dt > 0.25 or at.origin.distance_to(_was_at) > 5.0:
+		_going = 0.0               # just here, or put somewhere else
+		_push = 0.0
+	elif dt > 0.0:
+		var fwd := -at.basis.z.normalized()
+		var v := (at.origin - _was_at).dot(fwd) / dt
+		var before := _going
+		_going = lerpf(_going, v, 1.0 - exp(-dt / 0.08))
+		var a := (_going - before) / dt + 9.8 * fwd.y
+		var load := clampf((a + 0.4) / 8.0, 0.0, 1.0) if a > -0.4 else clampf((a + 0.4) / 8.0, -0.6, 0.0)
+		_push = lerpf(_push, load, 1.0 - exp(-dt / 0.12))
+	_was_at = at.origin
+	_was_t = now
+	_heard = _heard.filter(func(r: Variant) -> bool: return is_instance_valid(r))
+	if far > MOTOR_NEAR or ride_volume <= 0.0 or not is_visible_in_tree():
+		_stop_motor()
+		return
+	if self not in _heard:
+		if _heard.size() >= (1 if OS.has_feature("web") else MOTORS):
+			return
+		_heard.append(self)
+	if _motor == null:
+		_motor = MotorSynth.new()
+		_motor.unit_size = 5.0
+		_motor.max_distance = MOTOR_NEAR
+		add_child(_motor)
+	_motor.global_position = at.origin
+	var gain := ride_volume * (1.0 - smoothstep(MOTOR_NEAR * 0.7, MOTOR_NEAR, far))
+	_motor.set_state(absf(_going) / float(BikeCatalog.at(_model)["r"]) * float(moto["reduction"]), _push, gain)
+
+
+## Nobody has posed them for a moment (hidden, gone quiet, a paused replay): no motor either.
+func _process(_delta: float) -> void:
+	if _motor and self in _heard and Time.get_ticks_usec() - _was_t > 250000:
+		_stop_motor()
+
+
+func _stop_motor() -> void:
+	if _motor:
+		_motor.set_state(0.0, 0.0, 0.0)
+	_heard.erase(self)
+
+
+func _exit_tree() -> void:
+	_heard.erase(self)
 
 
 ## Depth tested (walls and hills hide it), faded in a few metres out and out towards TAG_FAR.
@@ -247,7 +314,7 @@ func _merge_bike() -> void:
 		sig.append(mm.get_rid().get_id() if mm else 0)
 	var key := hash(sig)
 	if not _merge_cache.has(key):
-		if _merge_cache.size() >= 4:
+		if _merge_cache.size() >= 6:
 			_merge_cache.erase(_merge_cache.keys()[0])
 		_merge_cache[key] = _merge_meshes(groups, meshes)
 	var built: Dictionary = _merge_cache[key]

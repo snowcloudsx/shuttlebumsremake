@@ -51,6 +51,17 @@ class_name BikeCatalog
 ##                                  after their parts (tools/prep_bike.gd); {part: stock colour}
 ##                                  A model with a "linkage" meta (prep_bike.gd) moves its shock and links
 ##                                  (BikeLinkage)
+##   moto                           a motor instead of pedals: torque (Nm at the rear wheel), sprockets (front turns per wheel turn), hp (stock; hp_min ..
+##                                  hp_max in the Garage), regen (motor braking, stock %), reduction (motor turns
+##                                  per wheel turn), top_speed (m/s). With it: pegs (right footpeg, model space), no
+##                                  pedalling, no crank, MotorSynth instead of the freehub (Bike.moto, motor_rate ...)
+##   part_names                     {part: Garage label} where BikeParts' own label doesn't fit this bike
+##   story                          false: the story puts you on the downhill bike instead
+##   springs                        the real spring rates (Bike.spring_force) instead of the presets' curve; with it
+##                                  "rear" only gives anti_squat / anti_rise
+##   bike_com, bike_inertia, capacity   the bike alone (once the rider's off); x how hard it can land
+##   seat_line                      the top of a long seat, back to the mudguard's tip ((z, y) points): the hips stay on it
+##   stand, stand_lean              where the hips are standing up (bike space) and how much further (deg) the back leans
 ##   paint {"frame": {material: hue}, "accents": {material: hue}}
 ##                                  frame materials take frame paint + dark accents + decals,
 ##                                  accent materials the fork colour; hue = the stock paint's hue
@@ -141,6 +152,43 @@ const BIKES := [
 		"real": {"model": "2022 Torque 29, coil shock", "travel_mm": [170, 170], "shock": "250 x 70 mm coil (CF 8) / air (CF 9)", "head_angle": "63.5 / 64 (flip chip)",
 			"wheelbase_mm": "1253 (M) / 1282 (L) / 1312 (XL)", "chainstay_mm": 440, "bb_drop_mm": 30, "bar_mm": "780 (M) / 800",
 			"weight_kg": "15.2 (CF 9, air) / 15.8 (CF 8, coil)"}},
+	# Electric motocross bike: a Stark Varg MX. Built from "Stark Varg Mx1" (a .glb) by
+	# tools/obj_bike_pieces.py --wheels Object_22 --scale 0.51873 + tools/prep_bike.gd --bike varg,
+	# which brings the model onto the real numbers (_fit_varg): wheelbase 1487 mm, rake 27 deg,
+	# 80/100-21 and 110/90-19 tyres (347 / 340 mm), a 469 mm shock. Its rear end is worked out from
+	# its own pivots: 303 mm of wheel takes 127 mm of shock as on the real one, through a leverage that
+	# falls from 2.7 to 1.8 (Stark doesn't publish the curve: that's this linkage's). Springs are
+	# Stark's for an 88 kg rider with gear: 56 N/mm on the shock, 2 x 4.8 N/mm in the fork. With 3.5 mm
+	# of preload that gives the race sag Stark asks for (102-108 mm) without being told to.
+	{"id": "varg", "tag": "mx", "name": "Electric MX", "desc": "Electric motocross bike: 310 mm of travel, 110 kg and up to 80 hp. No pedals: hold the throttle, lean back to lift the front",
+		"scene": "res://assets/varg/varg.scn", "credit": "\"Stark Varg Mx1\" by Hari Yojuta (Sketchfab, CC-BY-4.0; see CREDITS.md)",
+		"r": 0.344, "hub_rear": Vector3(0, 0, 0.7435), "hub_front": Vector3(0, 0, -0.7435),
+		"up": [0.203, 0.210], "down": 0.100, "hardtail": false, "model_space": true,
+		"swing_pivot": Vector3(0, 0.15923, 0.18739), "steer_pivot": Vector3(0, 0.68542, -0.30260),
+		"steer_axis": Vector3(0, 0.891007, 0.45399), "bb": Vector3(0, 0.16045, 0.12350), "crank": 0.0,
+		"grip": Vector3(0, 0.8917, -0.2012), "grip_half": 0.275, "saddle": Vector3(0, 0.630, 0.22),
+		"pegs": Vector3(0.170, 0.0910, 0.2035), "stand": Vector3(0, 0.80, 0.37), "stand_lean": 9.0,
+		"seat_line": [Vector2(-0.18, 0.728), Vector2(0.01, 0.660), Vector2(0.21, 0.625), Vector2(0.50, 0.648), Vector2(0.70, 0.666), Vector2(1.0, 0.670)],
+		"bike_mass": 110.0, "rider_com": Vector3(0, 0.51, 0.09), "inertia": Vector3(37, 31, 22),
+		"bike_com": Vector3(0, 0.12, 0.03), "bike_inertia": Vector3(20.5, 17.7, 6.5), "capacity": 1.5,
+		"springs": {"rear": {"rate": 56.0, "preload": 3.5, "unsprung": 16.0, "stroke_mm": [0.0, 18.7, 38.0, 58.1, 79.4, 102.2, 127.5]},
+			"fork": {"rate": 9.6, "preload": 5.0, "air": 120.0, "air_share": 0.72, "unsprung": 14.0}},
+		"rear": {"anti_squat": [1.01, 0.08], "anti_rise": [1.22, 0.48]},
+		"damp": [1.55, 1.50], "hbo": [4200.0, 5200.0],
+		"pop": 0.48, "lean_rate": 4.3, "steer_low": 40.0, "countersteer": 0.72, "air": [0.84, 0.74, 0.89],
+		"moto": {"torque": 938.0, "hp": 60, "hp_min": 10, "hp_max": 80, "regen": 30, "reduction": 11.27, "sprockets": 3.43, "top_speed": 42.8},
+		"story": false,       # (bike_mass: the real one is 118, the user wanted it a little lighter)
+		"paint": {"frame": {"M_Varg_Frame": 0.994, "M_Varg_Frame2": 0.0}, "accents": {}},
+		"parts": "names",
+		"part_stock": {"grips": "#2a2a2a", "bar": "#2b2c2e", "stem": "#8f9596", "levers": "#131314", "cables": "#131314",
+			"saddle": "#131314", "tread": "#141413", "rim": "#2a2724", "spokes": "#131314", "hub": "#8f9596", "rotor": "#b0b0b0",
+			"caliper": "#8f9596", "chainring": "#8f9596", "chain": "#5a5145", "cassette": "#2b2c2e", "pedals": "#6f7672",
+			"lowers": "#131314", "crown": "#8a7440", "stanchion": "#d9dadb", "spring": "#a11217", "shock": "#8a7440"},
+		"part_names": {"stem": "Bar mounts", "levers": "Levers & switches", "chainring": "Front sprocket", "cassette": "Rear sprocket",
+			"pedals": "Footpegs", "lowers": "Fork guards & feet", "crown": "Fork tubes & clamps", "stanchion": "Fork legs"},
+		"real": {"model": "Stark Varg MX", "travel_mm": [303, 310], "shock": "KYB 469 x 127 mm, 56 N/mm", "fork": "KYB 48 mm upside down, 2 x 4.8 N/mm",
+			"rake": 27, "wheelbase_mm": 1487, "seat_mm": 960, "weight_kg": 118, "power_hp": "60 / 80", "wheel_torque_nm": 938,
+			"race_sag_mm": "102-108", "top_speed_kmh": 154}},
 ]
 
 ## Keys every entry must have (tools/check_bikes.gd).

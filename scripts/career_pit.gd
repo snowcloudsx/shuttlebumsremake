@@ -64,7 +64,7 @@ static func build(line: Array, length: float, pad: float) -> Dictionary:
 		var m := tan(float(d["c"]))
 		var lip := float(jmp[0])
 		var table := -lip_h if jmp[3] == "step" else 0.0
-		jumps.append({"id": part[0], "lip": lip, "foot": foot, "y": h + lip_h, "deck": h,
+		jumps.append({"id": part[0], "table": jmp[3] == "table", "lip": lip, "foot": foot, "y": h + lip_h, "deck": h,
 			"knuckle": lip + float(d["x"]) - (table - float(d["y"])) / m, "sweet": lip + float(d["x"]),
 			"end": lip + float(d["x"]) + TutorialCourse.SWEET_STRAIGHT / m})
 		h += lip_h + float(d["floor"])

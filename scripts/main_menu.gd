@@ -56,6 +56,7 @@ var _online_req := 0
 
 var _house_row: Button
 var _tut_row: Button                  # MAPS > TUTORIAL
+var _flat_row: Button
 const EGG := "jivjibb the goat"         # hidden: click the title five times
 const EGG_BIG := "\"#ILOVEBIGFATSTINKYSWEATYMEN\"\n- WSA_IVY 2026"   # shown with it, big, in the middle
 const EGG_CORNER := "\"I <3 tel aviv\" - rkbcreeper 2026"   # shown with it, bottom left, the same size
@@ -89,7 +90,8 @@ func _ready() -> void:
 	var cur := Terrain.saved_style()
 	var virgin := Projects.on_virgin()
 	var on_tut := Projects.on_tutorial()
-	_map_text = "Virgin Ridges" if virgin else ("Tutorial course" if on_tut else String(Terrain.STYLE_NAMES[cur]))
+	var flat := Projects.on_flat_grass()
+	_map_text = "Virgin Ridges" if virgin else ("Tutorial course" if on_tut else ("Flat Grass" if flat else String(Terrain.STYLE_NAMES[cur])))
 	_sub = _text(_map_text, 18, UiStyle.DIM)
 	col.add_child(_sub)
 	var gap := Control.new()
@@ -130,17 +132,13 @@ func _ready() -> void:
 	_maps_row = _row("MAPS", _show_maps.bind(true))
 	_maps_row.tooltip_text = "Pick a map, the tutorial, street riding or a custom map. Your trails on each one are kept"
 	for st in Terrain.STYLE_NAMES.size():
-		var here := st == cur and not virgin and not on_tut
+		var here := st == cur and not virgin and not on_tut and not flat
 		var name_up := String(Terrain.STYLE_NAMES[st]).to_upper()
 		_row(name_up + ("   ·   YOU'RE HERE" if here else ""), func() -> void:
 			if here:
 				_show_maps(false)
 				return
-			if on_tut:
-				Projects.leave_tutorial()    # (the course is a project on the Green Hills world: its own map back)
-			elif st == cur:
-				Projects.leave_virgin()      # (Virgin Ridges is a project on the Badlands world)
-			Terrain.switch_style(st)
+			Projects.open_world(st)      # (Virgin Ridges, Flat Grass and the tutorial are projects on a world: its own map back)
 			get_tree().reload_current_scene(), _maps_list)
 	# real ground (USGS elevation data): a project on the Badlands world, opened from here
 	if not Terrain.virgin_heights().is_empty():
@@ -153,6 +151,14 @@ func _ready() -> void:
 			Projects.open_virgin()
 			get_tree().reload_current_scene(), _maps_list)
 		vr.tooltip_text = "Real desert ridges near Virgin, Utah, from USGS elevation data: knife-edge spines, chutes and drops"
+	# level grass with nothing on it, to build on: a project on the Green Hills world, opened from here
+	_flat_row = _row("FLAT GRASS" + ("   ·   YOU'RE HERE" if flat else ""), func() -> void:
+		if flat:
+			_show_maps(false)
+			return
+		Projects.open_flat_grass()
+		get_tree().reload_current_scene(), _maps_list)
+	_flat_row.tooltip_text = "Level grass with nothing on it: open the Trail Workshop and build your own trails"
 	for b: Array in CustomMap.built_in():
 		var folder: String = b[0]
 		var r := _row(String(b[1]).to_upper(), func() -> void: custom_map_pressed.emit(folder), _maps_list)
@@ -242,6 +248,8 @@ func _show_maps(open: bool) -> void:
 		var row := Terrain.STYLE_NAMES.size() if Projects.on_virgin() else Terrain.saved_style()
 		if Projects.on_tutorial():
 			_tut_row.grab_focus()
+		elif Projects.on_flat_grass():
+			_flat_row.grab_focus()
 		else:
 			(_maps_list.get_child(row) as Button).grab_focus()
 	else:

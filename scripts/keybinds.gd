@@ -15,7 +15,7 @@ const PATH := "user://keybinds.cfg"
 
 ## [id, label, keyboard action, controller action, hint]; "" = no slot of that kind.
 const ROWS := [
-	["throttle", "Pedal", "throttle", "throttle", "Hold to pedal."],
+	["throttle", "Pedal / throttle", "throttle", "throttle", "Hold to pedal. On the electric MX it's the throttle."],
 	["brake", "Brake", "brake", "brake", "Hold to brake. With Garage > Bike > Brakes on Separate, this is the rear brake."],
 	["brake_front", "Front brake", "brake_front", "brake_front", "Garage > Bike > Brakes > Separate: the front brake's own control."],
 	["steer_left", "Steer left", "steer_left", "steer_left", ""],

@@ -13,10 +13,12 @@ signal advanced
 const VOICES := {           # pitch (Hz), chars per second, blip every n chars
 	"EVAN": [118.0, 26.0, 3],
 	"LUCAS": [210.0, 38.0, 2],
+	"NORA": [172.0, 25.0, 3],
+	"STRANGER": [150.0, 34.0, 3],
 	"YOU": [165.0, 30.0, 3],
 }
 const NAME_COL := Color("#d4743c")
-const NAME_COLS := {"EVAN": Color("#d4743c"), "LUCAS": Color("#9fbf63")}
+const NAME_COLS := {"EVAN": Color("#d4743c"), "LUCAS": Color("#9fbf63"), "NORA": Color("#7fb3b8"), "STRANGER": Color("#b9b2a6")}
 const PAUSE_AT := {".": 0.26, "?": 0.26, "!": 0.26, ",": 0.11, ":": 0.14}   # s the typing rests after these
 const TEXT := Color("#f1ede6")
 
@@ -200,6 +202,13 @@ func say(who: String, text: String) -> void:
 	_skip = false
 	_close_box_soon()
 	advanced.emit()
+
+
+## The player's own sound, no words to it: the talking noise, short and low.
+func murmur() -> void:
+	for ch in ["m", "o", "m"]:
+		_blip(float(VOICES["YOU"][0]) * 0.86, ch)
+		await get_tree().create_timer(0.13).timeout
 
 
 func _open_box() -> void:

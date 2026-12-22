@@ -21,6 +21,9 @@ class Frame:
 	var bottomed := false
 	var crashed := false
 	var air := false              # neither wheel on the ground (the hub is muted in the air)
+	var motor := false            # a motor instead of pedals (MotorSynth): how fast it turns, rad/s, ...
+	var motor_rate := 0.0
+	var motor_load := 0.0         # ... and how hard it's driving (0..1) or braking the wheel (0..-1)
 
 var bike: Bike
 var terrain: Terrain
@@ -33,6 +36,7 @@ var volume := 0.8:
 
 const HUB_HEARD_AT := 1.5         # m: the helmet camera's distance from the rear hub
 var _hub: FreehubSynth           # modelled freehub (fixed ring tones, click rate from the wheel)
+var _motor: MotorSynth           # the electric bike's motor (made the first time one is heard)
 var _drive: AudioStreamPlayer3D
 var _rotor: AudioStreamPlayer3D
 var _touchdown: AudioStreamPlayer3D
@@ -125,6 +129,12 @@ func _stop_voices() -> void:
 		source.volume_db = QUIET
 	if _hub:
 		_hub.set_state(0.0, 0.0)      # the generator keeps running; it just goes quiet
+	_quiet_motor()
+
+
+func _quiet_motor() -> void:
+	if _motor:
+		_motor.set_state(0.0, 0.0, 0.0)
 
 
 func capture_frame() -> Frame:
@@ -144,6 +154,10 @@ func _read_bike(frame: Frame) -> void:
 	frame.hub_rate = maxf(bike.rear_wheel_rate(), 0.0)
 	frame.drive = bike.in_throttle if bike.grounded[0] and not bike.is_crashed else 0.0
 	frame.air = not (bike.grounded[0] or bike.grounded[1])
+	frame.motor = not bike.moto.is_empty()
+	if frame.motor:
+		frame.motor_rate = bike.motor_rate()
+		frame.motor_load = bike.motor_load if not bike.is_crashed else 0.0
 	frame.brake = bike.brake_level() if not bike.is_crashed else 0.0
 	frame.roll = bike.contact_speed
 	frame.slip = bike.contact_skid
@@ -171,6 +185,7 @@ func _process(delta: float) -> void:
 		return
 	_was_paused = false
 	if bike.freeze or volume <= 0.0:
+		_quiet_motor()
 		_impact = 0.0
 		_bottomed = false
 		_crash_pending = false
@@ -227,10 +242,16 @@ func mix_frame(frame: Frame, delta: float, rate: float) -> void:
 		_hub.unit_size = 5.0 * maxf(d, HUB_HEARD_AT) / HUB_HEARD_AT
 		_hub.max_distance = maxf(32.0, d + 10.0)
 	var hub := int(GarageLook.current.get("hub", 0))
+	if bike and bike.damage:
+		hub = bike.damage.hub(hub)              # (career: the hubs you've bought)
 	if hub != _hub.profile:
 		_hub.use_profile(hub)
 	# no ratcheting in the air (user: it got grating on every jump); quick fade out, back on landing
 	_hub_air = move_toward(_hub_air, 0.0 if frame.air else 1.0, delta * (8.0 if frame.air else 20.0))
+	if frame.motor:
+		ratchet = 0.0                 # no freehub: the chain turns with the wheel, and a motor drives it
+		drive = 0.0
+	_mix_motor(frame, rate, cam)
 	_hub.set_state(_hub.clicks(frame.hub_rate) * rate, ratchet * volume * 1.0 * _hub_air)
 	_drive.global_position = frame.crank
 	_mix(_drive, 0.34 * drive * speed_mix, lerpf(0.75, 1.4, speed_mix) * playback_pitch, delta)
@@ -264,6 +285,26 @@ func mix_frame(frame: Frame, delta: float, rate: float) -> void:
 	_mix(_rotor, 0.19 * front_brake * front_brake, (0.72 + 0.28 * front_brake) * playback_pitch, delta)
 
 
+const MOTOR_HEARD_AT := 1.1       # m: a rider's ears from the motor
+
+## The electric motor, on the ground and in the air (it spins with the wheel). A replay in slow motion
+## turns it slower, as it does the hub.
+func _mix_motor(frame: Frame, rate: float, cam: Camera3D) -> void:
+	if not frame.motor:
+		_quiet_motor()
+		return
+	if _motor == null:
+		_motor = MotorSynth.new()
+		add_child(_motor)
+	_motor.global_position = frame.crank
+	# as loud from a chase camera as on the bike, like the hub
+	var d := cam.global_position.distance_to(frame.crank) if cam else MOTOR_HEARD_AT
+	_motor.unit_size = 5.0 * maxf(d, MOTOR_HEARD_AT) / MOTOR_HEARD_AT
+	_motor.max_distance = maxf(32.0, d + 10.0)
+	_motor.panning_strength = lerpf(1.0, 0.25, _onboard)
+	_motor.set_state(frame.motor_rate * rate, frame.motor_load, volume * lerpf(1.0, 0.9, _onboard))
+
+
 func play_events(frame: Frame, rate: float) -> void:
 	if volume <= 0.0:
 		return
@@ -281,12 +322,12 @@ func play_events(frame: Frame, rate: float) -> void:
 
 ## The rest of a crash: the body tumbling and sliding, the bike clattering (main.gd, as the ragdoll
 ## is made). It lives on the ragdoll, so it stops when the rider is reset.
-func crash_audio(ragdoll: Ragdoll) -> void:
+func crash_audio(ragdoll: Ragdoll, of: RigidBody3D = null) -> void:
 	if volume <= 0.0 or _crash_streams.is_empty():
 		return
 	var ca := CrashAudio.new()
 	ragdoll.add_child(ca)
-	ca.setup(ragdoll, bike, _crash_streams, volume)
+	ca.setup(ragdoll, of if of else bike, _crash_streams, volume)
 
 
 func _source(stream: AudioStreamWAV) -> AudioStreamPlayer3D:

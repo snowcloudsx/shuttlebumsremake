@@ -13,6 +13,10 @@ extends Node3D
 ## after you share it) is "map-<item id>" while it is unchanged (see remember_map). Your own
 ## unshared map can still be test-raced, with a local best and ghost, but nothing is posted.
 ##
+## A run on a motorbike (BikeCatalog "moto") is a test run everywhere: its own local best and
+## ghost, nothing posted, no medal. Getting on or off one ends the run (see _swapped). The same goes
+## for any gravity but the normal one (Settings > Misc > Gravity), each setting on its own.
+##
 ## Ghosts are the bike and rider poses at GHOST_HZ, quantized and zstd-packed (see _encode).
 
 const GHOST_HZ := 15
@@ -51,6 +55,9 @@ var _ghost := GhostRider.new()
 var _ghost_data: Dictionary = {}
 var _best_ghost: Dictionary = {}         # your best on this track, decoded once (enter / new best)
 var _parts: Array[Node3D] = []
+var _on_model := -1
+var _on_gravity := ""                    # Bike.gravity_tag
+var _on_moto := false                    # what the clock, best and ghost are set up for
 
 # UI
 var _ui: CanvasLayer
@@ -89,6 +96,8 @@ func setup(p_terrain: Terrain, p_bike: Bike, p_hud: Hud) -> void:
 	# timing only advances through tick(), which main calls while riding
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_parts = bike.replay_parts()
+	_on_moto = _moto()
+	_on_gravity = Bike.gravity_tag()
 	_gates_root = Node3D.new()
 	_gates_root.hide()
 	add_child(_gates_root)
@@ -105,23 +114,76 @@ func has_track() -> bool:
 	return not track.is_empty()
 
 
+## On a motorbike?
+func _moto() -> bool:
+	return not bike.moto.is_empty()
+
+
+## Nothing the board's times can be held against: a motorbike, or the gravity changed.
+func _apart() -> bool:
+	return _moto() or Bike.gravity_tag() != ""
+
+
+## What sets it apart: "Electric MX", "50% gravity", or both.
+func _apart_name() -> String:
+	var l := PackedStringArray()
+	if _moto():
+		l.append(str(bike.rig["name"]))
+	if Bike.gravity_tag() != "":
+		l.append(Bike.gravity_name())
+	return ", ".join(l)
+
+
+## Whether a run counts: a shared map, on a bicycle, in normal gravity.
+func _ranked() -> bool:
+	return bool(track.get("ranked", false)) and not _apart()
+
+
+## Got on a motorbike, or off one, or the gravity's changed: that one's best and ghost, and no run carries over.
+func _swapped(what := "You changed bikes") -> void:
+	_on_moto = _moto()
+	_on_gravity = Bike.gravity_tag()
+	var old := _ghost
+	_ghost = GhostRider.new()               # (drawn as the bike it's a ghost of)
+	_ghost.build(bike)
+	_ghost.hide()
+	add_child(_ghost)
+	old.queue_free()
+	_best_ghost = {}
+	if not active:
+		return
+	var riding := not _run.is_empty()
+	if auto:
+		if riding:
+			_fail("", what + " · run over")
+		return
+	enter()
+	if riding:
+		_fail(what + " · R to retry")
+
+
 func enter() -> void:
 	if track.is_empty():
 		return
-	if not active or _best_ghost.get("track", "") != track.id:
+	if not active or _best_ghost.get("track", "") != _ghost_path():
 		_best_ghost = _local_ghost()
-		_best_ghost["track"] = track.id
+		_best_ghost["track"] = _ghost_path()
 	active = true
 	_gates_root.show()
 	_reset_run()
-	_clock_track.text = String(track.name).to_upper() + ("" if track.ranked else "  ·  TEST RUN")
+	_clock_track.text = _track_line()
 	_clock.text = fmt(0)
 	_clock_delta.text = "Ride through the start gate"
 	_clock_delta.add_theme_color_override("font_color", UiStyle.DIM)
 	_clock_box.show()
 	_show_medal_line()
-	if track.ranked and _record_for != track.id:
+	if _ranked() and _record_for != track.id:
 		_fetch_record()
+
+
+func _track_line() -> String:
+	return String(track.name).to_upper() + ("" if _ranked() else "  ·  TEST RUN") \
+		+ ("  ·  %s" % _apart_name().to_upper() if _apart() else "")
 
 
 ## The track's record (#1 on the board), for the medal times.
@@ -150,7 +212,7 @@ func _fetch_record() -> void:
 func _show_medal_line() -> void:
 	if _medal_line == null:
 		return
-	_medal_line.visible = active and track.get("ranked", false)
+	_medal_line.visible = active and _ranked()
 	if not _medal_line.visible:
 		return
 	var have := int(Progress.medals.get(track.id, 0))
@@ -430,6 +492,13 @@ func _arch(g: Dictionary, colour: Color, text: String) -> void:
 
 ## Called every physics tick while riding (not in the Workshop or a replay).
 func tick(delta: float) -> void:
+	if _moto() != _on_moto:
+		_swapped()
+	elif Bike.gravity_tag() != _on_gravity:
+		_swapped("You changed the gravity")
+	elif bike.model != _on_model and not _run.is_empty():      # (one bike down a track, not the best one for each bit)
+		_fail("", "You changed bikes · run over") if auto else _fail("You changed bikes · R to retry")
+	_on_model = bike.model
 	if _auto_leave > 0.0:
 		_auto_leave -= delta
 		if _auto_leave <= 0.0 and auto and _run.is_empty():
@@ -486,16 +555,16 @@ func _watch_trail_starts() -> void:
 		if track.is_empty():
 			return
 		_best_ghost = _local_ghost()
-		_best_ghost["track"] = track.id
+		_best_ghost["track"] = _ghost_path()
 		_build_gates()
 		active = true
 		auto = true
 		_chosen = {}
 		_gates_root.show()
-		_clock_track.text = String(track.name).to_upper() + ("" if track.ranked else "  ·  TEST RUN")
+		_clock_track.text = _track_line()
 		_clock_box.show()
 		_show_medal_line()
-		if track.ranked and _record_for != track.id:
+		if _ranked() and _record_for != track.id:
 			_fetch_record()
 		_prev = p
 		_begin((1.0 - f) * get_physics_process_delta_time())
@@ -522,7 +591,8 @@ func _crossing(g: Dictionary, a: Vector3, b: Vector3) -> float:
 func _begin(t: float) -> void:
 	_run = {"t": t, "next": 0, "splits": [] as Array[int], "frames": []}
 	_sample()
-	_ghost_data = _chosen.ghost if not _chosen.is_empty() else _best_ghost
+	# (a ghost off the board rides a bicycle in normal gravity: anything else only races its own)
+	_ghost_data = _chosen.ghost if not _chosen.is_empty() and not _apart() else _best_ghost
 	_ghost.visible = show_ghost and _ghost_data.has("frames")
 	if _ghost.visible:
 		_ghost.set_poses(_ghost_data)
@@ -547,12 +617,12 @@ func _show_delta(ms: int) -> void:
 
 
 
-func _fail(why: String) -> void:
+func _fail(why: String, why_auto := "Crashed · run over") -> void:
 	_run = {}
 	_ghost.hide()
 	if auto:
 		_auto_leave = 3.0
-		why = "Crashed · run over"
+		why = why_auto
 	_clock_delta.text = why
 	_clock_delta.add_theme_color_override("font_color", RED)
 
@@ -574,25 +644,32 @@ func _finish_run() -> void:
 			f.store_buffer(ghost)
 			f.close()
 		# the frames just ridden are the new ghost; no need to read the file back
-		_best_ghost = {"hz": GHOST_HZ, "ms": ms, "splits": splits, "frames": frames, "track": track.id}
+		_best_ghost = {"hz": GHOST_HZ, "ms": ms, "splits": splits, "frames": frames, "track": _ghost_path()}
 	_finish_time.text = fmt(ms)
+	var on := (" on the %s" % bike.rig["name"] if _moto() else "") + (" at %s" % Bike.gravity_name() if Bike.gravity_tag() != "" else "")
 	if best.is_empty():
-		_finish_vs.text = "First finish on this track"
+		_finish_vs.text = "First finish on this track" if on == "" else "First finish here" + on
 		_finish_vs.add_theme_color_override("font_color", UiStyle.DIM)
 	elif ms < int(best.ms):
-		_finish_vs.text = "New personal best  ·  −" + _secs(int(best.ms) - ms)
+		_finish_vs.text = "New personal best%s  ·  −" % on + _secs(int(best.ms) - ms)
 		_finish_vs.add_theme_color_override("font_color", GREEN)
 	else:
-		_finish_vs.text = "+%s off your best (%s)" % [_secs(ms - int(best.ms)), fmt(int(best.ms))]
+		_finish_vs.text = "+%s off your best%s (%s)" % [_secs(ms - int(best.ms)), on, fmt(int(best.ms))]
 		_finish_vs.add_theme_color_override("font_color", UiStyle.DIM)
-	if not _chosen.is_empty():
+	if not _chosen.is_empty() and not _apart():
 		_show_delta(ms - int(_chosen.ghost.ms))
 	_award_medal(ms)
 	if auto:
 		_auto_leave = 7.0                    # (then back to free riding)
-	_finish_keys.get_child(3).visible = track.ranked      # the L / Leaderboard pair
-	_finish_keys.get_child(4).visible = track.ranked
+	_finish_keys.get_child(3).visible = _ranked()      # the L / Leaderboard pair
+	_finish_keys.get_child(4).visible = _ranked()
 	_finish.show()
+	if _moto():
+		_finish_post.text = "Test run%s: it has a motor, so no leaderboard and no medal.\nYour bicycle times are kept apart." % on
+		return
+	if _apart():
+		_finish_post.text = "Test run%s: no leaderboard and no medal.\nYour normal times are kept apart." % on
+		return
 	if not track.ranked:
 		_finish_post.text = "Test run · share this map in Community to give it a leaderboard"
 		return
@@ -605,8 +682,8 @@ func _finish_run() -> void:
 
 ## Medal and XP for a finish on a shared track (Progress); test runs give none.
 func _award_medal(ms: int) -> void:
-	_finish_medal.visible = track.ranked
-	if not track.ranked:
+	_finish_medal.visible = _ranked()
+	if not _ranked():
 		return
 	var prog: Progress = get_tree().current_scene.get("progress") as Progress if get_tree().current_scene else null
 	if _record_ms < 0 or prog == null:
@@ -647,15 +724,18 @@ func _local_ghost() -> Dictionary:
 	return decode(FileAccess.get_file_as_bytes(_ghost_path()))
 
 
-func _ghost_path() -> String:
+## The file of your best here as you ride now: a motorbike's is its own ("-<bike id>"), and so is each
+## gravity's ("-g<percent>", "-real"). own false: the one the board's about, whatever you're on.
+func _ghost_path(own := true) -> String:
 	var v := int(track.get("version", 1))
-	return "%s/%s%s.ghost" % [GHOST_DIR, track.id, "" if v <= 1 else "-v%d" % v]
+	return "%s/%s%s%s%s.ghost" % [GHOST_DIR, track.id, "" if v <= 1 else "-v%d" % v, "-%s" % bike.rig["id"] if own and _moto() else "",
+		"-" + Bike.gravity_tag() if own and Bike.gravity_tag() != "" else ""]
 
 
-func _local_best() -> Dictionary:
-	if track.is_empty() or not FileAccess.file_exists(_ghost_path()):
+func _local_best(own := true) -> Dictionary:
+	if track.is_empty() or not FileAccess.file_exists(_ghost_path(own)):
 		return {}
-	var b := FileAccess.get_file_as_bytes(_ghost_path())
+	var b := FileAccess.get_file_as_bytes(_ghost_path(own))
 	if b.size() < 14:
 		return {}
 	return {"ms": b.decode_u32(10)}
@@ -679,8 +759,9 @@ static func _encode(frames: Array, ms: int, splits: Array[int]) -> PackedByteArr
 	var first: Array = frames[0]
 	out.put_u8((first[2] as Array).size())
 	out.put_u8((first[3] as Array).size())
-	out.put_u8(splits.size())
-	for s in splits:
+	var kept := splits.slice(0, 255)      # (the count is one byte; a map can have more checkpoints)
+	out.put_u8(kept.size())
+	for s in kept:
 		out.put_u32(s)
 	out.put_u32(raw.size())
 	out.put_data(packed)
@@ -1185,8 +1266,10 @@ func _input(event: InputEvent) -> void:
 func _load_board() -> void:
 	var id: String = track.id
 	_board_title.text = String(track.name).to_upper()
-	var best := _local_best()
+	var best := _local_best(false)
 	_board_sub.text = "Your best here: %s" % (fmt(int(best.ms)) if not best.is_empty() else "no finish yet")
+	if _apart():
+		_board_sub.text += "  ·  %s: your times don't go on this board" % _apart_name()
 	_update_ghost_line()
 	for c in _board_rows.get_children():
 		c.queue_free()
@@ -1240,6 +1323,12 @@ func _board_row(e: Dictionary, top: int, mine: bool) -> Control:
 
 
 func _pick_ghost(e: Dictionary) -> void:
+	if _moto():
+		_board_status.text = "These ghosts ride bicycles: pick a bicycle in the Garage to race them."
+		return
+	if _apart():
+		_board_status.text = "These ghosts ride in normal gravity: set it back to 100% to race them."
+		return
 	_board_status.text = "Downloading %s's ghost…" % e.name
 	var r := await _request(HTTPClient.METHOD_GET, "/api/times/%d/ghost" % int(e.id), null, true)
 	if not r[0]:
@@ -1255,7 +1344,7 @@ func _pick_ghost(e: Dictionary) -> void:
 
 
 func _update_ghost_line() -> void:
-	if not _chosen.is_empty():
+	if not _chosen.is_empty() and not _apart():
 		_board_ghost.text = "Ghost: %s" % _chosen.name
 	else:
 		_board_ghost.text = "Ghost: your best" if not _local_best().is_empty() else "Ghost: none yet (finish once)"

@@ -38,72 +38,211 @@ func show_spawns(show_markers: bool) -> void:
 	_markers.visible = show_markers
 
 
+# There is no limit on how many things a map has, so one change must not remake them all. Every
+# placed thing is a piece: {tag, payload, area, nodes, box}. A rebuild keeps the pieces whose
+# record is the same and whose ground hasn't moved, and makes only the rest.
+var revision := 0                     # goes up with every rebuild (outlines are put on again)
+var _pieces := {}                     # tag ("<key>:<index>") -> piece
+var _placed: Array[Dictionary] = []   # the pieces of editor_data "objects", in that order
+var _was := {}                        # during a rebuild: payload hash -> pieces not used again yet
+var _seen := PackedFloat32Array()     # the ground as it was at the last rebuild
+var _moved := {}                      # grid row -> Vector2i(first, last) column that moved since
+var _moved_before := {}               # the same for the rebuild before (the fine ground lags one)
+
+
 func rebuild() -> void:
-	for group in [_objects, _markers]:
-		for child in group.get_children():
-			group.remove_child(child)
-			child.queue_free()
+	revision += 1
+	_find_moved_ground()
+	_was = {}
+	for tag: String in _pieces:
+		var piece: Dictionary = _pieces[tag]
+		var h: int = piece.hash
+		if _was.has(h):
+			(_was[h] as Array).append(piece)
+		else:
+			_was[h] = [piece]
+	_pieces = {}
+	_placed = []
 	var objects: Array = terrain.editor_data.get("objects", [])
 	for i in objects.size():
 		var item: Dictionary = objects[i]
-		var before := _objects.get_child_count()
-		match item.get("kind", ""):
-			"prop":
-				_prop(item)
-			"wood":
-				_wood_path(item)
-			"dirt":
-				_objects.add_child(DirtShapes.from_item(terrain, item))
-			"bankfence":
-				_objects.add_child(BankWall.fence_node(item["points"]))
-			"garden":
-				_garden(item)
-			"scatter":
-				_scatter(item)
-			"teeter":
-				_teeter(item)
-		_tag(_objects, before, "objects:%d" % i)
+		_placed.append(_piece(_objects, "objects:%d" % i, ["object", item], _reach(item), _make_object.bind(item)))
 	var trails: Dictionary = terrain.editor_data.get(TrailRecords.KEY, {})
 	for id: String in trails:
-		_trail_sign(trails[id])
+		_piece(_objects, "trail:" + id, ["trail", trails[id]], 12.0, _trail_sign.bind(trails[id]))
 	var spawns: Array = terrain.editor_data.get("spawns", [])
 	for i in spawns.size():
-		var before := _markers.get_child_count()
-		_start_flag(spawns, i)
-		_tag(_markers, before, "spawns:%d" % i)
+		# (its name can come from its place in the list)
+		_piece(_markers, "spawns:%d" % i, ["spawn", spawns[i], BuildMode.start_name(spawns, i)], 6.0, _start_flag.bind(spawns, i))
 	var race: Dictionary = terrain.editor_data.get("race", {})
 	if race.has("start"):
-		var before := _markers.get_child_count()
-		_gate_marker(race.start, Color("#f08a3c"))
-		_tag(_markers, before, "start:0")
+		_gate_piece("start:0", race.start, Color("#f08a3c"))
 	var cps: Array = race.get("checkpoints", [])
 	for i in cps.size():
-		var before := _markers.get_child_count()
-		_gate_marker(cps[i], Color(1, 1, 1))
-		_tag(_markers, before, "checkpoint:%d" % i)
+		_gate_piece("checkpoint:%d" % i, cps[i], Color(1, 1, 1))
 	if race.has("finish"):
-		var before := _markers.get_child_count()
-		_gate_marker(race.finish, Color(0.1, 0.1, 0.12))
-		_tag(_markers, before, "finish:0")
+		_gate_piece("finish:0", race.finish, Color(0.1, 0.1, 0.12))
+	for h: int in _was:
+		for piece: Dictionary in _was[h]:
+			for n: Node in piece.nodes:
+				n.get_parent().remove_child(n)
+				n.queue_free()
+	_was = {}
 
 
-## Marks the nodes added to `group` since `from` as one Workshop item ("<key>:<index>", the
-## Delete tool's names), so nodes_for() can find them for the outline.
-func _tag(group: Node3D, from: int, tag: String) -> void:
+func _gate_piece(tag: String, gate: Dictionary, colour: Color) -> void:
+	_piece(_markers, tag, ["gate", gate, colour], float(gate.get("width", 14.0)) * 0.5 + 6.0, _gate_marker.bind(gate, colour))
+
+
+## The piece for one record: the one from before if nothing about it changed, else made now by
+## `make` (which adds its nodes to `group`). `reach`: how far from its points it touches the ground.
+func _piece(group: Node3D, tag: String, payload: Array, reach: float, make: Callable) -> Dictionary:
+	var h := payload.hash()
+	var old: Array = _was.get(h, [])
+	for k in old.size():
+		var piece: Dictionary = old[k]
+		if piece.payload == payload and not _ground_moved(piece.area):
+			old.remove_at(k)
+			piece.tag = tag
+			_pieces[tag] = piece
+			return piece
+	var from := group.get_child_count()
+	make.call()
+	var nodes: Array[Node] = []
 	for k in range(from, group.get_child_count()):
-		group.get_child(k).set_meta("item", tag)
+		nodes.append(group.get_child(k))
+	var made := {"tag": tag, "hash": h, "payload": payload.duplicate(true), "area": _area(payload[1], reach), "nodes": nodes}
+	_pieces[tag] = made
+	return made
+
+
+func _make_object(item: Dictionary) -> void:
+	match item.get("kind", ""):
+		"prop":
+			_prop(item)
+		"wood":
+			_wood_path(item)
+		"dirt":
+			_objects.add_child(DirtShapes.from_item(terrain, item))
+		"bankfence":
+			_objects.add_child(BankWall.fence_node(item["points"]))
+		"garden":
+			_garden(item)
+		"scatter":
+			_scatter(item)
+		"teeter":
+			_teeter(item)
+
+
+## How far from its points a placed thing can touch the ground (generous).
+static func _reach(item: Dictionary) -> float:
+	if item.get("kind", "") == "prop":
+		return 2.0 + 7.0 * float(item.get("size", 1.0))
+	return 12.0 + float(item.get("width", 4.0)) + 3.0 * float(item.get("height", 0.0))
+
+
+static func _points_of(rec: Dictionary) -> PackedVector3Array:
+	if rec.has("points"):
+		return rec["points"]
+	if rec.has("line"):
+		return rec["line"]
+	return PackedVector3Array([rec["point"]]) if rec.has("point") else PackedVector3Array()
+
+
+## The ground cells a record stands on: grid columns x, rows y.
+static func _area(rec: Dictionary, reach: float) -> Rect2i:
+	var pts := _points_of(rec)
+	if pts.is_empty():
+		return Rect2i()
+	var lo := Vector2(pts[0].x, pts[0].z)
+	var hi := lo
+	for p in pts:
+		lo = lo.min(Vector2(p.x, p.z))
+		hi = hi.max(Vector2(p.x, p.z))
+	var r := Vector2(reach, reach)
+	var half := Vector2(Terrain.HALF, Terrain.HALF)
+	var a := Vector2i((lo - r + half).floor())
+	return Rect2i(a, Vector2i((hi + r + half).ceil()) - a)
+
+
+func _find_moved_ground() -> void:
+	_moved_before = _moved
+	_moved = {}
+	var n := Terrain.N
+	if _seen.size() != terrain.heights.size():
+		_seen = terrain.heights.duplicate()
+		return
+	if _seen == terrain.heights:
+		return
+	for j in n:
+		var now := terrain.heights.slice(j * n, (j + 1) * n)
+		var before := _seen.slice(j * n, (j + 1) * n)
+		if now == before:
+			continue
+		var a := 0
+		while now[a] == before[a]:
+			a += 1
+		var b := n - 1
+		while now[b] == before[b]:
+			b -= 1
+		_moved[j] = Vector2i(a, b)
+	_seen = terrain.heights.duplicate()
+
+
+func _ground_moved(area: Rect2i) -> bool:
+	for rows: Dictionary in [_moved, _moved_before]:
+		if rows.is_empty():
+			continue
+		for j in range(area.position.y, area.end.y + 1):
+			if rows.has(j):
+				var span: Vector2i = rows[j]
+				if span.x <= area.end.x and span.y >= area.position.x:
+					return true
+	return false
 
 
 ## The drawn parts (GeometryInstance3D) of one Workshop item: key is "objects", "spawns",
 ## "start", "finish" or "checkpoint".
 func nodes_for(key: String, index: int) -> Array:
-	var tag := "%s:%d" % [key, index]
 	var out: Array = []
-	for group: Node3D in [_objects, _markers]:
-		for child in group.get_children():
-			if child.get_meta("item", "") == tag:
-				_geometry(child, out)
+	var piece: Dictionary = _pieces.get("%s:%d" % [key, index], {})
+	for n: Node in piece.get("nodes", []):
+		_geometry(n, out)
 	return out
+
+
+## The placed things (indices into editor_data "objects") that can be within `reach` metres of
+## `at` or on the pointer's ray (from = Vector3.INF: no ray). The rest needn't be looked at.
+func near(at: Vector3, reach: float, from: Vector3, dir: Vector3) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	var ray := from != Vector3.INF
+	for i in _placed.size():
+		var piece := _placed[i]
+		if not piece.has("box"):
+			piece["box"] = _box_of(piece)
+		var box: AABB = piece.box
+		if at.x > box.position.x - reach and at.x < box.end.x + reach and at.z > box.position.z - reach and at.z < box.end.z + reach:
+			out.append(i)
+		elif ray and box.intersects_ray(from, dir) != null:
+			out.append(i)
+	return out
+
+
+## Everything a piece draws and its points, a metre to spare (a teeter-totter tips).
+func _box_of(piece: Dictionary) -> AABB:
+	var box := AABB()
+	var first := true
+	for p in _points_of(piece.payload[1]):
+		box = AABB(p, Vector3.ZERO) if first else box.expand(p)
+		first = false
+	var parts: Array = []
+	for n: Node in piece.nodes:
+		_geometry(n, parts)
+	for g: GeometryInstance3D in parts:
+		var b := g.global_transform * g.get_aabb()
+		box = b if first else box.merge(b)
+		first = false
+	return box.grow(1.0)
 
 
 static func _geometry(n: Node, out: Array) -> void:

@@ -21,6 +21,8 @@ signal opened
 signal closed
 signal posted(caption: String, tag: String)     # the post screen's Post button
 signal reviewed                                  # the review screen's button
+signal post_managed(index: int, what: String)    # chapter 2: "deleted" | "tag_off" | "tag_on"
+signal request_read(from: String)                # chapter 2: a message request, opened the first time
 
 const W := 380.0            # the phone's size at 1080 p (scaled with the window height)
 const H := 772.0
@@ -55,6 +57,8 @@ const COMMENTERS := {
 	"pause at 0:22": "frame_by_frame",
 	"where is that": "greenmtn.gravity",
 }
+## What stands under a thread's name.
+const THREAD_SUB := {"lucas": "Arden Falls"}
 const WHEEL_OFFER := {"id": "wheel", "name": "Rear wheel, complete", "price": 140, "note": "Delivered Thursday"}
 
 var career: Career
@@ -76,6 +80,10 @@ var _clock: Label
 var _banners: VBoxContainer
 var _typing_thread := ""            # a typing bubble shows in this thread until the next text
 var _typing_dots: Label
+var _thread := "lucas"              # the open thread ("" = the list of them, once there's more than one)
+var _feed_tab := false              # Clips: other people's clips, not yours
+var _sheet: Control                 # a post's open options
+var _sheet_from: Button             # the button that opened them
 var _post_cb: Callable
 var _caption: LineEdit
 var _tag_on: CheckButton
@@ -164,7 +172,27 @@ func toggle() -> void:
 		open_app("home")
 
 
+## Straight into one conversation.
+func open_thread(thread: String) -> void:
+	_thread = thread
+	_open("messages")
+
+
 func open_app(which: String) -> void:
+	_fresh(which)
+	_open(which)
+
+
+## Opening an app starts at its front: the list of threads (with only one there's no list), your
+## own clips.
+func _fresh(which: String) -> void:
+	if which == "messages":
+		_thread = "" if career.threads.size() > 1 else str(career.threads.keys()[0] if career.threads.size() == 1 else "lucas")
+	elif which == "clips":
+		_feed_tab = false
+
+
+func _open(which: String) -> void:
 	var was := is_open
 	is_open = true
 	_show(which)
@@ -203,6 +231,18 @@ func _slide_to(on: bool) -> void:
 		_slide.tween_callback(func() -> void: _phone.visible = false)
 
 
+## D-pad right puts the phone away from inside an app, before it can hop to a button further right
+## (it still moves along the home screen's icons and the Clips tabs).
+func _input(e: InputEvent) -> void:
+	if not (is_open and e is InputEventJoypadButton and e.pressed and (e as InputEventJoypadButton).button_index == JOY_BUTTON_DPAD_RIGHT):
+		return
+	var f := get_viewport().gui_get_focus_owner()
+	if app in ["home", "post", "review"] or f == null or not _phone.is_ancestor_of(f) or f.name == "FirstTab":
+		return
+	close()
+	get_viewport().set_input_as_handled()
+
+
 func _unhandled_input(e: InputEvent) -> void:
 	var typing_now := _caption != null and is_instance_valid(_caption) and _caption.has_focus()
 	if e is InputEventKey and e.pressed and not e.echo:
@@ -224,8 +264,15 @@ func _unhandled_input(e: InputEvent) -> void:
 
 
 func _go_back() -> void:
-	if app == "home":
+	if _sheet_open():
+		_close_sheet()
+	elif app == "home":
 		close()
+	elif app == "messages" and _thread != "" and career.threads.size() > 1:
+		_thread = ""
+		_show("messages")
+	elif app == "requests":
+		_show("clips")
 	else:
 		_show("home")
 
@@ -256,6 +303,17 @@ func _build_phone() -> void:
 	_wall.size = _screen.size
 	_wall.stretch_mode = TextureRect.STRETCH_SCALE
 	_wall.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var round_off := ShaderMaterial.new()          # (the screen's own rounded corners)
+	round_off.shader = Shader.new()
+	round_off.shader.code = """shader_type canvas_item;
+uniform vec2 size;
+void fragment() {
+	vec2 q = abs(UV - 0.5) * size - size * 0.5 + 40.0;
+	float d = length(max(q, 0.0)) - 40.0;
+	COLOR.a *= 1.0 - smoothstep(-0.7, 0.7, d);
+}"""
+	round_off.set_shader_parameter("size", _screen.size)
+	_wall.material = round_off
 	_screen.add_child(_wall)
 	# the camera's notch
 	var notch := Panel.new()
@@ -284,7 +342,7 @@ func _build_phone() -> void:
 	_back.add_theme_font_size_override("font_size", 34)
 	for st in ["font_color", "font_hover_color", "font_pressed_color"]:
 		_back.add_theme_color_override(st, ACCENT)
-	_back.pressed.connect(func() -> void: if app != "post" and app != "review": _show("home"))
+	_back.pressed.connect(func() -> void: if app != "post" and app != "review": _go_back())
 	_head.add_child(_back)
 	var tv := VBoxContainer.new()
 	tv.add_theme_constant_override("separation", -2)
@@ -339,6 +397,7 @@ func _show(which: String) -> void:
 		_view.remove_child(c)
 		c.queue_free()
 	_typing_dots = null
+	_sheet = null
 	_back.visible = which != "home" and which != "post" and which != "review"
 	_head.visible = which != "home"
 	_wall.visible = which == "home"
@@ -347,8 +406,13 @@ func _show(which: String) -> void:
 	_sub.visible = false
 	match which:
 		"home": _home()
-		"messages": _messages("lucas")
+		"messages":
+			if _thread == "":
+				_thread_list()
+			else:
+				_messages(_thread)
 		"clips": _clips()
+		"requests": _requests()
 		"bank": _bank()
 		"store": _store()
 		"board": _board()
@@ -358,7 +422,7 @@ func _show(which: String) -> void:
 	_scroll.scroll_vertical = 0
 	await get_tree().process_frame
 	await get_tree().process_frame
-	if which == "messages" and is_instance_valid(_scroll):
+	if which == "messages" and _thread != "" and is_instance_valid(_scroll):
 		_scroll.scroll_vertical = int(_scroll.get_v_scroll_bar().max_value)
 	_focus_first()
 
@@ -419,7 +483,9 @@ func _app_button(a: Array) -> Control:
 	b.mouse_entered.connect(func() -> void: icon.scale = Vector2(1.05, 1.05))
 	b.mouse_exited.connect(func() -> void: icon.scale = Vector2.ONE)
 	icon.pivot_offset = Vector2(30, 30)
-	b.pressed.connect(_show.bind(str(a[0])))
+	b.pressed.connect(func() -> void:
+		_fresh(str(a[0]))
+		_show(str(a[0])))
 	return b
 
 
@@ -429,10 +495,57 @@ func _unread(which: String) -> int:
 
 # ------------------------------------------------------------------ messages
 
+## Everyone who's texted you, the latest first.
+func _thread_list() -> void:
+	_title.text = "Messages"
+	var names := career.threads.keys()
+	names.sort_custom(func(a: String, b: String) -> bool: return _last_t(a) > _last_t(b))
+	for th: String in names:
+		var list: Array = career.threads[th]
+		if list.is_empty():
+			continue
+		var m: Dictionary = list[-1]
+		var n := career.unread_in(th)
+		var h := _row_button(func() -> void:
+			_thread = th
+			_show("messages"), 68)
+		h.add_child(_mid(Avatar.new(th.substr(0, 1).to_upper(), Color("#5f9e58") if th == "lucas" else Color("#3f6f8f"), 46)))
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override("separation", 1)
+		v.alignment = BoxContainer.ALIGNMENT_CENTER
+		v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		v.add_child(_label(th.capitalize(), 16, TEXT, 700))
+		var line := _label("Typing…" if _typing_thread == th else str(m["text"]), 13, TEXT if n > 0 else DIM, 500 if n > 0 else 400)
+		line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		line.clip_text = true
+		v.add_child(line)
+		h.add_child(v)
+		var r := VBoxContainer.new()
+		r.alignment = BoxContainer.ALIGNMENT_CENTER
+		r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var day := str(m.get("day", ""))
+		var today := day == str(Career.flag("day", ""))
+		var at := _label(_ampm(str(m.get("time", "")), m.get("pm", null)) if today else day.get_slice(",", 0).left(3), 11, FAINT, 500)
+		at.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		r.add_child(at)
+		if n > 0:
+			var pill := _pill(str(n), RED)
+			pill.size_flags_horizontal = Control.SIZE_SHRINK_END
+			r.add_child(pill)
+		h.add_child(r)
+		_rule()
+
+
+func _last_t(th: String) -> float:
+	var list: Array = career.threads[th]
+	return -1.0 if list.is_empty() else float((list[-1] as Dictionary).get("t", 0.0))
+
+
 func _messages(thread: String) -> void:
-	Career.set_flag("unread_messages", 0)
+	career.read_thread(thread)
 	_title.text = thread.capitalize()
-	_sub.text = "Arden Falls"
+	_sub.text = str(THREAD_SUB.get(thread, ""))
 	var list: Array = career.threads.get(thread, [])
 	if list.is_empty():
 		_view.add_child(_note("No messages yet."))
@@ -450,6 +563,8 @@ func _messages(thread: String) -> void:
 		var row := _bubble(str(m["text"]), from == "me", from == prev_from)
 		_view.add_child(row)
 		prev_from = from
+	if not list.is_empty() and (list[-1] as Dictionary).has("read"):      # what they see of you
+		_view.add_child(_label("Read %s" % _ampm(str(list[-1]["read"]), list[-1].get("read_pm", null)), 11, FAINT, 500))
 	if _typing_thread == thread:
 		var row := _bubble("•  •  •", false, prev_from != "" and prev_from != "me")
 		_typing_dots = row.find_child("Text", true, false) as Label
@@ -517,41 +632,189 @@ func _animate_dots() -> void:
 func _clips() -> void:
 	Career.set_flag("unread_clips", 0)
 	_title.text = "Clips"
+	if not _others().is_empty():
+		var tabs := HBoxContainer.new()
+		tabs.add_theme_constant_override("separation", 8)
+		for on: bool in [false, true]:
+			var tb := _flat_button("For you" if on else "Your clips", func() -> void:
+				if _feed_tab != on:
+					_feed_tab = on
+					_show("clips"), TEXT if _feed_tab == on else DIM)
+			tb.alignment = HORIZONTAL_ALIGNMENT_CENTER
+			if not on:
+				tb.name = "FirstTab"
+			tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			tb.add_theme_stylebox_override("normal", _box(CARD if _feed_tab == on else Color.TRANSPARENT, 12, 8))
+			tabs.add_child(tb)
+		_view.add_child(tabs)
+		if _feed_tab:
+			for k in range(_others().size() - 1, -1, -1):
+				_view.add_child(_other_card(_others()[k]))
+			return
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 12)
 	head.add_child(Avatar.new(_handle().substr(0, 1).to_upper(), ACCENT, 52))
 	var hv := VBoxContainer.new()
 	hv.add_theme_constant_override("separation", 0)
 	hv.add_child(_label("@" + _handle(), 17, TEXT, 700))
-	var total := 0
-	for p: Dictionary in career.posts:
-		total += int(p["views"])
-	var stats := _label("%d post%s  ·  %s views" % [career.posts.size(), "" if career.posts.size() == 1 else "s", _num(total)], 13, DIM)
+	var stats := _label(_stats(), 13, DIM)
 	stats.name = "Stats"
 	hv.add_child(stats)
 	head.add_child(hv)
 	_view.add_child(head)
 	if bool(Career.flag("sponsor_msg", false)):
-		var req := PanelContainer.new()
-		req.add_theme_stylebox_override("panel", _box(CARD, 12, 10))
-		var rh := HBoxContainer.new()
-		var rl := _label("Message requests", 14, TEXT, 600)
-		rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		rh.add_child(rl)
-		rh.add_child(_pill("1", RED))
-		req.add_child(rh)
-		_view.add_child(req)
+		var reqs: Array = Career.flag("requests", [])
+		if reqs.is_empty():
+			var req := PanelContainer.new()
+			req.add_theme_stylebox_override("panel", _box(CARD, 12, 10))
+			var rh := HBoxContainer.new()
+			var rl := _label("Message requests", 14, TEXT, 600)
+			rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			rh.add_child(rl)
+			rh.add_child(_pill("1", RED))
+			req.add_child(rh)
+			_view.add_child(req)
+		else:                                    # (chapter 2: now it opens)
+			var n := reqs.filter(func(r: Dictionary) -> bool: return not bool(r.get("read", false))).size()
+			var h := _row_button(func() -> void: _show("requests"), 44, CARD)
+			var rl := _label("Message requests", 14, TEXT, 600)
+			rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			h.add_child(rl)
+			if n > 0:
+				h.add_child(_mid(_pill(str(n), RED)))
 	_rule()
-	if career.posts.is_empty():
-		_view.add_child(_note("Nothing posted yet."))
+	if _shown_posts() == 0:
+		_view.add_child(_note("Nothing posted yet." if career.posts.is_empty() else "No posts."))
 	for i in range(career.posts.size() - 1, -1, -1):
-		_view.add_child(_post_card(i))
+		if not _gone(i):
+			_view.add_child(_post_card(i))
+
+
+func _gone(i: int) -> bool:
+	return bool((career.posts[i] as Dictionary).get("deleted", false))
+
+
+func _shown_posts() -> int:
+	var n := 0
+	for i in career.posts.size():
+		n += 0 if _gone(i) else 1
+	return n
+
+
+func _stats() -> String:
+	var total := 0
+	for i in career.posts.size():
+		total += 0 if _gone(i) else int(career.posts[i]["views"])
+	var n := _shown_posts()
+	return "%d post%s  ·  %s views" % [n, "" if n == 1 else "s", _num(total)]
+
+
+## Clips that aren't yours (flag "feed": [{from, clip, caption, tag, views, comments}], oldest first).
+func _others() -> Array:
+	return Career.flag("feed", [])
+
+
+func _other_card(p: Dictionary) -> Control:
+	var wrap := VBoxContainer.new()
+	wrap.add_theme_constant_override("separation", 10)
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 10)
+	top.add_child(Avatar.new(str(p["from"]).substr(0, 1).to_upper(), Color("#3a3f46"), 30))
+	top.add_child(_mid(_label(str(p["from"]), 14, TEXT, 700)))
+	wrap.add_child(top)
+	wrap.add_child(_card_body(p, str(p["from"])))
+	wrap.add_child(_rule(false))
+	return wrap
+
+
+# ---- what you can do about a post (chapter 2, flag "post_options")
+
+func _sheet_open() -> bool:
+	return _sheet != null and is_instance_valid(_sheet) and _sheet.visible
+
+
+func _close_sheet() -> void:
+	if not _sheet_open():
+		return
+	_sheet.visible = false
+	_sheet = null
+	if is_instance_valid(_sheet_from):
+		_sheet_from.grab_focus()
+
+
+func _options_sheet(i: int) -> Control:
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 0)
+	var pc := PanelContainer.new()
+	pc.add_theme_stylebox_override("panel", _box(CARD, 14, 4))
+	pc.add_child(v)
+	pc.visible = false
+	var p: Dictionary = career.posts[i]
+	if str(p["tag"]) != "" or str(p.get("tag_was", "")) != "":
+		var off := str(p["tag"]) != ""
+		v.add_child(_flat_button("Turn off location" if off else "Turn on location", func() -> void:
+			career.set_post_tag(i, not off)
+			_swap_card(i)
+			post_managed.emit(i, "tag_off" if off else "tag_on")))
+	var del := _flat_button("Delete post", Callable(), RED)
+	v.add_child(del)
+	del.pressed.connect(func() -> void:              # asked once: it can't be undone
+		if del.text == "Delete post":
+			del.text = "Delete it? This can't be undone."
+			return
+		_drop_card(i))
+	del.focus_exited.connect(func() -> void: del.text = "Delete post")
+	return pc
+
+
+## The card again, in its place: nothing else on the screen moves.
+func _swap_card(i: int) -> void:
+	var old := _view.find_child("Wrap%d" % i, false, false)
+	if old == null:
+		return
+	var at := old.get_index()
+	_sheet = null
+	_view.remove_child(old)
+	old.queue_free()
+	var new := _post_card(i)
+	_view.add_child(new)
+	_view.move_child(new, at)
+	var dots := new.find_child("Options", true, false) as Button
+	if dots:
+		dots.grab_focus()
+
+
+func _drop_card(i: int) -> void:
+	_sheet = null
+	var card := _view.find_child("Wrap%d" % i, false, false) as Control
+	career.delete_post(i)
+	post_managed.emit(i, "deleted")
+	if card == null:
+		return
+	for b in card.find_children("*", "Button", true, false):
+		(b as Button).disabled = true
+	var tw := create_tween()
+	tw.tween_property(card, "modulate:a", 0.0, 0.25)
+	tw.tween_callback(func() -> void:
+		if is_open and app == "clips" and is_instance_valid(card):
+			_show("clips"))
 
 
 func _post_card(i: int) -> Control:
-	var p: Dictionary = career.posts[i]
-	var card := VBoxContainer.new()
+	var card := _card_body(career.posts[i], _handle(), i if bool(Career.flag("post_options", false)) else -1)
 	card.name = "Post%d" % i
+	var wrap := VBoxContainer.new()
+	wrap.name = "Wrap%d" % i
+	wrap.add_theme_constant_override("separation", 12)
+	wrap.add_child(card)
+	wrap.add_child(_rule(false))
+	return wrap
+
+
+## A clip with everything under it, yours or somebody else's. options >= 0: your post of that index,
+## with its options button.
+func _card_body(p: Dictionary, who: String, options := -1) -> VBoxContainer:
+	var card := VBoxContainer.new()
 	card.add_theme_constant_override("separation", 7)
 	var clip := CareerClip.Player.new(int(str(p.get("clip", "0"))), 300)
 	card.add_child(clip)
@@ -565,8 +828,26 @@ func _post_card(i: int) -> Control:
 	cc.name = "Count"
 	row.add_child(cc)
 	card.add_child(row)
+	if options >= 0:
+		var sheet := _options_sheet(options)
+		var dots := _flat_button("•••", Callable())
+		dots.name = "Options"
+		dots.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		dots.custom_minimum_size = Vector2(46, 30)
+		dots.pressed.connect(func() -> void:
+			if sheet.visible:
+				_close_sheet()
+				return
+			_close_sheet()
+			_sheet = sheet
+			_sheet_from = dots
+			sheet.visible = true
+			(sheet.find_children("*", "Button", true, false)[0] as Button).grab_focus()
+			_see.call_deferred(sheet))
+		row.add_child(dots)
+		card.add_child(sheet)
 	if str(p["caption"]) != "":
-		card.add_child(_rich("[b]%s[/b]  %s" % [_handle(), _esc(str(p["caption"]))], 14))
+		card.add_child(_rich("[b]%s[/b]  %s" % [who, _esc(str(p["caption"]))], 14))
 	if str(p["tag"]) != "":
 		var tag := HBoxContainer.new()
 		tag.add_theme_constant_override("separation", 6)
@@ -581,24 +862,21 @@ func _post_card(i: int) -> Control:
 	for c: String in p["comments"]:
 		cv.add_child(_comment(c))
 	card.add_child(cv)
-	var wrap := VBoxContainer.new()
-	wrap.add_theme_constant_override("separation", 12)
-	wrap.add_child(card)
-	wrap.add_child(_rule(false))
-	return wrap
+	return card
 
 
 ## Views and comments change while you watch: update the cards in place (no flicker, no jump).
 func _refresh_clips() -> void:
-	var total := 0
-	for p: Dictionary in career.posts:
-		total += int(p["views"])
+	if _feed_tab:
+		return
 	var stats := _view.find_child("Stats", true, false) as Label
 	if stats == null:
 		_show("clips")
 		return
-	stats.text = "%d post%s  ·  %s views" % [career.posts.size(), "" if career.posts.size() == 1 else "s", _num(total)]
+	stats.text = _stats()
 	for i in career.posts.size():
+		if _gone(i):
+			continue
 		var card := _view.find_child("Post%d" % i, true, false)
 		if card == null:
 			_show("clips")
@@ -633,6 +911,30 @@ func _comment(c: String) -> Control:
 	var t := _rich(("[b]%s[/b]  " % who if who != "" else "") + _esc(words), 13)
 	row.add_child(t)
 	return row
+
+
+# ---- message requests: people who aren't in your phone (flag "requests": [{from, lines, read}])
+
+func _requests() -> void:
+	_title.text = "Message requests"
+	var reqs: Array = Career.flag("requests", [])
+	var first := []
+	for r: Dictionary in reqs:
+		var top := HBoxContainer.new()
+		top.add_theme_constant_override("separation", 10)
+		top.add_child(Avatar.new(str(r["from"]).substr(0, 1).to_upper(), Color("#3a3f46"), 34))
+		top.add_child(_mid(_label(str(r["from"]), 15, TEXT, 700)))
+		_view.add_child(top)
+		var k := 0
+		for l: String in r["lines"]:
+			_view.add_child(_bubble(l, false, k > 0))
+			k += 1
+		_rule()
+		if not bool(r.get("read", false)):
+			r["read"] = true                    # (the flag's own array: saved with it)
+			first.append(str(r["from"]))
+	for f: String in first:
+		request_read.emit(f)
 
 
 # ------------------------------------------------------------------ bank
@@ -719,7 +1021,10 @@ func _board() -> void:
 	var cost := bool(Career.flag("parts_at_cost", false))
 	var ink := Color("#1f2a3a")
 	var red := Color("#b8322a")
-	for row: Array in BOARD:
+	var rows := BOARD.duplicate()
+	if bool(Career.flag("board_oos", false)):
+		rows.insert(1, ["SPOKES (OUT OF STATE)", "$9"])
+	for row: Array in rows:
 		var h := HBoxContainer.new()
 		var what := _marker(str(row[0]), 24, ink)
 		what.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -743,7 +1048,7 @@ func _board() -> void:
 	var gap := Control.new()
 	gap.custom_minimum_size.y = 12
 	v.add_child(gap)
-	v.add_child(_marker("PIT FUND $0", 18, ink))
+	v.add_child(_marker("PIT FUND $%d" % int(Career.flag("pit_fund", 0)), 18, ink))
 	wb.add_child(v)
 	_view.add_child(wb)
 	_gap(4)
@@ -842,17 +1147,24 @@ func _post_pressed() -> void:
 ## A typing bubble in `thread` until the next text arrives there.
 func typing(thread: String, on: bool) -> void:
 	_typing_thread = thread if on else ""
-	if is_open and app == "messages":
+	if is_open and app == "messages" and _thread in ["", thread]:
 		_show("messages")
 
 
 func _on_message(thread: String, m: Dictionary) -> void:
 	_typing_thread = ""
-	if is_open and app == "messages":
+	if is_open and app == "messages" and _thread == thread:
 		_buzz_once(0.5)
 		_show("messages")
 		return
+	var un: Dictionary = (Career.flag("unread_threads", {}) as Dictionary).duplicate()
+	un[thread] = int(un.get(thread, 0)) + 1
+	Career.set_flag("unread_threads", un)
 	Career.set_flag("unread_messages", int(Career.flag("unread_messages", 0)) + 1)
+	if is_open and app == "messages" and _thread == "":
+		_buzz_once(0.5)
+		_show("messages")
+		return
 	banner(str(m["from"]).to_upper(), str(m["text"]), 4.5, "messages")
 
 
@@ -1050,6 +1362,56 @@ func _big_button(t: String, done: Callable, into: Container = null) -> Button:
 	b.pressed.connect(done)
 	(into if into else _view).add_child(b)
 	return b
+
+
+## A quiet button: words on nothing, lit when you're on it.
+func _flat_button(t: String, done: Callable, c := TEXT) -> Button:
+	var b := Button.new()
+	b.text = t
+	b.focus_mode = Control.FOCUS_ALL
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.custom_minimum_size = Vector2(0, 42)
+	for st in ["normal", "disabled"]:
+		b.add_theme_stylebox_override(st, _box(Color.TRANSPARENT, 10, 8))
+	for st in ["hover", "pressed"]:
+		b.add_theme_stylebox_override(st, _box(Color(1, 1, 1, 0.06), 10, 8))
+	b.add_theme_stylebox_override("focus", _box(Color(1, 1, 1, 0.08), 10, 8))
+	b.add_theme_font_override("font", _font(600))
+	b.add_theme_font_size_override("font_size", 14)
+	for st in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_disabled_color"]:
+		b.add_theme_color_override(st, c)
+	if done.is_valid():
+		b.pressed.connect(done)
+	b.focus_entered.connect(func() -> void: _see.call_deferred(b))
+	return b
+
+
+## A whole row to press, in the view; fill the box it gives back.
+func _row_button(done: Callable, high: float, c := Color.TRANSPARENT) -> HBoxContainer:
+	var b := _flat_button("", done)
+	b.custom_minimum_size.y = high
+	b.add_theme_stylebox_override("normal", _box(c, 12, 8))
+	var h := HBoxContainer.new()
+	h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 0)
+	h.offset_left = 8
+	h.offset_right = -8
+	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	h.add_theme_constant_override("separation", 12)
+	b.add_child(h)
+	_view.add_child(b)
+	return h
+
+
+## Centred up and down in its row.
+func _mid(c: Control) -> Control:
+	c.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return c
+
+
+func _see(c: Control) -> void:
+	if is_instance_valid(c) and c.is_inside_tree() and is_instance_valid(_scroll):
+		_scroll.ensure_control_visible(c)
 
 
 func _box(c: Color, r: int, pad := 0, border := Color.TRANSPARENT, bw := 0) -> StyleBoxFlat:

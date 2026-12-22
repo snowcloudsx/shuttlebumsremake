@@ -20,6 +20,19 @@
   ~100-145k triangles, scaled to the game's rider, untextured and with no brand markings
   (`assets/tues/tues.scn`, `assets/torque/torque.scn`).
 
+- **"Stark Varg Mx1"** by [Hari Yojuta](https://sketchfab.com/hariroosi30), from
+  [Sketchfab](https://sketchfab.com/3d-models/stark-varg-mx1-50bddf268cc74f198e36068cc2e3d71c),
+  licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The game's "Electric MX".
+  Changes: rigged (split into moving parts, with a working rear linkage), thinned to fewer triangles,
+  linkage and proportions fitted to the real bike's geometry and travel.
+
+- **"Bunny Furry (Commission)"** by [Colin.Greenall](https://sketchfab.com/Colin.Greenall), from
+  [Sketchfab](https://sketchfab.com/3d-models/bunny-furry-commission-88eb3d8f75c44246981edb5eee940362),
+  licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The hidden character.
+  Changes: the shirt made longer and smoother, one piece of clothing and the body under the clothes
+  removed, texture downsized to 1024 px and touched up, put on the game's own bones
+  (`assets/bunny/bunny.res`, `tools/bake_bunny.gd`).
+
 - **"Motocross Helmet (Final)"** by [Sharpsterman](https://sketchfab.com/Sharpsterman), from
   [Sketchfab](https://sketchfab.com/3d-models/motocross-helmet-final-b8487c414e6641eda2bb4c952d3772f7),
   licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

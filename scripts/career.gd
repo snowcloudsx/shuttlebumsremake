@@ -24,6 +24,9 @@ const START_MONEY := 300
 static var instance: Career = null
 ## Set by begin() before the scene reloads; main sees it and calls attach() (cleared by finish()).
 static var wanted := false
+## You've left it since the game was started with --career (play_the_story.bat): don't go back in by itself.
+static var _left := false
+static var _to_menu := false
 
 var chapter := 1
 var beat := 1
@@ -35,6 +38,7 @@ var flags := {}
 var threads := {}
 ## [{clip (replay path or ""), caption, tag (location or ""), views, comments: [text], t}]
 var posts: Array = []
+var over := false                     # you've left: what's saved stays as it was
 var clock := 0.0                      # seconds played in this career (for message times)
 ## the bank's history, oldest first: [{text, delta, day}] (the phone's Bank app)
 var ledger: Array = []
@@ -58,11 +62,24 @@ func _process(delta: float) -> void:
 ## Main menu > CAREER: onto the career map; the caller reloads the scene, then main calls attach().
 static func begin() -> void:
 	wanted = true
+	_left = false
 	CareerWorld.enter("pit")
 
 
+## Is this scene to be the story: picked on the main menu, or the game was started with --career?
+static func asked() -> bool:
+	return wanted or not _left and OS.get_cmdline_user_args().has("--career")
+
+
+## Only once after leaving: the main menu's what you left for.
+static func to_menu() -> bool:
+	var was := _to_menu
+	_to_menu = false
+	return was
+
+
 ## Called by main (once the world is built) when a career is wanted: the career, its phone, its
-## lines and its story, wired to main.career_world. Leaving to the main menu ends the visit.
+## lines and its story, wired to main.career_world. Pause > Leave story ends the visit.
 static func attach(main: Node) -> Career:
 	var c := Career.new()
 	c.name = "Career"
@@ -76,13 +93,13 @@ static func attach(main: Node) -> Career:
 	main.add_child(phone)
 	var talk := CareerDialogue.new()
 	main.add_child(talk)
-	var story := CareerStory.new(c, phone, talk)
+	var story: CareerStory = CareerStory2.new(c, phone, talk) if c.chapter > 1 else CareerStory.new(c, phone, talk)
 	main.add_child(story)
 	var world: CareerWorld = main.get("career_world")
 	if world:
 		c.world_changed.connect(func() -> void: world.apply(_for_world(c.flags)))
 		world.apply(_for_world(c.flags))
-	main.hud.main_menu_requested.connect(func() -> void: finish(main), CONNECT_ONE_SHOT)
+	main.hud.set_story(func() -> void: finish(main))
 	if CareerCheck.wanted():
 		var chk := CareerCheck.new()
 		chk.story = story
@@ -92,11 +109,16 @@ static func attach(main: Node) -> Career:
 	return c
 
 
-## Off the career map and back to the player's own world (saves first).
+## Off the career map and back to the player's own world, the main menu open (saves first).
 static func finish(main: Node) -> void:
+	if _to_menu:                          # (already on the way)
+		return
 	if instance:
 		instance.save()
+		instance.over = true
 	wanted = false
+	_left = true
+	_to_menu = true
 	CareerWorld.leave()
 	main.get_tree().paused = false
 	main.get_tree().reload_current_scene.call_deferred()
@@ -184,6 +206,26 @@ func add_message(thread: String, from: String, text: String) -> Dictionary:
 	return m
 
 
+## You've had `thread` open. Where the other end gets read receipts (flag "receipts": [thread]),
+## the last text keeps when you read it: they know.
+func read_thread(thread: String) -> void:
+	var left: Dictionary = (flags.get("unread_threads", {}) as Dictionary).duplicate()
+	left.erase(thread)
+	set_flag("unread_threads", left)
+	var n := 0
+	for k: String in left:
+		n += int(left[k])
+	set_flag("unread_messages", n)
+	var list: Array = threads.get(thread, [])
+	if thread in (flags.get("receipts", []) as Array) and not list.is_empty() and not (list[-1] as Dictionary).has("read"):
+		list[-1]["read"] = str(flags.get("time", ""))
+		list[-1]["read_pm"] = bool(flags.get("evening", false))
+
+
+func unread_in(thread: String) -> int:
+	return int((flags.get("unread_threads", {}) as Dictionary).get(thread, 0))
+
+
 func add_post(clip: String, caption: String, tag: String) -> int:
 	posts.append({"clip": clip, "caption": caption, "tag": tag, "views": 0, "comments": [], "t": clock})
 	post_changed.emit(posts.size() - 1)
@@ -198,6 +240,33 @@ func update_post(i: int, views: int, comment := "") -> void:
 	post_changed.emit(i)
 
 
+## Chapter 2: what you do about a post that's already up. It's all kept (what the tag said, what a
+## deleted post was), because other people kept it too.
+func set_post_tag(i: int, on: bool) -> void:
+	var p: Dictionary = posts[i]
+	if on:
+		p["tag"] = str(p.get("tag_was", p["tag"]))
+	elif str(p["tag"]) != "":
+		p["tag_was"] = p["tag"]
+		p["tag"] = ""
+	post_changed.emit(i)
+
+
+func delete_post(i: int) -> void:
+	posts[i]["deleted"] = true
+	post_changed.emit(i)
+
+
+## "up" (as you posted it, tag and all), "untagged" (up, never had a tag), "tag_off" or "deleted".
+func post_state(i: int) -> String:
+	var p: Dictionary = posts[i]
+	if bool(p.get("deleted", false)):
+		return "deleted"
+	if str(p["tag"]) != "":
+		return "up"
+	return "tag_off" if str(p.get("tag_was", "")) != "" else "untagged"
+
+
 # ------------------------------------------------------------------ save
 
 static func has_save() -> bool:
@@ -206,6 +275,8 @@ static func has_save() -> bool:
 
 
 func save() -> void:
+	if over:                              # (left: the story's last lines run out with no waits in them)
+		return
 	var cf := ConfigFile.new()
 	for k in ["chapter", "beat", "money", "handle", "flags", "threads", "posts", "clock", "ledger"]:
 		cf.set_value("career", k, get(k))

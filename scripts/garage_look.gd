@@ -78,7 +78,11 @@ const DEFAULT := {
 	"susp_units": 0,            # how the Garage shows them: SUSP_UNITS
 	# brakes (Garage > Bike > Brakes): 0 combined (bias = front's share, %), 1 separate; power in % of stock
 	"brake_mode": 0, "brake_bias": 45, "brake_power": 100, "brake_front": 100, "brake_rear": 100,
+	# motor (Garage > Bike > Motor; only bikes with BikeCatalog "moto"): hp, motor braking in %, and how
+	# long the gas in a turn breaks the rear loose, in hundredths of a second (0: never)
+	"motor_hp": 60, "motor_regen": 30, "motor_slide": 100,
 }
+const MOTOR_KEYS := ["motor_hp", "motor_regen", "motor_slide"]
 const BRAKE_MODES := ["Combined", "Separate"]
 const BRAKE_KEYS := ["brake_mode", "brake_bias", "brake_power", "brake_front", "brake_rear"]
 const SUSPENSION_KEYS := ["fork_spring", "fork_comp", "fork_reb", "fork_bottom",
@@ -200,6 +204,55 @@ static func set_bike(look: Dictionary, i: int) -> void:
 	i = clampi(i, 0, BikeCatalog.count() - 1)
 	look["bike_model"] = i
 	look["bike"] = BikeCatalog.id_of(i)
+
+
+## The bike a look puts you on here (BikeCatalog position). The story is a bicycle's, and so are the
+## tutorial's lessons (pedalling, manuals, crankflips): a bike with "story": false stays at home and you ride the downhill bike. The look itself isn't touched, so
+## your own bike is back when you leave.
+static func bike_for(look: Dictionary) -> int:
+	var i := BikeCatalog.index_for_look(look)
+	if not anywhere and (Terrain.career_map != "" or Projects.on_tutorial()) and not bool(BikeCatalog.at(i).get("story", true)):
+		return BikeCatalog.index_of("v10", 0)
+	return i
+
+## Settings > Misc > Bike picked a bike that stays at home in the story and the lessons: it's ridden there
+## too, till the game's closed or home_bike() puts you back.
+static var anywhere := false
+
+
+## Settings > Misc > Bike: change bikes on the spot, wherever you are and however fast you're going.
+static func swap_bike(bike: Node, i: int) -> void:
+	var look := get_look()
+	set_bike(look, i)
+	anywhere = not bool(BikeCatalog.at(i).get("story", true))
+	save()
+	var b := bike as Bike
+	var was := _stands(b)
+	apply_bike(b, look)
+	# each sits at its own height: left at the last one's (or deep in the last one's travel, landing),
+	# the new springs threw it in the air
+	if b.grounded[0] and b.grounded[1]:
+		var mid: Vector3 = (b.contact_position[0] + b.contact_position[1]) * 0.5
+		b.global_position += b.avg_normal * (_stands(b) - (b.global_position - mid).dot(b.avg_normal))
+		b.reset_physics_interpolation()
+	elif b.grounded[0] or b.grounded[1]:
+		b.global_position += b.avg_normal * (_stands(b) - was)
+		b.reset_physics_interpolation()
+
+
+## How high a bike's middle is over the ground, standing on its wheels with you on it.
+static func _stands(b: Bike) -> float:
+	return b.wheel_r + b.susp_down - (b.susp_sag(0) + b.susp_sag(1)) * 0.5
+
+
+## The story's repair stand, its parts and your pack are for the bike the story's about: back on it.
+static func home_bike(bike: Node) -> void:
+	if Terrain.career_map != "" and not (bike.moto as Dictionary).is_empty():
+		anywhere = false
+		apply_bike(bike, get_look())
+		if bike.damage:
+			bike.damage.refit()
+
 
 ## Artwork sent to other riders: WebP, small enough for one multiplayer message.
 const ART_NET_MAX := 60000          # base64 characters (the server takes 64 KB frames)
@@ -514,13 +567,15 @@ static func apply_rider_to(look: Dictionary, mat: Callable, with_art: bool, othe
 
 static func apply_bike(bike: Node, look: Dictionary) -> void:
 	if bike and bike.has_method("set_model"):
-		bike.set_model(BikeCatalog.index_for_look(look))
+		bike.set_model(bike_for(look))
 	if bike and bike.has_method("apply_paint"):
 		bike.apply_paint(look)
 	if bike and bike.has_method("apply_suspension"):
 		bike.apply_suspension(look)
 	if bike and bike.has_method("apply_brakes"):
 		bike.apply_brakes(look)
+	if bike and bike.has_method("apply_motor"):
+		bike.apply_motor(look)
 
 
 static func apply_all(bike: Node) -> void:

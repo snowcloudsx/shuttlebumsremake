@@ -103,11 +103,16 @@ func _add(n: String, mi: MeshInstance3D, m: Material) -> void:
 	add_child(mi)
 
 
+var droop := 0.0                   # one end of the bars turned down (rad, + the right one: Bike.droop_bars)
+
 ## turned: with a barspin's turn in it (where the grip really is); without, where it rests (what
 ## the body keeps its distance from).
 func _grip(side: float, turned := false) -> Vector3:
 	var pivot: Vector3 = rig["steer_pivot"]
 	var g: Vector3 = rig["grip"] + Vector3(float(rig["grip_half"]) * side, 0, 0)
+	if droop != 0.0 and signf(droop) == side:          # (career: that end of the bars is bent, or gone)
+		var c := Vector3(Bike.DROOP_X * side, g.y, g.z)
+		g = c + (Basis(Vector3.BACK, -droop) * (g - c) if absf(droop) < 0.6 else Vector3(0.05 * side, 0, 0))
 	return frame_xf * (pivot + _bar_turn(turned) * (g - pivot))
 
 
@@ -117,6 +122,9 @@ func _bar_turn(turned: bool) -> Basis:
 
 
 func _pedal(side: float) -> Vector3:
+	if rig.has("pegs"):                  # (a motorbike: both feet side by side, and they stay there)
+		var peg: Vector3 = rig["pegs"]
+		return frame_xf * Vector3(peg.x * side, peg.y, peg.z)
 	var a := crank + (0.0 if side > 0.0 else PI)
 	var p := (rig["bb"] as Vector3) + Vector3(0.13 * side, 0, 0) + Vector3(0, -sin(a), cos(a)) * float(rig["crank"])
 	if not trick.is_empty() and float(trick["frame"]) != 0.0:
@@ -153,7 +161,7 @@ func rest_pelvis() -> Vector3:
 	# standing "attack position": hips over / behind the bottom bracket, knees and elbows bent
 	# hips back and torso fairly upright: the head sits ~0.3 m behind the grips (day2video1, the
 	# bars sit across the bottom of the helmet-cam frame)
-	var pel := Vector3(0, 0.70, 0.40)
+	var pel: Vector3 = rig.get("stand", Vector3(0, 0.70, 0.40))
 	pel += Vector3(0, -0.08 * crouch, 0.02 * crouch)        # a squat (knees and hips) down over the pedals, not back onto the tyre
 	pel += Vector3(hip_shift, 0.035 * air_extension, -0.045 * air_extension)
 	pel.z += 0.17 * lean_fb if lean_fb > 0.0 else 0.12 * lean_fb
@@ -170,7 +178,7 @@ func upper_basis() -> Basis:
 
 
 func _torso_dir(cb: Basis) -> Vector3:
-	var alpha := deg_to_rad(38.0 + 5.0 * crouch - 12.0 * lean_fb - 8.0 * air_extension - 10.0 * seat)
+	var alpha := deg_to_rad(38.0 + float(rig.get("stand_lean", 0.0)) + 5.0 * crouch - 12.0 * lean_fb - 8.0 * air_extension - 10.0 * seat)
 	if not trick.is_empty():
 		alpha = lerpf(alpha, float(trick["alpha"]), _trick_w())
 	return cb * Vector3(0, cos(alpha), -sin(alpha))
@@ -193,6 +201,13 @@ func clear_bike(pel: Vector3, cb: Basis) -> Vector3:
 	var floor_y := -INF
 	if pel.z > -0.30 and pel.z < saddle_tip:
 		floor_y = (rig["saddle"] as Vector3).y + SEAT_CLEAR - (0.04 if pel.z < 0.05 else 0.0)   # saddle / top tube
+	if rig.has("seat_line"):             # (a motorbike's seat runs on into the mudguard: nothing to drop behind)
+		var line: Array = rig["seat_line"]
+		floor_y = -INF
+		pel.z = minf(pel.z, 0.64)                # (the seat's back end)
+		for i in line.size() - 1:
+			if pel.z >= line[i].x and pel.z <= line[i + 1].x:
+				floor_y = lerpf(line[i].y, line[i + 1].y, inverse_lerp(float(line[i].x), float(line[i + 1].x), pel.z)) + SEAT_CLEAR
 	var tyre_r: float = rig["r"]
 	var dz := pel.z - (rig["hub_rear"] as Vector3).z                          # rear tyre
 	if absf(dz) < tyre_r + SEAT_CLEAR:
@@ -266,6 +281,9 @@ func update_pose() -> void:
 			Quaternion.from_euler(Vector3(0.0, float(trick["yaw"]), float(trick["roll"]))), minf(tw, 1.0)))
 		pel = pel.lerp(trick["pel"], tw)
 	pel = clear_bike(reach_pelvis(pel, cb), cb)
+	if rig.has("seat_line"):
+		for i in 2:                       # (lifted onto the seat, the arms may not reach any more: slide up it)
+			pel = clear_bike(reach_pelvis(pel, cb), cb)
 	if tw <= 0.0:
 		pel = _head_over_bars(pel, cb)
 	var tdir := _torso_dir(cb)

@@ -318,17 +318,23 @@ func _send_changes() -> void:
 			vals[k * 2] = terrain.heights[idx[k]]
 			vals[k * 2 + 1] = terrain.dirt[idx[k]]
 		_send_blob("cells", [idx, vals])
-	var now := _shared(terrain.editor_data)
+	# (compared where they are and only what changed copied: this runs 8 times a second)
+	var data := terrain.editor_data
 	var upd := {}
 	var del := []
-	for k: Variant in now:
-		if not _sent_data.has(k) or _sent_data[k] != now[k]:
-			upd[k] = now[k]
-	for k: Variant in _sent_data:
-		if not now.has(k):
+	for k: Variant in data:
+		if str(k) in PERSONAL:
+			continue
+		var v: Variant = data[k]
+		if not _sent_data.has(k) or _sent_data[k] != v:
+			var copy: Variant = v.duplicate(true) if v is Array or v is Dictionary else v
+			upd[k] = copy
+			_sent_data[k] = copy
+	for k: Variant in _sent_data.keys():
+		if not data.has(k):
 			del.append(k)
+			_sent_data.erase(k)
 	if not upd.is_empty() or not del.is_empty():
-		_sent_data = now
 		_send_blob("data", {"set": upd, "del": del})
 
 

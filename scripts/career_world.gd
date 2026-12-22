@@ -30,6 +30,18 @@ var _slump_t := -1.0               # s until the lip's ground gives (once the bi
 var _slump_lat := 0.0
 var _pending := {}                 # the jump the bike is in the air over
 var _cleared: Array = []
+const SETTLED := 0.18              # s with a wheel down: that's a landing, not a brush of the ground
+var _left_s := -INF                # m along the line (and across it) where the wheels were last down
+var _left_lat := 0.0
+var _touch_s := -INF               # the furthest it touched down on this flight, and whether it came in square
+var _touch_clean := false
+var _air_t := 0.0                  # s off the ground on this flight
+var _down_t := 0.0                 # s back on it
+var _s_was := INF
+var _judged := ""                  # the last jump that's been counted or missed
+var _line_done := false            # said once a run
+var _run_on := ""                  # the line this run's on
+var _off_t := 0.0                  # s off either line
 var _gave := false                 # the wet lip gave way under this jump
 var _spin_was := 0.0
 var _at_top := true
@@ -40,11 +52,13 @@ var route: CareerRoute
 var town: Node3D
 var shop: Node3D
 var people: Node3D
+var cast: Node3D                   # CareerCast: chapter 2's people
 var dig: CareerDig
 var clip: CareerClip
 var _film_t := 0.0                 # s he keeps filming after the line's cleared
 var _hush := -1.0                  # s into the brook gap's silence
 var _bus_db := 0.0
+var _hush_for := 1.0
 var _brush: Node3D                 # what lies across the way to Unit Nine until Evan points it out
 var _story: Node                   # CareerStory, for what it's waiting for (the way marker)
 var _phone: Node
@@ -55,8 +69,10 @@ var _moving := false               # that fade hasn't put you where you'll be ye
 var hopped := ""                   # the long bit of this way that's been skipped ("home", "woods", "rim")
 var _beat_was := 0
 var home: Node3D
+var parts: Node3D                  # buying parts at Evan's (career_parts_shop.gd)
 var _when := []                    # [day, evening] shown now
 var _when_dirty := false
+var _card_day := ""                # the last day the black between times of day has named
 var _fade: ColorRect
 var _clock: Label
 
@@ -92,6 +108,11 @@ func _ready() -> void:
 	shop = _part("res://scripts/career_shop.gd")
 	home = _part("res://scripts/career_home.gd")
 	people = _part("res://scripts/career_people.gd")
+	_part("res://scripts/career_strangers.gd")
+	cast = _part("res://scripts/career_cast.gd")
+	parts = _part("res://scripts/career_parts_shop.gd")
+	_part("res://scripts/career_pack.gd")          # what's in your pack, and fixing the bike with it out there
+	_part("res://scripts/career_shrine.gd")        # (out where nobody goes)
 	dig = CareerDig.new(self)
 	add_child(dig)
 	clip = CareerClip.new(self)
@@ -107,9 +128,7 @@ func _ready() -> void:
 	_tick = _player(_click(0.035, 2600.0, 0.35), -9.0)
 	_thud = _player(_squelch(), -2.0)
 	bike.landed.connect(_on_landed)
-	bike.crashed.connect(func(_r: String) -> void:
-		if not _pending.is_empty():
-			_fail("crash"))
+	bike.crashed.connect(func(_r: String) -> void: _came_off())
 	var j := CareerPit.jump("pit_stepdown")
 	for r in range(-3, 2):
 		for c in range(-4, 5):
@@ -117,6 +136,7 @@ func _ready() -> void:
 			_lip_cells[idx] = terrain.heights[idx]
 	_show_ground()
 	_show_rope()
+	_damage_on.call_deferred()
 
 
 func _part(path: String) -> Node3D:
@@ -132,6 +152,8 @@ func _part(path: String) -> Node3D:
 func _waits(what: String) -> bool:
 	if _story == null:
 		return false
+	if what == "line_cleared" and _story.get("line_next") != "":      # (he's still talking, but it counts)
+		return true
 	var w: Array = _story.get("waiting_for")
 	return not w.is_empty() and str(w[0]) == what
 
@@ -229,7 +251,7 @@ func _fade_to(clock: String, secs: float) -> void:
 
 ## Slash and cane dragged across the start of the way to Unit Nine (gone once Evan's pointed at it).
 func _show_brush() -> void:
-	var want: bool = Career.running() and Career.instance.beat < 5
+	var want: bool = Career.running() and Career.instance.chapter == 1 and Career.instance.beat < 5
 	if want == (_brush != null):
 		return
 	if not want:
@@ -277,11 +299,20 @@ func _brook_air(delta: float) -> void:
 	if _hush < 0.0:
 		return
 	_hush += delta
-	var k := smoothstep(0.0, 0.10, _hush) * (1.0 - smoothstep(1.0, 1.25, _hush))
+	var k := smoothstep(0.0, 0.10, _hush) * (1.0 - smoothstep(_hush_for, _hush_for + 0.25, _hush))
 	AudioServer.set_bus_volume_db(0, _bus_db - 46.0 * k)
-	if _hush > 1.3 and not over:
+	if _hush > _hush_for + 0.3 and not over:
 		AudioServer.set_bus_volume_db(0, _bus_db)
 		_hush = -1.0
+		_hush_for = 1.0
+
+
+## The same drop, when the story asks for it (it may already be on: you were over the brook).
+func hush(secs: float) -> void:
+	if _hush < 0.0:
+		_hush = 0.0
+		_bus_db = AudioServer.get_bus_volume_db(0)
+	_hush_for = _hush + secs
 
 
 func _exit_tree() -> void:
@@ -322,7 +353,7 @@ static func typing() -> bool:
 
 ## The phone or a choice is up: the pointer is theirs.
 func panel_open() -> bool:
-	return (_phone != null and bool(_phone.get("is_open"))) or (_talk != null and (_talk.get("_choices") as Node).get_child_count() > 0)
+	return parts != null and bool(parts.get("is_open")) or shop != null and shop.repair != null and shop.repair.bench != null and shop.repair.bench.is_open or (_phone != null and bool(_phone.get("is_open"))) or (_talk != null and (_talk.get("_choices") as Node).get_child_count() > 0)
 
 
 # ------------------------------------------------------------------ time of day, and where a day starts
@@ -332,6 +363,8 @@ const SKIES := {"dusk": [17.72, 0.42], "morning": [7.05, 0.62], "day": [15.2, 0.
 
 
 func _sky_now() -> Array:
+	if Career.running() and Career.instance.chapter > 1:      # (chapter 2 gives its hour: 0..24)
+		return [clampf(float(Career.flag("hour", 10.0)), 6.4, 17.72), 0.42 if bool(Career.flag("evening", false)) else (0.6 if CareerSeason.rained() else 0.34)]
 	if bool(Career.flag("evening", true)) or not Career.running():
 		return SKIES["dusk"]
 	return SKIES["day"] if str(Career.flag("time", "")).begins_with("4") else SKIES["morning"]
@@ -339,8 +372,8 @@ func _sky_now() -> Array:
 
 func _show_sky() -> void:
 	var k := _sky_now()
-	main.weather.train_wx = {"w_time": k[0], "w_speed": 0.0, "w_clouds": k[1], "w_rain": 0.0, "w_snow": 0.0, "w_fog": 0.06,
-		"w_wind": 0.25, "w_sky": 0, "w_sky_amt": 0.6, "w_lightning": false, "w_ground": 2}
+	main.weather.train_wx = CareerSeason.sky({"w_time": k[0], "w_speed": 0.0, "w_clouds": k[1], "w_rain": 0.0, "w_snow": 0.0, "w_fog": 0.06,
+		"w_wind": 0.25, "w_sky": 0, "w_sky_amt": 0.6, "w_lightning": false, "w_ground": 2})
 	main.weather.apply(main.hud.settings)
 
 
@@ -394,6 +427,9 @@ func _day_start() -> String:
 	var c := Career.instance
 	if c == null:
 		return "home"
+	if c.chapter > 1:                              # (chapter 2 says where its days start)
+		var at := str(Career.flag("start_at", "home"))
+		return at if at != "" else "home"
 	var step := str(Career.flag("step", ""))
 	match c.beat:
 		1: return "mill"
@@ -448,10 +484,13 @@ func _new_time() -> void:
 	var tw := create_tween()
 	tw.tween_property(_fade, "modulate:a", 1.0, 0.7)
 	await tw.finished
-	_clock.text = str(Career.flag("time", ""))
+	var day := str(Career.flag("day", ""))
+	var turned := Career.instance.chapter > 1 and day != "" and day != _card_day
+	_card_day = day
+	_clock.text = (day + "\n" if turned else "") + str(Career.flag("time", ""))
 	_show_sky()
 	_put_at(_day_start())
-	await get_tree().create_timer(1.5).timeout
+	await get_tree().create_timer(2.4 if turned else 1.5).timeout
 	_clock.text = ""
 	_busy = false
 	foot.locked = false
@@ -494,7 +533,7 @@ func _watch_hops(p: Vector3) -> void:
 	if Career.running() and Career.instance.beat != _beat_was:
 		_beat_was = Career.instance.beat
 		hopped = ""
-	if not Career.running() or hopped != "" or (_talk and (_talk.get("_box") as Control).visible):
+	if not Career.running() or Career.instance.chapter > 1 or hopped != "" or (_talk and (_talk.get("_box") as Control).visible):
 		return
 	var leg := waits_what()
 	match Career.instance.beat:
@@ -529,8 +568,12 @@ func _find_goal() -> void:
 					g = "point"
 					route.point = (home as CareerHome).way_to(str(w[1].get("thing", "")), where())
 				"line_cleared": g = "unit9" if str(w[1].get("id", "")) == "unit9" else "pit"
+				"hit_can": g = "pit"
+		if _story.get("goal_at") != null:            # (chapter 2 can point anywhere)
+			g = "point"
+			route.point = _story.get("goal_at")
 	var p := where()
-	if g == "pit" and CareerPit._outside(p.x, p.z) <= 0.0 and str((_story.get("waiting_for") as Array)[0]) == "line_cleared":
+	if g == "pit" and CareerPit._outside(p.x, p.z) <= 0.0 and str((_story.get("waiting_for") as Array)[0]) in ["line_cleared", "hit_can"]:
 		g = ""                       # (you're in it: ride)
 	if g == "unit9" and _line == "unit9":
 		g = ""
@@ -562,7 +605,7 @@ func _look_round() -> void:
 		for id: String in CareerMap.PLACES:
 			var pl: Array = CareerMap.PLACES[id]
 			if id == "shop" and shop != null:
-				at = "shop" if c.place == "shop" else at       # (its own door says so)
+				at = "shop" if c.place == "shop" and shop.inside(p) else at       # (its own door says so; not if you were put somewhere else)
 				continue
 			var d := Vector2(p.x - float(pl[0]), p.z - float(pl[1])).length()
 			if d < float(pl[2]) * (1.5 if c.place == id else 1.0):
@@ -578,7 +621,7 @@ func _look_round() -> void:
 		back = CareerPit.home()
 	elif _on_unit9(p):
 		back = CareerUnit9.home()
-	elif absf(p.x - CareerUnit9.X) > 40.0 and CareerLand.road_off(p.x, p.z) < 1.5 and bike.speed > 1.5 and bike.global_basis.y.y > 0.8:
+	elif absf(p.x - CareerUnit9.X) > 40.0 and (CareerLand.road_off(p.x, p.z) < 1.5 or CareerLand.old_off(p.x, p.z) < 1.5) and bike.speed > 1.5 and bike.global_basis.y.y > 0.8:
 		back = {"point": Vector3(p.x, 0, p.z), "heading": CareerFoot._flat(-bike.global_basis.z), "name": "Arden Falls"}
 	if back != null:
 		terrain.editor_data["home"] = back
@@ -602,6 +645,32 @@ func apply(to: Dictionary) -> void:
 		_show_ground()
 	if state["rope"] != was["rope"]:
 		_show_rope()
+	_damage_on()
+
+
+## Chapter 2 on (the story's flag `damage`, or `--damage`): what you do to the bike stays done.
+func _damage_on() -> void:
+	var on := bool(Career.flag("damage", false)) or OS.get_cmdline_user_args().has("--damage")
+	if on == (bike.damage != null):
+		return
+	if not on:
+		bike.damage.queue_free()
+		return
+	var c := Career.instance
+	var parts: Dictionary = {}
+	var hurt: Dictionary = {}
+	if c:                                      # (the same dictionaries: saved with the story)
+		if not c.flags.has("bike"):
+			c.flags["bike"] = parts
+		if not c.flags.has("hurt"):
+			c.flags["hurt"] = hurt
+		parts = c.flags["bike"]
+		hurt = c.flags["hurt"]
+	bike.add_child(BikeDamage.create(bike, parts, hurt))
+	if BikeDamageCheck.wanted():
+		var chk := BikeDamageCheck.new()
+		chk.world = self
+		add_child(chk)
 
 
 func _show_ground() -> void:
@@ -660,19 +729,22 @@ func _physics_process(delta: float) -> void:
 	var on := "unit9" if _on_unit9(p) else ("pit_line" if CareerPit._outside(p.x, p.z) <= 0.0 else "")
 	if on != _line:
 		_line = on
-		_pending = {}
-		_cleared = []
+		if on != "" and on != _run_on:       # (a wheel over the edge and back is still the same run)
+			_run_on = on
+			_new_run()
 		_at_top = true
+	_off_t = _off_t + delta if on == "" else 0.0
+	if _off_t > 4.0 and _run_on != "":
+		_run_on = ""
+		_new_run()
 	if on == "unit9":
 		if CareerUnit9.s_of(p) < CareerUnit9.PAD:
-			_pending = {}
-			_cleared = []
+			_new_run()
 		_watch_jumps(CareerUnit9.s_of(p), CareerUnit9.X - p.x)
 	elif on == "pit_line":
 		var s := CareerPit.s_of(p)
 		if s < CareerPit.PAD:
-			_pending = {}
-			_cleared = []
+			_new_run()
 			if not _at_top:
 				_back_at_top()
 		_at_top = s < CareerPit.PAD
@@ -691,40 +763,110 @@ func _physics_process(delta: float) -> void:
 	_ride_wheel(delta)
 
 
+## One flight at a time, from where the wheels left to where they stay down. A tyre that brushes the
+## ground on the way doesn't end it, and going far isn't a miss: staying on it is what counts.
 func _watch_jumps(s: float, lat: float) -> void:
-	var air: bool = not bike.grounded[0] and not bike.grounded[1]
-	if _pending.is_empty():
-		if air and bike.since_ground > 0.12 and absf(lat) < 4.0 and not bike.is_crashed:
+	if bike.is_crashed:
+		return
+	var up: bool = not bike.grounded[0] and not bike.grounded[1]
+	if up:
+		if _pending.is_empty():
 			for j: Dictionary in _jumps():
-				if s > float(j["lip"]) and s < float(j["knuckle"]):
+				if s > float(j["lip"]) and _left_s > float(j["lip"]) - 9.0 and _left_s < _last_takeoff(j) and absf(_left_lat) < 4.0:
 					_pending = j
-	elif not air and not bike.is_crashed:
-		var j := _pending
-		if s < float(j["knuckle"]) - 0.6:
-			_fail("short")
-		elif s > float(j["end"]) + 2.5:
-			_fail("long")
-		else:
-			_pending = {}
-			_raise("jump_landed", {"id": j["id"], "clean": bike.last_landing_clean and not _gave})
-			if _gave:
-				_cleared = []              # (the lip gave way: that's not the line ridden)
-			else:
-				_cleared.append(j["id"])
-			_gave = false
-			if _cleared.size() == _line_jumps():
-				_film_t = 2.2
-				_raise("line_cleared", {"id": _line})
-				if _line == "unit9" and people:
-					(people as CareerPeople).scream()
+					_touch_s = -INF
+		_down_t = 0.0
+		_air_t += get_physics_process_delta_time()
+	else:
+		_left_s = s
+		_left_lat = lat
+		if not _pending.is_empty():
+			if _down_t <= 0.0:
+				_touch_s = maxf(_touch_s, s)
+				_touch_clean = bike.last_landing_clean
+			_down_t += get_physics_process_delta_time()
+			if _down_t >= SETTLED or s > float(_pending["end"]) + 14.0:
+				_down()
+		if _pending.is_empty():
+			_air_t = 0.0
+	# over one with the wheels on the ground (or a hop too small to be a jump)
+	if _pending.is_empty():
+		for j: Dictionary in _jumps():
+			if _s_was <= float(j["end"]) and s > float(j["end"]) and s - _s_was < 3.0 and _judged != str(j["id"]):
+				_missed(str(j["id"]), "rolled")
+	_s_was = s
 
 
-func _fail(why: String) -> void:
-	var id: String = _pending["id"]
+## The furthest along a jump the wheels can still leave the ground for it to be that jump.
+static func _last_takeoff(j: Dictionary) -> float:
+	var lip := float(j["lip"])
+	return maxf(lip + 1.4, lerpf(lip, float(j["knuckle"]), 0.5) if j["table"] else 0.0)
+
+
+## Down, and still on it.
+func _down() -> void:
+	var j := _pending
+	var id := str(j["id"])
+	var lip := float(j["lip"])
+	var knuckle := float(j["knuckle"])
+	var enough := lerpf(lip, knuckle, 0.5) if j["table"] else knuckle - 1.5      # (over a table's middle; across a gap)
+	_pending = {}
+	if _touch_s < enough:
+		_missed(id, "short")
+		return
+	if _air_t < 0.15:
+		_missed(id, "rolled")
+		return
+	_judged = id
+	_raise("jump_landed", {"id": id, "clean": _touch_clean and not _gave})
+	if _gave:
+		_cleared = []              # (the lip gave way: that's not the line ridden)
+	elif not _cleared.has(id):
+		_cleared.append(id)
+	_gave = false
+	if _line_done or not _whole_line():
+		return
+	_line_done = true
+	_film_t = 2.2
+	_raise("line_cleared", {"id": _line})
+	if _line == "unit9" and people:
+		(people as CareerPeople).scream()
+
+
+func _whole_line() -> bool:
+	var all := _jumps()
+	for k in _line_jumps():
+		if not _cleared.has(str(all[k]["id"])):
+			return false
+	return true
+
+
+## A jump that didn't count. The ones you've landed still do: go back up to it, or start again.
+func _missed(id: String, why: String) -> void:
+	_judged = id
+	_gave = false
+	_cleared.erase(id)
+	_raise("jump_failed", {"id": id, "why": why})
+
+
+## A new run: from the top, onto the other line, or after coming off.
+func _new_run() -> void:
 	_pending = {}
 	_cleared = []
 	_gave = false
-	_raise("jump_failed", {"id": id, "why": why})
+	_judged = ""
+	_line_done = false
+	_air_t = 0.0
+	_down_t = 0.0
+	_left_s = -INF
+	_s_was = INF
+
+
+func _came_off() -> void:
+	var id := str(_pending.get("id", ""))
+	_new_run()
+	if id != "":
+		_raise("jump_failed", {"id": id, "why": "crash"})
 
 
 ## The step-down's lip while it's wet: it holds the front wheel and gives under the back one.
@@ -829,7 +971,7 @@ func _show_wet() -> void:
 	if _wet:
 		_wet.queue_free()
 		_wet = null
-	if not (state["lip"] in ["wet", "rutted", "rebuilt"]):
+	if not (state["lip"] in ["wet", "rutted", "rebuilt"]) or CareerSeason.lip_dry() and state["lip"] == "rutted":
 		return
 	var j := CareerPit.jump("pit_stepdown")
 	var from := float(j["foot"]) - 0.6

@@ -7,7 +7,7 @@ class_name Projects
 const INDEX := "user://projects/index.cfg"
 const DIR := "user://projects/%s"
 const TEMPLATES := {"": "Generated", "flat": "Flat", "hillside": "Hillside", "virgin": "Virgin Ridges",
-	"tutorial": "Tutorial course"}
+	"tutorial": "Tutorial course", "grass": "Flat Grass"}
 
 
 static func _key(style: int) -> String:
@@ -182,6 +182,48 @@ static func leave_virgin() -> void:
 static func on_virgin() -> bool:
 	return Terrain.saved_style() == Terrain.Style.BADLANDS \
 		and str(active(Terrain.Style.BADLANDS).get("template", "")) == Terrain.VIRGIN_TEMPLATE
+
+
+## Main menu > Maps > Flat Grass: the Green Hills world's Flat Grass project (made the first time; the
+## last one built on, if there are copies), opened. Reload the scene afterwards.
+static func open_flat_grass() -> void:
+	leave_tutorial()
+	Terrain.switch_style(Terrain.Style.GREEN_HILLS)
+	for p: Dictionary in list(Terrain.Style.GREEN_HILLS):
+		if str(p.get("template", "")) == Terrain.GRASS_TEMPLATE:
+			open(p.id)
+			return
+	create("Flat Grass", Terrain.GRASS_TEMPLATE)
+
+
+## On Flat Grass: back to the Green Hills world's own map (its most recent other project).
+static func leave_flat_grass() -> void:
+	for p: Dictionary in list(Terrain.Style.GREEN_HILLS):
+		if not str(p.get("template", "")) in [Terrain.GRASS_TEMPLATE, Terrain.TUTORIAL_TEMPLATE]:
+			open(p.id)
+			return
+	create("My Green Hills", "")
+
+
+static func on_flat_grass() -> bool:
+	return Terrain.saved_style() == Terrain.Style.GREEN_HILLS \
+		and str(active(Terrain.Style.GREEN_HILLS).get("template", "")) == Terrain.GRASS_TEMPLATE
+
+
+## Picked one of the four worlds (menu > Maps, the house's map board): that world's own map, not a
+## map with its own row that lives on it. Reload the scene afterwards.
+static func open_world(style: int) -> void:
+	leave_tutorial()
+	Terrain.switch_style(style)
+	if on_virgin():
+		leave_virgin()
+	elif on_flat_grass():
+		leave_flat_grass()
+
+
+## The world you're on, or -1 on a map with its own row (Virgin Ridges, Flat Grass, the tutorial).
+static func world_here() -> int:
+	return -1 if on_virgin() or on_flat_grass() or on_tutorial() else Terrain.saved_style()
 
 
 ## The tutorial: the Green Hills world's Tutorial course project (made the first time), opened,

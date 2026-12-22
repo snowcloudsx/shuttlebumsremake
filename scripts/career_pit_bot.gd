@@ -13,6 +13,7 @@ var _rides := 3
 var _shots := {}
 var _lip := "dry"
 var _push := 0.0
+var _lat := 0.0
 var _passed := {}
 var _crash_t := 0.0
 
@@ -28,6 +29,8 @@ func _ready() -> void:
 		_lip = a[a.find("--lip") + 1]
 	if a.has("--push"):
 		_push = float(a[a.find("--push") + 1])
+	if a.has("--lat"):
+		_lat = float(a[a.find("--lat") + 1])
 	if a.has("--rides"):
 		_rides = int(a[a.find("--rides") + 1])
 	if a.has("--beta"):                    # Body movement (beta) on
@@ -57,6 +60,7 @@ func _start() -> void:
 	_passed = {}
 	main.terrain.editor_data["home"] = _l.home()
 	main.reset_bike()
+	main.bike.global_position.x += _lat          # `--lat m`: that far off the middle
 	main.career_world.apply({"lip": _lip, "wheel": 0.0, "rope": false})
 	main.bike.linear_velocity = -main.bike.global_basis.z * (1.6 + _push)
 

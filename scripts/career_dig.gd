@@ -442,7 +442,7 @@ func _physics_process(_dt: float) -> void:
 				_thump.global_position = _spot
 				_thump.volume_db = -14.0
 				_thump.play()
-				if rolls == 2:                         # "as the third roll holds, Evan comes down the trail"
+				if rolls == 2 and Career.instance and Career.instance.chapter == 1:      # "as the third roll holds, Evan comes down the trail"
 					Career.set_flag("evan_at", "pit")
 				if rolls >= 3:
 					world._raise("dig_done", {})
@@ -489,6 +489,9 @@ func take_shovel(from: Transform3D) -> void:
 
 func _hands(dt: float, carry: bool) -> void:
 	var w := world.foot.walker
+	if world.foot.hands_taken:              # at the repair stand: both hands on that
+		_shovel.visible = false
+		return
 	_shovel.visible = carry and _anim != "squeeze"
 	w.stoop = 1.0 if _anim in ["dig", "pack"] else 0.0
 	if bool(Career.flag("has_shovel", false)) and not world.foot.active and world.bike.rider.visible:

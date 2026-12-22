@@ -22,6 +22,9 @@ const CLIMB := [[0.3, -105.0, 0.0], [0.0, -109.0, 0.0], [-2.6, -114.4, 0.03], [-
 ## m to the nearest road or path's edge, up to REACH (1e6 past it), for what grows and what's laid down.
 static var _road_off := PackedFloat32Array()
 static var _off_paved := PackedFloat32Array()
+## m to the old way's edge (chapter 2's trail; 1e6 all over in mud season, when it isn't there).
+static var _old_off := PackedFloat32Array()
+static var _log := PackedVector3Array()
 
 
 # ------------------------------------------------------------------ the ground
@@ -42,6 +45,11 @@ static func carve(h: PackedFloat32Array, d: PackedFloat32Array, water: float) ->
 	_cut(h, d, CareerMap.line(rim()), floor_y, 1.6, 0.45, true)       # (a bench you can ride, not a ledge)
 	_cut(h, d, CareerMap.line(CLIMB), floor_y, 1.6, 0.45, true)
 	_seep(h, floor_y)
+	_old_off.resize(N * N)
+	_old_off.fill(1e6)
+	if CareerSeason.dry():
+		_old_way(h, d, floor_y)
+		_car_pads(h, d)
 	return floor_y
 
 
@@ -137,6 +145,113 @@ static func _brook(h: PackedFloat32Array, floor_y: float) -> void:
 				_road_off[idx] = minf(_road_off[idx], off - 0.6)       # (nothing grows in it)
 
 
+## The old way in (CareerMap.OLD_WAY), ten years grown over: a narrow bench under the leaves, two small
+## berms that still hold, earth built up under the log ride. Where it meets the woods road and the
+## rim path, theirs stays as it is.
+static func _old_way(h: PackedFloat32Array, d: PackedFloat32Array, floor_y: float) -> void:
+	const HALF_W := 1.3                # (level that far each side of the line: 0.8 slid you off it, climbing)
+	const WIDE := 8
+	var pts := CareerMap.line(CareerMap.OLD_WAY)
+	var s := PackedFloat32Array([0.0])
+	for k in range(1, pts.size()):
+		s.append(s[k - 1] + Vector2(pts[k].x - pts[k - 1].x, pts[k].z - pts[k - 1].z).length())
+	var near := {}                     # cell -> [distance, point]
+	for k in pts.size():
+		var ci := roundi(pts[k].x + HALF)
+		var cj := roundi(pts[k].z + HALF)
+		for j in range(cj - WIDE, cj + WIDE + 1):
+			for i in range(ci - WIDE, ci + WIDE + 1):
+				var q := Vector2(float(i) - HALF - pts[k].x, float(j) - HALF - pts[k].z).length_squared()
+				var idx := j * N + i
+				if not near.has(idx) or q < near[idx][0]:
+					near[idx] = [q, k]
+	for idx: int in near:
+		var k: int = near[idx][1]
+		var a := pts[maxi(k - 1, 0)]
+		var b := pts[mini(k + 1, pts.size() - 1)]
+		var f := Vector2(b.x - a.x, b.z - a.z).normalized()
+		var to := Vector2(float(idx % N) - HALF - pts[k].x, float(idx / N) - HALF - pts[k].z)
+		var lat := to.dot(Vector2(-f.y, f.x))                     # + right of the way in
+		var dist := sqrt(float(near[idx][0]))
+		var off := maxf(dist - HALF_W, 0.0)
+		var y := floor_y + pts[k].y
+		var free := 0.75 * off + 0.06 * off * off
+		var was := h[idx]
+		var g := lerpf(clampf(was, y - free, y + free), was, smoothstep(3.5, 7.0, off))
+		for m: Array in CareerMap.OLD_BERMS:
+			var in_it := smoothstep(float(m[0]), float(m[0]) + 5.0, s[k]) * (1.0 - smoothstep(float(m[1]) - 5.0, float(m[1]), s[k]))
+			var up := lat * float(m[2]) - 0.35
+			if in_it > 0.0 and up > 0.0:
+				g = maxf(g, y + minf(0.13 * up * up, 0.85) * in_it - 0.8 * maxf(up - 3.0, 0.0))
+		var keep := smoothstep(-0.2, 0.7, _road_off[idx])
+		h[idx] = lerpf(was, g, keep)
+		d[idx] = maxf(d[idx], (0.40 * (1.0 - smoothstep(0.1, 0.75, dist)) + 0.16 * (1.0 - smoothstep(-0.2, 0.7, off))) * keep)
+		_old_off[idx] = minf(_old_off[idx], dist - HALF_W)
+
+
+## Level enough to park on: where the cars stand at the farm gate, pulled up on the grass.
+static func _car_pads(h: PackedFloat32Array, d: PackedFloat32Array) -> void:
+	for c: Array in CareerMap.GATE_CARS:
+		var at := Vector2(c[0], c[1])
+		var nose := Vector2(-sin(float(c[2])), -cos(float(c[2])))
+		var side := Vector2(-nose.y, nose.x)
+		var road := 0.0                    # (level with the middle of what's under it)
+		for u: float in [-2.2, 0.0, 2.2]:
+			for w: float in [-0.9, 0.9]:
+				var q := at + nose * u + side * w
+				road += h[roundi(q.y + HALF) * N + roundi(q.x + HALF)] / 6.0
+		for j in range(roundi(at.y + HALF) - 9, roundi(at.y + HALF) + 10):
+			for i in range(roundi(at.x + HALF) - 9, roundi(at.x + HALF) + 10):
+				var idx := j * N + i
+				var q := Vector2(float(i) - HALF, float(j) - HALF) - at
+				var off := Vector2(maxf(absf(q.dot(nose)) - 2.7, 0.0), maxf(absf(q.dot(side)) - 1.5, 0.0)).length()
+				if off > 6.0 or _road_off[idx] < 0.0:
+					continue
+				var free := 0.42 * off
+				var keep := maxf(smoothstep(3.0, 6.0, off), 1.0 - smoothstep(0.0, 1.2, _road_off[idx]))
+				h[idx] = lerpf(clampf(h[idx], road + 0.04 - free, road + 0.04 + free), h[idx], keep)
+				d[idx] = maxf(d[idx], 0.16 * (1.0 - smoothstep(0.0, 1.4, off)))
+
+
+## The log ride's two ends' line, a point about every metre (its y isn't the ground's: ask the terrain).
+static func log_line() -> PackedVector3Array:
+	if _log.is_empty():
+		var s := 0.0
+		var pts := CareerMap.line(CareerMap.OLD_WAY)
+		for k in range(1, pts.size()):
+			s += Vector2(pts[k].x - pts[k - 1].x, pts[k].z - pts[k - 1].z).length()
+			if s >= float(CareerMap.OLD_LOG[0]) and s <= float(CareerMap.OLD_LOG[1]):
+				_log.append(pts[k])
+	return _log
+
+
+## How high the log's top is over the ground at (x, z), 0 off it: it comes up out of the ground at the
+## near end over 2 m, and goes back into it at the far one. Dry season only.
+static func log_top(x: float, z: float) -> float:
+	const HIGH := 0.27
+	var on := log_line()
+	if not CareerSeason.dry() or on.size() < 3:
+		return 0.0
+	var a := Vector2(on[0].x, on[0].z)
+	var b := Vector2(on[-1].x, on[-1].z)
+	var f := (b - a).normalized()
+	var to := Vector2(x, z) - a
+	var u := to.dot(f)
+	var long := a.distance_to(b)
+	if absf(to.dot(Vector2(-f.y, f.x))) > 0.42 or u < -0.01 or u > long + 0.01:
+		return 0.0
+	return 0.02 + (HIGH - 0.02) * smoothstep(0.0, 2.2, u) * (1.0 - smoothstep(long - 1.6, long, u))
+
+
+## m from (x, z) to the old way's edge (1e6 when it's not near, or not there).
+static func old_off(x: float, z: float) -> float:
+	var i := roundi(x + HALF)
+	var j := roundi(z + HALF)
+	if _old_off.is_empty() or i < 0 or j < 0 or i >= N or j >= N:
+		return 1e6
+	return _old_off[j * N + i]
+
+
 ## The seep at the bottom of the Pit (the dig's water): a wet hollow by the last landing.
 const SEEP := [15.0, -124.0]
 
@@ -174,12 +289,27 @@ static func in_town(x: float, z: float) -> bool:
 static func grows(x: float, z: float, tree: bool) -> bool:
 	if in_town(x, z) or road_off(x, z) < (4.0 if tree else 0.6):
 		return false
+	if in_the_way(x, z, 1.5 if tree else 0.15):
+		return false
 	var lucky := fposmod(x * 7.13 + z * 3.71, 1.0)
 	if CareerPit.is_cut(x, z):
 		return not tree and lucky < 0.42                   # (last year's grass and raspberry over the cut)
 	if absf(x - CareerUnit9.X) < 9.0 and z > CareerUnit9.Z0 - 8.0 and z < CareerUnit9.Z0 + float(CareerUnit9.layout()["end"]) + 40.0:
 		return not tree and lucky < 0.2
 	return lucky < (0.22 if tree else 0.52)
+
+
+## On chapter 2's old way in (or `near` m from its edge), or where its cars park. Never in mud season.
+static func in_the_way(x: float, z: float, near: float) -> bool:
+	return CareerSeason.dry() and (old_off(x, z) < near or by_cars(x, z))
+
+
+## Where the cars stand at the farm gate (dry season).
+static func by_cars(x: float, z: float) -> bool:
+	for c: Array in CareerMap.GATE_CARS:
+		if Vector2(x - float(c[0]), z - float(c[1])).length_squared() < 10.5:
+			return true
+	return false
 
 
 ## Mud season's ground: last year's leaves in the woods, dead matted grass in the town's yards, mud
@@ -192,4 +322,22 @@ static func ground_color(x: float, z: float, c: Color, v: float) -> Color:
 	var off := road_off(x, z)
 	if off < 5.0:
 		out = out.lerp(Color(0.26, 0.20, 0.145), (1.0 - smoothstep(0.6, 4.0, off + v * 2.0)) * 0.8)
+	return _dry_color(x, z, c, v, off) if CareerSeason.dry() else out
+
+
+## The same once it's dried out: leaves gone pale, the yards starting to green, dust along the roads.
+static func _dry_color(x: float, z: float, c: Color, v: float, off: float) -> Color:
+	var k := clampf(0.5 + v * 1.4, 0.0, 1.0)
+	var out := c.lerp(Color(0.54, 0.43, 0.29).lerp(Color(0.40, 0.31, 0.205), k), 0.74)
+	if in_town(x, z):
+		out = Color(0.40, 0.45, 0.20).lerp(Color(0.47, 0.44, 0.25), clampf(0.5 + v * 1.6, 0.0, 1.0))
+	elif CareerPit._outside(x, z) > 6.0:                 # (the first green, in patches, where the sun gets in)
+		out = out.lerp(Color(0.36, 0.41, 0.19), smoothstep(0.18, 0.5, -v) * 0.42)
+	if off < 5.0:
+		out = out.lerp(Color(0.56, 0.475, 0.35), (1.0 - smoothstep(0.4, 3.4, off + v * 2.0)) * 0.72)
+	var old := old_off(x, z)
+	if old < 1.2:                                        # (ten years of leaves lying in the bench)
+		out = out.lerp(Color(0.58, 0.44, 0.27), (1.0 - smoothstep(-0.2, 1.0, old)) * 0.72)
+	if by_cars(x, z):
+		out = out.lerp(Color(0.43, 0.42, 0.24), 0.6)
 	return out

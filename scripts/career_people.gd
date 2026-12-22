@@ -65,7 +65,7 @@ func _your_face() -> Vector3:
 ## Evan's floor: the shop's when he's in it (the terrain's a hand lower), else the ground.
 func _evan_ground(x: float, z: float) -> float:
 	if world.shop and (world.shop as CareerShop).inside(Vector3(x, world.shop.position.y + 0.5, z)):
-		return world.shop.position.y
+		return world.shop.position.y + (evan.acts.step_up(x, z) if evan.acts else 0.0)
 	return world.terrain.get_height(x, z)
 
 
@@ -132,7 +132,7 @@ func _process(_dt: float) -> void:
 		_place_lucas()
 	else:
 		_ride_lucas()
-	_prop.visible = _lucas_at == "bottom" and (Career.instance == null or Career.instance.beat < 4)
+	_prop.visible = _lucas_at == "bottom" and (Career.instance == null or Career.instance.beat < 4 and Career.instance.chapter == 1)
 	_shout()
 	_place_evan()
 	# who's talking
@@ -185,6 +185,8 @@ func _lucas_job() -> String:
 
 
 func _ride_lucas() -> void:
+	if Career.instance and Career.instance.chapter > 1 or world.cast and (world.cast as CareerCast).has_lucas():    # (chapter 2: CareerCast says)
+		return
 	var want := _lucas_job()
 	if want == buddy.job or world.moving():
 		return
@@ -248,10 +250,15 @@ static func _pit_speeds(kick: Dictionary, mid: Dictionary) -> Array:
 		[float(mid["lip"]) - 6.0, 11.0], [float(mid["end"]) + 1.0, 11.0]]
 
 
-## A lip as he leaves it: the speed and angle its landing was laid under.
+## A lip as he leaves it: the flight its landing was laid under. That was measured a moment into the
+## air (TutorialCourse.LANES: so far past the lip, so high over it), so it's taken back to the lip.
 static func _lip(line: Array, i: int, j: Dictionary) -> Dictionary:
 	var off: Array = (line[i][4] as Array)[5]
-	return {"s": float(j["lip"]), "v": float(off[0]) / 3.6, "a": deg_to_rad(float(off[1]))}
+	var v := float(off[0]) / 3.6
+	var a := deg_to_rad(float(off[1]))
+	var t := float(off[2]) / (v * cos(a))
+	var up := v * sin(a) + Bike.GRAVITY * t
+	return {"s": float(j["lip"]), "v": Vector2(v * cos(a), up).length(), "a": atan2(up, v * cos(a))}
 
 
 ## "He yells something. The wind takes it.": from the bottom, up at you.
@@ -265,8 +272,24 @@ func _shout() -> void:
 				lucas.pose = "stand")
 
 
+var _aside := false
+
+## You need his truing stand (it's black just now): he's at the counter till the story wants him somewhere else.
+func aside() -> void:
+	if _evan_at != "stand":
+		return
+	_aside = true
+	_evan_at = "counter"
+	evan.hold = ""
+	evan.put((world.shop as CareerShop).evan_spot("counter"), "counter")
+
+
 func _place_evan() -> void:
-	var want := str(Career.flag("evan_at", "")) if Career.running() else ""
+	var want := CareerShop.evan_at() if Career.running() else ""
+	if want != "stand":
+		_aside = false
+	elif _aside:
+		want = "counter"
 	if want == _evan_at:
 		return
 	if want == "pit":
@@ -276,7 +299,7 @@ func _place_evan() -> void:
 		evan.show_person(true)
 		evan.speed = 1.6
 		var lip: Transform3D = _spots["lip"]
-		if Career.instance.beat >= 5:              # (a career picked up here: he's been standing there)
+		if Career.instance.beat >= 5 or Career.instance.chapter > 1:              # (a career picked up here: he's been standing there)
 			evan.put(lip, "tire")
 			return
 		evan.put(_spots["trail"], "tire")
@@ -331,6 +354,66 @@ func slide_shovel() -> void:
 	get_tree().create_timer(3.0).timeout.connect(func() -> void:
 		if evan.pose == "slide":
 			evan.pose = "counter")
+
+
+## "He takes the rag off his shoulder and wipes it out." From the counter; `then` once he's back at it.
+func wipe_board(then := Callable()) -> void:
+	var shop := world.shop as CareerShop
+	var at := shop.global_transform * Vector3(CareerEvan.WIPE_AT.x, 0, CareerEvan.WIPE_AT.z)
+	var back := shop.evan_spot("counter")
+	evan.walk_to([at], func() -> void:
+		evan.rotation.y = shop.global_rotation.y + PI
+		evan.pose = "wipe"
+		await get_tree().create_timer(CareerEvan.WIPE_SECS).timeout
+		Career.set_flag("board_lol", "wiped")
+		evan.pose = "stand"
+		evan.walk_to([back.origin], func() -> void:
+			evan.rotation.y = back.basis.get_euler().y
+			evan.pose = "counter"
+			if then.is_valid():
+				then.call()))
+	evan.pose = "stand"
+
+
+## Monday: "He takes it out." The bar end, out of the feed store bag; it stays in his hand.
+func bag(then := Callable()) -> void:
+	var shop := world.shop as CareerShop
+	evan.acts.crate(true)
+	evan.pose = "stand"
+	evan.walk_to([shop.global_transform * CareerEvan.BAG_AT], func() -> void:
+		evan.rotation.y = shop.global_rotation.y
+		evan.pose = "bag"
+		await get_tree().create_timer(4.2).timeout
+		if then.is_valid():
+			then.call())
+
+
+## "He puts it in the drawer with the good tools. Then he takes the old bike off the wall and turns it
+## back around." He's back at the counter when `then` is called.
+func put_away(then := Callable()) -> void:
+	var shop := world.shop as CareerShop
+	var g := shop.global_transform
+	var acts: CareerEvan = evan.acts
+	acts.crate(true)
+	evan.pose = "stand"
+	evan.walk_to([g * Vector3(-1.2, 0, 1.30), g * CareerEvan.DRAWER_AT], func() -> void:
+		evan.rotation.y = shop.global_rotation.y + PI
+		evan.pose = "drawer"
+		await get_tree().create_timer(CareerEvan.DRAWER_SECS).timeout
+		Career.set_flag("bar_end_drawer", true)
+		evan.pose = "stand"
+		evan.walk_to([g * Vector3(CareerEvan.CRATE.x, 0, 0.75), g * CareerEvan.CRATE], func() -> void:
+			evan.rotation.y = shop.global_rotation.y + PI
+			evan.pose = "unhook"
+			await get_tree().create_timer(CareerEvan.UNHOOK_SECS).timeout
+			Career.set_flag("old_bike_turned", false)
+			evan.pose = "stand"
+			var back := shop.evan_spot("counter")
+			evan.walk_to([g * Vector3(CareerEvan.CRATE.x, 0, 0.75), g * Vector3(-1.2, 0, 1.30), back.origin], func() -> void:
+				evan.rotation.y = back.basis.get_euler().y
+				evan.pose = "counter"
+				if then.is_valid():
+					then.call())))
 
 
 ## "Evan points with his chin before he leaves."

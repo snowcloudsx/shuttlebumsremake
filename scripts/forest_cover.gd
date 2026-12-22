@@ -251,6 +251,12 @@ func _build(key: Vector2i) -> void:
 					c = Color(0.50, 0.62, 0.56) * lerpf(0.8, 1.05, r2)     # dark blue-green, not lit-through yellow
 				if cell != ForestPlants.SAPLING:
 					c = (Color(1.0, 0.9, 0.8) if cell == ForestPlants.TWIGS else Color(1.45, 1.35, 2.3)) * lerpf(0.7, 1.1, r2)
+					if CareerSeason.dry():       # new grass coming up through the old; twigs with their buds on
+						if cell == ForestPlants.DRY_GRASS and r3 < (0.5 if not cut else 0.22):
+							cell = ForestPlants.GREEN_GRASS
+							c = Color(1.0, 1.05, 0.72) * lerpf(0.8, 1.1, r2)
+						elif cell == ForestPlants.TWIGS:
+							c = Color(1.06, 0.89, 0.80) * lerpf(0.8, 1.12, r2)
 			c.a = 1.0
 			var w := size * 1.25
 			var b := Basis(Vector3.UP, r1 * 37.0).scaled(Vector3(w, size * tall * 1.25, w))

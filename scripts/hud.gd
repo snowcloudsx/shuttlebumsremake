@@ -15,6 +15,7 @@ signal custom_map_requested(folder: String)   # main menu > CUSTOM MAPS (custom_
 signal urban_requested(city: String)    # main menu > Urban > the street spot ("") or a city (urban_spot.gd)
 signal leaderboard_requested            # race.gd
 signal race_requested(on: bool)         # race mode on / off (main.gd)
+signal bike_swapped                     # Settings > Misc > Bike: you're on another one
 signal look_changed                     # the Garage closed: outfit / paint may be new (Net)
 signal train_menu_requested             # pause menu > Train (main opens TrainMenu)
 signal trail_map_requested                # pause menu > Trail map (main opens TrailMap)
@@ -31,7 +32,7 @@ var settings := {
 	"invert_lean": false, "show_controls": true, "show_telemetry": false, "show_inputs": true,
 	"qe_whips": true, "air_controls": true, "legacy_turning": false, "susp_preset": 1, "left_stick_lean": false, "steer_turndowns": false, "analog_whips": false, "build_whips": false, "invert_rear_stick": true, "music_app": false, "np_card": true, "xp_popups": true, "share_stats": true, "ghost": true, "online": true, "show_riders": true,
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true, "dust": true,
-	"pocket_pause": false, "misc_unlocked": false, "test_dummy": false, "school_menu": false, "school_offered": false,
+	"pocket_pause": false, "misc_unlocked": false, "test_dummy": false, "bunny": false, "bunny_found": false, "gravity": 1.0, "gravity_real": false, "school_menu": false, "school_offered": false,
 	"ride_tweaks": 0, "preload_tricks": false, "classic_air": false, "real_spins": true, "lean_pump": false, "body_beta": false, "body_throw": false, "air_assist": 1.0, "landing_assist": 1.0,
 	"weight_shift": false, "grip_assist": true, "combo_scoring": false, "side_weight": false, "flick_hop": false,
 	"button_whips": false, "trick_1": 1, "trick_2": 3, "trick_3": 4, "trick_4": 6,
@@ -97,6 +98,9 @@ var _settings_button: Button
 var _settings_back: Button
 var _watch_replay: Button
 var _house_button: Button
+var _leave_story: Button
+var _layer_was := 1
+var _story_over := Callable()      # in the story: what ends it (Career.finish)
 var _trail_map_button: Button
 var _race_available := false
 var _race_active := false
@@ -453,6 +457,16 @@ func show_maps() -> void:
 	_main._show_maps(true)
 
 
+## In the story: Leave story (it's saved) is the way out. The house and other maps are another world, and going
+## there from here left the story running round you.
+func set_story(over: Callable) -> void:
+	_story_over = over
+	_layer_was = layer
+	_set_avail(_house_button, false)
+	_set_avail(_online_group, false)
+	_set_avail(_leave_story, true)
+
+
 ## There is a house to go to (not in tests).
 func has_house() -> void:
 	_set_avail(_house_button, true)
@@ -611,6 +625,8 @@ func toggle_menu() -> void:
 		return
 	_menu.visible = not _menu.visible
 	get_tree().paused = _menu.visible
+	if _story_over.is_valid():         # (over the story's black and its panels: or it's open and you can't see it)
+		layer = 90 if _menu.visible else _layer_was
 	if _menu.visible:
 		# the tutorial's own rows only on its course (or in it): the main menu has it otherwise
 		var on_tut := Projects.on_tutorial() or (tutorial != null and tutorial.active())
@@ -647,6 +663,8 @@ func _show_settings(open: bool) -> void:
 	_menu.visible = not open
 	if open:
 		_refresh_binds()
+		if bike and _swap_option:
+			_swap_option.select(maxi(bike.model, 0))
 		# controller: start on the category last opened
 		_pick_category(_cat)
 		_cat_rows[_cat].grab_focus()
@@ -769,6 +787,10 @@ func _build_menu() -> void:
 		toggle_menu()
 		house_requested.emit())
 	_set_avail(_house_button, false)
+	_leave_story = _menu_button(list, "Leave story", func() -> void:
+		if _story_over.is_valid():
+			_story_over.call())
+	_set_avail(_leave_story, false)
 	_online_group = _menu_button(list, "Online", _open_pause_page.bind("online"))
 	_settings_button = _menu_button(list, "Settings", _show_settings.bind(true))
 	_watch_replay = _menu_button(list, "Replay editor", func() -> void: replay_requested.emit())
@@ -868,6 +890,8 @@ var _full_rows: ScrollContainer
 var _pause_rows: VBoxContainer
 var _pocket_wrap: CenterContainer
 var _misc_row: Button
+var _bunny_toggle: Button      # Settings > Misc > Bunny: its row only shows once the bunny's found
+var _swap_option: OptionButton
 var _misc_clicks := 0
 var _settings_title: Label
 
@@ -1448,10 +1472,10 @@ func _build_settings() -> void:
 		if mb and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
 			title.release_focus.call_deferred()     # (a click shouldn't leave it lit up)
 			if _on_title_letters(title, mb.position):
-				_misc_click(title)
+				_misc_click()
 		elif title.has_focus() and e.is_action_pressed("ui_accept") and not e.is_echo():
 			title.accept_event()
-			_misc_click(title))
+			_misc_click())
 	_settings_title = title
 	col.add_child(title)
 	_cat_sub = UiStyle.shadow(UiStyle.label("", 18, UiStyle.DIM))
@@ -1661,6 +1685,8 @@ func _build_settings() -> void:
 	gi = _group(list, "MISC")
 	p = _tab(pages, gi, "Misc", "Odds and ends")
 	_misc_row = _cat_rows[_cat_rows.size() - 1]
+	if settings["bunny_found"]:
+		settings["misc_unlocked"] = true      # (its switch is in here)
 	_misc_row.visible = bool(settings["misc_unlocked"])
 	if _misc_row.visible:
 		_settings_title.focus_mode = Control.FOCUS_NONE
@@ -1670,6 +1696,22 @@ func _build_settings() -> void:
 		for side: String in ["focus_neighbor_top", "focus_neighbor_left", "focus_neighbor_right"]:
 			_settings_title.set(side, NodePath("."))
 		_settings_title.focus_neighbor_bottom = _settings_title.get_path_to(_cat_rows[0])
+	_swap_option = OptionButton.new()
+	for n: String in BikeCatalog.names():
+		_swap_option.add_item(n)
+	_swap_option.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_swap_option.fit_to_longest_item = false
+	_value_style(_swap_option)
+	_swap_option.item_selected.connect(func(i: int) -> void:
+		if bike == null or i == bike.model:
+			return
+		GarageLook.swap_bike(bike, i)
+		look_changed.emit()
+		bike_swapped.emit()
+		_build_hints()
+		AccountSync.poke())
+	_setting_row(p, "Bike", "Swap bikes on the spot, wherever you are: mid-run, in the air, in the story. It ends a race run.", _swap_option, _swap_option)
+	_build_gravity(p)
 	_toggle(p, "Start in house", "start_house", "Where the game opens: walking around the house, or the main menu.")
 	_slider(p, "Walk look speed", "walk_look", 0.2, 3.0, 0.05, false, _percent, "Mouse speed on foot in the house.")
 	_toggle(p, "Walk invert look", "walk_invert", "On foot, mouse / stick up looks down.")
@@ -1677,12 +1719,75 @@ func _build_settings() -> void:
 		"The pause menu as a click-wheel music player, with Now playing.", _apply_pause_style)
 	_toggle(p, "Test dummy", "test_dummy",
 		"Your rider as a plain test dummy: no clothes, helmet or gear. Only you see it.")
+	_bunny_toggle = _toggle(p, "Bunny", "bunny",
+		"The bunny rides instead of you, just as it is: none of your clothes or gear on it. Only you see it.")
+	_bunny_toggle.get_parent().get_parent().visible = bool(settings["bunny_found"])
 
 	_settings_back = _cat_button("BACK", 0.42)
 	_settings_back.pressed.connect(_show_settings.bind(false))
 	list.add_child(_settings_back)
 	UiStyle.add_pointer(_settings_page)
 	_pick_category(0)
+
+
+# ------------------------------------------------------------------ Settings > Misc > Gravity
+
+var _gravity_picks: Array[Button] = []      # Game default, Real life
+
+
+## Two presets side by side (the one you're on is lit) and a slider of your own under them.
+func _build_gravity(p: VBoxContainer) -> void:
+	var box := HBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
+	var hints := ["Game default: the slider's 100%. You come down 1.5x as hard as in real life, so jumps don't float.",
+		"Real life: 9.8 m/s² all the way, up and down. More hang time than the game's own. A race is a test run: no leaderboard, no medal."]
+	for i in 2:
+		var b := Button.new()
+		b.text = ["Game default", "Real life"][i]
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.pressed.connect(func() -> void:
+			settings["gravity"] = 1.0
+			settings["gravity_real"] = i == 1
+			_show_gravity()
+			settings_changed.emit())
+		b.mouse_entered.connect(b.grab_focus)
+		box.add_child(b)
+		_gravity_picks.append(b)
+	_setting_row(p, "Gravity", hints[0], box, _gravity_picks[0])
+	_gravity_picks[1].focus_entered.connect(func() -> void: _set_hint.text = hints[1])
+	var s := _slider(p, "Gravity amount", "gravity", 0.15, 2.0, 0.05, false, _percent,
+		"Your own: how hard you're pulled down in the air, against the game's 100%. The Moon is about 15%. At anything but 100% a race is a test run: no leaderboard, no medal.")
+	s.value_changed.connect(func(_x: float) -> void:
+		var was := bool(settings["gravity_real"])
+		settings["gravity_real"] = false
+		_show_gravity()
+		if was:
+			settings_changed.emit())
+	_show_gravity()
+
+
+func _show_gravity() -> void:
+	var real := bool(settings["gravity_real"])
+	var on := 1 if real else (0 if is_equal_approx(float(settings["gravity"]), 1.0) else -1)
+	for i in 2:
+		var b := _gravity_picks[i]
+		_value_style(b, 17)
+		var plain := StyleBoxFlat.new()
+		plain.bg_color = Color(1, 1, 1, 0.16 if i == on else 0.05)
+		plain.set_corner_radius_all(4)
+		plain.border_color = UiStyle.ORANGE
+		plain.border_width_bottom = 2 if i == on else 0
+		var lit := plain.duplicate() as StyleBoxFlat
+		lit.bg_color = Color(1, 1, 1, 0.26)
+		b.add_theme_color_override("font_color", Color.WHITE if i == on else Color(UiStyle.TEXT, 0.5))
+		b.add_theme_stylebox_override("normal", plain)
+		for st: String in ["hover", "focus", "pressed", "hover_pressed"]:
+			b.add_theme_stylebox_override(st, lit)
+	var e: Array = _w_sliders["gravity"]
+	# (real life falls at two thirds of the game's: that's where its handle goes)
+	(e[0] as HSlider).set_value_no_signal(0.65 if real else float(settings["gravity"]))
+	(e[1] as Label).text = "Real" if real else _percent(float(settings["gravity"]))
 
 
 # ------------------------------------------------------------------ Settings > Controls
@@ -1846,16 +1951,32 @@ func _capture_input(event: InputEvent) -> void:
 
 ## A group: its row on the left; its tabs (_tab) fill the settings panel when it's picked.
 ## One tap on the Settings title toward unlocking the Misc tab (five unlock it).
-func _misc_click(title: Label) -> void:
+func _misc_click() -> void:
 	_misc_clicks += 1
 	if _misc_clicks < 5:
 		return
-	settings["misc_unlocked"] = true
-	_misc_row.show()
-	title.focus_mode = Control.FOCUS_NONE
-	_cat_rows[0].focus_neighbor_top = NodePath()
+	_unlock_misc()
 	_misc_row.grab_focus()
 	_save()
+
+
+func _unlock_misc() -> void:
+	settings["misc_unlocked"] = true
+	_misc_row.show()
+	_settings_title.focus_mode = Control.FOCUS_NONE
+	_cat_rows[0].focus_neighbor_top = NodePath()
+
+
+## The shrine (career_shrine.gd): the bunny's yours and on, and its switch is in Settings > Misc.
+func found_bunny() -> void:
+	settings["bunny_found"] = true
+	settings["bunny"] = true
+	_unlock_misc()
+	_bunny_toggle.set_pressed_no_signal(true)
+	_toggle_text(_bunny_toggle)
+	_bunny_toggle.get_parent().get_parent().show()
+	_save()
+	settings_changed.emit()
 
 
 ## Is a point (the title's own space) on the drawn letters: inside the word's width and between
@@ -2705,10 +2826,11 @@ func _build_hints() -> void:
 	var pad := pad_active
 	var k := func(id: String) -> String: return Keybinds.short(id, pad)
 	var two := func(a: String, b: String) -> String: return Keybinds.pair_name(a, b, pad)
-	var list: Array = [[two.call("throttle", "brake"), "Pedal / brake"], [two.call("steer_left", "steer_right"), "Steer"],
+	var go := "Throttle" if bike and not bike.moto.is_empty() else "Pedal"
+	var list: Array = [[two.call("throttle", "brake"), go + " / brake"], [two.call("steer_left", "steer_right"), "Steer"],
 		[k.call("pop"), "Pop"], [k.call("tuck"), "Tuck"]]
 	if int(GarageLook.get_look().get("brake_mode", 0)) == 1:
-		list[0][1] = "Pedal / rear brake"
+		list[0][1] = go + " / rear brake"
 		list.insert(1, [k.call("brake_front"), "Front brake"])
 	var lean: String = two.call("lean_forward", "lean_back")
 	var no_rear := pad and not button_whips_on()
@@ -2731,7 +2853,7 @@ func _build_hints() -> void:
 	for i in Tricks.BUTTONS:
 		var e := Keybinds.live("trick_%d" % (i + 1), pad)
 		var ti := int(settings["trick_%d" % (i + 1)])
-		if e != null and ti > 0:
+		if e != null and ti > 0 and (bike == null or Tricks.fits(ti, bike.rig)):
 			list.append([Keybinds.short("trick_%d" % (i + 1), pad), Tricks.info(ti)["name"]])
 	if tracing:
 		list.append([k.call("keep_line"), "Keep line"])

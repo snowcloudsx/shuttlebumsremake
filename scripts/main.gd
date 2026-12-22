@@ -81,7 +81,7 @@ func _ready() -> void:
 		_auto_dir = args[ai + 1] if args.size() > ai + 1 else "user://"
 		# fast-forward: run K physics ticks per real frame while each tick stays 1/120 s,
 		# so the physics is identical to the game, just simulated faster (not for screenshots)
-		if not args.has("--tour") and not args.has("--realtime") and not args.has("--bench"):
+		if (not args.has("--tour") or args.has("--moto-tour")) and not args.has("--realtime") and not args.has("--bench"):
 			var k := 8
 			Engine.physics_ticks_per_second = 120 * k
 			Engine.time_scale = float(k)
@@ -89,7 +89,7 @@ func _ready() -> void:
 	var mi := args.find("--map")          # -- --map N: start on this ground (Terrain.Style) if nothing is saved
 	if mi >= 0 and args.size() > mi + 1:
 		Terrain.default_style = clampi(int(args[mi + 1]), 0, Terrain.STYLE_NAMES.size() - 1)
-	if args.has("--pit") or args.has("--career"):   # career's first line, straight in (its test start)
+	if args.has("--pit") or args.has("--career") and Career.asked():   # career's first line, straight in (its test start)
 		CareerWorld.enter("pit")
 	_setup_input()
 	_mark("engine + autoloads")
@@ -293,6 +293,10 @@ func _ready() -> void:
 		warm.queue_free()
 	_mark("net")
 	hud.look_changed.connect(net.look_changed)
+	hud.bike_swapped.connect(func() -> void:
+		if in_house():                       # (on its stand: at that bike's height)
+			bike.global_transform = house.stand_bike(bike)
+			bike.reset_physics_interpolation())
 	community.join_requested.connect(func(rider: String) -> void:
 		if rider != "":
 			net.join(rider)
@@ -413,9 +417,9 @@ func _ready() -> void:
 			_start_ride(false)
 			if terrain.is_tutorial():
 				tutorial.start(Tutorial.step_index(Tutorial.pending_from) if Tutorial.pending_from != "" else -1)
-	elif (args.has("--pit") or Career.wanted or args.has("--career")) and not _auto:
+	elif (args.has("--pit") or Career.asked()) and not _auto:
 		_start_ride(false)
-		if Career.wanted or args.has("--career"):    # career mode's story on the Pit (career.gd)
+		if Career.asked():    # career mode's story on the Pit (career.gd)
 			Career.attach(self)
 		career_world.begin()
 		if args.has("--pit-check"):
@@ -425,8 +429,14 @@ func _ready() -> void:
 	elif not _auto:
 		if bool(hud.settings.get("start_house", true)):
 			_touch_was_visible = touch.visible
-			_enter_house(House.been_here)       # a new map was picked: next to your bike
+			var left := Career.to_menu()        # (you've just left the story)
+			_enter_house(House.been_here or left)       # a new map was picked: next to your bike
+			if left:
+				for i in 4:                     # (the menu stops everything: the camera's in the house first)
+					await get_tree().process_frame
+				_show_main_menu()
 		else:
+			Career.to_menu()
 			_show_main_menu()
 
 
@@ -1121,14 +1131,17 @@ func _apply_settings() -> void:
 	HeadCam.fisheye = float(s.get("fisheye", HeadCam.FISHEYE))
 	HeadCam.gopro_up = float(s.get("gopro_angle", HeadCam.GOPRO_UP))
 	HeadCam.look_mode = int(s.get("head_look", 1))
-	if bool(s.get("test_dummy", false)) != RiderSkin.dummy:
+	var bunny := bool(s.get("bunny", false)) and bool(s.get("bunny_found", false))      # (career_shrine.gd)
+	if bool(s.get("test_dummy", false)) != RiderSkin.dummy or bunny != RiderSkin.bunny:
 		RiderSkin.dummy = bool(s.get("test_dummy", false))
+		RiderSkin.bunny = bunny
 		RiderSkin.rebuild_all()           # (rebuilds your rider; others keep their own look)
 	Bike.TireDust.enabled = bool(s.get("dust", true))
 	Bike.TireDust.roost_enabled = bool(s.get("dust_roost", true))
 	if int(s.get("cam_mode", 0)) != cam.mode:
 		cam.set_mode(int(s.get("cam_mode", 0)))
 	ride_audio.volume = s["ride_volume"]
+	RemoteRider.ride_volume = s["ride_volume"]      # (their motors)
 	if ambience:
 		ambience.volume = float(s.get("amb_volume", 0.7))
 	if house:
@@ -1139,6 +1152,8 @@ func _apply_settings() -> void:
 		house.walker.invert_y = bool(s.get("walk_invert", false))
 	if music:
 		_music_volume = float(s.get("music_volume", 0.5))   # _update_music applies it
+	Bike.real_fall = bool(s.get("gravity_real", false)) and not _auto
+	Bike.gravity = 1.0 if _auto or Bike.real_fall else snappedf(clampf(float(s.get("gravity", 1.0)), 0.1, 3.0), 0.01)
 	bike.steer_sensitivity = s["steer_sens"]
 	bike.whip_strength = s["whip_strength"]
 	bike.pop_strength = s["pop_strength"]
@@ -1348,6 +1363,8 @@ func _on_crash(reason: String) -> void:
 	ragdoll.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(ragdoll)
 	ragdoll.build(bike.rider, bike.linear_velocity, bike.angular_velocity, bike.global_transform * bike.h_rider_com)
+	for b: RigidBody3D in ragdoll.bodies.values():
+		b.gravity_scale = Bike.gravity
 	cam.crash_focus = ragdoll.bodies.get("torso")      # the camera follows the rider, not the bike
 	ride_audio.crash_audio(ragdoll)                    # the body thudding / sliding, the bike clattering
 	if _auto:
@@ -1446,6 +1463,9 @@ func in_house() -> bool:
 ## Walk around the house (house.gd): the bike stands in the workshop, frozen, until you ride.
 func _enter_house(by_bike := false) -> void:
 	if house == null or build.active or replay.active:
+		return
+	if Career.running():               # (the house isn't in the story's world)
+		Career.finish(self)
 		return
 	touch.visible = _touch_was_visible
 	if in_house():
@@ -2392,8 +2412,8 @@ func _bike_tests(pedal: Callable) -> Array:
 				var pg := rad_to_deg(asin(clampf(-bike.global_basis.z.y, -1, 1)))
 				var z: float = bike.global_position.z - TestWorld.LEDGE_FACE
 				return {"pitch": (1.0 if pg < 18.0 else 0.0) if z < 4.0 and z > -TestWorld.PAD_LEN - 1.0 else 0.0}},
-			# hold the nose manual on past the balance point: over the bars
-			{"name": "b_noseover_" + tag, "model": m, "dur": 12.0, "crash": true, "f": func(t: float) -> Dictionary:
+			# hold the nose manual on past the balance point: over the bars (a 118 kg motorbike won't)
+			{"name": "b_noseover_" + tag, "model": m, "dur": 12.0, "crash": null if BikeCatalog.at(m).has("moto") else true, "f": func(t: float) -> Dictionary:
 				return {"throttle": pedal.call(t, 2.4), "pitch": -1.0 if t > 2.6 else 0.0}},
 			# manual, hop the back wheel up onto the pad from the manual, hold it on top
 			{"name": "b_padhop_" + tag, "model": m, "spawn": "pad", "speed": 5.0, "dur": 8.0, "crash": null, "f": func(_t: float) -> Dictionary:
@@ -2929,6 +2949,9 @@ func _tour(delta: float) -> void:
 		return
 	if OS.get_cmdline_user_args().has("--pose-tour"):
 		preload("res://scripts/rider_pose_tour.gd").step(self, t, delta)
+		return
+	if OS.get_cmdline_user_args().has("--moto-tour"):
+		(load("res://scripts/moto_tour.gd") as GDScript).call("step", self, t, delta)
 		return
 	if OS.get_cmdline_user_args().has("--replay-stress"):
 		preload("res://scripts/replay_stress_tour.gd").step(self, t, delta)

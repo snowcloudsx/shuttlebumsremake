@@ -511,7 +511,7 @@ var _move_sort := "new"
 ## Play a trick over and over on the bike (0 = stop).
 func _play(i: int) -> void:
 	if bike and bike.has_method("preview_trick"):
-		bike.call("preview_trick", i)
+		bike.call("preview_trick", i if Tricks.fits(i, bike.rig) else 0)
 
 
 func _build_moves() -> void:
@@ -569,7 +569,12 @@ func _build_moves() -> void:
 				hud.call("sync_tricks")
 				if k > 0:
 					_trick_shown = k
-					_play(k))
+					_play(k)
+				if bike and not bike.moto.is_empty():
+					_show_tab_here())            # (the line saying what this bike can't do)
+			var no := Tricks.why_not(int(hud.settings[key]), bike.rig) if bike else ""
+			if no != "":
+				_list.add_child(_wrap("Does nothing on the %s: %s." % [bike.rig["name"], no]))
 		_list.add_child(_wrap("Buttons are yours, not the moveset's: using someone's moveset doesn't change them. Change the keys in Settings > Controls > Keys & buttons."))
 
 	_section("HOW TRICKS LOOK")
@@ -581,6 +586,8 @@ func _build_moves() -> void:
 		_trick_shown = look_ids[i]
 		_show_tab_here())
 	_list.add_child(_wrap(Tricks.info(_trick_shown)["desc"]))
+	if bike and not Tricks.fits(_trick_shown, bike.rig):
+		_list.add_child(_wrap("Not on the %s: %s. This is how it looks on your other bikes." % [bike.rig["name"], Tricks.why_not(_trick_shown, bike.rig)]))
 	var look := Movesets.trick_look(id)
 	for k: String in Movesets.TRICK:
 		var d: Array = Movesets.TRICK[k]
@@ -1121,11 +1128,16 @@ func _wrap(t: String) -> Label:
 # ------------------------------------------------------------------ bike tab
 
 func _build_bike() -> void:
+	var kind := BikeCatalog.at(GarageLook.bike_for(_look))
+	var moto := not (kind.get("moto", {}) as Dictionary).is_empty()
 	# which bike (shown once bike.gd can switch: set_model)
 	if bike and bike.has_method("set_model"):
-		_choice("Bike", "bike_model", BikeCatalog.names(), false, false)
+		var ids: Array = range(BikeCatalog.count())
+		if Terrain.career_map != "":           # (the story's bikes: GarageLook.bike_for)
+			ids = ids.filter(func(i: int) -> bool: return bool(BikeCatalog.at(i).get("story", true)))
+		_choice("Bike", "bike_model", ids.map(func(i: int) -> String: return BikeCatalog.names()[i]), false, false, ids)
 		# the picked bike's own line (BikeCatalog "desc"; the tab rebuilds when the bike changes)
-		_list.add_child(_wrap(str(BikeCatalog.at(BikeCatalog.index_for_look(_look)).get("desc", ""))))
+		_list.add_child(_wrap(str(kind.get("desc", ""))))
 	_kits("Stock paint", GarageLook.BIKE_KITS, "bike_kit", func(i: int) -> void: GarageLook.use_bike_kit(_look, i))
 	_fold("CUSTOM PAINT", true)
 	_paint_row("Frame", "frame_on", "frame")
@@ -1134,12 +1146,39 @@ func _build_bike() -> void:
 	_paint_row("Fork & shock accents", "fork_on", "fork")
 	_choice("Finish", "finish", GarageLook.FINISHES, false)
 	_part_colours()
-	_section("PARTS")
-	var hubs: Array = FreehubSynth.PROFILES.map(func(p: Dictionary) -> String: return str(p.name))
-	_choice("Rear hub", "hub", hubs, false, false)
-	_list.add_child(_wrap("Fart hub: the loud, high-pitched buzz. Recorded BMX freewheel: a real hub recording."))
+	if moto:
+		_build_motor(kind["moto"])
+	else:                                      # (a motorbike's hub doesn't freewheel)
+		_section("PARTS")
+		var hubs: Array = FreehubSynth.PROFILES.map(func(p: Dictionary) -> String: return str(p.name))
+		_choice("Rear hub", "hub", hubs, false, false)
+		_list.add_child(_wrap("Fart hub: the loud, high-pitched buzz. Recorded BMX freewheel: a real hub recording."))
 	_build_brakes()
 	_build_suspension()
+
+
+# ------------------------------------------------------------------ motor
+
+## An electric motorbike's power and motor braking (`m`: its BikeCatalog "moto").
+func _build_motor(m: Dictionary) -> void:
+	_fold("MOTOR", true)
+	_list.add_child(_wrap("How much power the throttle gives you, how hard the motor slows you when you let go of it, and how long the back slides on the gas."))
+	_tune_row("Power", "motor_hp", int(m["hp_min"]), int(m["hp_max"]), "Stock is %d hp. Less is easier to hold on to: full power lifts the front and spins the back wheel." % int(m["hp"]),
+		func(x: float) -> String: return "%d hp" % int(x))
+	_tune_row("Motor braking", "motor_regen", 0, 100, "Stock is %d%%. 0%% rolls on freely when you let go of the throttle; 100%% slows you like a dragging rear brake." % int(m["regen"]))
+	_tune_row("Rear slide", "motor_slide", 0, 300, "Stock is 1.0 s. How long the back steps out when you open the throttle in a turn, before the tyre hooks up again. Off keeps it on its line.",
+		func(x: float) -> String: return "Off" if x < 0.5 else "%.2f s" % (x / 100.0))
+	var reset := Button.new()
+	reset.text = "RESET MOTOR TO STOCK"
+	UiStyle.style_button(reset, 16, true)
+	reset.custom_minimum_size.y = 40
+	reset.pressed.connect(func() -> void:
+		_look["motor_hp"] = int(m["hp"])
+		_look["motor_regen"] = int(m["regen"])
+		_look["motor_slide"] = 100
+		_changed()
+		_show_tab(_tab))
+	_list.add_child(reset)
 
 
 # ------------------------------------------------------------------ suspension tuning
@@ -1169,7 +1208,7 @@ static func _pct_click(pct: float) -> float:
 
 ## The suspension in the units a rider sets a real bike up with.
 func _build_real_suspension() -> void:
-	_list.add_child(_wrap("Set it up like a real bike: pick the travel, set the sag, then clicks and spacers. Measured at the wheel, with the rider (88 kg) stood on the pedals."))
+	_list.add_child(_wrap("Set it up like a real bike: pick the travel, set the sag, then clicks and spacers. Measured at the wheel, with the rider (88 kg) stood on the %s." % ("pedals" if bike.moto.is_empty() else "footpegs")))
 	for wi: int in [1, 0]:
 		var legs: bool = wi == 0 and bike.rig.get("hardtail", false)
 		var p := "fork_" if wi == 1 else "shock_"
@@ -1184,7 +1223,7 @@ func _build_real_suspension() -> void:
 		var say_sag := func(_x: float) -> String: return "%d mm" % roundi(bike.susp_sag(wi) * 1000.0)
 		if not legs:
 			var full := roundi((float(bike.rig["up"][wi]) + bike.susp_down) * 1000.0)
-			_real_row("Travel", full * Bike.TRAVEL_MIN, full, 5 if full > 120 else 2, full * float(_look[p + "travel"]) / 100.0,
+			_real_row("Travel", full * Bike.TRAVEL_MIN, full, 1 if not bike.moto.is_empty() else (5 if full > 120 else 2), full * float(_look[p + "travel"]) / 100.0,
 				func(x: float) -> String: return "%d mm" % roundi(x),
 				"How far the wheel can move. Less is firmer and more direct, but bottoms out sooner on big hits.",
 				func(x: float) -> void:
@@ -1415,7 +1454,8 @@ static func _fit_name(x: int) -> String:
 ## a Use stock button.
 ## One colour row per part this bike has (BikeParts), "stock" until you pick one.
 func _part_colours() -> void:
-	var stock := BikeParts.stock(BikeCatalog.at(BikeCatalog.index_for_look(_look)))
+	var kind := BikeCatalog.at(GarageLook.bike_for(_look))
+	var stock := BikeParts.stock(kind)
 	if stock.is_empty():
 		return
 	_fold("PART COLOURS", true)
@@ -1426,7 +1466,7 @@ func _part_colours() -> void:
 		if p[2] != group:
 			group = p[2]
 			_section(group)
-		_color_row(p[1], BikeParts.key(p[0]), GarageLook.SWATCHES, false, "", str(stock[p[0]]))
+		_color_row(BikeParts.label(kind, p[0]), BikeParts.key(p[0]), GarageLook.SWATCHES, false, "", str(stock[p[0]]))
 
 
 func _paint_row(label: String, on_key: String, color_key: String, rider := false) -> void:
@@ -1547,7 +1587,7 @@ func _choice(label: String, key: String, items: Array, rider: bool, marks_kit :=
 	ob.item_selected.connect(func(i: int) -> void:
 		_look[key] = values[i] if not values.is_empty() else i
 		if key == "bike_model":
-			GarageLook.set_bike(_look, i)      # (the id too: it's what picks the bike)
+			GarageLook.set_bike(_look, int(_look[key]))      # (the id too: it's what picks the bike)
 		if marks_kit:
 			_look["kit" if rider else "bike_kit"] = -1
 		_changed()
@@ -1651,9 +1691,10 @@ func _color_row(label: String, key: String, swatches: Array, rider: bool, on_key
 		st.set_corner_radius_all(4)
 		st.set_border_width_all(1)
 		st.border_color = Color(1, 1, 1, 0.35)
-		chip.add_theme_stylebox_override("panel", st)
+		var plated := not stock and not rider and BikeParts.is_chrome(str(_look[key]))
+		chip.add_theme_stylebox_override("panel", _chrome_style(1, st.border_color) if plated else st)
 		chip.modulate.a = 0.45 if stock else 1.0
-		note.text = "stock" if stock else ""
+		note.text = "stock" if stock else "chrome" if plated else ""
 	show_current.call()
 
 	row.pressed.connect(func() -> void:
@@ -1696,23 +1737,26 @@ func _swatch_grid(parent: Control, key: String, swatches: Array, rider: bool, al
 	var current := GarageLook.col(_look, key) if str(_look[key]) != "" else Color(0, 0, 0, 0)     # (a stock part)
 	var buttons: Array[Button] = []
 	var picker := ColorPickerButton.new()
-	var pick := func(c: Color) -> void:
-		_look[key] = "#" + c.to_html(false)
+	if not rider:                                  # (the bike's paint can be plated as well)
+		swatches = [BikeParts.CHROME] + swatches
+	var pick := func(c: Color, chrome := false) -> void:
+		_look[key] = BikeParts.CHROME if chrome else "#" + c.to_html(false)
 		_look["kit" if rider else "bike_kit"] = -1
 		if also.is_valid():
 			also.call()
 		for b in buttons:
-			_swatch_style(b, Color.html(b.get_meta("c")), Color.html(b.get_meta("c")).is_equal_approx(c))
-		picker.color = c
+			_swatch_style(b, Color.html(b.get_meta("c")), str(b.get_meta("c")) == BikeParts.CHROME if chrome else Color.html(b.get_meta("c")).is_equal_approx(c))
+		picker.color = Color(c, 1.0)
 		_changed()
 	for hex: String in swatches:
 		var b := Button.new()
 		b.custom_minimum_size = Vector2(30, 30)
 		b.set_meta("c", hex)
 		b.focus_mode = Control.FOCUS_ALL
-		b.tooltip_text = hex
-		_swatch_style(b, Color.html(hex), Color.html(hex).is_equal_approx(current))
-		b.pressed.connect(func() -> void: pick.call(Color.html(hex)))
+		var chrome := hex == BikeParts.CHROME
+		b.tooltip_text = "Chrome" if chrome else hex
+		_swatch_style(b, Color.html(hex), BikeParts.is_chrome(str(_look[key])) if chrome else Color.html(hex).is_equal_approx(current))
+		b.pressed.connect(func() -> void: pick.call(Color.html(hex), chrome))
 		flow.add_child(b)
 		buttons.append(b)
 	picker.custom_minimum_size = Vector2(44, 30)
@@ -1724,7 +1768,28 @@ func _swatch_grid(parent: Control, key: String, swatches: Array, rider: bool, al
 	flow.add_child(picker)
 
 
+## A chip that looks plated: sky, a hard dark horizon, the ground.
+func _chrome_style(border: int, edge: Color) -> StyleBoxTexture:
+	var g := Gradient.new()
+	g.offsets = PackedFloat32Array([0.0, 0.40, 0.50, 0.53, 0.72, 1.0])
+	g.colors = PackedColorArray([Color("#8fb0cc"), Color("#f7fbff"), Color("#e6edf2"), Color("#3a3b3d"), Color("#8a7f75"), Color("#e3dcd4")])
+	var img := Image.create(30, 30, false, Image.FORMAT_RGBA8)
+	for y in 30:
+		for x in 30:
+			var rim := x < border or y < border or x >= 30 - border or y >= 30 - border
+			img.set_pixel(x, y, Color(edge, 1.0) if rim else g.sample(clampf((y + 0.18 * (x - 15)) / 29.0, 0.0, 1.0)))
+	var s := StyleBoxTexture.new()
+	s.texture = ImageTexture.create_from_image(img)
+	s.set_texture_margin_all(border)
+	return s
+
+
 func _swatch_style(b: Button, c: Color, selected: bool) -> void:
+	if str(b.get_meta("c", "")) == BikeParts.CHROME:
+		for st in ["normal", "hover", "pressed", "focus", "hover_pressed"]:
+			var lit: bool = st in ["hover", "focus"]
+			b.add_theme_stylebox_override(st, _chrome_style(3 if selected else 2 if lit else 1, Color.WHITE if selected else ORANGE if lit else Color(0.4, 0.4, 0.42)))
+		return
 	for st in ["normal", "hover", "pressed", "focus", "hover_pressed"]:
 		var s := StyleBoxFlat.new()
 		s.bg_color = c

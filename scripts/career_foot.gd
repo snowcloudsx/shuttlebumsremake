@@ -19,9 +19,11 @@ var terrain: Terrain
 var walker: Walker
 var active := false
 var pushing := false
-var things: Array[Dictionary] = []     # {at, label, use, near, [when: Callable]}
+var things: Array[Dictionary] = []     # {at, label, use, near, [when: Callable], [first: how much it beats what's beside it by]}
 var target := {}
 var locked := false                    # the world is moving you (a fade): nothing to press
+var hands_taken := false               # the repair stand has your hands and the mouse (career_repair.gd)
+var bike_held := false                 # the bike's in the stand with a wheel off: not to ride or push
 var _ui: CanvasLayer
 var _prompt: Button
 var _text: Label
@@ -239,7 +241,10 @@ func _process(dt: float) -> void:
 	_note_t = maxf(_note_t - dt, 0.0)
 	_note.modulate.a = clampf(_note_t * 2.5, 0.0, 1.0)
 	var free := _free()
-	if active:
+	if active and hands_taken:
+		walker.control = false
+		walker.touch = main.touch.visible
+	elif active:
 		_control(free and not locked)
 		if world_dig() and world_dig()._anim != "":
 			pass                                    # (the dig has his hands)
@@ -280,7 +285,8 @@ func _find() -> void:
 	var look := -walker.heading().z
 	var best := -INF
 	var all: Array = things.duplicate()
-	all.append({"at": bike.global_position + Vector3.UP * 0.4, "label": "Ride", "use": "bike", "near": BIKE_REACH})
+	if not bike_held:
+		all.append({"at": bike.global_position + Vector3.UP * 0.4, "label": "Ride", "use": "bike", "near": BIKE_REACH})
 	for t: Dictionary in all:
 		if t.has("when") and not (t["when"] as Callable).call():
 			continue
@@ -294,7 +300,7 @@ func _find() -> void:
 			if t["use"] != "bike":       # (the bike's there beside you: no need to look at it)
 				continue
 			face = -1.0
-		var score := face * 1.6 - d
+		var score := face * 1.6 - d + float(t.get("first", 0.0))
 		if score > best:
 			best = score
 			target = t

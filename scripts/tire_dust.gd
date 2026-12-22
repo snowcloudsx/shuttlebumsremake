@@ -22,6 +22,7 @@ const TAKEOFF_STILL := 0.07      # s both contacts must be frozen to call it a t
 const CLOUD_MIN := 0.09          # roost power (scrub x dirt x speed) that throws the big cloud
 const DEBRIS_MIN := 0.16         # roost power that also throws clods and pebbles high
 const LAND_CLOUD_MIN := 0.42     # landing strength (0.28 soft .. 1 at 10.5 m/s) for the big cloud
+const MOTO_CLODS := 130           # in the air behind the electric motocross bike (half on web)
 const TRAIL_TIME := 1.1          # s a heavy landing leaves a dust trail behind the rear wheel
 
 class Sample:
@@ -29,6 +30,7 @@ class Sample:
 	var direction := Vector3.UP
 	var strength := 0.0
 	var dirt := 0.0
+	var drive := 0.0             # a motor driving the rear tyre: how hard it digs, 0..1 (motor_dig)
 
 	func copy() -> Sample:
 		var sample := Sample.new()
@@ -36,6 +38,7 @@ class Sample:
 		sample.direction = direction
 		sample.strength = strength
 		sample.dirt = dirt
+		sample.drive = drive
 		return sample
 
 class Frame:
@@ -115,7 +118,24 @@ func warmup(point: Vector3) -> void:
 	emitter.emitting = true
 
 
+## How hard the electric motocross bike's rear tyre tears at the ground, 0..1: the push it gets there,
+## against the most its motor can give. 0 on a bicycle, off the ground and off the throttle.
+static func motor_dig(bike: Node) -> float:
+	var moto: Variant = bike.get("moto") if bike else null
+	if not moto is Dictionary or (moto as Dictionary).is_empty() or not bike.grounded[0] or bike.is_crashed:
+		return 0.0
+	# (motor_load is the push against the most it has; a motor turned down in the Garage has less)
+	return clampf(float(bike.motor_load), 0.0, 1.0) * lerpf(0.35, 1.0, float(bike.motor_hp) / float(moto["hp_max"])) \
+		* smoothstep(0.3, 2.5, absf(bike.contact_speed[0]))
+
+
 func show_contacts(contacts: Array[Sample], active := true) -> void:
+	var on_bike := get_parent()
+	if on_bike and on_bike.get("moto") is Dictionary:      # (a replay's samples bring their own)
+		# (the rider's hand is on and off it all the time: it dies down, it doesn't blink)
+		contacts[0].drive = maxf(motor_dig(on_bike), contacts[0].drive * exp(-7.0 * get_process_delta_time()) if on_bike.grounded[0] else 0.0)
+		if on_bike.moto.is_empty() and _spray.amount != (26 if _web else 48):
+			_spray.amount = 26 if _web else 48             # back on a bicycle
 	if not enabled:
 		if _was_on:
 			_was_on = false
@@ -125,7 +145,7 @@ func show_contacts(contacts: Array[Sample], active := true) -> void:
 	for wheel in 2:
 		var sample := contacts[wheel]
 		var emitter := _roost[wheel]
-		var dry_strength := sample.strength * lerpf(0.14, 1.0, sample.dirt) * _dry()
+		var dry_strength := maxf(sample.strength, sample.drive * 0.55) * lerpf(0.14, 1.0, sample.dirt) * _dry()
 		emitter.emitting = active and dry_strength > 0.055
 		if not emitter.emitting:
 			continue
@@ -170,6 +190,11 @@ func _land_burst(sample: Sample, strength: float) -> void:
 	e.scale_amount_min = lerpf(1.4, 2.2, k)
 	e.scale_amount_max = lerpf(3.0, 5.0, k)
 	e.color = _tint(sample.dirt, lerpf(0.55, 0.9, k))
+	if sample.drive > 0.0:                 # the motocross bike: twice the weight, and its wheel digging
+		var more := 1.0 + 0.45 * sample.drive
+		e.initial_velocity_max *= more
+		e.scale_amount_min *= more
+		e.scale_amount_max *= more
 	e.restart()
 	e.emitting = true
 	if k > _trail_k or _trail_t <= 0.0:
@@ -221,13 +246,22 @@ func clear() -> void:
 
 ## Hard rear-wheel scrub (a loaded berm, a skid) throws clods up and out with a dust cloud.
 func _show_roost(sample: Sample, active: bool) -> void:
-	var dry := sample.strength * lerpf(0.1, 1.0, sample.dirt)
+	var scrub := sample.strength * lerpf(0.1, 1.0, sample.dirt)
+	# a motor throws clods all the way out of a turn, on grass too, but no big cloud: that would
+	# hang right in front of a camera that follows
+	var dug := sample.drive * lerpf(0.45, 1.0, sample.dirt)
+	var dry := maxf(scrub, dug)
 	var on := active and roost_enabled and dry > ROOST_MIN
 	# wet or snowy ground still throws clods (mud, or powder), but no dust goes up with them
 	var damp := _dry()
+	if sample.drive > 0.0 and _spray.amount != MOTO_CLODS >> int(_web):
+		_spray.amount = MOTO_CLODS >> int(_web)          # (it starts afresh: once)
 	_spray.emitting = on
-	_spray_dust.emitting = on and damp > 0.3
-	_show_cloud(sample, dry * damp, active and roost_enabled)
+	# hard on the throttle it puffs dust too, thinner than a scrub's and gone sooner (it hangs less in front
+	# of the camera)
+	var puffs := dug > 0.62 and dug > scrub and sample.dirt > 0.4
+	_spray_dust.emitting = on and damp > 0.3 and (scrub > ROOST_MIN or puffs)
+	_show_cloud(sample, scrub * damp, active and roost_enabled)
 	if not on:
 		return
 	var k := smoothstep(ROOST_MIN, 0.9, dry)
@@ -237,7 +271,19 @@ func _show_roost(sample: Sample, active: bool) -> void:
 	_spray.direction = dir
 	_spray.initial_velocity_min = lerpf(2.6, 4.0, k)
 	_spray.initial_velocity_max = lerpf(4.5, 7.5, k)
+	_spray.spread = 16.0
+	_spray.scale_amount_max = 1.4
+	_spray.scale_amount_min = 0.5
+	if dug > scrub:                        # low and flat out behind it, in bigger lumps
+		_spray.direction = (sample.direction + Vector3.UP * 0.35).normalized()
+		_spray.initial_velocity_min = lerpf(3.0, 5.0, k)
+		_spray.initial_velocity_max = lerpf(6.0, 10.5, k)
+		_spray.spread = 13.0
+		_spray.scale_amount_min = 0.3
+		_spray.scale_amount_max = 1.7
 	var clod := _tint(sample.dirt, 1.0).darkened(0.25 + 0.3 * WeatherGround.wet)
+	if dug > scrub:                        # from under the dry top: dark, damp soil
+		clod = Color(clod.r * 0.56, clod.g * 0.47, clod.b * 0.40, clod.a)
 	clod = clod.lerp(Color(0.9, 0.92, 0.96), smoothstep(0.2, 0.6, WeatherGround.snow))
 	_spray.color = clod
 	_spray_dust.global_position = sample.point + Vector3.UP * 0.15
@@ -246,6 +292,10 @@ func _show_roost(sample: Sample, active: bool) -> void:
 	_spray_dust.initial_velocity_max = lerpf(3.0, 5.2, k)
 	_spray_dust.scale_amount_max = lerpf(1.5, 2.4, k)
 	_spray_dust.color = _tint(sample.dirt, lerpf(0.35, 0.62, k))
+	if puffs and scrub <= ROOST_MIN:
+		_spray_dust.direction = (sample.direction + Vector3.UP * 0.4).normalized()
+		_spray_dust.scale_amount_max = 1.9
+		_spray_dust.color = _tint(sample.dirt, lerpf(0.22, 0.42, k))
 
 
 ## day2video4 0.6-2.2 s: carving hard and fast on a bank throws a big brown cloud off the rear
@@ -542,9 +592,11 @@ static func _build_clod() -> QuadMesh:
 	for y in n:
 		for x in n:
 			var uv := (Vector2(x, y) + Vector2(0.5, 0.5)) / (n * 0.5) - Vector2.ONE
-			# lumpy, mostly opaque
-			var lump := 0.72 + 0.18 * sin(atan2(uv.y, uv.x) * 3.0)
-			img.set_pixel(x, y, Color(1, 1, 1, 1.0 - smoothstep(lump - 0.15, lump, uv.length())))
+			# a crumb of soil: an uneven outline, darker underneath and in its dents
+			var a := atan2(uv.y, uv.x)
+			var lump := 0.74 + 0.09 * sin(a * 2.0 + 0.6) + 0.07 * sin(a * 3.0 + 2.1) + 0.06 * sin(a * 5.0 + 4.0)
+			var lit := clampf(0.80 - 0.26 * uv.y + 0.14 * sin(uv.x * 7.0 + 1.0) * cos(uv.y * 6.0), 0.4, 1.0)
+			img.set_pixel(x, y, Color(lit, lit, lit, 1.0 - smoothstep(lump - 0.15, lump, uv.length())))
 	var material := StandardMaterial3D.new()
 	material.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR

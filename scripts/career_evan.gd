@@ -15,12 +15,26 @@ const KEY_AT := Vector3(2.02, TOP + 0.006, 1.93)       # the spoke key, when he 
 const PHONE_AT := Vector3(2.70, TOP + 0.006, 1.99)     # the phone, face down
 const SHOVEL_AT := Vector3(-2.85, 0.0, 0.94)           # leaning on his side of the counter
 
+const WIPE_AT := Vector3(-2.92, 0.0, 2.31)             # where he stands to wipe the board (shop space)
+const WIPE_SECS := 2.7
+
+const BAG_AT := Vector3(-2.92, 0.0, 1.00)              # ... to get into the bag
+const DRAWER_AT := Vector3(2.20, 0.0, 1.30)            # ... at the drawer with the good tools
+const DRAWER_SECS := 3.4
+const CRATE := Vector3(2.97, 0.0, 1.65)                # the milk crates he gets up on for the old bike
+const CRATE_H := 0.72
+const UNHOOK_SECS := 7.0
+
 var p: CareerPerson
 var shop: CareerShop
 var eyes := Vector3.INF            # what he's looking at
 
 var _key: Node3D
 var _phone: Node3D
+var _rag: Node3D                   # on his shoulder till he needs it (chapter 2)
+var _rag_in := false
+var _crate: Node3D
+var _bar: Node3D
 var _screen: MeshInstance3D
 var _has_key := true
 var _t := 0.0                      # into the cycle
@@ -58,12 +72,165 @@ func _init(who: CareerPerson, s: CareerShop) -> void:
 	_screen.material_override = m
 	_phone.add_child(_screen)
 	_phone.visible = false
+	_rag = Node3D.new()
+	p.add_child(_rag)
+	var cloth := Color("#8f9a9c")
+	for i in 4:                                # folded over itself, so it's never quite flat
+		k.bar("in_paint", cloth.darkened(0.06 * (i % 2)), Vector3(-0.045 + 0.03 * i, 0.002 * (i % 2), 0.006 * sin(i * 2.0)), Vector3(0.034, 0.012, 0.15 - 0.012 * (i % 3)), Basis(Vector3.UP, 0.12 * sin(i * 1.7)) * Basis(Vector3.BACK, 0.2 * sin(i * 2.4)))
+	k.finish(_rag, "Rag", Transform3D.IDENTITY, 30.0)
+	_rag.visible = false
+
+
+## The crates are there on the Monday, and nobody has to see them come: one, and two on each other.
+func crate(on: bool) -> void:
+	if _crate == null:
+		var k := CareerKit.new()
+		_crate = Node3D.new()
+		_crate.position = CRATE
+		shop.add_child(_crate)
+		_box(k, Vector3.ZERO, 0.03, Color("#8a3a30"))
+		_box(k, Vector3(0.01, CRATE_H * 0.5, 0.005), -0.05, Color("#3d5a78"))
+		_box(k, Vector3(0.02, 0, -0.37), -0.04, Color("#4c4f52"))
+		k.finish(_crate, "Crates", Transform3D.IDENTITY, 30.0)
+	_crate.visible = on
+
+
+## A milk crate: slats, so you see through it.
+func _box(k: CareerKit, at: Vector3, turn: float, c: Color) -> void:
+	var b := Basis(Vector3.UP, turn)
+	var h := CRATE_H * 0.5
+	for i in 3:
+		for s: float in [-1.0, 1.0]:
+			k.bar("in_paint", c.darkened(0.05 * i), at + b * Vector3(s * 0.165, 0.045 + 0.10 * i, 0), Vector3(0.016, 0.055, 0.33), b)
+			k.bar("in_paint", c.darkened(0.05 * i), at + b * Vector3(0, 0.045 + 0.10 * i, s * 0.165), Vector3(0.33, 0.055, 0.016), b)
+	for a: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+		k.bar("in_paint", c.darkened(0.12), at + b * Vector3(a.x * 0.16, h * 0.5, a.y * 0.16), Vector3(0.028, h, 0.028), b)
+	for i in 5:
+		k.bar("in_paint", c.lightened(0.04), at + b * Vector3(-0.136 + 0.068 * i, h - 0.008, 0), Vector3(0.045, 0.016, 0.33), b)
+
+
+## How much higher the floor is there: up on one crate, then the two (world x, z).
+func step_up(x: float, z: float) -> float:
+	if _crate == null or not _crate.visible:
+		return 0.0
+	var l: Vector3 = _crate.global_transform.affine_inverse() * Vector3(x, _crate.global_position.y, z)
+	if absf(l.x) > 0.30:
+		return 0.0
+	return CRATE_H * 0.5 * (smoothstep(-0.62, -0.46, l.z) + smoothstep(-0.27, -0.11, l.z))
+
+
+# ------------------------------------------------------------------ Monday: the bag, the drawer, the old bike
+
+func _bar_end(on: bool) -> void:
+	if _bar == null:
+		_bar = CareerShop.bar_end()
+		p.add_child(_bar)
+	_bar.visible = on
+	p.carry = _bar if on else null
+	p.carry_xf = Transform3D(Basis(Vector3.RIGHT, 0.5), CareerHands.TOUCH["pinch"] + Vector3(0, -0.02, 0))
+
+
+func _from_bag(t: float) -> Array:
+	var in_bag: Vector3 = _in * (shop.bag.position + Vector3(0, 0.30, 0))
+	eyes = in_bag
+	var left := [_lean(0), "flat", "counter", 0.5]
+	if t < 0.9:                                # looks at it first
+		return [left, [_lean(1), "flat", "counter", 0.5]]
+	if t < 2.15:                               # in over the rolled top, down, and back up with it
+		var down := 0.13 * (smoothstep(1.35, 1.65, t) - smoothstep(1.80, 2.10, t))
+		if t > 1.72:
+			_bar_end(true)
+		return [left, [CareerHands.hold(1, "pinch", in_bag - Vector3(0, down - 0.02, 0), Vector3(0.05, -1, -0.35), Vector3(-0.8, -0.1, 0.4)), "pinch", "bag", 0.42]]
+	# up where he can see it, and over, and over again
+	_bar_end(true)
+	var turn := 1.15 * sin((t - 2.6) * 1.35) * smoothstep(2.6, 3.4, t)
+	var at := Vector3(0.10, 1.23, -0.34)
+	eyes = at
+	return [left, [CareerHands.hold(1, "pinch", at, Basis(Vector3.UP, turn) * Vector3(-0.35, 0.65, -0.7), Basis(Vector3.UP, turn) * Vector3(-0.7, 0.3, 0.6)), "pinch", "look", 0.55]]
+
+
+func _drawer_hands(t: float) -> Array:
+	var k := smoothstep(0.55, 1.15, t) - smoothstep(2.45, 2.95, t)
+	shop.pull_drawer(k)
+	var grip: Vector3 = p.global_transform.affine_inverse() * shop.drawer_at()
+	eyes = grip
+	var left := [CareerHands.on_bar(0, "grip", grip, Vector3.RIGHT, Vector3(0.1, -0.5, -1), Vector3(0, 1, 0.2)), "grip", "drawer", 0.45]
+	if t > 3.05:
+		left = [null, "relax", "hang", 0.4]
+	var inside := grip + Vector3(0.16, 0.10, -0.12)
+	if t < 1.15:
+		return [left, [CareerHands.hold(1, "pinch", Vector3(0.16, 1.10, -0.30), Vector3(-0.2, 0.2, -1), Vector3(-0.8, 0.2, 0.3)), "pinch", "keep", 0.4]]
+	if t < 2.05:                               # down among them; he doesn't drop it in
+		return [left, [CareerHands.hold(1, "pinch", inside, Vector3(-0.05, -0.8, -0.6), Vector3(-0.6, -0.4, 0.5)), "pinch", "lay", 0.60]]
+	if _bar and _bar.get_parent() == p:
+		var at := _bar.global_transform
+		p.carry = null
+		p.remove_child(_bar)
+		shop._drawer.add_child(_bar)
+		_bar.global_transform = at
+	return [left, [null, "relax", "hang", 0.5]]
+
+
+## Off its hooks, over his head, round, and up again the way it was. (Ends as shop.turn_bike(0).)
+func _unhook(t: float) -> Array:
+	var bike: Node3D = shop._old_bike
+	var home := Vector3(CareerShop.STAND.x, 2.52, CareerShop.BACK - 0.42)
+	var over := Vector3(CRATE.x - 0.02, 1.62 + CRATE_H + 0.27, CRATE.z - 0.02)
+	var out := smoothstep(1.0, 2.2, t) - smoothstep(4.5, 5.7, t)
+	var round_ := smoothstep(2.2, 4.5, t)
+	var lift := 0.05 * (sin(clampf((t - 1.0) / 0.5, 0.0, 1.0) * PI) + sin(clampf((t - 5.2) / 0.5, 0.0, 1.0) * PI))
+	bike.transform = Transform3D(Basis(Vector3.UP, PI / 2 + PI * (1.0 - round_)) * Basis(Vector3.BACK, 0.05 * sin(round_ * PI)), home.lerp(over, out) + Vector3(0, lift, 0))
+	var to: Transform3D = p.global_transform.affine_inverse() * bike.global_transform
+	eyes = to.origin
+	p.lean_to = 0.08 if t > 6.0 else lerpf(0.78, 0.06, smoothstep(0.1, 0.6, out))      # in over the bench for the hooks
+	if t > UNHOOK_SECS - 0.95:
+		return [[null, "relax", "hang", 0.5], [null, "relax", "hang", 0.5]]
+	# at the wall: under the wheel that's by him; over his head: by the frame, each hand on its own side
+	var near := out > 0.45
+	var by := 1.0 if (bike.transform * Vector3(0, 0, 0.52)).x > (bike.transform * Vector3(0, 0, -0.52)).x else -1.0
+	var a := to * (Vector3(0, -0.12, -0.24) if near else Vector3(0, -0.29, by * 0.52 - 0.20))
+	var b := to * (Vector3(0, -0.12, 0.20) if near else Vector3(0, -0.29, by * 0.52 + 0.20))
+	var flip := a.x > b.x
+	var ax := to.basis.z.normalized()
+	var key := ("frame" if near else "wheel") + ("b" if flip else "a")
+	var l := b if flip else a
+	var r := a if flip else b
+	return [[CareerHands.on_bar(0, "big", l, ax, Vector3(0, 1, -0.4), Vector3(0.1, 0.3, -1)), "big", key, 0.4],
+		[CareerHands.on_bar(1, "big", r, ax, Vector3(0, 1, -0.4), Vector3(-0.1, 0.3, -1)), "big", key, 0.4]]
+
+
+## The rag: over his left shoulder, or in his hand (CareerPerson calls it when the hands are placed).
+func after_hands() -> void:
+	_rag.visible = Career.running() and Career.instance.chapter > 1 or _rag_in
+	if not _rag.visible:
+		return
+	if _rag_in:
+		_rag.transform = p.hands.hand(1) * Transform3D(Basis(Vector3.RIGHT, PI / 2), Vector3(0, -0.075, 0.030))
+	else:
+		var ch: Transform3D = p.skin.skeleton.get_bone_global_pose(RiderSkin.B.CHEST)
+		_rag.transform = ch * Transform3D(Basis(Vector3.BACK, 0.32), Vector3(-0.125, RiderSkin.NECK_Y - RiderSkin.CHEST_Y + 0.012, 0.0))
+
+
+## Up to his shoulder for it, across the writing twice, and back over the shoulder.
+func _wipe(t: float) -> Array:
+	var neck := Vector3(0, 1.44, 0)
+	var on_it := CareerHands.hold(1, "flat", neck + Vector3(-0.10, 0.045, -0.06), Vector3(-0.9, 0.35, 0.2), Vector3(0.1, -1, 0.1))
+	_rag_in = t > 0.42 and t < 2.42
+	if t < 0.42 or t > 2.10:
+		return [[null, "relax", "hang", 0.4], [on_it, "flat", "shoulder", 0.34]]
+	var k := smoothstep(0.72, 1.85, t)
+	shop.wipe(k)
+	var at: Vector3 = p.global_transform.affine_inverse() * shop.wipe_at(k)
+	eyes = at
+	var n := (_in.basis * Vector3(0, 0, 1)).normalized()
+	return [[null, "relax", "hang", 0.4], [CareerHands.hold(1, "flat", at - n * 0.02, Vector3(-0.35, 1.0, -0.2), n), "flat", "wipe", 0.30]]
 
 
 ## The two hands for this frame; empty when he isn't at anything here.
 func hands(dt: float) -> Array:
 	_in = p.global_transform.affine_inverse() * shop.global_transform
 	eyes = Vector3.INF
+	p.lean_to = -1.0
 	if p.pose != _was:
 		_was = p.pose
 		if p.pose == "work":
@@ -81,6 +248,10 @@ func hands(dt: float) -> Array:
 		"slide": return _slide(p.pose_t)
 		"watch": return _watch(p.pose_t)
 		"unwatch": return _unwatch(p.pose_t)
+		"wipe": return _wipe(p.pose_t)
+		"bag": return _from_bag(p.pose_t)
+		"drawer": return _drawer_hands(p.pose_t)
+		"unhook": return _unhook(p.pose_t)
 	return []
 
 

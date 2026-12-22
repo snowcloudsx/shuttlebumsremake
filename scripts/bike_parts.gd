@@ -1,5 +1,6 @@
 class_name BikeParts
 extends RefCounted
+## (A part, or the frame's paint, can also be chrome: CHROME below.)
 ## The bike's parts whose colour can be changed in the Garage (Bike > Part colours), on both bikes.
 ##
 ## Every surface of a bike model belongs to a part. When a bike is merged for drawing (Bike and
@@ -42,6 +43,9 @@ const STOCK := {
 	"v10": {"grips": "#1b1b1c", "bar": "#141415", "stem": "#141415", "levers": "#1b1b1c", "cables": "#0a0a0a", "saddle": "#161617", "seatpost": "#141415", "tread": "#161616", "sidewall": "#121212", "rim": "#0e0e0e", "spokes": "#0a0a0a", "hub": "#0a0a0a", "rotor": "#8c8c8c", "caliper": "#1b1b1c", "cranks": "#2d2d2d", "chainring": "#2d2d2d", "chain": "#3a3a3a", "cassette": "#191919", "mech": "#4a4a4a", "pedals": "#2a2a2b", "lowers": "#141415", "crown": "#141415", "stanchion": "#8a5a3b", "spring": "#f07622", "shock": "#141415"},
 	"dirt_jumper": {"grips": "#53b9ed", "bar": "#606060", "stem": "#838383", "levers": "#606060", "saddle": "#606060", "tread": "#131211", "sidewall": "#f3e3cd", "rim": "#606060", "spokes": "#333336", "hub": "#727272", "rotor": "#a8a8a8", "caliper": "#727272", "cranks": "#727272", "chainring": "#9d9d9d", "chain": "#29292b", "cassette": "#606060", "pedals": "#6288df", "lowers": "#727272", "crown": "#606060", "stanchion": "#c8c8c8"},
 }
+## Chrome, where a colour goes. It's a colour like any other to whatever saves, sends or checks looks
+## (and to an older game, which shows it as silver): its alpha is what gives it away.
+const CHROME := "#eef1f4fe"
 const SLOTS := 32                          # part_col[] in garage_paint.gdshader; 0 = no part
 ## Printed parts: their logos and coloured accents stay when the part is repainted.
 const KEEP_PRINT := ["lowers", "crown"]
@@ -101,6 +105,11 @@ static func number(id: String) -> int:
 	return int(_numbers.get(id, 0))
 
 
+## What a part is called on a bike ("part_names" in its catalog entry, else LIST's name).
+static func label(bike: Dictionary, id: String) -> String:
+	return str(bike.get("part_names", {}).get(id, LIST[number(id) - 1][1] if number(id) > 0 else id))
+
+
 static func key(id: String) -> String:
 	return "p_" + id
 
@@ -115,7 +124,42 @@ static func colour(look: Dictionary, id: String) -> String:
 	return v if v is String and v != "" and Color.html_is_valid(v) else ""
 
 
-## part_col for the shader: alpha 0 = stock, 1 = painted, 0.75 = painted but its print stays.
+static func is_chrome(hex: String) -> bool:
+	return hex.to_lower() == CHROME
+
+
+# ---- what chrome mirrors besides the sky: the ground and the trees, as bright as the day has them
+
+static var _mirrors: Array[WeakRef] = []
+static var _ground := Vector3(0.20, 0.14, 0.09)
+static var _trees := Vector3(0.05, 0.06, 0.04)
+
+## A paint material that may have chrome in it (Bike._paint_material).
+static func add_mirror(m: ShaderMaterial) -> void:
+	_mirrors.append(weakref(m))
+	m.set_shader_parameter("mirror_ground", _ground)
+	m.set_shader_parameter("mirror_trees", _trees)
+
+
+## Weather, whenever the light changes: the sun on flat ground, and the light in the shade (linear).
+static func daylight(sun: Color, shade: Color) -> void:
+	var g := Vector3(0.300 * (sun.r + shade.r), 0.215 * (sun.g + shade.g), 0.140 * (sun.b + shade.b))
+	var t := Vector3(0.060 * (0.5 * sun.r + shade.r), 0.075 * (0.5 * sun.g + shade.g), 0.042 * (0.5 * sun.b + shade.b))
+	if g.distance_to(_ground) < 0.002 and t.distance_to(_trees) < 0.002:
+		return
+	_ground = g
+	_trees = t
+	for i in range(_mirrors.size() - 1, -1, -1):
+		var m: ShaderMaterial = _mirrors[i].get_ref()
+		if m == null:
+			_mirrors.remove_at(i)
+			continue
+		m.set_shader_parameter("mirror_ground", g)
+		m.set_shader_parameter("mirror_trees", t)
+
+
+## part_col for the shader: alpha 0 = stock, 1 = painted, 0.75 = painted but its print stays,
+## 0.6 = chrome, 0.53 = chrome but its print stays.
 static func palette(look: Dictionary) -> PackedColorArray:
 	var out := PackedColorArray()
 	out.resize(SLOTS)
@@ -123,7 +167,11 @@ static func palette(look: Dictionary) -> PackedColorArray:
 	for p: Array in LIST:
 		var hex := colour(look, p[0])
 		if hex != "":
-			out[number(p[0])] = Color(Color.html(hex), 0.75 if p[0] in KEEP_PRINT else 1.0)
+			var print_stays: bool = p[0] in KEEP_PRINT
+			var a := 0.75 if print_stays else 1.0
+			if is_chrome(hex):
+				a = 0.53 if print_stays else 0.6
+			out[number(p[0])] = Color(Color.html(hex), a)
 	return out
 
 

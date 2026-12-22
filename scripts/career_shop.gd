@@ -34,8 +34,20 @@ var _lights: Array[OmniLight3D] = []
 var _tubes: StandardMaterial3D
 var _sign: Label3D
 var _was_in := false
+var caller: Node3D                 # somebody else coming or going (Nora): the door and its bell know them too
+var _caller_in := false
 var slid := false                  # Evan has taken the shovel up, or it's on the counter
 var _t := 0.0
+var _hooked: Career
+var bag: Node3D                    # the feed store bag on the counter (chapter 2, Monday)
+var repair: CareerRepair           # the repair stand, when there's something in it to fix
+var _writing: Node3D               # what's on the whiteboard now
+var _wrote := []
+var _lol: Array[Label3D] = []       # somebody else's handwriting, a letter at a time
+var _smear: ShaderMaterial
+var _old_bike: Node3D
+var _drawer: Node3D
+var _drawer_end: Node3D            # the bar end, once it's in there
 var _new_wheel: Node3D             # the wheel he's building for you, while he builds it
 
 
@@ -59,8 +71,18 @@ func inside(p: Vector3) -> bool:
 	return absf(l.x) < W and l.z > FRONT + 0.15 and l.z < BACK and l.y > -0.8 and l.y < 3.5
 
 
+## From chapter 2 on he's always open: there's work here any time you want it, and your own bike to see to.
 func is_open() -> bool:
-	return str(Career.flag("evan_at", "")) in ["stand", "counter", "bench"] or not Career.running()
+	return evan_at() in ["stand", "counter", "bench"] or not Career.running() or Career.instance.chapter > 1
+
+
+## Where he is: where the story has him, and from chapter 2 on behind his counter when it doesn't say.
+## ("away": it does say. He's nowhere.)
+static func evan_at() -> String:
+	var at := str(Career.flag("evan_at", ""))
+	if at == "" and Career.running() and Career.instance.chapter > 1:
+		return "counter"
+	return "" if at == "away" else at
 
 
 # ------------------------------------------------------------------ building it
@@ -71,8 +93,23 @@ func _build() -> void:
 	_things()
 	_board()
 	_lamps()
+	_make_drawer()
+	_make_bag()
 	_make_door()
 	_make_bell()
+
+
+func _ready() -> void:
+	repair = CareerRepair.new(self)
+	add_child(repair)
+
+
+## Once the career's there (it comes after the map).
+func _hook() -> void:
+	_hooked = Career.instance
+	_hooked.world_changed.connect(_read_flags)
+	_read_flags()
+	repair.sync()
 
 
 ## Clapboard, painted a green that's nearly given up, with a flat front taller than the roof.
@@ -183,6 +220,8 @@ func _things() -> void:
 	for i in 5:
 		for j in 3:
 			var x := 0.6 + i * 1.12
+			if i == 1 and j == 2:                         # (this one opens: _make_drawer)
+				continue
 			k.box("in_oak", oak.darkened(0.18), Vector3(x, 0.10 + j * 0.25, BENCH_Z - 0.245), Vector3(x + 1.0, 0.32 + j * 0.25, BENCH_Z - 0.22), false, "flrt")
 			k.bar("in_paint", steel, Vector3(x + 0.5, 0.21 + j * 0.25, BENCH_Z - 0.262), Vector3(0.14, 0.02, 0.02))
 	k.box("in_paint", Color("#39505c"), Vector3(5.55, 0.93, BENCH_Z - 0.36), Vector3(5.85, 1.12, BENCH_Z - 0.05), true)
@@ -325,6 +364,7 @@ static func shovel(to: Node3D) -> Node3D:
 func _wall_bike() -> void:
 	var at := Node3D.new()
 	at.name = "OldBike"
+	_old_bike = at
 	# side on to the room, a hand off the wall, on two hooks
 	at.transform = Transform3D(Basis(Vector3.UP, PI / 2), Vector3(STAND.x, 2.52, BACK - 0.42))
 	add_child(at)
@@ -360,9 +400,11 @@ func _wall_bike() -> void:
 		var tip := Vector3(bars.size.x * 0.5 + bars.get_center().x, bars.get_center().y, bars.get_center().z)
 		k.rod("in_paint", PURPLE, tip + Vector3(-0.012, 0.0, 0.03), tip + Vector3(0.006, 0.015, -0.015), 0.016, 10)
 		k.rod("in_paint", PURPLE, tip + Vector3(0.006, 0.0, 0.0), tip + Vector3(0.006, 0.065, -0.11), 0.0145, 10, 0.012)
+	k.finish(at, "BarEnd", Transform3D.IDENTITY, 45.0)
+	k = CareerKit.new()                               # (the hooks stay on the wall when he turns it round)
 	for z: float in [-0.35, 0.35]:
 		k.rod("in_paint", Color("#1c1d1f"), Vector3(0.33, 0.22, z), Vector3(-0.05, 0.22, z), 0.012, 6)
-	k.finish(at, "BarEnd", Transform3D.IDENTITY, 45.0)
+	k.finish(self, "Hooks", at.transform, 45.0)
 
 
 ## The whiteboard, word for word, "in his handwriting".
@@ -373,18 +415,215 @@ func _board() -> void:
 	k.box("in_paint", Color("#9ea19d"), BOARD + Vector3(-0.8, -0.87, -0.07), BOARD + Vector3(0.8, -0.84, 0.0))
 	k.rod("in_paint", Color("#23407a"), BOARD + Vector3(-0.3, -0.83, -0.04), BOARD + Vector3(-0.16, -0.83, -0.045), 0.009, 6)
 	var root := k.finish(self, "Whiteboard", Transform3D.IDENTITY, 60.0)
+	var sm := MeshInstance3D.new()                 # where the rag went over the marker
+	var q := QuadMesh.new()
+	q.size = Vector2(0.92, 0.105)
+	sm.mesh = q
+	_smear = ShaderMaterial.new()
+	_smear.shader = Shader.new()
+	_smear.shader.code = SMEAR
+	_smear.set_shader_parameter("k", 0.0)
+	sm.material_override = _smear
+	sm.transform = Transform3D(Basis(Vector3.UP, PI), BOARD + Vector3(LOL_X - 0.36, LOL_Y, -0.0105))
+	sm.visibility_range_end = 30.0
+	root.add_child(sm)
+	_write()
+
+
+const LOL_X := 0.93                # where "wheres the pit lol" starts, and how high it is, from BOARD
+const LOL_Y := -0.735
+const LOL_W := 0.78
+const SMEAR := """
+shader_type spatial;
+render_mode blend_mix, depth_draw_never, cull_back;
+uniform float k = 0.0;
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+void fragment() {
+	vec2 u = UV;
+	// strokes of a rag: long thin streaks that bow a little, thicker where the letters were
+	float y = u.y + 0.10 * sin(u.x * 5.0);
+	float streak = noise(vec2(u.x * 5.0, y * 34.0)) * 0.6 + noise(vec2(u.x * 14.0, y * 80.0)) * 0.4;
+	float body = smoothstep(0.02, 0.30, y) * smoothstep(0.98, 0.62, y) * smoothstep(0.0, 0.08, u.x) * smoothstep(1.0, 0.80, u.x);
+	ALBEDO = mix(vec3(0.03, 0.10, 0.46), vec3(0.13, 0.26, 0.66), streak);
+	ROUGHNESS = 0.35;
+	ALPHA = body * smoothstep(0.30, 0.95, streak + 0.12) * 0.62 * (1.0 - smoothstep(k * 1.1 - 0.08, k * 1.1, u.x + 0.001));
+}
+"""
+
+
+## What's on the board, word for word (chapter 1's until the story changes it).
+func _write() -> void:
+	var oos := bool(Career.flag("board_oos", false)) if Career.running() else false
+	var fund := int(Career.flag("pit_fund", 0)) if Career.running() else 0
+	var lol := str(Career.flag("board_lol", "")) if Career.running() else ""
+	if _wrote == [oos, fund, lol]:
+		return
+	_wrote = [oos, fund, lol]
+	if _writing:
+		_writing.queue_free()
+	_writing = Node3D.new()
+	add_child(_writing)
 	var pen := SystemFont.new()
 	pen.font_names = PackedStringArray(["Segoe Print", "Bradley Hand ITC", "Bradley Hand", "Ink Free", "Comic Neue", "Comic Sans MS"])
 	pen.fallbacks = [UiStyle.bold_font()]
 	var rows := [["SPOKES", "$4"], ["TUBE", "$9"], ["RIM", "$60 USED / $140 NEW"], ["TIRE", "$35"], ["PADS", "$18"], ["CHAIN", "$22"]]
+	var gap := 0.205
+	if oos:
+		rows.insert(1, ["SPOKES (OUT OF STATE)", "$9"])
+		gap = 0.174
+	var ink := Color("#1d3466")
 	for i in rows.size():
-		var y := 0.60 - i * 0.205
-		_pen(root, pen, rows[i][0], BOARD + Vector3(0.99, y, -0.012), 0.118, Color("#1d3466"), 0.02 * sin(i * 2.1))
-		_pen(root, pen, rows[i][1], BOARD + Vector3(0.42, y + 0.012 * sin(i * 1.7), -0.012), 0.106, Color("#1d3466"), 0.025 * sin(i * 3.3))
-	_pen(root, pen, "PIT FUND  $0", BOARD + Vector3(0.98, -0.66, -0.012), 0.078, Color("#7a2a22"), 0.015)
+		var y := 0.60 - i * gap
+		var long := str(rows[i][0]).length() > 12
+		_pen(_writing, pen, rows[i][0], BOARD + Vector3(0.99, y, -0.012), 0.104 if oos else 0.118, ink, 0.02 * sin(i * 2.1))
+		_pen(_writing, pen, rows[i][1], BOARD + Vector3(-0.62 if long else 0.42, y + 0.012 * sin(i * 1.7), -0.012), 0.098 if oos else 0.106, ink, 0.025 * sin(i * 3.3))
+	_pen(_writing, pen, "PIT FUND  $%d" % fund, BOARD + Vector3(0.98, -0.66, -0.012), 0.078, Color("#7a2a22"), 0.015)
+	_lol.clear()
+	if lol == "up":
+		var hand := SystemFont.new()
+		hand.font_names = PackedStringArray(["Ink Free", "Segoe Script", "Comic Sans MS", "Bradley Hand"])
+		hand.fallbacks = [UiStyle.bold_font()]
+		var x := 0.0
+		var t := "wheres the pit lol"
+		for i in t.length():
+			if t[i] != " ":
+				_lol.append(_pen(_writing, hand, t[i], BOARD + Vector3(LOL_X - x, LOL_Y + 0.004 * sin(i * 1.9), -0.0125), 0.088, Color("#143fa6"), 0.05 * sin(i * 2.7)))
+			x += hand.get_string_size(t[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 96).x * 0.088 / 96.0
+	_smear.set_shader_parameter("k", 1.0 if lol == "wiped" else 0.0)
 
 
-func _pen(to: Node3D, f: Font, t: String, at: Vector3, high: float, col: Color, tilt: float) -> void:
+## The rag across "wheres the pit lol": 0 not yet .. 1 gone. (Then set the flag board_lol to "wiped".)
+func wipe(k: float) -> void:
+	_smear.set_shader_parameter("k", k)
+	for l in _lol:
+		if is_instance_valid(l):
+			l.visible = (BOARD.x + LOL_X - l.position.x) / LOL_W > k * 1.1 - 0.04
+
+
+## Where the rag is then (world).
+func wipe_at(k: float) -> Vector3:
+	return global_transform * (BOARD + Vector3(LOL_X - LOL_W * k, LOL_Y + 0.022 * sin(k * 19.0), -0.012))
+
+
+func _read_flags() -> void:
+	_write()
+	if Career.running():
+		turn_bike(1.0 if bool(Career.flag("old_bike_turned", false)) else 0.0)
+		_drawer_end.visible = bool(Career.flag("bar_end_drawer", false))
+		bag.visible = bool(Career.flag("bag", false))
+
+
+## The old bike on the wall: 0 as it always hung .. 1 round to face the other way.
+func turn_bike(k: float) -> void:
+	var out := sin(clampf(k, 0.0, 1.0) * PI)             # (off its hooks and out from the wall to turn)
+	_old_bike.transform = Transform3D(Basis(Vector3.UP, PI / 2 + PI * k), Vector3(STAND.x, 2.52 - 0.10 * out, BACK - 0.42 - 0.75 * out))
+
+
+## The drawer with the good tools, under the bench: 0 shut .. 1 open.
+func pull_drawer(k: float) -> void:
+	_drawer.position.z = DRAWER.z - 0.30 * clampf(k, 0.0, 1.0)
+
+
+func drawer_at() -> Vector3:
+	return _drawer.global_transform * Vector3(0.5, 0.11, -0.05)
+
+
+const DRAWER := Vector3(1.72, 0.60, BENCH_Z - 0.245)      # its lower left (in the row the bench has them)
+
+func _make_drawer() -> void:
+	_drawer = Node3D.new()
+	_drawer.name = "GoodTools"
+	_drawer.position = DRAWER
+	add_child(_drawer)
+	var k := CareerKit.new()
+	var oak := Color("#8a6844")
+	var steel := Color("#a9adb0")
+	k.box("in_oak", oak.darkened(0.18), Vector3(0, 0, 0), Vector3(1.0, 0.22, 0.02))
+	k.box("in_oak", oak.darkened(0.05), Vector3(0.03, 0.02, 0.02), Vector3(0.045, 0.17, 0.36))
+	k.box("in_oak", oak.darkened(0.05), Vector3(0.955, 0.02, 0.02), Vector3(0.97, 0.17, 0.36))
+	k.box("in_oak", oak.darkened(0.05), Vector3(0.045, 0.02, 0.345), Vector3(0.955, 0.17, 0.36))
+	k.box("in_oak", oak.darkened(0.25), Vector3(0.045, 0.02, 0.02), Vector3(0.955, 0.03, 0.345))
+	k.bar("in_paint", Color("#8b9092"), Vector3(0.5, 0.11, -0.017), Vector3(0.14, 0.02, 0.02))
+	# a roll of felt, and what he's had for forty years on it
+	k.box("in_wood", Color("#4d2020"), Vector3(0.08, 0.03, 0.05), Vector3(0.62, 0.036, 0.32))
+	for i in 6:
+		var x := 0.12 + i * 0.085
+		var l := 0.12 + 0.012 * i
+		k.rod("in_paint", steel, Vector3(x, 0.044, 0.08), Vector3(x, 0.044, 0.08 + l), 0.0055, 8)
+		k.ring("in_paint", steel, Vector3(x, 0.044, 0.08 + l + 0.011), Vector3.UP, 0.012, 0.004, 14, 5)
+	k.rod("in_wood", Color("#6b4226"), Vector3(0.68, 0.052, 0.10), Vector3(0.68, 0.052, 0.20), 0.016, 10, 0.012)
+	k.rod("in_paint", steel, Vector3(0.68, 0.052, 0.20), Vector3(0.68, 0.052, 0.31), 0.004, 8)
+	k.finish(_drawer, "Drawer", Transform3D.IDENTITY, 30.0)
+	_drawer_end = bar_end()
+	_drawer_end.transform = Transform3D(Basis(Vector3.UP, 0.7) * Basis(Vector3.RIGHT, PI / 2), Vector3(0.82, 0.046, 0.14))
+	_drawer_end.visible = false
+	_drawer.add_child(_drawer_end)
+
+
+## A paper bag from the feed store, stood on the counter, its top rolled over once.
+func _make_bag() -> void:
+	bag = Node3D.new()
+	bag.name = "FeedBag"
+	bag.transform = Transform3D(Basis(Vector3.UP, 0.22), Vector3(-2.75, 1.042, 0.28))
+	add_child(bag)
+	var k := CareerKit.new()
+	var kraft := Color("#a98a62")
+	# rings of six points up it, none of them quite where they'd be if it were new
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 41
+	var rows: Array = []
+	for j in 7:
+		var u := j / 6.0
+		var ring: Array[Vector3] = []
+		for q: Vector2 in [Vector2(-0.095, -0.055), Vector2(0.0, -0.058), Vector2(0.095, -0.055), Vector2(0.095, 0.055), Vector2(0.0, 0.058), Vector2(-0.095, 0.055)]:
+			var pinch := lerpf(1.0, 0.42, smoothstep(0.55, 1.0, u))
+			ring.append(Vector3(q.x * (1.0 + 0.05 * u) + rng.randf_range(-0.005, 0.005) * minf(u * 4.0, 1.0), u * 0.235,
+				q.y * pinch + rng.randf_range(-0.006, 0.006) * minf(u * 4.0, 1.0)))
+		rows.append(ring)
+	for j in 6:
+		for i in 6:
+			var a: Vector3 = rows[j][i]
+			var b: Vector3 = rows[j][(i + 1) % 6]
+			var c: Vector3 = rows[j + 1][(i + 1) % 6]
+			var d: Vector3 = rows[j + 1][i]
+			var col := kraft.darkened(0.05 + 0.10 * rng.randf())
+			k.tri("in_wood", col, b, a, d)
+			k.tri("in_wood", col, b, d, c)
+	k.bar("in_wood", kraft.darkened(0.12), Vector3(0, 0.236, -0.012), Vector3(0.205, 0.030, 0.042), Basis(Vector3.RIGHT, 0.25))      # the roll
+	k.bar("in_wood", kraft.darkened(0.22), Vector3(0, 0.249, -0.008), Vector3(0.200, 0.010, 0.036), Basis(Vector3.RIGHT, 0.25))
+	k.finish(bag, "Bag", Transform3D.IDENTITY, 30.0)
+	bag.visible = false
+
+
+## The bent purple bar end itself, the right size (like the one in the berm): for a hand, a bag, a drawer.
+## Its clamp's at the origin, the horn up y.
+static func bar_end(dirt := 0.7) -> Node3D:
+	var n := Node3D.new()
+	var k := CareerKit.new()
+	var c := PURPLE.lerp(Color("#5a4632"), dirt * 0.25)
+	k.rod("in_paint", c, Vector3(-0.013, 0, 0), Vector3(0.013, 0, 0), 0.0165, 18)
+	k.rod("in_paint", Color("#141210"), Vector3(-0.0134, 0, 0), Vector3(0.0134, 0, 0), 0.0115, 14)
+	k.rod("in_paint", Color("#9a9c9e"), Vector3(-0.004, -0.012, 0.012), Vector3(-0.004, -0.018, 0.018), 0.004, 6)
+	var last := Vector3(0, 0.012, 0)
+	for i in 10:                               # straight, then the bend it got that day
+		var u := (i + 1) / 10.0
+		var p := Vector3(0.004 * u, 0.012 + 0.085 * u - 0.016 * maxf(u - 0.45, 0.0), -0.050 * pow(maxf(u - 0.35, 0.0) / 0.65, 1.4) - 0.006 * u)
+		k.rod("in_paint", c.darkened(0.25 * dirt * absf(sin(i * 2.3))), last, p, lerpf(0.0125, 0.0115, u), 14, lerpf(0.0125, 0.0115, u + 0.1))
+		last = p
+	k.rod("in_wood", Color("#4a3826"), last + Vector3(0, -0.004, 0.002), last + Vector3(0, 0.0015, -0.001), 0.0105, 12)     # packed with the berm
+	for q: Array in [[0.030, 0.4], [0.058, 2.6], [0.012, 4.2]]:
+		k.rod("in_wood", Color("#5a4632"), Vector3(cos(q[1]) * 0.009, q[0], sin(q[1]) * 0.009 - 0.004), Vector3(cos(q[1]) * 0.0125, q[0] + 0.012, sin(q[1]) * 0.0125 - 0.005), 0.005, 6, 0.002)
+	k.finish(n, "BarEnd", Transform3D.IDENTITY, 25.0)
+	return n
+
+
+func _pen(to: Node3D, f: Font, t: String, at: Vector3, high: float, col: Color, tilt: float) -> Label3D:
 	var l := Label3D.new()
 	l.text = t
 	l.font = f
@@ -398,6 +637,7 @@ func _pen(to: Node3D, f: Font, t: String, at: Vector3, high: float, col: Color, 
 	l.visibility_range_end = 30.0
 	l.transform = Transform3D(Basis(Vector3.UP, PI) * Basis(Vector3.BACK, tilt), at)
 	to.add_child(l)
+	return l
 
 
 func _lamps() -> void:
@@ -515,6 +755,8 @@ func ring_bell(k: float) -> void:
 
 func _process(dt: float) -> void:
 	_t += dt
+	if Career.instance and Career.instance != _hooked:
+		_hook()
 	var p := world.where()
 	var far := p.distance_to(global_position)
 	if far > 90.0:
@@ -525,6 +767,15 @@ func _process(dt: float) -> void:
 	# the door: in when you're at it, unless he's shut; always out
 	var door_mid := Vector2((DOOR[0] + DOOR[1]) * 0.5, FRONT + 0.1)
 	var at_door := Vector2(l.x - door_mid.x, l.z - door_mid.y).length() < 1.9
+	if is_instance_valid(caller) and caller.visible:
+		var c := transform.affine_inverse() * caller.global_position
+		at_door = at_door or Vector2(c.x - door_mid.x, c.z - door_mid.y).length() < 1.7
+		var c_in := inside(caller.global_position)
+		if c_in != _caller_in:
+			_caller_in = c_in
+			ring_bell(1.0 if c_in else 0.6)
+	else:
+		_caller_in = false
 	var want := 1.0 if at_door and (open or in_now) else 0.0
 	_door_open = move_toward(_door_open, want, dt * 2.2)
 	_door.rotation.y = 1.75 * smoothstep(0.0, 1.0, _door_open)

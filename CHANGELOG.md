@@ -2,6 +2,23 @@
 
 ## Not released yet
 
+## December 22: chapter 2, an electric motocross bike, flat grass (every platform)
+
+- **Story mode, chapter 2: "Location Tag".** Three weeks later the ground is dry, and everybody has seen
+  your clip. About an hour. It follows on from chapter 1.
+- **Your bike wears out in the story.** From chapter 2, bad landings and rough riding bend, flatten and
+  break things. Fix it by hand at the stand or out of your pack on the trail, and buy parts from Evan.
+- **View counts in the story follow how you rode the clip**, and jumps and lines are recognised far more
+  reliably. Pause > Leave story takes you back to the main menu.
+- **A new bike: Electric MX.** A motocross bike with a motor and no pedals. Garage > Bike > Motor sets its power, its
+  motor braking and how long the back slides when you open the throttle in a turn. It digs deeper ruts,
+  throws dirt, and other riders hear it. Races on it are test runs: no leaderboard or medal.
+- **Flat Grass.** A new map (MAPS on the main menu): level grass with nothing on it, to build on.
+- **No limits in the Workshop** on how many objects, checkpoints, rocks or pasted pieces you place.
+- **Settings > Misc: change bikes on the spot**, wherever you are, and **gravity**: game default, real life,
+  or your own from 15% to 200%. Races at anything but the default are test runs.
+- **Chrome** for bike parts in the Garage.
+
 ## December 21, late: story mode, chapter 1 (every platform)
 
 - **CAREER on the main menu: Chapter 1, "Slash Pile".** Mud season in Arden Falls, Vermont. Ride

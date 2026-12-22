@@ -72,6 +72,24 @@ static func shown() -> Array:
 	return range(LIST.size()).filter(func(i: int) -> bool: return not removed(i))
 
 
+## Tricks a motocross bike (BikeCatalog "moto") can't do, and why.
+const NOT_ON_MOTO := {
+	"barspin": "the bars hit the tank",
+	"tailwhip": "it's far too heavy to kick round",
+	"crankflip": "it has no cranks or pedals",
+}
+
+
+## Whether trick `i` can be done on a bike (`rig`: its BikeCatalog entry).
+static func fits(i: int, rig: Dictionary) -> bool:
+	return why_not(i, rig) == ""
+
+
+## Why trick `i` can't be done on a bike, "" when it can.
+static func why_not(i: int, rig: Dictionary) -> String:
+	return "" if rig.get("moto", {}).is_empty() else str(NOT_ON_MOTO.get(info(i)["id"], ""))
+
+
 ## Names for a picker built from shown().
 static func shown_names() -> Array:
 	return shown().map(func(i: int) -> String: return String(LIST[i]["name"]))

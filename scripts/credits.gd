@@ -9,6 +9,10 @@ const CREDITS := [
 	["Music", "cobbomusic, made for Loam and used with permission"],
 	["Downhill bike", "\"Santa Cruz V10 Downhill Mountain Bicycle\" by Arsen Ismailov, sketchfab.com/fdgasd7. " + CC
 		+ ". Changed: simplified, split into moving parts, resized textures, markings removed."],
+	["Electric MX", "\"Stark Varg Mx1\" by Hari Yojuta, sketchfab.com/hariroosi30. " + CC
+		+ ". Changed: rigged, thinned, linkage and proportions fitted."],
+	["Bunny", "\"Bunny Furry (Commission)\" by Colin.Greenall, sketchfab.com/Colin.Greenall. " + CC
+		+ ". Changed: longer shirt, clothes and body edited, smaller texture, fitted to the game's rider."],
 	["Full face helmet", "\"Motocross Helmet (Final)\" by Sharpsterman, sketchfab.com/Sharpsterman. " + CC
 		+ ". Changed: smaller textures, stickers removed, fitted to the rider."],
 	["Goggles", "\"Ski Goggles\" by BlurryRender, sketchfab.com/arjunmano10. " + CC

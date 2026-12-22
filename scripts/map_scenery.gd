@@ -612,6 +612,8 @@ func _ring_color(x: float, z: float, h: float, nrm: Vector3) -> Color:
 	var c := CANOPY.lerp(CANOPY_LIGHT, clampf(0.5 + v, 0.0, 1.0) * 0.7)
 	if Terrain.career_map != "":           # (mud season: bare grey hardwoods, a dark stand of pine here and there)
 		c = Color(0.33, 0.285, 0.25).lerp(Color(0.40, 0.355, 0.31), clampf(0.5 + v * 1.2, 0.0, 1.0)).lerp(CANOPY, smoothstep(0.25, 0.45, v) * 0.55)
+		if CareerSeason.dry():             # (from far off the buds are a red haze over the hills)
+			c = c.lerp(Color(0.45, 0.30, 0.24), 0.42 * (1.0 - smoothstep(0.25, 0.45, v)))
 	c = c.lerp(Terrain.F_ROCK.darkened(0.2), smoothstep(0.7, 1.0, slope) * 0.5)
 	if h < terrain.water_level + 2.0:
 		c = c.lerp(Terrain.F_SHORE, smoothstep(terrain.water_level + 2.0, terrain.water_level + 0.5, h))

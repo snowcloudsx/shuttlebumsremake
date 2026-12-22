@@ -1,5 +1,5 @@
 extends RefCounted
-## Dev check of the riding posture: `-- --autotest <dir> --tour --pose-tour [--tag name]`.
+## Dev check of the riding posture: `-- --autotest <dir> --tour --pose-tour [--tag name] [--on N: the Garage's bike N]`.
 ## Rides straight for a few seconds (pedalling, then coasting), opens the replay and photographs
 ## the rider from the side, three-quarter rear, front and above with the free camera.
 
@@ -21,6 +21,9 @@ const SHOTS := [
 
 static func step(m: Node, t: float, delta: float) -> void:
 	var r = m.replay
+	var on := OS.get_cmdline_user_args().find("--on")
+	if on >= 0 and t <= delta * 1.5:
+		m.bike.set_model(int(OS.get_cmdline_user_args()[on + 1]))
 	if not r.active:
 		m.bike.in_throttle = 1.0 if t > 0.3 and t < 4.0 else 0.0
 		m.bike.in_steer = 0.0

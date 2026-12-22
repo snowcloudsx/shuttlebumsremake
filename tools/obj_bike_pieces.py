@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Asset tool: a bike model as OBJ -> its loose pieces, in the game's model space, for
+"""Asset tool: a bike model as OBJ or GLB -> its loose pieces, in the game's model space, for
 tools/prep_bike.gd to rig.
 
     python tools/obj_bike_pieces.py <model.obj> <out.pieces> --up y|z --fwd -z|+y|... --scale S
@@ -12,6 +12,9 @@ with Wheel / Tire), or given with --hubs.
 Each OBJ group / object is split into its connected pieces (faces sharing vertices); every piece
 keeps its group and material names, so prep_bike.gd can sort them into the rig's parts.
 
+A .glb (no textures or skins: positions, normals, node transforms, material colours) works the same:
+its "groups" are its mesh nodes' names, its up / forward usually +y / -z.
+
 Output: <out.pieces> = a JSON header line, then the raw little-endian arrays it lists:
     {"pieces": [{"group", "material", "nv", "ni", "lo": [x,y,z], "hi": [x,y,z]}, ...], "hubs": ...}
     then per piece: nv*3 float32 positions, nv*3 float32 normals, ni int32 triangle indices.
@@ -21,6 +24,7 @@ import argparse
 import json
 import math
 import os
+import struct
 import sys
 
 import numpy as np
@@ -78,9 +82,89 @@ def parse(path):
         {i: n for n, i in groups.items()}, {i: n for n, i in mats.items()}
 
 
+def _glb(path):
+    data = open(path, "rb").read()
+    if data[:4] != b"glTF":
+        sys.exit("not a .glb: " + path)
+    n = struct.unpack("<I", data[12:16])[0]
+    doc = json.loads(data[20:20 + n])
+    at = 20 + n
+    size = struct.unpack("<I", data[at:at + 4])[0]
+    return doc, data[at + 8:at + 8 + size]
+
+
+def parse_glb(path):
+    """The same arrays as parse(). Its vertices are split wherever a normal changes: welded again
+    by position here, or every flat face would be a piece of its own."""
+    doc, blob = _glb(path)
+    kinds = {5121: "u1", 5123: "<u2", 5125: "<u4", 5126: "<f4"}
+    wide = {"SCALAR": 1, "VEC3": 3}
+
+    def read(i):
+        a = doc["accessors"][i]
+        view = doc["bufferViews"][a["bufferView"]]
+        dt = np.dtype(kinds[a["componentType"]])
+        c = wide[a["type"]]
+        start = view.get("byteOffset", 0) + a.get("byteOffset", 0)
+        step = view.get("byteStride", 0) or dt.itemsize * c
+        raw = np.frombuffer(blob, np.uint8, (a["count"] - 1) * step + dt.itemsize * c, start)
+        rows = np.lib.stride_tricks.as_strided(raw, (a["count"], dt.itemsize * c), (step, 1))
+        return np.ascontiguousarray(rows).view(dt).reshape(-1, c)
+
+    def local(o):
+        if "matrix" in o:
+            return np.array(o["matrix"], float).reshape(4, 4).T
+        m = np.eye(4)
+        if "rotation" in o:
+            x, y, z, w = o["rotation"]
+            m[:3, :3] = [[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                         [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                         [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]
+        m[:3, :3] = m[:3, :3] * np.array(o.get("scale", [1, 1, 1]), float)
+        m[:3, 3] = o.get("translation", [0, 0, 0])
+        return m
+
+    P, N, T, tg, tm = [], [], [], [], []
+    gnames, mnames = {}, {i: m.get("name", "m%d" % i) for i, m in enumerate(doc["materials"])}
+    base = 0
+
+    def walk(i, m):
+        nonlocal base
+        o = doc["nodes"][i]
+        m = m @ local(o)
+        if "mesh" in o:
+            gi = len(gnames)
+            gnames[gi] = o.get("name", "mesh%d" % gi)
+            for p in doc["meshes"][o["mesh"]]["primitives"]:
+                pos = read(p["attributes"]["POSITION"]).astype(float) @ m[:3, :3].T + m[:3, 3]
+                nor = read(p["attributes"]["NORMAL"]).astype(float) @ np.linalg.inv(m[:3, :3])
+                nor /= np.maximum(np.linalg.norm(nor, axis=1, keepdims=True), 1e-12)
+                t = read(p["indices"]).reshape(-1, 3).astype(np.int64) + base
+                if np.linalg.det(m[:3, :3]) < 0:
+                    t = t[:, [0, 2, 1]]
+                P.append(pos); N.append(nor); T.append(t)
+                tg.append(np.full(len(t), gi)); tm.append(np.full(len(t), p["material"]))
+                base += len(pos)
+        for c in o.get("children", []):
+            walk(c, m)
+
+    for r in doc["scenes"][doc.get("scene", 0)]["nodes"]:
+        walk(r, np.eye(4))
+    P, N, T = np.concatenate(P), np.concatenate(N), np.concatenate(T)
+    grid = np.ptp(P, axis=0).max() * 2e-6
+    _, first, inv = np.unique(np.round(P / grid).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+    return P[first], N, inv.reshape(-1)[T], T, np.concatenate(tg), np.concatenate(tm), gnames, mnames
+
+
 def read_mtl(obj_path):
     """Colours from the OBJ's .mtl (if it's there): name -> {"kd": [r, g, b], "ns": shininess}."""
     out = {}
+    if obj_path.lower().endswith(".glb"):
+        for i, m in enumerate(_glb(obj_path)[0]["materials"]):
+            pbr = m.get("pbrMetallicRoughness", {})
+            out[m.get("name", "m%d" % i)] = {"kd": pbr.get("baseColorFactor", [1, 1, 1, 1])[:3],
+                "metal": pbr.get("metallicFactor", 1.0), "rough": pbr.get("roughnessFactor", 1.0)}
+        return out
     lib = None
     with open(obj_path, "r", errors="replace") as f:
         for line in f:
@@ -151,7 +235,7 @@ def main():
     a = ap.parse_args()
 
     print("reading", a.obj, flush=True)
-    V, N, cv, cn, tg, tm, gnames, mnames = parse(a.obj)
+    V, N, cv, cn, tg, tm, gnames, mnames = parse_glb(a.obj) if a.obj.lower().endswith(".glb") else parse(a.obj)
     print("verts %d tris %d groups %d" % (len(V), len(cv), len(gnames)), flush=True)
 
     # axes: source up -> +Y, source forward -> -Z, right = forward x up ... (game: +X right)
