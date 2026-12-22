@@ -1580,7 +1580,10 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		if contact_terrain[wi] and edge_n == Vector3.ZERO:
 			# ruts dug into the ground (RutField): the tyre sits down in a groove (and up on a lip),
 			# and the groove's walls tilt the surface it pushes on, so a rut holds the wheel in it
-			var rd := RutField.depth_at(p)
+			var roll := Vector3(-xf.basis.z.x, 0.0, -xf.basis.z.z).normalized()
+			var rd := RutField.wheel_depth(p, roll, wheel_r, not moto.is_empty())
+			if not moto.is_empty():
+				rd -= RutField.sink[wi]            # (the soil gives under a tyre that's digging)
 			if rd != 0.0:
 				x_best += rd * cdir.dot(-Vector3.UP)
 				if x_best <= 0.0:

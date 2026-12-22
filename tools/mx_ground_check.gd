@@ -126,7 +126,7 @@ func _ground() -> void:
 	_say("on the gas it does, with clods", got["varg1"][0] > 0.5 and got["varg1"][1])
 	_say("no big cloud in the camera's way from the motor alone", not got["varg1"][2])
 	_say("its rut is wider and deeper than a bicycle's", got["varg1"][3] > got["v101"][3] and got["varg1"][4] > got["v101"][4])
-	_say("but within what any tyre may dig", got["varg1"][3] <= 0.0801)
+	_say("but within what it may dig", got["varg1"][3] <= 0.25)
 
 
 func _other() -> void:

@@ -79,9 +79,14 @@ global uniform sampler2D weather_pack_tex : filter_linear, repeat_enable;    // 
 global uniform vec2 weather_field_at;
 global uniform vec2 weather_pack_origin;
 // RutField: ruts dug into the ground, round the rider (bytes: 0.5 = flat, +-0.08 m), wrapped;
-// rut_window = (x, z) of its corner and its size, metres
+// rut_window = (x, z) of its corner and its size, metres. The texture is two square maps one above
+// the other, each with a spare row above and below: the first 8 cm, and under it what's deeper
+// (0.5 = none, 1.5 mm a step).
 global uniform sampler2D rut_tex : filter_linear, repeat_enable;
 global uniform vec3 rut_window;
+// the 2.4 m chunks round the camera whose dug ground RutMesh draws (a bit each, wrapped like the map)
+uniform int rut_rows[24];
+varying float cut;                 // 1 on those pieces: this vertex is really down in the rut
 // The Forest map in Realistic / Real life: pale sandy soil with pine needles over it (day2video3)
 uniform float forest_floor = 0.0;
 // the forest floor's colours (the story's map: dark wet loam, its line packed brown dirt)
@@ -194,13 +199,6 @@ vec3 forest_ground(vec3 tint, float dirt, float v, vec2 wp, float fade_mid, floa
 	return mix(floor_c, tread, w);
 }
 
-void vertex() {
-	vec4 w = MODEL_MATRIX * vec4(VERTEX, 1.0);
-	world_y = w.y;
-	world_xz = w.xz;
-	world_n = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
-}
-
 // distance to the nearest edge of a jittered cell pattern (0 on a crack), cells ~1/scale m
 float cracks(vec2 p) {
 	vec2 c = floor(p);
@@ -286,7 +284,34 @@ float rut_h(vec2 p) {
 	// (faded over the outer metre: the texture wraps, so right at the edge it would blend in
 	// cells from the far side)
 	float inside = smoothstep(0.5, 1.5, rel.x) * smoothstep(0.5, 1.5, rel.y) * smoothstep(0.5, 1.5, m - rel.x) * smoothstep(0.5, 1.5, m - rel.y);
-	return (textureLod(rut_tex, p / m, 0.0).r - 128.0 / 255.0) * (255.0 / 128.0) * 0.08 * inside;
+	float n = float(textureSize(rut_tex, 0).x);
+	float v = 1.0 + fract(p.y / m) * n;
+	float a = textureLod(rut_tex, vec2(p.x / m, v / (2.0 * n + 4.0)), 0.0).r - 128.0 / 255.0;
+	float b = 0.0;
+	if (a < -0.02)                     // (nothing's deeper than 8 cm where it isn't dug at all)
+		b = textureLod(rut_tex, vec2(p.x / m, (v + n + 2.0) / (2.0 * n + 4.0)), 0.0).r - 128.0 / 255.0;
+	return (a * (255.0 / 128.0) * 0.08 + b * 255.0 * 0.0015) * inside;
+}
+
+void vertex() {
+	vec4 w = MODEL_MATRIX * vec4(VERTEX, 1.0);
+	cut = 1.0 - step(0.5, COLOR.a);
+	if (cut > 0.5) {
+		float h = rut_h(w.xz);
+		VERTEX.y += h;
+		w.y += h;
+	}
+	world_y = w.y;
+	world_xz = w.xz;
+	world_n = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+}
+
+// is this chunk's dug ground drawn by RutMesh?
+bool rut_cut_here(vec2 p) {
+	int w = textureSize(rut_tex, 0).x / 32;
+	ivec2 c = ivec2(floor(p / 2.4));
+	c = ((c % w) + w) % w;
+	return ((rut_rows[c.y] >> c.x) & 1) == 1;
 }
 
 void fragment() {
@@ -299,12 +324,23 @@ void fragment() {
 	// along the view (one step of parallax), so the soil moves with the dent
 	vec2 rut_p = world_xz;
 	float rut0 = 0.0;
+	float dug = 0.0;                   // 0 .. 1: torn open to the soil
 	float rut_near = 1.0 - smoothstep(18.0, 26.0, length(world_xz - CAMERA_POSITION_WORLD.xz));
 	if (rut_near > 0.0) {
 		rut0 = rut_h(world_xz);
+#if defined(RUT_CUT) || CURRENT_RENDERER == RENDERER_COMPATIBILITY
+		// (only the ground that has a deep rut in it is drawn with this: it costs every pixel. The web
+		// has one version for all of it: a second one would take seconds to compile there)
+		if (cut < 0.5 && rut0 < -0.002 && rut_cut_here(world_xz))
+			discard;
+#endif
+		// dug through the turf: it's soil down there, and what was thrown out beside it is soil too
+		dug = max(smoothstep(0.008, 0.02, -rut0), 0.8 * smoothstep(0.004, 0.02, rut0)) * rut_near;
+		if (ground_kind != 0)
+			dd = max(dd, dug);
 		vec3 to_cam = CAMERA_POSITION_WORLD - vec3(world_xz.x, world_y, world_xz.y);
 		vec2 par = to_cam.xz / max(to_cam.y, 0.35 * length(to_cam.xz) + 0.05);
-		rut_p = world_xz + par * rut0 * rut_near;
+		rut_p = world_xz + par * max(rut0, -0.08) * rut_near * (1.0 - cut);
 	}
 	vec2 wp = rut_p;
 	// metres per pixel: fade detail smaller than a few pixels
@@ -473,6 +509,20 @@ void fragment() {
 			col = mix(under, sand * (1.0 - 0.07 * rim), sand_w);
 		}
 	}
+	if (dug > 0.001 && ground_kind == 0 && tread_k < 0.999) {
+		// turf torn open: crumbs of soil in the grass at its edge, all soil where it's deep (not the
+		// trail's worn border: this is fresh)
+		float frag = mix(0.5, 0.6 * rnoise(wp * 19.0, 1.2) + 0.4 * rnoise(wp * 41.0, 0.5), fade_fine);
+		float bare = smoothstep(0.42, 0.62, dug + (frag - 0.5) * 0.75 * (1.0 - dug * 0.6));
+		vec3 soil = mix(dirt_dark, loam_color, 0.25 + 0.4 * rnoise(wp * 2.6, 0.8));
+		soil *= 0.8 + 0.4 * frag;
+		if (photo > 0.0) {
+			vec3 ps = photo_tint(ptex(ph_dirt, wp, 1.8, mixer), pavg(ph_dirt), soil, 0.3);
+			soil = mix(soil, ps, photo * 0.8);
+		}
+		col = mix(col, soil, bare * (1.0 - tread_k));
+		tread_k = max(tread_k, bare);
+	}
 	vec2 ff_bump = vec2(0.0);
 	if (forest_floor > 0.0 && ground_kind == 2) {
 		col = forest_ground(COLOR.rgb, dd, v, wp, fade_mid, fade_fine, ff_bump);
@@ -607,7 +657,28 @@ void fragment() {
 		float deep = clamp(-rut0 / 0.018, 0.0, 1.0);
 		float lipk = clamp(rut0 / 0.012, 0.0, 1.0);
 		float crumbs = mix(0.5, rnoise(wp * 26.0, 2.3), fade_fine);
-		col *= mix(1.0, 0.5 + 0.12 * crumbs, sqrt(deep) * rut_near * snow_hide);
+		// down in a deep one (the motocross bike's) the light comes from a strip of sky: darker toward the
+		// floor by what stands round it; the soil itself is only damp, not black
+		float round_it = 0.0;
+		float lowest = rut0;
+		for (int k = 0; k < 4; k++) {
+			vec2 o = k == 0 ? vec2(1.0, 0.0) : (k == 1 ? vec2(-1.0, 0.0) : (k == 2 ? vec2(0.0, 1.0) : vec2(0.0, -1.0)));
+			float h1 = rut_h(world_xz + o * 0.13);
+			float h2 = rut_h(world_xz + (o + o.yx * vec2(1.0, -1.0)) * 0.2);
+			round_it += clamp((h1 - rut0) / 0.13, 0.0, 2.0) + clamp((h2 - rut0) / 0.28, 0.0, 2.0);
+			lowest = min(lowest, min(h1, h2));
+		}
+		float big = smoothstep(0.045, 0.09, -lowest);
+		float damp = mix(0.5 + 0.12 * crumbs, 0.72 + 0.2 * crumbs, big);
+		col *= mix(1.0, damp, sqrt(deep) * rut_near * snow_hide);
+		col *= mix(1.0, 1.0 / (1.0 + 0.16 * round_it), big * rut_near * snow_hide);
+		// clods: the walls are torn and what lies beside is loose
+		float torn = big * max(lipk, 0.45 * deep) * fade_fine * snow_hide;
+		float loose = max(big * 0.6, smoothstep(0.012, 0.03, rut0));
+		ripple += (vec2(rnoise(wp * 15.0, 0.7), rnoise(wp * 15.0 + vec2(31.0, 17.0), 1.9)) - 0.5) * 1.8 * max(torn, loose * fade_fine * snow_hide);
+		ripple += (vec2(rnoise(wp * 38.0, 2.1), rnoise(wp * 38.0 + vec2(13.0, 5.0), 0.4)) - 0.5) * 1.1 * loose * fade_fine * snow_hide;
+		float clod = pebbles(wp, 14.0, 0.45) * loose * fade_fine * snow_hide;
+		col *= 1.0 - 0.28 * clod;
 		col *= 1.0 + (0.12 + 0.2 * crumbs) * lipk * rut_near * snow_hide;
 		rough = mix(rough, max(rough - 0.12, 0.5), deep * rut_near);
 	}

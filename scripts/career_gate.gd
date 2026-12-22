@@ -669,15 +669,4 @@ func _fill_ruts() -> void:
 	var b := CareerPit.at(lip + 0.3, 3.0)
 	var lo := Vector2i(floori(minf(a.x, b.x) / RutField.CELL), floori(minf(a.y, b.y) / RutField.CELL))
 	var hi := Vector2i(ceili(maxf(a.x, b.x) / RutField.CELL), ceili(maxf(a.y, b.y) / RutField.CELL))
-	const C := RutField.CHUNK
-	for k: Vector2i in f._world:
-		if (k.x + 1) * C <= lo.x or k.x * C >= hi.x or (k.y + 1) * C <= lo.y or k.y * C >= hi.y:
-			continue
-		var cells: PackedByteArray = f._world[k]
-		for z in range(maxi(lo.y, k.y * C), mini(hi.y, k.y * C + C)):
-			for x in range(maxi(lo.x, k.x * C), mini(hi.x, k.x * C + C)):
-				cells[(z - k.y * C) * C + x - k.x * C] = 128
-		f._world[k] = cells
-	var o := RutField._origin
-	f._load_rect(maxi(lo.x, o.x), maxi(lo.y, o.y), mini(hi.x, o.x + RutField._n), mini(hi.y, o.y + RutField._n))
-	f._dirty = true
+	f.fill(lo, hi)

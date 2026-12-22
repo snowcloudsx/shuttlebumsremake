@@ -2,6 +2,14 @@
 
 ## Not released yet
 
+- **The Electric MX cuts real ruts.** Several centimetres in one pass on the gas and over 20 after a few laps, with
+  walls, soil thrown up beside them and turf torn open. The wheels drop into them and hold the line.
+- **New clothes in the Garage.** Hoodie, long tee, slim riding pants, trail pants, shorts, flat shoes and motocross
+  boots, in your own colours and patterns, with the Bagginess slider. The loose parts blow about in the wind.
+  Trousers go inside the boots, and jeans hang over them.
+- **Shoes have a style** (Garage > Rider > Gloves & Shoes) and, on the new ones, a trim colour.
+- **Fixed:** arms showing through long sleeves at the elbow, and knees through the shorts.
+
 ## December 22: chapter 2, an electric motocross bike, flat grass (every platform)
 
 - **Story mode, chapter 2: "Location Tag".** Three weeks later the ground is dry, and everybody has seen

@@ -16,6 +16,8 @@ uniform float height_scale = 0.3;
 uniform float half = 256.0;
 uniform float n = 513.0;
 uniform float wind = 0.5;
+global uniform sampler2D rut_tex : filter_linear, repeat_enable;       // RutField's ruts (see terrain_ground.gdshader)
+global uniform vec3 rut_window;
 
 varying vec3 base_col;
 varying float tip;
@@ -49,6 +51,13 @@ void vertex() {
 	float clump = smoothstep(0.2, 0.75, vnoise(p * 0.35) * 0.7 + vnoise(p * 1.3) * 0.3);
 	float on_grass = 1.0 - smoothstep(0.12, 0.3, f.g);
 	float keep = step(h3, mix(0.8, 1.0, clump) * mix(0.3, 1.0, edge)) * on_grass * in_ring;
+	// torn out where a tyre dug deep
+	vec2 rr = p - rut_window.xy;
+	if (rr.x > 0.5 && rr.y > 0.5 && rr.x < rut_window.z - 0.5 && rr.y < rut_window.z - 0.5) {
+		float rn = float(textureSize(rut_tex, 0).x);
+		float rh = textureLod(rut_tex, vec2(p.x / rut_window.z, (1.0 + fract(p.y / rut_window.z) * rn) / (2.0 * rn + 4.0)), 0.0).r;
+		keep *= smoothstep(0.32, 0.42, rh);          // (gone from 3 cm down)
+	}
 	float size = height_scale * (0.55 + 0.9 * h2 * h2) * mix(0.7, 1.25, clump) * mix(0.15, 1.0, edge) * keep;
 	float a = h1 * 6.2832 + h3 * 3.0;
 	mat2 rot = mat2(vec2(cos(a), sin(a)), vec2(-sin(a), cos(a)));
