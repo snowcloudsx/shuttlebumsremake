@@ -2,6 +2,13 @@
 
 ## Not released yet
 
+## December 21, late: story mode, chapter 1 (every platform)
+
+- **CAREER on the main menu: Chapter 1, "Slash Pile".** Mud season in Arden Falls, Vermont. Ride
+  out to the Pit with Lucas, wreck the wet lip on Evan's step-down, get the wheel fixed, post your
+  first clip, rebuild the lip with a shovel, then find Unit Nine. About 45 to 60 minutes. It saves
+  as you go. P opens your phone (D-pad right on a controller).
+
 ## December 21, evening: less mud, steadier replay camera (every platform)
 
 - **Less mud.** Mud builds on the bike and rider about six times slower, only cakes on in soaked

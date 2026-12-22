@@ -12,7 +12,7 @@ extends Control
 
 signal ride_pressed
 signal tutorial_pressed        # TUTORIAL: onto the tutorial's course and into it
-signal career_pressed          # CAREER (debug builds only while chapter 1 is built): Career.begin()
+signal career_pressed          # CAREER: Career.begin()
 signal race_pressed
 signal community_pressed
 signal multiplayer_pressed
@@ -115,8 +115,7 @@ func _ready() -> void:
 	_custom_list.hide()
 	col.add_child(_custom_list)
 	_row("RIDE", func() -> void: ride_pressed.emit())
-	if OS.is_debug_build():
-		_row("CAREER", func() -> void: career_pressed.emit()).tooltip_text = "Chapter 1 (in progress, not in public builds)"
+	_row("CAREER", func() -> void: career_pressed.emit()).tooltip_text = "Chapter 1: Slash Pile"
 	_house_row = _row("THE HOUSE", func() -> void: house_pressed.emit())
 	_house_row.tooltip_text = "Walk around, sit down, see who's there"
 	_house_row.hide()
