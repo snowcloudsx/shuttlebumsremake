@@ -28,7 +28,7 @@ const BOTTOM_STYLES := ["Riding pants", "Baggy jeans", "Work pants", "Baggy shor
 const SHOE_STYLES := ["Riding shoes", "Flat shoes", "MX boots"]
 ## What garage_cloth.gdshader draws each of them as ("fabric"), and how freely the anchored ones move.
 const TOP_FABRIC := [0, 0, 0, 2]
-const TOP_CUFF := [RiderSkin.SH_Y - 0.145, RiderSkin.WR_Y + 0.085, 1.235, 0.915]      # how high the cuff's colour reaches
+const TOP_CUFF := [RiderSkin.SH_Y - 0.192, RiderSkin.WR_Y + 0.085, 1.235, 0.915]      # how high the cuff's colour reaches
 const BOTTOM_FABRIC := [0, 1, 2, 3, 0, 2, 3]
 const BOTTOM_GIVE := [1.0, 1.0, 1.0, 1.0, 0.42, 1.0, 0.4]      # (shorts: 3 cm of room over the knee)
 const ARMOR := ["None", "Chest protector", "Knee pads", "Chest protector + knee pads"]

@@ -266,6 +266,7 @@ static func rebuild_all() -> void:
 		live.append(w)
 		if not sk.own_style.is_empty():
 			continue            # another rider: keeps their own geometry
+		sk._clear_sewn()
 		sk.mesh_instance.mesh = am
 		var old := sk.skeleton.get_node_or_null("Helmet")
 		if old:
@@ -584,6 +585,7 @@ func set_pov(on: bool) -> void:
 			return
 	var want: Mesh = _headless(full) if on else full
 	if m != want:
+		_clear_sewn()
 		mesh_instance.mesh = want
 
 
@@ -808,6 +810,74 @@ func _process(dt: float) -> void:
 const CLOTH_K := 140.0       # spring of the loose cloth (1.9 Hz swing)
 const CLOTH_C := 8.0         # its damping (a couple of wobbles after a bump)
 const CLOTH_MAX := 0.07      # metres the hem can swing out
+const ShirtCloth = preload("res://scripts/shirt_cloth.gd")
+var _shirt: ShirtCloth
+const SewnPattern = preload("res://scripts/sewn_pattern.gd")
+const SewnCloth = preload("res://scripts/sewn_cloth.gd")
+var _sewn: SewnCloth
+var _sewn_node: MeshInstance3D
+var _sewn_key := ""
+var _sewn_hidden: ShaderMaterial
+var _sewn_overrides := {}
+var _sewn_skin: ImageTexture
+## Studio controls its own cloth on an independent preview rider.
+var external_cloth := false
+
+func _clear_sewn() -> void:
+	if is_instance_valid(_sewn_node):
+		_sewn_node.hide()
+		_sewn_node.queue_free()
+	_sewn_node = null
+	_sewn = null
+	_sewn_key = ""
+	_sewn_skin = null
+	if mesh_instance and mesh_instance.mesh:
+		for i: int in _sewn_overrides:
+			if i < mesh_instance.mesh.get_surface_count() and mesh_instance.get_surface_override_material(i) == _sewn_hidden:
+				mesh_instance.set_surface_override_material(i, _sewn_overrides[i])
+	_sewn_overrides.clear()
+
+func _update_sewn(dt: float, wind: Vector3, gravity: Vector3, inertia: Vector3) -> bool:
+	var top := int(style.get("top_style", 0))
+	var fit := int(style.get("top_fit", FIT_DEFAULT))
+	var camera := get_viewport().get_camera_3d()
+	var nearby := not camera or camera.global_position.distance_squared_to(mesh_instance.global_position) < 400.0
+	# Keep all remote outfits, the dummy, bunny, armoured tops and hoodie on
+	# their existing inexpensive path; no changes to any physical body.
+	if external_cloth or not own_style.is_empty() or dummy or bunny or top not in [0, 1, 2] or int(style.get("armor", 0)) in [1, 3] or not nearby:
+		_clear_sewn()
+		return false
+	var key := "%s/%s/%s" % [top, fit, SewnPattern.revision]
+	if _sewn == null or _sewn_key != key:
+		_clear_sewn()
+		var source := mat("shirt") as ShaderMaterial
+		var skin_image := SewnPattern.load_skin(top)
+		var fabric_mat: ShaderMaterial = source
+		if skin_image:
+			skin_image.generate_mipmaps()
+			_sewn_skin = ImageTexture.create_from_image(skin_image)
+			fabric_mat = source.duplicate()
+			fabric_mat.set_shader_parameter("has_sewn_skin", true)
+			fabric_mat.set_shader_parameter("sewn_skin", _sewn_skin)
+		_sewn = SewnCloth.new(SewnPattern.new(top, SewnPattern.saved(top), fit), fabric_mat)
+		_sewn_key = key
+		_sewn_node = MeshInstance3D.new()
+		_sewn_node.name = "SewnFabric"
+		_sewn_node.layers = mesh_instance.layers
+		mesh_instance.add_child(_sewn_node)
+		if _sewn_hidden == null:
+			_sewn_hidden = ShaderMaterial.new()
+			var shader := Shader.new()
+			shader.code = "shader_type spatial; void fragment() { discard; }"
+			_sewn_hidden.shader = shader
+		for i in mesh_instance.mesh.get_surface_count():
+			if mesh_instance.mesh.surface_get_material(i) == source:
+				_sewn_overrides[i] = mesh_instance.get_surface_override_material(i)
+				mesh_instance.set_surface_override_material(i, _sewn_hidden)
+	if _sewn.advance(dt, skeleton, wind, gravity, inertia):
+		_sewn_node.mesh = _sewn.update_mesh()
+	return true
+
 var _cl_pos := Vector3.INF
 var _cl_vel := Vector3.ZERO
 var _cl_lag := Vector3.ZERO
@@ -818,7 +888,7 @@ var _cl_wind := Vector3.ZERO
 ## Shirt and trousers: airflow from how fast this rider moves and a spring-damper lag from how
 ## it accelerates (cloth lifts in the air, swings on landings and bumps, trails into the wind).
 func _cloth(dt: float) -> void:
-	if dt <= 0.0 or not is_visible_in_tree() or mesh_instance == null:
+	if dt <= 0.0 or not is_visible_in_tree() or mesh_instance == null or external_cloth:
 		return
 	var pos := mesh_instance.global_position
 	if not _bodies.is_empty() and _bodies.has("torso") and is_instance_valid(_bodies["torso"]):
@@ -828,6 +898,14 @@ func _cloth(dt: float) -> void:
 		_cl_vel = Vector3.ZERO
 		_cl_lag = Vector3.ZERO
 		_cl_lag_v = Vector3.ZERO
+		_cl_wind = Vector3.ZERO
+		_shirt = null
+		_clear_sewn()
+		var shirt := own_mats.get("shirt", _mats.get("shirt")) as ShaderMaterial
+		if shirt:
+			shirt.set_shader_parameter("simulated", false)
+			shirt.set_shader_parameter("cloth_lag", Vector3.ZERO)
+			shirt.set_shader_parameter("cloth_wind", Vector3.ZERO)
 		return
 	# frame-to-frame positions jitter (physics ticks don't line up with frames): smooth the
 	# velocity before taking its change, or every frame reads as a jolt
@@ -844,11 +922,32 @@ func _cloth(dt: float) -> void:
 		_cl_lag_v *= 0.5
 	_cl_wind = _cl_wind.lerp(-vel, 1.0 - exp(-dt * 8.0))
 	var to_mesh := mesh_instance.global_basis.inverse()
+	var using_sewn := _update_sewn(dt, to_mesh * _cl_wind, to_mesh * Vector3.DOWN * 9.81, to_mesh * -acc)
 	for key: String in ["shirt", "pants"]:
 		var m := own_mats.get(key, _mats.get(key)) as ShaderMaterial
 		if m:
 			m.set_shader_parameter("cloth_wind", to_mesh * _cl_wind)
 			m.set_shader_parameter("cloth_lag", to_mesh * _cl_lag)
+			if key != "shirt":
+				continue
+			if using_sewn:
+				m.set_shader_parameter("simulated", false)
+				_shirt = null
+				continue
+			# Distant riders use the cheap wind path. Keep springs per rider.
+			var camera := get_viewport().get_camera_3d()
+			if camera and camera.global_position.distance_squared_to(pos) > 144.0:
+				m.set_shader_parameter("simulated", false)
+				_shirt = null
+				continue
+			var outfit := style if own_style.is_empty() else own_style
+			var long_arm := int(outfit.get("top_style", 0)) in [1, 3]
+			if _shirt == null or _shirt.long_arm != long_arm:
+				_shirt = ShirtCloth.new(long_arm)
+			_shirt.advance(dt, skeleton, to_mesh * _cl_wind, to_mesh * Vector3.DOWN * 9.81, to_mesh * -acc)
+			m.set_shader_parameter("drape", _shirt.offset)
+			m.set_shader_parameter("drape_fit", clampf(float(outfit.get("top_fit", FIT_DEFAULT)) / 100.0, 0.0, 1.0))
+			m.set_shader_parameter("simulated", true)
 
 
 func _pose(ends: Callable, level_feet: bool) -> void:
@@ -1189,8 +1288,26 @@ static func _fit_rings(rings: Array) -> Array:
 	return out
 
 
+# Loose fabric hangs from the armholes and bunches over the belt. Keep
+# the rest pattern coordinates continuous at the duplicate seam vertices.
+static func _tee_folds(p: Vector3, a: float) -> Vector3:
+	var side := absf(cos(a))
+	var back := sin(a)
+	var low := smoothstep(1.18, 0.98, p.y)
+	var ease := smoothstep(1.41, 1.28, p.y) * lerpf(0.35, 1.0, smoothstep(0.0, 30.0, _fit_val))
+	var tension := p.y - 1.13 - 0.16 * side + 0.017 * sin(a * 3.0)
+	var gather := p.y - 1.035 + 0.04 * back + 0.018 * sin(3.0 * a + 0.4)
+	var fold := 0.009 * exp(-pow(tension / 0.023, 2)) * side
+	fold += 0.009 * sin(82.0 * gather) * exp(-pow(gather / 0.078, 2))
+	fold += 0.005 * sin(9.0 * a + 2.0 * sin(8.0 * p.y + a)) * (1.0 - low)
+	p += Vector3(cos(a), 0, back) * ease * fold
+	p.z += 0.023 * low * maxf(back, 0.0)
+	p.y += low * (0.008 * sin(a * 4.0 + 1.2) + 0.027 * maxf(-back, 0.0))
+	return p
+
+
 static func _loft(st: SurfaceTool, rings_in: Array, segs: int, wfn: Callable, xf := Transform3D(),
-		folds := 0.0, seed_f := 0.0, subdiv := 3, caps := 3) -> void:
+		folds := 0.0, seed_f := 0.0, subdiv := 3, caps := 3, tee := false) -> void:
 	var rings := _smooth_rings(_fit_rings(rings_in), subdiv)
 	var rows := []
 	for r: Array in rings:
@@ -1200,7 +1317,10 @@ static func _loft(st: SurfaceTool, rings_in: Array, segs: int, wfn: Callable, xf
 			var f := 1.0
 			if folds > 0.0:
 				f += folds * (0.6 * sin(6.0 * a + seed_f + r[0] * 9.0) + 0.4 * sin(13.0 * a - r[0] * 23.0 + seed_f * 2.0))
-			row.append(xf * Vector3(r[3] + cos(a) * r[1] * f, r[0], r[4] + sin(a) * r[2] * f))
+			var point := Vector3(r[3] + cos(a) * r[1] * f, r[0], r[4] + sin(a) * r[2] * f)
+			if tee:
+				point = _tee_folds(point, a)
+			row.append(xf * point)
 		rows.append(row)
 	for j in rows.size() - 1:
 		for i in segs:
@@ -1903,16 +2023,16 @@ static func build_mesh() -> ArrayMesh:
 			[SH_Y + 0.052, 0.112, 0.080],
 			[NECK_Y + 0.005, 0.086, 0.070],
 			[NECK_Y + 0.025, 0.066, 0.060],
-		], 28, w_torso, Transform3D(), 0.03, 1.3)
+		], 28, w_torso, Transform3D(), 0.03, 1.3, 3, 0)
 	else:
-		# baggy tee: loose, drapes in folds round the hem, which ends at the top of the trousers
-		# (the reference clips: the seat of the trousers shows below it; it used to hang 17 cm
-		# lower, down over the butt like a box)
+		# Open, flared hem. The two close rows hold a folded edge when lifted.
 		_loft(st, [
-			[PEL_Y + 0.0, 0.192, 0.148, 0.0, 0.014],
+			[PEL_Y - 0.049, 0.207, 0.152, 0.0, 0.014],
+			[PEL_Y - 0.038, 0.207, 0.153, 0.0, 0.014],
+			[PEL_Y + 0.0, 0.198, 0.149, 0.0, 0.014],
 			[PEL_Y + 0.05, 0.186, 0.142, 0.0, 0.010],
-			[PEL_Y + 0.12, 0.178, 0.135, 0.0, 0.002],
-			[PEL_Y + 0.20, 0.178, 0.134, 0.0, -0.006],
+			[PEL_Y + 0.12, 0.186, 0.137, 0.0, 0.002],
+			[PEL_Y + 0.20, 0.185, 0.138, 0.0, -0.006],
 			[PEL_Y + 0.33, 0.188, 0.134, 0.0, -0.010],
 			# shoulders sloping round to the collar (they were a flat shelf into box sleeves)
 			[SH_Y - 0.06, 0.194, 0.126],
@@ -1922,7 +2042,7 @@ static func build_mesh() -> ArrayMesh:
 			[SH_Y + 0.052, 0.116, 0.084],
 			[NECK_Y + 0.005, 0.090, 0.074],
 			[NECK_Y + 0.025, 0.068, 0.062],
-		], 30, w_torso, Transform3D(), 0.055, 1.3)
+		], 48, w_torso, Transform3D(), 0.039, 1.3, 5, 0, true)
 	for s: float in [] if Garments.has_top(top) else [-1.0, 1.0]:
 		var ws := func(p: Vector3) -> Array: return _w_arm(p, s)
 		# sleeve hangs from the shoulder, roughly along the upper arm
@@ -1949,7 +2069,7 @@ static func build_mesh() -> ArrayMesh:
 				[SH_Y + 0.012, 0.064, 0.068, SH_X * s - 0.005 * s, 0.0],
 				[SH_Y - 0.03, 0.075, 0.074, SH_X * s + 0.003 * s, 0.0],
 				[SH_Y - 0.08, 0.079, 0.076, SH_X * s + 0.006 * s, 0.0],
-				[SH_Y - 0.175, 0.077, 0.073, SH_X * s + 0.008 * s, 0.0],
+				[SH_Y - 0.222, 0.081, 0.076, SH_X * s + 0.008 * s, 0.0],
 			], 22, ws, Transform3D(), 0.07, 0.7 + s, 3, 1)
 	_set_fit([], FIT_DEFAULT)
 	if Garments.has_top(top):
@@ -1958,12 +2078,29 @@ static func build_mesh() -> ArrayMesh:
 		_commit(am, st, "shirt")
 	_part = 4.0
 
+	# The baked rider omits the entire trunk. Bridge the collar and waistband
+	# using the same normalized pelvis/abdomen/chest weights as the garment.
+	st = _begin()
+	_loft(st, [
+		[0.942, 0.118, 0.081],
+		[1.015, 0.136, 0.095],
+		[1.105, 0.132, 0.091],
+		[1.195, 0.139, 0.096],
+		[1.305, 0.152, 0.101, 0.0, -0.003],
+		[1.37, 0.156, 0.096, 0.0, -0.004],
+		[1.423, 0.149, 0.082],
+		[1.452, 0.112, 0.069],
+		[1.48, 0.054, 0.049],
+		[1.50, 0.046, 0.043],
+	], 28, w_torso, Transform3D(), 0.0, 0.0, 2)
+	_commit(am, st, "skin")
+
 	# ---------------- skin: neck, arms, face (the MakeHuman body when it is baked, see
 	# tools/bake_rider_body.gd; the built-in shapes otherwise)
 	var hc := Vector3(0, NECK_Y + 0.185, -0.005)
 	if has_body_model():
-		# (not the arms in long sleeves: they came through the cloth, bent)
-		_add_body(am, 0, "skin", (func(p: Vector3) -> bool: return absf(p.x) > 0.12 and p.y > WR_Y + 0.08 and p.y < SH_Y + 0.1) if long_sleeves or top == 3 else Callable())
+		# Keep skin under the sewn tops; the legacy hoodie still has its original coverage.
+		_add_body(am, 0, "skin", (func(p: Vector3) -> bool: return absf(p.x) > 0.12 and p.y > WR_Y + 0.08 and p.y < SH_Y + 0.1) if top == 3 else Callable())
 		if bottom in SHORTS:
 			_add_body(am, 1, "skin", Callable(), 0.61 if bottom == 6 else KNEE_Y - 0.065)      # bare shins with shorts
 		_add_body(am, 2, "eye")
