@@ -464,6 +464,8 @@ func _build_rider() -> void:
 	_fold("GLOVES & SHOES")
 	_colors("Gloves", "gloves", GarageLook.SWATCHES, true)
 	_choice("Shoe style", "shoe_style", GarageLook.SHOE_STYLES, true)
+	if int(_look["shoe_style"]) == RiderSkin.Garments.BOOTS and int(_look["bottom_style"]) not in RiderSkin.SHORTS:
+		_choice("Trouser legs", "boot_fit", GarageLook.BOOT_FITS, true)
 	_colors("Shoes", "shoes", GarageLook.SWATCHES, true)
 	if int(_look["shoe_style"]) != 0:
 		_colors("Shoe trim", "shoe_trim", GarageLook.SWATCHES, true)

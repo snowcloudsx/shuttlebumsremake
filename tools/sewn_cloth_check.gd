@@ -70,6 +70,29 @@ func run() -> void:
 			for point in sim.p:
 				check(point.is_finite() and point.length() < 3.0, "unstable during pose transition")
 		sk.reset_bone_poses()
+		var old := Pattern.defaults(s)
+		old.erase("thickness_mm")
+		old.erase("stretch")
+		var cfg := Pattern.validate(old, s)
+		check(cfg.thickness_mm == 5.0 and cfg.stretch == 0.15, "legacy settings")
+		cfg.thickness_mm = 15.0
+		cfg.stretch = 1.0
+		var thick := Cloth.new(Pattern.new(s, cfg))
+		thick.advance(1.0/60, sk, Vector3.ZERO, Vector3.DOWN * 9.81)
+		check(is_equal_approx(thick.cap_r[0], 0.070), "thickness clearance")
+		# Abrupt rider pitch between solver ticks must carry the back panel.
+		var pitch := Basis(Vector3.RIGHT, -0.85)
+		var pivot := bones[RiderSkin.B.PELVIS].origin
+		var lean := Transform3D(pitch, pivot - pitch * pivot)
+		for k in bones.size():
+			sk.set_bone_pose(k, lean * bones[k])
+		check(thick.advance(1.0/120, sk, Vector3.BACK * 20, Vector3.DOWN * 9.81), "stale pose")
+		for i in pattern.rest.size():
+			var v := pattern.rest[i]
+			if pattern.part[i] == 1 and absf(v.x) < 0.05 and v.y > 1.05 and v.y < 1.40:
+				var local := lean.affine_inverse() * thick.p[thick.map[i]]
+				check(local.z > 0.105, "back panel crossed torso")
+		sk.reset_bone_poses()
 	print("SEWN SOLVER PASS")
 	rider.free()
 	quit()

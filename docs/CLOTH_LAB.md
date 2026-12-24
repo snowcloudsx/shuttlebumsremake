@@ -17,17 +17,26 @@ bike forces, mass, inertia, rider segments or collision bodies.
 4. Choose Relaxed, T-pose or the captured Garage riding pose; drag the 3D view
    to orbit, scroll to zoom, toggle anchors/mesh, and test airflow from 0–25 m/s
    with simulation running. Shoulder support, bending, damping and air response
-   can be adjusted. Reset cloth resets simulation without discarding the pattern.
+   can be adjusted. Thickness (1–15 mm) adds clearance around the rider.
+   Stretch (0–1) controls how readily the cloth extends under tension.
+   Higher values allow more stretch. Reset cloth resets simulation without discarding the pattern.
 5. Save & wear saves the cut for the selected top and returns to the Garage.
 
 ## Custom skins / modding
 - Export pattern writes a versioned JSON containing the parametric settings,
   original metre-space outlines, and edge/seam metadata.
-- Export skin PNG writes a square 2048px texture cutting guide: **front upper
-  left, back upper right, left sleeve lower left, right sleeve lower right**.
-  Paint on a copy in a graphics editor, covering the whole outline and extending
-  colour beyond edges for bleed. Remove the guide lines in the final artwork.
-  Import skin accepts a square PNG up to 4096px and previews it on the live mesh.
+- For artwork alone, select the top and use **PNG template**. No JSON is
+  needed. The [ready-made templates](cloth-templates/) match the default cuts.
+  Export a fresh template for a different fit or custom cut.
+- Keep the 2048 × 2048 canvas. Put graphics on a new layer inside the labelled
+  outlines. All panels face upright. Extend full-panel colours to the outlines
+  for bleed. Hide the guide layer and export a transparent PNG. Clear areas
+  retain Garage colours and graphics.
+- Choose **Import PNG**, check the preview and click **Save & wear**. The
+  importer accepts square PNGs up to 4096 px and 32 MiB. Previously saved
+  skins still load. To reuse an old raw UV image in this importer, mirror
+  the front horizontally, flip the left sleeve vertically and rotate the
+  right sleeve 180 degrees.
 - Import pattern validates the version, garment type and supported numeric
   properties. Select the corresponding garment type before importing. Import
   JSON, then import the PNG designed for that same cut.

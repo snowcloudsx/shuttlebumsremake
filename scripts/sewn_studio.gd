@@ -83,9 +83,9 @@ func _ready() -> void:
 	space.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(space)
 	header.add_child(_button("Export pattern", func(): _file("pattern")))
-	header.add_child(_button("Export skin PNG", func(): _file("png")))
+	header.add_child(_button("PNG template", func(): _file("png")))
 	header.add_child(_button("Import pattern", func(): _file("import")))
-	header.add_child(_button("Import skin", func(): _file("skin")))
+	header.add_child(_button("Import PNG", func(): _file("skin")))
 	header.add_child(_button("Discard / back", func(): close(false)))
 	var work := HBoxContainer.new()
 	work.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -270,10 +270,11 @@ func _rebuild_controls() -> void:
 		controls.remove_child(child)
 		child.queue_free()
 	controls.add_child(_label("GARMENT FIT", 17, INK))
-	for entry in [["width", "Bagginess / width"], ["length", "Body length"], ["sleeve", "Sleeve length"], ["bend", "Bending stiffness"], ["damping", "Damping"], ["wind", "Air response"], ["shoulder", "Shoulder support"]]:
+	for entry in [["width", "Bagginess / width"], ["length", "Body length"], ["sleeve", "Sleeve length"], ["thickness_mm", "Thickness (mm)"], ["stretch", "Stretch"], ["bend", "Bending stiffness"], ["damping", "Damping"], ["wind", "Air response"], ["shoulder", "Shoulder support"]]:
 		var key: String = entry[0]
 		var limit: Array = Pattern.LIMITS[key]
-		_slider(entry[1], limit[0], limit[1], float(cfg[key]), func(v: float): cfg[key] = v; _schedule())
+		var control := _slider(entry[1], limit[0], limit[1], float(cfg[key]), func(v: float): cfg[key] = v; _schedule())
+		control.name = key
 	controls.add_child(HSeparator.new())
 	controls.add_child(_label("PANELS", 17, INK))
 	panel_pick = OptionButton.new()
@@ -461,7 +462,7 @@ func _file_selected(kind: String, path: String) -> void:
 		"pattern":
 			status.text = "Pattern JSON exported." if pattern.export_pattern(path) else "Could not write pattern."
 		"png":
-			status.text = "Skin template exported." if pattern.export_png(path) else "Could not write PNG."
+			status.text = "Add artwork on a new layer, hide the guides, then import the PNG." if pattern.export_png(path) else "Could not write PNG."
 		"import":
 			var f := FileAccess.open(path, FileAccess.READ)
 			if not f or f.get_length() > 262144:
@@ -483,9 +484,11 @@ func _file_selected(kind: String, path: String) -> void:
 			if not img or img.is_empty() or img.get_width() != img.get_height() or img.get_width() > 4096:
 				status.text = "Use a square PNG up to 4096 px."
 				return
+			img.convert(Image.FORMAT_RGBA8)
+			pattern.orient_png(img)
 			skin_img = img
 			_build()
-			status.text = "Custom skin applied to the four panels."
+			status.text = "PNG preview loaded. Choose Save & wear to keep it."
 
 func _apply() -> void:
 	if not cfg.open_seams.is_empty():

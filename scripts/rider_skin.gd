@@ -791,8 +791,8 @@ func follow_bodies(bodies: Dictionary, seg: Dictionary) -> void:
 
 
 func _process(dt: float) -> void:
-	_cloth(dt)
 	if _bodies.is_empty():
+		_cloth(dt)
 		return
 	var inv := global_transform.affine_inverse()
 	var ends := func(n: String) -> Array:
@@ -803,6 +803,7 @@ func _process(dt: float) -> void:
 		var h: float = _half[n]
 		return [t * Vector3(0, -h, 0), t * Vector3(0, h, 0)]
 	_pose(ends, false)
+	_cloth(dt)
 
 
 # ---------------------------------------------------------------- moving cloth
@@ -1131,6 +1132,13 @@ static func mat(key: String) -> Material:
 		"shoe": m.albedo_color = GLOVE; m.roughness = 0.75
 		"shoe_trim": m.albedo_color = Color("#ecece6"); m.roughness = 0.8
 		"shoe_pad": m.albedo_color = Color("#333338"); m.roughness = 0.9
+		"shoe_lace":
+			m.albedo_color = Color("#ecece6"); m.roughness = 0.88
+			m.albedo_texture = preload("res://assets/garments/braid.png")
+			m.vertex_color_use_as_albedo = true
+			m.normal_enabled = true
+			m.normal_texture = preload("res://assets/garments/lace_n.png")
+		"shoe_metal": m.albedo_color = Color("#cfd2d8"); m.roughness = 0.28; m.metallic = 0.9      # boot buckles
 		"armor": m.albedo_color = Color("#151618"); m.roughness = 0.32; m.metallic_specular = 0.6
 		"armor_b": m.albedo_color = Color("#f2f2ef"); m.roughness = 0.75
 		"dummy": m.albedo_color = Color(0.12, 0.42, 0.88); m.roughness = 0.6
@@ -1150,6 +1158,8 @@ static func mat(key: String) -> Material:
 		"hair":
 			m.albedo_color = HAIR; m.roughness = 0.5; m.metallic_specular = 0.35
 			m.vertex_color_use_as_albedo = true      # darker roots, lighter ends
+	if key in ["shoe", "shoe_pad"]:              # (GarageLook turns it on for the MTB shoes)
+		m.normal_texture = preload("res://assets/garments/woven.png")
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_mats[key] = m
 	return m
@@ -2000,6 +2010,7 @@ static func build_mesh() -> ArrayMesh:
 	var armor := int(style.get("armor", 0))
 	var shoes := int(style.get("shoe_style", 0))
 	var boots: bool = shoes == Garments.BOOTS and Garments.has_shoes(shoes)
+	var over: bool = boots and bottom not in SHORTS and int(style.get("boot_fit", 0)) == 1      # trousers over the boots
 	var top_fit := int(style.get("top_fit", FIT_DEFAULT))
 	var bottom_fit := int(style.get("bottom_fit", FIT_DEFAULT))
 	var st := _begin()
@@ -2198,14 +2209,14 @@ static func build_mesh() -> ArrayMesh:
 	_set_fit([], FIT_DEFAULT)
 	var legs := ArrayMesh.new()
 	if Garments.has_bottom(bottom):
-		Garments.add_bottom(legs, bottom, bottom_fit)
+		Garments.add_bottom(legs, bottom, bottom_fit, over)
 	else:
 		_commit(legs, st, "pants")
 	var arr := legs.surface_get_arrays(0)
 	if Garments.has_top(top):
 		arr[Mesh.ARRAY_VERTEX] = Garments.under(arr[Mesh.ARRAY_VERTEX])
-	if boots and bottom != Garments.JEANS:
-		arr[Mesh.ARRAY_VERTEX] = Garments.tucked(arr[Mesh.ARRAY_VERTEX])
+	if boots:
+		arr[Mesh.ARRAY_VERTEX] = Garments.over(arr) if over else Garments.tucked(arr)
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	am.surface_set_material(am.get_surface_count() - 1, mat("pants"))
 	_part = 4.0
@@ -2250,7 +2261,7 @@ static func build_mesh() -> ArrayMesh:
 	else:
 		_commit(am, st, "glove")
 	if Garments.has_shoes(shoes):
-		Garments.add_shoes(am, shoes, bottom == Garments.JEANS)
+		Garments.add_shoes(am, shoes, over)
 	else:
 		_commit(am, st_sole, "sole")
 		_commit(am, st_shoe, "shoe")

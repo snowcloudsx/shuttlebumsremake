@@ -10,7 +10,8 @@ const CAP := 6
 const SH := Vector3(0.19, 1.44, 0)
 const IDS := ["front", "back", "left_sleeve", "right_sleeve"]
 const TITLES := ["Front", "Back", "Left sleeve", "Right sleeve"]
-const LIMITS := {"width": [0.94, 1.30], "length": [0.90, 1.20], "sleeve": [0.85, 1.25],
+const LIMITS := {"thickness_mm": [1.0, 15.0], "stretch": [0.0, 1.0],
+	"width": [0.94, 1.30], "length": [0.90, 1.20], "sleeve": [0.85, 1.25],
 	"wind": [0.0, 1.8], "bend": [0.02, 0.30], "damping": [0.0, 0.6], "shoulder": [0.35, 1.0]}
 static var revision := 0
 static var _saved := {}
@@ -33,6 +34,7 @@ var width_multiplier := 1.0
 
 static func defaults(top := 0) -> Dictionary:
 	return {"version": VERSION, "top": top, "width": 1.06, "length": 1.0, "sleeve": 1.0,
+		"thickness_mm": 5.0, "stretch": 0.15,
 		"wind": 1.0, "shoulder": 0.86, "bend": 0.075 if top != 1 else 0.12, "damping": 0.17,
 		"panel_scale": {}, "panel_width": {}, "panel_height": {}, "open_seams": []}
 
@@ -313,21 +315,64 @@ func export_pattern(path: String) -> bool:
 	f.store_string(JSON.stringify(data, "\t"))
 	return true
 
+# The stored UVs predate the player-facing template. Reflect the front and
+# sleeves in image space so existing saved skins keep their original UVs.
+func orient_png(img: Image) -> void:
+	var size := img.get_width()
+	var split := roundi(size * (0.50 if settings.top == 1 else 0.58))
+	var half := size / 2
+	if half == 0: return
+	for id in [0, 2, 3]:
+		var rect := Rect2i(0 if id != 3 else size - half, 0 if id == 0 else split,
+			half, split if id == 0 else size - split)
+		var tile := img.get_region(rect)
+		if id != 2: tile.flip_x()
+		if id != 0: tile.flip_y()
+		img.blit_rect(tile, Rect2i(Vector2i.ZERO, rect.size), rect.position)
+
+# Small bitmap lettering keeps offline exports identical in headless builds.
+const GLYPHS := {
+	"A":"0e11111f111111", "B":"1e11111e11111e", "C":"0f10101010100f",
+	"E":"1f10101e10101f", "F":"1f10101e101010", "G":"0f10101711110f",
+	"H":"1111111f111111", "I":"1f04040404041f", "K":"11121418141211",
+	"L":"1010101010101f", "N":"11191515131111", "O":"0e11111111110e",
+	"R":"1e11111e141211", "S":"0f10100e01011e", "T":"1f040404040404",
+	"V":"11111111110a04"
+}
+
+static func _caption(img: Image, label: String, x: int, y: int) -> void:
+	var width := label.length() * 24 - 4
+	img.fill_rect(Rect2i(x - width / 2 - 18, y - 8, width + 36, 44), Color("#153e45"))
+	x -= width / 2
+	for letter in label:
+		if letter != " ":
+			for row in 7:
+				var bits: int = GLYPHS[letter].substr(row * 2, 2).hex_to_int()
+				for col in 5:
+					if bits & (16 >> col):
+						img.fill_rect(Rect2i(x + col * 4, y + row * 4, 4, 4), Color.WHITE)
+		x += 24
+
 func export_png(path: String) -> bool:
 	var img := Image.create_empty(2048, 2048, false, Image.FORMAT_RGBA8)
-	img.fill(Color("#bdc0bd"))
+	img.fill(Color.TRANSPARENT)
 	var points := atlas()
 	for panel in panels:
-		var edge := outline(panel)
-		for j in edge.size():
-			var a := points[edge[j]] * 2047.0
-			var b := points[edge[(j + 1) % edge.size()]] * 2047.0
-			var steps := maxi(1, ceili(a.distance_to(b)))
-			for k in range(steps + 1):
-				var q := Vector2i(a.lerp(b, float(k) / steps))
-				for dx in range(-1, 2):
-					for dy in range(-1, 2):
-						img.set_pixel(q.x + dx, q.y + dy, Color("#24332e"))
+		var polygon := PackedVector2Array()
+		for i in outline(panel):
+			polygon.append(points[i] * 2048.0)
+		# Leave a small bleed outside each island for filtered texture sampling.
+		for edge in Geometry2D.offset_polygon(polygon, 12.0, Geometry2D.JOIN_ROUND):
+			for j in edge.size():
+				var a := edge[j]
+				var b := edge[(j + 1) % edge.size()]
+				var steps := maxi(1, ceili(a.distance_to(b) / 2.0))
+				for k in range(steps + 1):
+					var q := Vector2i(a.lerp(b, float(k) / steps))
+					img.fill_rect(Rect2i(q.x - 2, q.y - 2, 5, 5), Color("#148a91"))
+	orient_png(img)
+	for id in 4:
+		_caption(img, TITLES[id].to_upper(), 512 + (id % 2) * 1024, 16 if id < 2 else (1010 if settings.top == 1 else 1200))
 	return img.save_png(path) == OK
 
 static func skin_path(top: int) -> String:
