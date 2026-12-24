@@ -46,6 +46,16 @@ var loose := 1.0                  # Movesets style: > 1 trails further behind th
 ## is stiff so the hips follow Bike's level-head target (which moves them against the bumps) closely
 ## (reference clips: bike pitches 15-20 deg over rollers, the head barely moves).
 var beta := false
+# 120 Hz rock steps and roller runs: leave room below the hips for
+# compression and above them for extension into the next trough.
+const LEG_STANCE := Vector3(0, -0.08, -0.155)
+const LEG_FREQ := 1.4
+const LEG_DAMPING := 0.88
+const LEG_FILTER_TIME := 0.48
+var leg_stance := LEG_STANCE
+var leg_suspension := false
+var _leg_blend := 0.0
+var _trail_velocity := Vector3.ZERO
 var _sky_vel := Vector3.ZERO
 const BETA_FREQ_Y := 2.4          # (firmer than 1.7: the hips follow the level-head target from Bike, which is already smooth)
 const BETA_MIN_Y := -0.55
@@ -62,6 +72,8 @@ func reset(frame: Transform3D, rest_local: Vector3, point_vel: Vector3, bike_spi
 	look_spin = bike_spin
 	_bike_spin = bike_spin
 	_sky_vel = point_vel
+	_trail_velocity = point_vel
+	_leg_blend = 0.0
 	_primed = true
 
 
@@ -85,6 +97,17 @@ func step(dt: float, frame: Transform3D, rest_local: Vector3, point_vel: Vector3
 		return
 	# ---- position: anisotropic spring-damper toward the riding position, in the rider frame
 	var w := (Vector3(FREQ.x, BETA_FREQ_Y, FREQ.z) if beta else FREQ) * TAU / loose
+	# Keep passive knee travel out of pump and takeoff impulses. Beta
+	# already has bent knees, so only lower the regular stance.
+	var absorbing := leg_suspension and not airborne
+	_leg_blend = move_toward(_leg_blend, 1.0 if absorbing else 0.0, dt * (5.0 if absorbing else 10.0))
+	if _leg_blend > 0.0:
+		_trail_velocity = _trail_velocity.lerp(point_vel, 1.0 - exp(-dt / LEG_FILTER_TIME))
+		w.y = lerpf(w.y, TAU * LEG_FREQ / loose, _leg_blend)
+		if not beta:
+			rest_local += leg_stance * _leg_blend
+	else:
+		_trail_velocity = point_vel
 	# frame is where the bike will be after this tick and pos is where the body is before it:
 	# compare like with like (the target as of now), or at steady speed the body settles one
 	# tick of travel ahead of the bike (the rider - and the first-person eye - crept forward
@@ -98,8 +121,11 @@ func step(dt: float, frame: Transform3D, rest_local: Vector3, point_vel: Vector3
 		vr.y = (fb.transposed() * (vel - _sky_vel)).y
 	else:
 		_sky_vel = point_vel
+	if _leg_blend > 0.0:
+		# Damp against sustained slope motion, filtering out impacts.
+		vr.y = lerpf(vr.y, (vel - _trail_velocity).dot(fb.y), _leg_blend)
 	var a := Vector3(w.x * w.x * e.x - 2.0 * ZETA * w.x * vr.x,
-		w.y * w.y * e.y - 2.0 * ZETA * w.y * vr.y,
+		w.y * w.y * e.y - 2.0 * lerpf(ZETA, LEG_DAMPING, _leg_blend) * w.y * vr.y,
 		w.z * w.z * e.z - 2.0 * ZETA * w.z * vr.z)
 	vel += fb * a * dt
 	pos += vel * dt
@@ -193,6 +219,8 @@ func hold(frame: Transform3D, rest_local: Vector3, rel: Basis) -> void:
 	look_basis = basis
 	look_spin = Vector3.ZERO
 	_bike_spin = Vector3.ZERO
+	_leg_blend = 0.0
+	_trail_velocity = Vector3.ZERO
 	_primed = true
 
 

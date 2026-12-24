@@ -32,7 +32,7 @@ var settings := {
 	"invert_lean": false, "show_controls": true, "show_telemetry": false, "show_inputs": true,
 	"qe_whips": true, "air_controls": true, "legacy_turning": false, "susp_preset": 1, "left_stick_lean": false, "steer_turndowns": false, "analog_whips": false, "build_whips": false, "invert_rear_stick": true, "music_app": false, "np_card": true, "xp_popups": true, "share_stats": true, "ghost": true, "online": true, "show_riders": true,
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true, "dust": true,
-	"pocket_pause": false, "misc_unlocked": false, "test_dummy": false, "bunny": false, "bunny_found": false, "gravity": 1.0, "gravity_real": false, "school_menu": false, "school_offered": false,
+	"pocket_pause": false, "misc_unlocked": false, "leg_suspension": false, "test_dummy": false, "bunny": false, "bunny_found": false, "gravity": 1.0, "gravity_real": false, "school_menu": false, "school_offered": false,
 	"ride_tweaks": 0, "preload_tricks": false, "classic_air": false, "real_spins": true, "lean_pump": false, "body_beta": false, "body_throw": false, "air_assist": 1.0, "landing_assist": 1.0,
 	"weight_shift": false, "grip_assist": true, "combo_scoring": false, "side_weight": false, "flick_hop": false,
 	"button_whips": false, "trick_1": 1, "trick_2": 3, "trick_3": 4, "trick_4": 6,
@@ -1712,6 +1712,8 @@ func _build_settings() -> void:
 		AccountSync.poke())
 	_setting_row(p, "Bike", "Swap bikes on the spot, wherever you are: mid-run, in the air, in the story. It ends a race run.", _swap_option, _swap_option)
 	_build_gravity(p)
+	_toggle(p, "Leg suspension", "leg_suspension",
+		"Bend the knees to absorb trail chatter and keep the rider steadier over small bumps.")
 	_toggle(p, "Start in house", "start_house", "Where the game opens: walking around the house, or the main menu.")
 	_slider(p, "Walk look speed", "walk_look", 0.2, 3.0, 0.05, false, _percent, "Mouse speed on foot in the house.")
 	_toggle(p, "Walk invert look", "walk_invert", "On foot, mouse / stick up looks down.")

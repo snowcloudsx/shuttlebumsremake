@@ -25,15 +25,16 @@ const TOP_PATTERNS := ["Solid", "Chest band", "Hoops", "Contrast sleeves", "Shou
 	"Side panels", "Sash", "Pinstripes", "Split", "Camo", "Fade"]
 const BOTTOM_PATTERNS := ["Solid", "Side stripe", "Knee panels", "Two-tone", "Camo"]
 const BOTTOM_STYLES := ["Riding pants", "Baggy jeans", "Work pants", "Baggy shorts", "Slim riding pants", "Trail pants", "Shorts"]
-const SHOE_STYLES := ["Riding shoes", "Flat shoes", "MX boots"]
+const SHOE_STYLES := ["Riding shoes", "MTB shoes", "MX boots"]
+const BOOT_FITS := ["Tucked", "Untucked"]            # long trousers with MX boots ("boot_fit")
 ## What garage_cloth.gdshader draws each of them as ("fabric"), and how freely the anchored ones move.
 const TOP_FABRIC := [0, 0, 0, 2]
-const TOP_CUFF := [RiderSkin.SH_Y - 0.145, RiderSkin.WR_Y + 0.085, 1.235, 0.915]      # how high the cuff's colour reaches
+const TOP_CUFF := [RiderSkin.SH_Y - 0.192, RiderSkin.WR_Y + 0.085, 1.235, 0.915]      # how high the cuff's colour reaches
 const BOTTOM_FABRIC := [0, 1, 2, 3, 0, 2, 3]
 const BOTTOM_GIVE := [1.0, 1.0, 1.0, 1.0, 0.42, 1.0, 0.4]      # (shorts: 3 cm of room over the knee)
 const ARMOR := ["None", "Chest protector", "Knee pads", "Chest protector + knee pads"]
 ## Garage keys that change the rider's geometry (RiderSkin.style; a change rebuilds the mesh).
-const GEOMETRY_KEYS := ["top_style", "helmet", "bottom_style", "armor", "hair_style", "beanie_cuff", "top_fit", "bottom_fit", "shoe_style"]
+const GEOMETRY_KEYS := ["top_style", "helmet", "bottom_style", "armor", "hair_style", "beanie_cuff", "top_fit", "bottom_fit", "shoe_style", "boot_fit"]
 ## Hair (personal: stock kits leave it alone).
 const HAIR_STYLES := ["Buzzed", "Short", "Flow", "Long"]
 ## Gear every stock kit resets unless it sets it.
@@ -60,7 +61,7 @@ const DEFAULT := {
 	"top_style": 0, "top_pattern": 0, "top_a": "#f0f0ee", "top_b": "#151618", "top_c": "#f06a1d",
 	"bottom_pattern": 0, "bottom_a": "#121214", "bottom_b": "#3a3d42", "bottom_c": "#f06a1d",
 	"bottom_style": 0, "armor": 0, "armor_a": "#151618", "armor_b": "#f2f2ef",
-	"gloves": "#101010", "shoe_style": 0, "shoes": "#101010", "shoe_trim": "#ecece6", "soles": "#404143",
+	"gloves": "#101010", "shoe_style": 0, "boot_fit": 0, "shoes": "#101010", "shoe_trim": "#ecece6", "soles": "#404143",
 	"helmet": 0, "helmet_a": "#f2f2f3", "helmet_b": "#0b0b0d",
 	"lens": "#08080a", "goggle": "#0b0b0d",
 	"beanie_a": "#151618", "beanie_b": "#f06a1d", "beanie_pattern": 1, "beanie_cuff": 1, "top_fit": 30, "bottom_fit": 30,
@@ -195,7 +196,7 @@ const BIKE_KITS := [
 ]
 
 const RIDER_KEYS := ["name", "top_style", "top_pattern", "top_a", "top_b", "top_c", "bottom_pattern", "bottom_a",
-	"bottom_b", "bottom_c", "bottom_style", "armor", "armor_a", "armor_b", "gloves", "shoe_style", "shoes", "shoe_trim", "soles", "helmet", "helmet_a", "helmet_b", "lens", "goggle",
+	"bottom_b", "bottom_c", "bottom_style", "armor", "armor_a", "armor_b", "gloves", "shoe_style", "boot_fit", "shoes", "shoe_trim", "soles", "helmet", "helmet_a", "helmet_b", "lens", "goggle",
 	"beanie_a", "beanie_b", "beanie_pattern", "beanie_cuff", "top_fit", "bottom_fit", "skin", "hair", "hair_style", "fh_shell_on", "fh_shell", "fh_accent_on", "fh_accent", "fh_clean", "fh_stickers", "fh_finish"]
 const BIKE_KEYS := ["frame_on", "frame", "accent_on", "accent", "decal_on", "decal", "fork_on", "fork", "finish", "hub", "bike_model", "bike",
 	"p_grips", "p_bar", "p_stem", "p_levers", "p_cables", "p_saddle", "p_seatpost", "p_tread", "p_sidewall",
@@ -278,6 +279,8 @@ static func get_look() -> Dictionary:
 		if cf.load(SAVE_PATH) == OK:
 			for k: String in DEFAULT:
 				current[k] = cf.get_value("look", k, DEFAULT[k])
+			if not cf.has_section_key("look", "boot_fit"):
+				current["boot_fit"] = _boot_fit_was(current)
 		if int(current["helmet"]) == 1:
 			current["helmet"] = 0
 		# the bike: by id when saved with one (the list may have grown since), else by position
@@ -383,6 +386,7 @@ static func import_outfit(d: Dictionary) -> void:
 	var src: Dictionary = d.get("look", {})
 	for k: String in ["shoe_style", "shoe_trim"]:      # (an outfit from before there were shoes to pick)
 		look[k] = DEFAULT[k]
+	look["boot_fit"] = _boot_fit_was(src)
 	_take(look, src, RIDER_KEYS)
 	if d.has("name"):
 		look["name"] = str(d["name"]).left(40)
@@ -488,9 +492,16 @@ static func geometry_style(look: Dictionary) -> Dictionary:
 	var d := {}
 	for k: String in GEOMETRY_KEYS:
 		d[k] = int(look.get(k, DEFAULT[k]))
+	if not look.has("boot_fit"):
+		d["boot_fit"] = _boot_fit_was(look)
 	if d["helmet"] == 1:
 		d["helmet"] = 0          # (the half shell is gone: old saves and other riders get the full face)
 	return d
+
+
+## An outfit from before you could choose (2026-12-23): jeans hung over the boots, everything else went in.
+static func _boot_fit_was(look: Dictionary) -> int:
+	return 1 if int(look.get("bottom_style", 0)) == RiderSkin.Garments.JEANS else 0
 
 
 static func apply_rider(look: Dictionary) -> void:
@@ -506,6 +517,7 @@ static func apply_rider(look: Dictionary) -> void:
 ## own copies (RiderSkin.for_other_rider; `with_art` false: not the player's own drawings,
 ## but `other_art` {layer: ImageTexture}, the other rider's, received over the network).
 static func apply_rider_to(look: Dictionary, mat: Callable, with_art: bool, other_art := {}) -> void:
+	var tucked: bool = geometry_style(look)["boot_fit"] == 0
 	for k: String in DEFAULT:
 		if not look.has(k) or typeof(look[k]) != typeof(DEFAULT[k]) and not (DEFAULT[k] is int and look[k] is float):
 			look = look.duplicate()
@@ -567,8 +579,8 @@ static func apply_rider_to(look: Dictionary, mat: Callable, with_art: bool, othe
 	pants.set_shader_parameter("fabric", BOTTOM_FABRIC[cut])
 	pants.set_shader_parameter("anchored", RiderSkin.Garments.has_bottom(cut))
 	pants.set_shader_parameter("give", BOTTOM_GIVE[cut])
-	pants.set_shader_parameter("in_boots", int(look["shoe_style"]) == RiderSkin.Garments.BOOTS and cut != RiderSkin.Garments.JEANS)
-	for pair: Array in [["armor", "armor_a"], ["armor_b", "armor_b"], ["glove", "gloves"], ["shoe", "shoes"], ["shoe_trim", "shoe_trim"], ["sole", "soles"], ["skin", "skin"],
+	pants.set_shader_parameter("in_boots", int(look["shoe_style"]) == RiderSkin.Garments.BOOTS and tucked)
+	for pair: Array in [["armor", "armor_a"], ["armor_b", "armor_b"], ["glove", "gloves"], ["shoe", "shoes"], ["shoe_trim", "shoe_trim"], ["shoe_lace", "shoe_trim"], ["sole", "soles"], ["skin", "skin"],
 			["hair", "hair"], ["brow", "hair"], ["helmet", "helmet_a"], ["hstripe", "helmet_b"], ["stripe", "goggle"], ["lens", "lens"]]:
 		var sm := mat.call(pair[0]) as StandardMaterial3D
 		if sm:
@@ -579,6 +591,13 @@ static func apply_rider_to(look: Dictionary, mat: Callable, with_art: bool, othe
 	if pad:
 		var c := col(look, "shoes")
 		pad.albedo_color = c.lightened(0.14) if c.get_luminance() < 0.5 else c.darkened(0.14)
+	for key: String in ["shoe", "shoe_pad"]:
+		var sm := mat.call(key) as StandardMaterial3D
+		if sm:
+			var kind := int(look["shoe_style"])
+			sm.normal_enabled = kind == 1          # MTB shoes are woven (their model brings the UVs for it)
+			sm.albedo_texture = preload("res://assets/garments/warp.png") if kind == 1 else null
+			sm.roughness = 0.45 if kind == RiderSkin.Garments.BOOTS and key == "shoe" else 0.8      # (moulded plastic)
 	var band := mat.call("gband") as ShaderMaterial
 	if band:
 		band.set_shader_parameter("albedo_color", col(look, "goggle"))
