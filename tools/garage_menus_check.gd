@@ -210,6 +210,7 @@ func _initialize() -> void:
 		"%.1f of %.1f m/s, %.2f m off" % [b.linear_velocity.length(), v.length(), b.global_position.distance_to(at)])
 	await wait(60)
 	ok("without falling over", not b.is_crashed)
+	ok("sat as you were before it", b._last_pose_off.length() < 0.6, "%.2f m off" % b._last_pose_off.length())
 	Input.action_release("throttle")
 	t.hold_pose(true)
 	await wait(3)

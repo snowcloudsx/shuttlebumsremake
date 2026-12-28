@@ -38,6 +38,10 @@ static func add_top(am: ArrayMesh, i: int, fit: int, plated: bool) -> void:
 	var top := ArrayMesh.new()
 	_add(top, TOPS[i], fit)
 	var arr := top.surface_get_arrays(0)
+	# Remove the baked fan spanning the waist opening on the fitted mesh.
+	# Its hub is the only interior vertex at hem height on both tops.
+	arr[Mesh.ARRAY_INDEX] = without(arr, func(p: Vector3) -> bool:
+		return p.y < 1.05 and absf(p.x) < 0.055 and absf(p.z) < 0.05)
 	if plated:
 		var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 		var part: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV2]
@@ -170,6 +174,8 @@ static func under(from: PackedVector3Array) -> PackedVector3Array:
 	var v := from.duplicate()
 	for i in v.size():
 		var k := lerpf(1.0, 0.68, smoothstep(0.895, 0.975, v[i].y))
+		# Keep the rear waistband outside the skin when the shirt lifts.
+		k = lerpf(k, 1.0, smoothstep(0.01, 0.08, v[i].z))
 		v[i] = Vector3(v[i].x * k, v[i].y, 0.012 + (v[i].z - 0.012) * k)
 	return v
 

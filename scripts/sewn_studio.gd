@@ -32,6 +32,11 @@ var seam_toggle: Button
 var controls: VBoxContainer
 var fabric_mat: ShaderMaterial
 var skin_img: Image
+var designs := OptionButton.new()
+var title_field := LineEdit.new()
+var png_view := TextureRect.new()
+var png_toggle := CheckButton.new()
+var pending_upload := false
 var playing := true
 var layout := false
 var show_pins := true
@@ -47,7 +52,7 @@ var _pending := false
 var _closed := false
 
 func _init(initial_top := 0, initial_fit := 30, source: RiderSkin = null) -> void:
-	top = initial_top if initial_top in [0, 1, 2] else 0
+	top = initial_top if initial_top in [0, 1, 2, 3] else 0
 	fit = initial_fit
 	if source:
 		for i in source.skeleton.get_bone_count():
@@ -77,7 +82,7 @@ func _ready() -> void:
 	column.add_child(header)
 	header.add_child(_label("CLOTH LAB", 30, INK))
 	var template_pick := OptionButton.new()
-	for name in ["T-shirt", "Long-sleeve jersey", "Long tee"]: template_pick.add_item(name)
+	for name in ["T-shirt", "Long-sleeve jersey", "Long tee", "Hoodie"]: template_pick.add_item(name)
 	template_pick.selected = top
 	template_pick.item_selected.connect(_change_top)
 	header.add_child(template_pick)
@@ -89,6 +94,18 @@ func _ready() -> void:
 	header.add_child(_button("Import pattern", func(): _file("import")))
 	header.add_child(_button("Import PNG", func(): _file("skin")))
 	header.add_child(_button("Discard / back", func(): close(false)))
+	var shelf := HBoxContainer.new()
+	column.add_child(shelf)
+	designs.fit_to_longest_item = false
+	designs.clip_text = true
+	designs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	designs.item_selected.connect(_load_design)
+	shelf.add_child(designs)
+	title_field.placeholder_text = "Design name"
+	title_field.max_length = 60
+	title_field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shelf.add_child(title_field)
+	shelf.add_child(_button("Save design", _save_design))
 	var work := HBoxContainer.new()
 	work.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	work.add_theme_constant_override("separation", 10)
@@ -138,6 +155,13 @@ func _ready() -> void:
 	table.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	table.panel_selected.connect(_select_panel)
 	cut_box.add_child(table)
+	png_toggle.text = "PNG"
+	png_toggle.toggled.connect(func(on: bool): png_view.visible = on; table.visible = not on)
+	cut_header.add_child(png_toggle)
+	png_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	png_view.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	png_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	cut_box.add_child(png_view)
 	var side := ScrollContainer.new()
 	side.custom_minimum_size.x = 275
 	side.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -171,6 +195,7 @@ func _ready() -> void:
 	footer.add_child(_button("Save & wear", _apply, true))
 	_rebuild_controls()
 	_build()
+	_refresh_shelf()
 
 func _label(t: String, px: int, color: Color) -> Label:
 	var l := Label.new()
@@ -204,6 +229,7 @@ func _make_preview() -> void:
 		if preview.mesh_instance.mesh.surface_get_material(i) == RiderSkin.mat("shirt"):
 			preview.mesh_instance.set_surface_override_material(i, hide_mat)
 	fabric_mat = (RiderSkin.mat("shirt") as ShaderMaterial).duplicate()
+	fabric_mat.set_shader_parameter("hem_motion", Vector3.ZERO)
 	cloth_node = MeshInstance3D.new()
 	viewport.add_child(cloth_node)
 	seam_lines = MeshInstance3D.new()
@@ -266,6 +292,7 @@ func _change_top(i: int) -> void:
 	selected_seam = -1
 	_rebuild_controls()
 	_build()
+	_refresh_shelf()
 
 func _rebuild_controls() -> void:
 	for child in controls.get_children():
@@ -304,9 +331,11 @@ func _rebuild_controls() -> void:
 	controls.add_child(seam_toggle)
 	controls.add_child(HSeparator.new())
 	controls.add_child(_label("CUSTOM SKIN", 17, INK))
-	controls.add_child(_button("Use Garage colours", func(): skin_img = null; _build()))
+	controls.add_child(_button("Use Garage colours", func(): skin_img = null; cfg.erase("black_trim"); _build(); _refresh_shelf()))
 	controls.add_child(_button("Restore standard cut", func():
+		var trim := bool(cfg.get("black_trim", false))
 		cfg = Pattern.defaults(top)
+		if trim: cfg.black_trim = true
 		selected_seam = -1
 		_rebuild_controls()
 		_build()))
@@ -339,8 +368,11 @@ func _build() -> void:
 	if _closed:
 		return
 	pattern = Pattern.new(top, cfg, fit)
-	fabric_mat.set_shader_parameter("fabric", 1 if top == 1 else 0)
+	fabric_mat.set_shader_parameter("fabric", 2 if top == 3 else (1 if top == 1 else 0))
+	fabric_mat.set_shader_parameter("top_long", pattern.long_sleeves())
+	fabric_mat.set_shader_parameter("panel_live", false)
 	fabric_mat.set_shader_parameter("has_sewn_skin", skin_img != null)
+	fabric_mat.set_shader_parameter("black_trim", top == 3 and skin_img != null and cfg.get("black_trim", false))
 	if skin_img:
 		var img := skin_img.duplicate() as Image
 		img.generate_mipmaps()
@@ -484,19 +516,100 @@ func _file_selected(kind: String, path: String) -> void:
 				status.text = "PNG must be smaller than 32 MB."
 				return
 			var img := Image.load_from_file(path)
-			if not img or img.is_empty() or img.get_width() != img.get_height() or img.get_width() > 4096:
-				status.text = "Use a square PNG up to 4096 px."
+			if not Pattern.valid_skin(img, top):
+				status.text = "Use a 2:3 or square hoodie PNG, max 4096 px." if top == 3 else "Use a square PNG up to 4096 px."
 				return
 			img.convert(Image.FORMAT_RGBA8)
 			pattern.orient_png(img)
+			cfg.erase("black_trim")
 			skin_img = img
 			_build()
-			status.text = "PNG preview loaded. Choose Save & wear to keep it."
+			pending_upload = true
+			title_field.text = path.get_file().get_basename().left(60)
+			designs.select(0)
+			_preview_png(true)
+			status.text = "Save design to keep a copy, or Save & wear."
+
+func _preview_png(show_image: bool) -> void:
+	png_view.texture = null
+	png_toggle.disabled = skin_img == null
+	if skin_img:
+		var original := skin_img.duplicate() as Image
+		pattern.orient_png(original)
+		png_view.texture = ImageTexture.create_from_image(original)
+	png_view.visible = show_image and skin_img != null
+	table.visible = not png_view.visible
+	png_toggle.set_pressed_no_signal(png_view.visible)
+
+func _folder() -> String:
+	return "user://cloth_wardrobe/%d/" % top
+
+func _refresh_shelf(active := "") -> void:
+	pending_upload = false
+	title_field.text = active
+	designs.clear()
+	designs.add_item("Saved designs")
+	designs.set_item_disabled(0, true)
+	if DirAccess.dir_exists_absolute(_folder()):
+		for file in DirAccess.get_files_at(_folder()):
+			if file.ends_with(".json") and FileAccess.file_exists(_folder() + file.get_basename() + ".png"):
+				designs.add_item(file.get_basename())
+				if file.get_basename() == active:
+					designs.select(designs.item_count - 1)
+	_preview_png(active != "")
+
+func _save_design() -> bool:
+	if not skin_img:
+		status.text = "Import a PNG first."
+		return false
+	var base := title_field.text.strip_edges().validate_filename().left(60).trim_suffix(".")
+	if base.is_empty() or base == ".":
+		status.text = "Enter a design name."
+		return false
+	var label := base
+	var number := 2
+	while FileAccess.file_exists(_folder() + label + ".json") or FileAccess.file_exists(_folder() + label + ".png"):
+		label = "%s (%d)" % [base, number]
+		number += 1
+	var path := _folder() + label
+	if DirAccess.make_dir_recursive_absolute(_folder()) != OK or skin_img.save_png(path + ".png") != OK:
+		status.text = "Could not save artwork."
+		return false
+	var file := FileAccess.open(path + ".json", FileAccess.WRITE)
+	if not file or not file.store_string(JSON.stringify(cfg)):
+		DirAccess.remove_absolute(path + ".png")
+		status.text = "Could not save pattern."
+		return false
+	file.close()
+	_refresh_shelf(label)
+	status.text = "Saved " + label
+	return true
+
+func _load_design(index: int) -> void:
+	if index <= 0: return
+	var label := designs.get_item_text(index)
+	var path := _folder() + label
+	var data := Pattern.validate(JSON.parse_string(FileAccess.get_file_as_string(path + ".json")), top)
+	var img := Image.load_from_file(path + ".png")
+	if data.is_empty() or not Pattern.valid_skin(img, top):
+		status.text = "Could not open design."
+		designs.select(0)
+		return
+	cfg = data
+	skin_img = img
+	title_field.text = label
+	pending_upload = false
+	selected_panel = 0
+	selected_seam = -1
+	_rebuild_controls()
+	_build()
+	_preview_png(true)
 
 func _apply() -> void:
 	if not cfg.open_seams.is_empty():
 		status.text = "Sew every open edge before wearing the garment."
 		return
+	if pending_upload and not _save_design(): return
 	if skin_img:
 		if skin_img.save_png(Pattern.skin_path(top)) != OK:
 			status.text = "Could not save your skin."

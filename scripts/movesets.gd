@@ -63,7 +63,7 @@ const BODY := {
 	"steep_back": [0.0, 2.0, 1.0, "Back on steeps", "How far your hips go back on a steep descent."],
 	"rollers": [0.0, 2.5, 1.0, "Work the rollers", "How much you push down the back of a roller and rise up its face."],
 	"landing": [0.0, 2.0, 1.0, "Crouch on landings", "How deep you fold when you land."],
-	# Body movement (beta) only
+	# soaking up bumps (Bike._body_beta_offset)
 	"soak": [0.0, 1.0, 1.0, "Soak up bumps", "How much of a bump your arms and legs take, so your head stays level."],
 	"soak_reach": [0.10, 0.45, 0.30, "Soak reach", "How far your hips move over the bike to soak a bump up."],
 	"soak_speed": [2.0, 5.0, 3.5, "Soak speed", "How quickly your arms and legs follow the ground. Fast can lift the front over rollers."],

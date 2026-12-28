@@ -12,6 +12,7 @@ var map := PackedInt32Array()
 var p := PackedVector3Array()
 var last := PackedVector3Array()
 var goals := PackedVector3Array()
+var hem_slack := PackedFloat32Array()
 var anchor := PackedFloat32Array()
 var counts := PackedFloat32Array()
 var lo := PackedInt32Array()
@@ -49,12 +50,17 @@ var cuff_targets: Array[PackedVector3Array] = []
 var cuff_centres := PackedVector3Array()
 var cuff_axes := PackedVector3Array()
 var cuff_radius := PackedFloat32Array()
+var trim := []
+var trim_rest := PackedVector3Array()
+var trim_normals := PackedVector3Array()
 
 func _init(template: Pattern, mat: Material = null) -> void:
 	pattern = template
 	clearance = float(pattern.settings.thickness_mm) * 0.001
 	give = float(pattern.settings.stretch)
 	material = mat
+	if pattern.settings.top == 3:
+		_prepare_trim()
 	var n := pattern.rest.size()
 	_parents.resize(n)
 	map.resize(n)
@@ -75,10 +81,15 @@ func _init(template: Pattern, mat: Material = null) -> void:
 	p.resize(count)
 	last.resize(count)
 	goals.resize(count)
+	hem_slack.resize(count)
+	hem_slack.fill(0.0)
 	anchor.resize(count)
 	counts.resize(count)
 	for i in n:
 		anchor[map[i]] = maxf(anchor[map[i]], pattern.pin[i])
+		if pattern.part[i] < 2:
+			# Use rest height so the hem stays free when the rider crouches.
+			hem_slack[map[i]] = 0.018 * (1.0 - smoothstep(1.0, 1.22, pattern.rest[i].y))
 		counts[map[i]] += 1.0
 		uv.append(Vector2(pattern.uv_rest[i].x, pattern.uv_rest[i].y))
 		uv2.append(Vector2(pattern.uv_rest[i].z, 10.0 if pattern.part[i] < 2 else 11.0))
@@ -200,8 +211,8 @@ func _pose(sk: Skeleton3D) -> void:
 		centre /= ring.size()
 		cuff_targets[side] = ring
 		cuff_centres[side] = centre
-		cuff_axes[side] = (skin[b + (1 if pattern.settings.top == 1 else 0)].basis * Vector3.DOWN).normalized()
-		cuff_radius[side] = 0.061 if pattern.settings.top == 1 else 0.085
+		cuff_axes[side] = (skin[b + (1 if pattern.long_sleeves() else 0)].basis * Vector3.DOWN).normalized()
+		cuff_radius[side] = 0.061 if pattern.long_sleeves() else 0.085
 		var leg := skin[B.TH_L + side * 3]
 		_capsule(leg * Vector3(s * 0.095, 0.99, 0), leg * Vector3(s * 0.095, 0.76, 0), 0.102)
 	# Move both Verlet samples with the posed garment so a whip or landing
@@ -311,7 +322,7 @@ func _step(wind: Vector3, gravity: Vector3, inertia: Vector3) -> void:
 			if anchor[i] < 1.0 and (iteration == ITERATIONS - 1 or iteration == 0):
 				# Limit travel before projection so a panel cannot flip through
 				# the torso or fly away from the waistband under strong airflow.
-				var slack := 0.085 + 0.025 * give
+				var slack := 0.085 + 0.025 * give + hem_slack[i]
 				p[i] = contact(goals[i] + (p[i] - goals[i]).limit_length(slack))
 		_guide_cuffs()
 
@@ -330,7 +341,7 @@ func _guide_cuffs() -> void:
 			var dir := (expected - axis * expected.dot(axis)).normalized()
 			# Rings may slide along the arm and flare; constrain the angle
 			# sector so the sleeve cannot turn inside out at its opening.
-			var long: bool = pattern.settings.top == 1
+			var long: bool = pattern.long_sleeves()
 			var slide := clampf(along, -0.042, 0.045)
 			var length := clampf(radial.length(), r * 0.85, r * (1.35 if long else 1.70))
 			var radial_dir := radial.normalized() if radial.length_squared() > 0.000001 else dir
@@ -380,4 +391,77 @@ func update_mesh(layout := false) -> ArrayMesh:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, Mesh.ARRAY_FLAG_USE_DYNAMIC_UPDATE)
 	if material:
 		mesh.surface_set_material(0, material)
+	if not layout and not trim.is_empty():
+		_draw_trim()
 	return mesh
+
+# The baked hoodie stores its hood, rib, cords and pocket after both sleeves.
+# Keep those details separate from the four editable pattern pieces.
+func _prepare_trim() -> void:
+	var original := load("res://assets/garments/hoodie.res") as ArrayMesh
+	var src := original.surface_get_arrays(0)
+	var parts: PackedVector2Array = src[Mesh.ARRAY_TEX_UV2]
+	var first := parts.size()
+	while first > 0 and parts[first - 1].y != 1.0:
+		first -= 1
+	if first == 0 or first == parts.size():
+		return
+	var faces := PackedInt32Array()
+	var idx: PackedInt32Array = src[Mesh.ARRAY_INDEX]
+	for k in range(0, idx.size(), 3):
+		if mini(idx[k], mini(idx[k + 1], idx[k + 2])) >= first:
+			for j in 3: faces.append(idx[k + j] - first)
+	trim.resize(Mesh.ARRAY_MAX)
+	trim_rest = src[Mesh.ARRAY_VERTEX].slice(first)
+	trim_normals = src[Mesh.ARRAY_NORMAL].slice(first)
+	trim[Mesh.ARRAY_TEX_UV] = src[Mesh.ARRAY_TEX_UV].slice(first)
+	parts = parts.slice(first)
+	# Project in rest space so fabric motion never slides the print.
+	var ids := PackedInt32Array()
+	var bounds: Array[Rect2] = []
+	for i in Pattern.TRIM_BOXES.size(): bounds.append(Rect2())
+	for i in parts.size():
+		var v := trim_rest[i]
+		var id := (2 if v.x > 0 else 3) if parts[i].y == 5.0 else (1 if v.y < 1.2 else 0)
+		var point := Vector2(v.x if id == 0 else -v.x, -v.y)
+		bounds[id] = bounds[id].expand(point) if ids.has(id) else Rect2(point, Vector2.ZERO)
+		ids.append(id)
+		parts[i].y += 20.0
+	var colors := PackedColorArray()
+	for i in parts.size():
+		var id := ids[i]
+		var v := trim_rest[i]
+		var point := Vector2(v.x if id == 0 else -v.x, -v.y)
+		var local := (point - bounds[id].position) / bounds[id].size.max(Vector2.ONE * 0.00001)
+		var box := Rect2(Pattern.TRIM_BOXES[id])
+		var coord := (box.position + local * box.size) / Vector2(2048, 3072)
+		colors.append(Color(coord.x, coord.y, 0, 1))
+	trim[Mesh.ARRAY_COLOR] = colors
+	trim[Mesh.ARRAY_TEX_UV2] = parts
+	trim[Mesh.ARRAY_INDEX] = faces
+
+func _draw_trim() -> void:
+	var verts := trim_rest.duplicate()
+	var norms := trim_normals.duplicate()
+	for i in verts.size():
+		var v := trim_rest[i]
+		if v.y < 1.2:
+			# Pocket follows the front panel as it stretches and lifts.
+			var col := 6.0 + v.x * 23.0
+			var row := 2.0 + (v.y - 1.016) * 25.0
+			var a := floori(row) * (Pattern.COLS + 1) + floori(col)
+			var b := a + Pattern.COLS + 1
+			var x := col - floorf(col)
+			var y := row - floorf(row)
+			var lower := render_positions[a].lerp(render_positions[a + 1], x)
+			var upper := render_positions[b].lerp(render_positions[b + 1], x)
+			var outward := (upper - lower).cross(render_positions[a + 1] - render_positions[a]).normalized()
+			verts[i] = lower.lerp(upper, y) + outward * 0.008
+			norms[i] = outward
+		else:
+			verts[i] = skin[B.CHEST] * v
+			norms[i] = skin[B.CHEST].basis * norms[i]
+	trim[Mesh.ARRAY_VERTEX] = verts
+	trim[Mesh.ARRAY_NORMAL] = norms
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, trim)
+	if material: mesh.surface_set_material(1, material)

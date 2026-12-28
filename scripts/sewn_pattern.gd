@@ -33,15 +33,17 @@ var links_kind := PackedByteArray()
 var width_multiplier := 1.0
 
 static func defaults(top := 0) -> Dictionary:
-	return {"version": VERSION, "top": top, "width": 1.06, "length": 1.0, "sleeve": 1.0,
+	return {"version": VERSION, "top": top, "width": 1.12 if top == 3 else 1.06, "length": 1.08 if top == 3 else 1.0, "sleeve": 1.0,
 		"thickness_mm": 5.0, "stretch": 0.15,
-		"wind": 1.0, "shoulder": 0.86, "bend": 0.075 if top != 1 else 0.12, "damping": 0.17,
+		"wind": 1.0, "shoulder": 0.86, "bend": 0.075 if top not in [1, 3] else 0.12, "damping": 0.17,
 		"panel_scale": {}, "panel_width": {}, "panel_height": {}, "open_seams": []}
 
 static func validate(data: Variant, top: int) -> Dictionary:
 	if not data is Dictionary or data.get("version", -1) != VERSION or data.get("top", -1) != top:
 		return {}
 	var out := defaults(top)
+	if top == 3 and data.get("black_trim", false) == true:
+		out.black_trim = true
 	for key: String in LIMITS:
 		var v: Variant = data.get(key, out[key])
 		if not (v is float or v is int) or not is_finite(float(v)):
@@ -59,15 +61,27 @@ static func validate(data: Variant, top: int) -> Dictionary:
 	# Incomplete garments can be inspected but not worn or saved.
 	return out
 
-static func saved(top: int) -> Dictionary:
+static func _load_saved() -> void:
 	if not _loaded:
 		_loaded = true
 		if FileAccess.file_exists(SAVE_PATH):
 			var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))
 			if data is Dictionary:
 				_saved = data
+				if validate(_saved.get("3"), 3).is_empty():
+					_saved.erase("3")
+
+static func saved(top: int) -> Dictionary:
+	_load_saved()
 	var cfg := validate(_saved.get(str(top), defaults(top)), top)
 	return cfg if not cfg.is_empty() else defaults(top)
+
+static func has_saved(top: int) -> bool:
+	_load_saved()
+	return _saved.has(str(top))
+
+func long_sleeves() -> bool:
+	return settings.top in [1, 3]
 
 static func save_settings(top: int, data: Dictionary) -> bool:
 	var cfg := validate(data, top)
@@ -211,13 +225,13 @@ func _sleeve(side: int) -> void:
 	for i in front: ring.append(rest[i])
 	for j in range(back.size() - 2, -1, -1): ring.append(rest[back[j]])
 	var n := ring.size()
-	var length := (0.55 if settings.top == 1 else 0.217) * float(settings.sleeve)
-	var nr := 12 if settings.top == 1 else 6
+	var length := (0.55 if long_sleeves() else 0.217) * float(settings.sleeve)
+	var nr := 12 if long_sleeves() else 6
 	var scale := float(settings.panel_scale.get(IDS[id], 1.0))
 	var sx := float(settings.panel_width.get(IDS[id], 1.0)) * scale
 	var sy := float(settings.panel_height.get(IDS[id], 1.0)) * scale
 	var start := rest.size()
-	var cuff_r := (0.060 if settings.top == 1 else 0.083) * sqrt(width_multiplier)
+	var cuff_r := (0.060 if long_sleeves() else 0.083) * sqrt(width_multiplier)
 	for r in nr + 1:
 		var t := float(r) / nr
 		var acc := PackedFloat32Array([0])
@@ -282,7 +296,7 @@ func atlas() -> PackedVector2Array:
 		for i in range(start, end):
 			box = box.expand(flat[i])
 		var cell := Rect2(0.035 + (id % 2) * 0.5, 0.035 if id < 2 else 0.62, 0.43, 0.53 if id < 2 else 0.34)
-		if settings.top == 1:
+		if long_sleeves():
 			cell = Rect2(0.035 + (id % 2) * 0.5, 0.035 if id < 2 else 0.53, 0.43, 0.44)
 		var k := minf(cell.size.x / maxf(box.size.x, 0.001), cell.size.y / maxf(box.size.y, 0.001))
 		var pad := (cell.size - box.size * k) * 0.5
@@ -319,7 +333,7 @@ func export_pattern(path: String) -> bool:
 # sleeves in image space so existing saved skins keep their original UVs.
 func orient_png(img: Image) -> void:
 	var size := img.get_width()
-	var split := roundi(size * (0.50 if settings.top == 1 else 0.58))
+	var split := roundi(size * (0.50 if long_sleeves() else 0.58))
 	var half := size / 2
 	if half == 0: return
 	for id in [0, 2, 3]:
@@ -332,6 +346,7 @@ func orient_png(img: Image) -> void:
 
 # Small bitmap lettering keeps offline exports identical in headless builds.
 const GLYPHS := {
+	"D":"1e11111111111e", "P":"1e11111e101010",
 	"A":"0e11111f111111", "B":"1e11111e11111e", "C":"0f10101010100f",
 	"E":"1f10101e10101f", "F":"1f10101e101010", "G":"0f10101711110f",
 	"H":"1111111f111111", "I":"1f04040404041f", "K":"11121418141211",
@@ -353,8 +368,18 @@ static func _caption(img: Image, label: String, x: int, y: int) -> void:
 						img.fill_rect(Rect2i(x + col * 4, y + row * 4, 4, 4), Color.WHITE)
 		x += 24
 
+# The first square retains the original four panels. Guides include 12 px bleed.
+const TRIM_BOXES := [Rect2i(64, 2176, 800, 800), Rect2i(960, 2304, 704, 512),
+	Rect2i(1736, 2176, 64, 800), Rect2i(1944, 2176, 64, 800)]
+const TRIM_NAMES := ["HOOD", "POCKET", "L CORD", "R CORD"]
+
+static func valid_skin(img: Image, top: int) -> bool:
+	if not img or img.is_empty() or maxi(img.get_width(), img.get_height()) > 4096:
+		return false
+	return img.get_width() == img.get_height() or (top == 3 and img.get_height() * 2 == img.get_width() * 3)
+
 func export_png(path: String) -> bool:
-	var img := Image.create_empty(2048, 2048, false, Image.FORMAT_RGBA8)
+	var img := Image.create_empty(2048, 3072 if settings.top == 3 else 2048, false, Image.FORMAT_RGBA8)
 	img.fill(Color.TRANSPARENT)
 	var points := atlas()
 	for panel in panels:
@@ -372,7 +397,13 @@ func export_png(path: String) -> bool:
 					img.fill_rect(Rect2i(q.x - 2, q.y - 2, 5, 5), Color("#148a91"))
 	orient_png(img)
 	for id in 4:
-		_caption(img, TITLES[id].to_upper(), 512 + (id % 2) * 1024, 16 if id < 2 else (1010 if settings.top == 1 else 1200))
+		_caption(img, TITLES[id].to_upper(), 512 + (id % 2) * 1024, 16 if id < 2 else (1010 if long_sleeves() else 1200))
+	if settings.top == 3:
+		for i in TRIM_BOXES.size():
+			var box: Rect2i = TRIM_BOXES[i]
+			_caption(img, TRIM_NAMES[i], box.get_center().x, 2080)
+			img.fill_rect(box.grow(14), Color("#148a91"))
+			img.fill_rect(box.grow(10), Color.TRANSPARENT)
 	return img.save_png(path) == OK
 
 static func skin_path(top: int) -> String:
@@ -382,6 +413,6 @@ static func load_skin(top: int) -> Image:
 	if not FileAccess.file_exists(skin_path(top)):
 		return null
 	var img := Image.load_from_file(skin_path(top))
-	if img and not img.is_empty() and img.get_width() <= 4096 and img.get_height() <= 4096:
+	if valid_skin(img, top):
 		return img
 	return null

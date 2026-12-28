@@ -224,6 +224,11 @@ func _place_camera() -> void:
 
 func _process(delta: float) -> void:
 	_tick_hub_preview(delta)
+	# The showroom can rebuild the live rider while gameplay is paused.
+	if int(_look.top_style) == 3 and int(_look.hoodie_model) != GarageLook.HOODIE_STANDARD:
+		var preview := _rider()
+		if preview and (not preview.can_process() or not preview.is_processing()):
+			preview._cloth(delta)
 	var k := 1.0 - exp(-delta * 6.0)
 	if not is_nan(_want_yaw):
 		_yaw = lerp_angle(_yaw, _want_yaw, k)
@@ -448,11 +453,14 @@ func _build_rider() -> void:
 	_kits("Stock kit", GarageLook.KITS, "kit", func(i: int) -> void: GarageLook.use_kit(_look, i))
 	_fold("TOP")
 	_choice("Style", "top_style", GarageLook.TOP_STYLES, true)
-	_fit_row("top_fit")
-	_choice("Pattern", "top_pattern", GarageLook.TOP_PATTERNS, true)
-	_colors("Main colour", "top_a", GarageLook.SWATCHES, true)
-	_colors("Second colour", "top_b", GarageLook.SWATCHES, true)
-	_colors("Accent colour", "top_c", GarageLook.SWATCHES, true)
+	if int(_look.top_style) == 3 and RiderSkin.cloth_lab:      # (its hoodie only shows with Cloth Lab shirts on)
+		_choice("Model", "hoodie_model", ["Standard", "Cloth Lab"], true, true, [GarageLook.HOODIE_STANDARD, GarageLook.HOODIE_LAB])
+	if int(_look.top_style) != GarageLook.NO_SHIRT:
+		_fit_row("top_fit")
+		_choice("Pattern", "top_pattern", GarageLook.TOP_PATTERNS, true)
+		_colors("Main colour", "top_a", GarageLook.SWATCHES, true)
+		_colors("Second colour", "top_b", GarageLook.SWATCHES, true)
+		_colors("Accent colour", "top_c", GarageLook.SWATCHES, true)
 	_fold("TROUSERS")
 	_choice("Style", "bottom_style", GarageLook.BOTTOM_STYLES, true)
 	_fit_row("bottom_fit")
@@ -480,13 +488,27 @@ func _build_rider() -> void:
 	if int(_look["helmet"]) == 1:
 		_look["helmet"] = 0           # (an outfit from before the half shell went)
 	_choice("Headwear", "helmet", GarageLook.HELMETS, true, true, GarageLook.HELMET_IDS)
+	if int(_look.helmet) == GarageLook.POC:
+		_colors("Shell", "poc_shell", GarageLook.SWATCHES, true)
+		_colors("Visor", "poc_visor", GarageLook.SWATCHES, true)
+		_colors("Rear panel", "poc_panel", GarageLook.SWATCHES, true)
+		_colors("Side logo", "poc_logo", GarageLook.SWATCHES, true)
+		_colors("Chin straps", "poc_strap", GarageLook.SWATCHES, true)
+		_link("Reset helmet colours", func():
+			var at := _scroll.scroll_vertical
+			for key in ["poc_shell", "poc_visor", "poc_panel", "poc_logo", "poc_strap"]:
+				_look[key] = GarageLook.DEFAULT[key]
+			_look.kit = -1
+			_changed()
+			_show_tab(_tab)
+			_scroll.set_deferred("scroll_vertical", at))
 	if int(_look["helmet"]) == 0:
 		_paint_row("Shell", "fh_shell_on", "fh_shell", true)
 		_paint_row("Visor & accents", "fh_accent_on", "fh_accent", true)
 		_toggle("Mud splatter", "fh_clean", true)
 		_toggle("Sponsor stickers", "fh_stickers", false)
 		_choice("Helmet finish", "fh_finish", GarageLook.FINISHES, true)
-	if int(_look["helmet"]) >= 2:
+	if int(_look["helmet"]) in [2, 3]:
 		_choice("Style", "beanie_cuff", GarageLook.BEANIE_STYLES, true)
 		var toque := int(_look["beanie_cuff"]) == 0
 		var patterns: Array = GarageLook.BEANIE_PATTERNS.duplicate()
@@ -497,8 +519,12 @@ func _build_rider() -> void:
 		_colors(("Hem" if toque else "Cuff") + (", stripes & pom-pom" if int(_look["helmet"]) == 3 else " & stripes"), "beanie_b", GarageLook.SWATCHES, true)
 		_list.add_child(_text("Draw on it or put a photo of a real beanie on it in the Design and Upload tabs.", 12, Color(1, 1, 1, 0.55)))
 	else:
-		_colors("Goggle frame", "goggle", GarageLook.SWATCHES, true)
-		_colors("Lens", "lens", ["#08080a", "#c9a227", "#d8452a", "#2a7de1", "#7a3fc4", "#3fa34d", "#b9bcbf"], true)
+		_choice("Goggles", "goggles_on", ["Off", "On"], true)
+		if int(_look.helmet) == GarageLook.POC:
+			_ora_controls()
+		else:
+			_colors("Goggle frame", "goggle", GarageLook.SWATCHES, true)
+			_colors("Lens", "lens", ["#08080a", "#c9a227", "#d8452a", "#2a7de1", "#7a3fc4", "#3fa34d", "#b9bcbf"], true)
 	_fold("RIDER")
 	_colors("Skin tone", "skin", GarageLook.SKIN_TONES, true)
 	_choice("Hair style", "hair_style", GarageLook.HAIR_STYLES, true, false)
@@ -890,7 +916,7 @@ func _build_design() -> void:
 	var layers: Array = [["Shirt", "shirt"], ["Trousers", "pants"]]
 	if int(_look["helmet"]) == 0:
 		layers.append(["Helmet", "helmet"])
-	elif int(_look["helmet"]) >= 2:
+	elif int(_look["helmet"]) in [2, 3]:
 		layers.append(["Beanie", "beanie"])
 	for pair: Array in layers:
 		var layer: String = pair[1]
@@ -914,6 +940,8 @@ func _open_cloth_studio() -> void:
 		_cloth_studio = null
 		if applied:
 			_look.top_style = top
+			if top == 3:
+				_look.hoodie_model = GarageLook.HOODIE_LAB
 			_changed()
 			GarageLook.save()
 			_show_tab(_tab))
@@ -949,7 +977,7 @@ func _build_upload() -> void:
 		var layer: String = e[1]
 		var back_side: bool = e[2]
 		var b := _button("Photo on " + String(e[0]).to_lower(), func() -> void:
-			if layer == "beanie" and int(_look["helmet"]) < 2:
+			if layer == "beanie" and int(_look["helmet"]) not in [2, 3]:
 				_look["helmet"] = 2             # put a beanie on to show the photo
 				_look["kit"] = -1
 				_changed()
@@ -1204,6 +1232,38 @@ func _build_bike() -> void:
 ## Bagginess slider: 0 skin tight .. 30 as the style is cut .. 100 the baggiest thing ever.
 ## A tick marks the default (as cut), the slider snaps to it when dragged close, and Default
 ## puts it back. The mesh is rebuilt when you let go of the slider (or on each step from keys / a pad).
+func _ora_controls() -> void:
+	_colors("Loam frame", "ora_frame", GarageLook.SWATCHES, true)
+	_colors("Strap", "ora_strap", GarageLook.SWATCHES, true)
+	_colors("Strap logo", "ora_logo", GarageLook.SWATCHES, true)
+	_colors("Lens", "ora_lens", GarageLook.SWATCHES, true)
+	var row := HBoxContainer.new()
+	row.add_child(_text("Lens darkness", 15, Color.WHITE))
+	var slider := HSlider.new()
+	slider.min_value = 10
+	slider.max_value = 100
+	slider.step = 1
+	slider.value = _look.ora_tint
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(slider)
+	var value := _text("%d%%" % slider.value, 15, Color.WHITE)
+	row.add_child(value)
+	slider.value_changed.connect(func(v: float):
+		_look.ora_tint = int(v)
+		value.text = "%d%%" % v
+		_look.kit = -1
+		_changed())
+	_list.add_child(row)
+	_link("Reset Loam goggle colours", func():
+		var at := _scroll.scroll_vertical
+		for key in ["ora_frame", "ora_strap", "ora_logo", "ora_lens", "ora_tint"]:
+			_look[key] = GarageLook.DEFAULT[key]
+		_look.kit = -1
+		_changed()
+		_show_tab(_tab)
+		_scroll.set_deferred("scroll_vertical", at))
+
 func _fit_row(key: String) -> void:
 	var row := HBoxContainer.new()
 	var l := _text("Bagginess", 15, Color.WHITE)
@@ -1422,7 +1482,7 @@ func _choice(label: String, key: String, items: Array, rider: bool, marks_kit :=
 		_changed()
 		if key == "hub":
 			_preview_hub(i)
-		if key in ["helmet", "armor", "bottom_style", "bike_model"]:
+		if key in ["helmet", "armor", "top_style", "bottom_style", "bike_model"]:
 			_show_tab(_tab)
 		elif key in ["shoe_style"]:      # (far down the list: stay there)
 			var at := _scroll.scroll_vertical

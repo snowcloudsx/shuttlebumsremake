@@ -1,7 +1,27 @@
 # Changelog
 
-## Not released yet
+## December 28: ride at home, the tweak menu, a new HUD, far hills (every platform)
 
+- **Ride at home.** The bike waits outside the house: get on and ride a pump track and a jump loop with lap times, a
+  barn with ramps, and more to find. There's a list of things to do on the chalkboard. Hop off anywhere, and take the
+  road out under the arch to your trails. The house and the workshop are brighter and fuller, with your other bikes in a rack.
+- **Tweak menu: F3 while you ride** (or from the pause menu). Sliders for how the rider's body sits and moves, the
+  suspension, brakes and motor, and you feel each change right away. It replaces the tuning pages in the Garage.
+- **A new riding HUD, and an editor for it** (Settings > Visuals > HUD > HUD editor): move, resize or hide each piece and pick the colour.
+- **Community maps are easier to use:** picture cards, a page for each map, one search box, and sharing with a preview.
+- **The view goes on.** Hills with trees out to the horizon on every map, and ruts you can see from much further away.
+- **Smoother riding,** most of all on the Electric MX. Cloth Lab shirts are now a setting, off to start with because they slow
+  the game down (Settings > Visuals > Graphics > More options).
+- **Electric MX:** 80 hp and a shorter slide to start with, and a "Whips past flat" slider in the tweak menu.
+- **Dust amount** is a slider, and the Workshop's top bar fits smaller screens, Save button included.
+- **Low air spin control** (Settings > Riding > More options), on to start with: it holds your lean over small bumps and
+  keeps a held turn from starting a spin.
+- **The rider moves with the bike all the time now:** soaking up bumps, leading the turns and pushing the bike around.
+- **Rollers,** a suspension preset for small bumps and dips on the Downhill bikes and Freeride 29.
+- **A Loam helmet and goggles** in your own colours, and a No Shirt option.
+- **Cloth Lab:** a hoodie to paint, a look at your picture on the shirt as you work, and more than one saved design for each piece.
+- **Synced Spotify lyrics in the sky** (Settings > Misc, off to start with).
+- **Story mode is off the menu for now** while the rest of the game gets polished. Your progress is kept.
 - **The Electric MX cuts real ruts.** Several centimetres in one pass on the gas and over 20 after a few laps, with
   walls, soil thrown up beside them and turf torn open. The wheels drop into them and hold the line.
 - **New clothes in the Garage.** Hoodie, long tee, slim riding pants, trail pants, shorts, MTB shoes and motocross

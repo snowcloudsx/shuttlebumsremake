@@ -875,7 +875,36 @@ func _flick_step(delta: float, y: float, left: bool) -> bool:
 	return true
 
 
+func _read_pitch(split: bool, left_setting: bool, touching: bool, inv: float) -> void:
+	var using_left := left_setting
+	bike.split_pitch = split
+	if split:
+		var left_y := Input.get_axis("body_up", "body_down") * inv
+		var right_y := Input.get_axis("flip_up", "flip_down") * inv
+		# Balance with either stick on dirt. Only filter steering on left-stick lean.
+		if bike.since_ground <= 0.08 and absf(left_y if left_setting else right_y) < 0.1:
+			using_left = not left_setting
+		bike.in_pitch = left_y if using_left else right_y
+		bike.in_flip = right_y if left_setting else left_y
+	else:
+		bike.in_pitch = Input.get_axis("lean_forward", "lean_back") * inv
+		bike.in_flip = 0.0
+	bike.hard_turndowns = Pad.using_pad and not touching
+	bike.td_stick = maxf(0.0, Input.get_joy_axis(0, JOY_AXIS_RIGHT_Y)) if bike.hard_turndowns and not split else 0.0
+	if bike.since_ground < 0.1 and not touching and not bike.body_throw:
+		var ride := ground_stick(bike.in_steer, bike.in_pitch, using_left)
+		bike.in_steer = ride.x
+		bike.in_pitch = ride.y
+	# (with Lean on left stick the left stick's up / down already leans: no separate weight)
+	bike.in_weight = 0.0 if split or left_setting \
+		else Input.get_axis("weight_back", "weight_forward") * inv
+
 func _setup_input() -> void:
+	# Separate actions keep the two physical axes independent of Left-stick lean.
+	_add_action("body_up", [_joy_axis(JOY_AXIS_LEFT_Y, -1.0)])
+	_add_action("body_down", [_joy_axis(JOY_AXIS_LEFT_Y, 1.0)])
+	_add_action("flip_up", [_joy_axis(JOY_AXIS_RIGHT_Y, -1.0)])
+	_add_action("flip_down", [_joy_axis(JOY_AXIS_RIGHT_Y, 1.0)])
 	_add_action("throttle", [_key(KEY_W), _joy_axis(JOY_AXIS_TRIGGER_RIGHT, 1.0)])
 	_add_action("brake", [_key(KEY_S), _joy_axis(JOY_AXIS_TRIGGER_LEFT, 1.0)])
 	_add_action("brake_front", [_key(KEY_C), _joy_btn(JOY_BUTTON_X)])      # tweak menu > Ride > Brakes: Separate
@@ -1174,6 +1203,7 @@ func _apply_settings() -> void:
 	bike.pop_strength = s["pop_strength"]
 	# front / rear air controls: out of beta, on by default (new key, so old "off" saves switch on too)
 	bike.beta_whip = bool(s.get("air_controls", true)) and not _auto
+	bike.air_lean = bool(s.get("low_air_spin_control", true))
 	bike.legacy_turning = bool(s.get("legacy_turning", false)) and not _auto
 	_analog_whips_set = bool(s.get("analog_whips", false)) and not _auto
 	bike.analog_whips = _analog_whips_set
@@ -1182,8 +1212,7 @@ func _apply_settings() -> void:
 	bike.classic_air = bool(s.get("classic_air", false)) and not _auto
 	bike.real_spins = bool(s.get("real_spins", true)) and not _auto
 	bike.lean_pump = bool(s.get("lean_pump", false)) and not _auto
-	bike.leg_suspension = bool(s.get("leg_suspension", false)) and not _auto
-	bike.body_beta = bool(s.get("body_beta", false)) and not _auto or _auto and OS.get_environment("LOAM_DRIVE") == "1"
+	bike.offaxis_rotations = bool(s.get("offaxis_rotations", false)) and not _auto
 	bike.body_throw = bool(s.get("body_throw", false)) and not _auto and not bike.classic_air
 	bike.air_assist = 1.0 if _auto else float(s.get("air_assist", 1.0))
 	bike.landing_assist = 1.0 if _auto else float(s.get("landing_assist", 1.0))
@@ -1272,16 +1301,9 @@ func _physics_process(delta: float) -> void:
 		if bike.brake_split and touch.visible:
 			bike.in_brake_front = maxf(bike.in_brake_front, bike.in_brake)     # (touch has one brake)
 		bike.in_steer = Input.get_axis("steer_left", "steer_right")
-		bike.in_pitch = Input.get_axis("lean_forward", "lean_back") * inv
-		bike.hard_turndowns = Pad.using_pad and not touch.visible
-		bike.td_stick = maxf(0.0, Input.get_joy_axis(0, JOY_AXIS_RIGHT_Y)) if bike.hard_turndowns else 0.0
-		if bike.since_ground < 0.1 and not touch.visible and not bike.body_throw:
-			var ride := ground_stick(bike.in_steer, bike.in_pitch, bool(hud.settings.get("left_stick_lean", false)))
-			bike.in_steer = ride.x
-			bike.in_pitch = ride.y
-		# (with Lean on left stick the left stick's up / down already leans: no separate weight)
-		bike.in_weight = 0.0 if bool(hud.settings.get("left_stick_lean", false)) \
-			else Input.get_axis("weight_back", "weight_forward") * inv
+		var split := Pad.using_pad and not touch.visible
+		var lean_left := bool(hud.settings.get("left_stick_lean", false))
+		_read_pitch(split, lean_left, touch.visible, inv)
 		var stick_whip := Input.get_axis("whip_stick_left", "whip_stick_right")
 		if bike.beta_whip and bool(hud.settings.get("invert_rear_stick", true)):
 			stick_whip = -stick_whip     # the rear whip swings the tail: LB turns the bike left like the stick
@@ -1315,13 +1337,21 @@ func _physics_process(delta: float) -> void:
 		bike.steer_spins = Pad.using_pad and not hud.button_whips_on()
 		var steady: bool = Pad.using_pad and not touch.visible and bool(hud.settings.get("steady_tricks", true))
 		bike.even_pops = steady and not bike.classic_air
-		if steady:
-			_intent.step(bike, delta, bool(hud.settings.get("left_stick_lean", false)))
+		if steady and not bike.combined_input():
+			if split:
+				# Filter the flip axis without rewriting body lean.
+				var body_pitch := bike.in_pitch
+				bike.in_pitch = bike.in_flip
+				_intent.step(bike, delta, not lean_left)
+				bike.in_flip = bike.in_pitch
+				bike.in_pitch = body_pitch
+			else:
+				_intent.step(bike, delta, bool(hud.settings.get("left_stick_lean", false)))
 		else:
 			_intent.clear()
 			bike.stick_spin = 0
 		bike.in_trick = _trick_button()
-		var flick := _flick_hop(delta) if bool(hud.settings.get("flick_hop", false)) and Pad.using_pad and not touch.visible else false
+		var flick := _flick_hop(delta) if split and bool(hud.settings.get("flick_hop", false)) else false
 		bike.in_pop = Input.is_action_pressed("pop") or flick
 		bike.in_tuck = Input.is_action_pressed("tuck")
 		_rumble_ride(delta)
@@ -1332,6 +1362,7 @@ func _physics_process(delta: float) -> void:
 			bike.in_brake_front = 0.0
 			bike.in_steer = 0.0
 			bike.in_pitch = 0.0
+			bike.in_flip = 0.0
 			bike.in_weight = 0.0
 			bike.in_rear_whip = 0.0
 			bike.in_whip = 0.0
@@ -1969,7 +2000,28 @@ func _scenarios() -> Array:
 					if z < 120.5 and z > 111.0:
 						lift = pull
 					return {"pitch": lift if pull > 0.0 else 0.0}})
-	return _bike_tests(pedal) + bumps + [
+	var combined := []
+	for side in [-1.0, 1.0]:
+		for pull in [-1.0, 1.0]:
+			combined.append({"name": "mix_%s_%s" % ["L" if side < 0 else "R", "back" if pull > 0 else "front"],
+				"set": {"offaxis_rotations": true, "split_pitch": true, "beta_whip": true},
+				"dur": 6.0, "crash": false, "spun": 300, "flips": 1, "combined": Vector2(-side, pull),
+				"f": func(t: float) -> Dictionary:
+					_throw_up(t, 10.1 if pull > 0 else 9.0)
+					var spin_start := 3.12 if side < 0 else 3.23
+					var flip_start := 3.23 if side < 0 else 3.12
+					# Brief backflip pull, with either spin or pitch starting first.
+					var flip_hold := 1.37 if pull < 0 else 0.20
+					var spin_hold := 1.33 if side < 0 else 1.24
+					return {"throttle": pedal.call(t, 2.9), "steer": side if t > spin_start and t < spin_start + spin_hold else 0.0,
+						"flip": pull if t > flip_start and t < flip_start + flip_hold else 0.0}})
+	return _bike_tests(pedal) + bumps + combined + [
+		{"name": "mix_together", "set": {"offaxis_rotations": true, "split_pitch": true},
+			"dur": 6.0, "crash": false, "spun": 300, "flips": 1, "combined": Vector2(-1, 1),
+			"f": func(t: float) -> Dictionary:
+				_throw_up(t, 10.1)
+				var push := 1.0 if t > 3.12 and t < 4.41 else 0.0
+				return {"throttle": pedal.call(t, 2.9), "steer": push, "flip": 1.0 if t > 3.12 and t < 5.0 else 0.0}},
 		{"name": "standstill", "dur": 5.0, "crash": false, "f": func(_t: float) -> Dictionary: return {}},
 		{"name": "cruise", "dur": 7.0, "crash": false, "f": func(t: float) -> Dictionary: return {"throttle": pedal.call(t, 7.0)}},
 		{"name": "carve_brake", "dur": 10.0, "crash": null, "f": func(t: float) -> Dictionary:
@@ -1986,6 +2038,33 @@ func _scenarios() -> Array:
 		{"name": "whip_slow", "set": {"whip_speed": 0.5, "analog_whips": true}, "dur": 7.0, "crash": false, "f": func(t: float) -> Dictionary:     # (the controller default)
 			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "whip": 1.0 if t > 4.05 and t < 4.4 else 0.0}},
 		# Consistent tricks (StickIntent): the left stick still over from the lip doesn't turn a whip into a 360 or a flip
+		{"name": "flip_right_stick", "flip_axis": true, "lean_left": true, "dur": 6.5, "crash": false, "flips": 1, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 8.5)
+			return {"throttle": pedal.call(t, 2.9)}},
+		{"name": "lean_left_stick", "trim": -1.0, "lean_left": true, "dur": 6.5, "crash": false, "flips": 0, "set": {"air_assist": 0.5}, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 9.0)
+			return {"throttle": pedal.call(t, 2.9)}},
+		{"name": "flip_left_stick", "flip_axis": true, "lean_left": false, "dur": 6.5, "crash": false, "flips": 1, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 8.5)
+			return {"throttle": pedal.call(t, 2.9)}},
+		{"name": "lean_right_stick", "trim": 1.0, "lean_left": false, "dur": 6.5, "crash": false, "flips": 0, "set": {"air_assist": 0.5}, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 9.0)
+			return {"throttle": pedal.call(t, 2.9)}},
+		{"name": "trim_neutral", "dur": 6.5, "crash": false, "flips": 0, "trim": 0.0, "set": {"split_pitch": true, "air_assist": 0.5}, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 9.0)
+			return {"throttle": pedal.call(t, 2.9)}},
+		{"name": "trim_back", "dur": 6.5, "crash": false, "flips": 0, "trim": 1.0, "set": {"split_pitch": true, "air_assist": 0.5}, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 9.0)
+			return {"throttle": pedal.call(t, 2.9)}},
+		{"name": "trim_forward", "dur": 6.5, "crash": false, "flips": 0, "trim": -1.0, "set": {"split_pitch": true, "air_assist": 0.5}, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 9.0)
+			return {"throttle": pedal.call(t, 2.9)}},
+		{"name": "whip_spin_L", "sticks": false, "set": {"split_pitch": true, "whip_speed": 0.5}, "dur": 6.5, "crash": false, "spun": 220, "flips": 0, "during_whip": true, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 9.0)
+			return {"throttle": pedal.call(t, 2.9), "steer": -1.0 if t > 3.25 and t < 4.55 else 0.0, "whip": 0.9 if t > 3.12 and t < 3.95 else 0.0}},
+		{"name": "whip_spin_R", "sticks": false, "set": {"split_pitch": true, "whip_speed": 0.5}, "dur": 6.5, "crash": false, "spun": 220, "flips": 0, "during_whip": true, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 9.0)
+			return {"throttle": pedal.call(t, 2.9), "steer": 1.0 if t > 3.25 and t < 4.55 else 0.0, "whip": 0.9 if t > 3.12 and t < 3.95 else 0.0}},
 		{"name": "sticks_whip_steer", "sticks": true, "set": {"whip_speed": 0.5, "analog_whips": true}, "dur": 6.0, "crash": false, "spun": 0, "f": func(t: float) -> Dictionary:
 			_throw_up(t, 6.0)
 			return {"throttle": pedal.call(t, 2.9), "steer": -1.0 if t > 2.92 and t < 3.9 else 0.0, "whip": 0.9 if t > 3.12 and t < 3.75 else 0.0}},
@@ -2020,6 +2099,16 @@ func _scenarios() -> Array:
 		{"name": "wheelie", "dur": 6.0, "crash": false, "shots": [3.5], "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 6.0), "pitch": 1.0 if t > 2.5 and t < 3.0 else 0.0}},
 		# manuals: no angle limit. Feathering at the balance point holds it; holding back loops out.
+		{"name": "manual_down_R", "spawn": "descent", "bump": "right", "lean_left": false, "dur": 5.0, "crash": false, "flips": 0, "set": {"offaxis_rotations": true}, "f": func(_t: float) -> Dictionary: return {}},
+		{"name": "manual_down_flip", "spawn": "descent", "bump": "right", "lean_left": true, "dur": 5.0, "crash": false, "flips": 0, "set": {"offaxis_rotations": true}, "f": func(_t: float) -> Dictionary: return {}},
+		{"name": "manual_right_on", "bump": "right", "lean_left": true, "dur": 6.0, "crash": false, "flips": 0, "set": {"offaxis_rotations": true}, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 2.4)}},
+		{"name": "manual_bump_on", "bump": "left", "lean_left": true, "dur": 6.0, "crash": false, "flips": 0, "set": {"offaxis_rotations": true}, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 2.4)}},
+		{"name": "manual_bump_left", "bump": "left", "dur": 6.0, "crash": false, "flips": 0, "set": {"offaxis_rotations": true}, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 2.4)}},
+		{"name": "manual_bump_right", "bump": "right", "dur": 6.0, "crash": false, "flips": 0, "set": {"offaxis_rotations": true}, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 2.4)}},
 		{"name": "manual_hold", "dur": 9.0, "crash": false, "shots": [5.0], "f": func(t: float) -> Dictionary:
 			var pg := rad_to_deg(asin(clampf(-bike.global_basis.z.y, -1, 1)))
 			return {"throttle": pedal.call(t, 2.4), "pitch": (1.0 if pg < 24.0 else 0.0) if t > 2.5 else 0.0}},
@@ -2076,6 +2165,10 @@ func _scenarios() -> Array:
 		# --- deeper berm / ground (full-frame-rate video pass)
 		{"name": "trees_idle", "dur": 4.0, "crash": false, "shots": [], "f": func(_t: float) -> Dictionary:
 			return {}},
+		{"name": "brake_inside_L", "dur": 8.0, "crash": false, "inside": -1.0, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 5.0), "steer": -0.85 if t > 5.0 and t < 6.25 else 0.0, "brake": 0.8 if t > 5.25 and t < 6.1 else 0.0}},
+		{"name": "brake_inside_R", "dur": 8.0, "crash": false, "inside": 1.0, "f": func(t: float) -> Dictionary:
+			return {"throttle": pedal.call(t, 5.0), "steer": 0.85 if t > 5.0 and t < 6.25 else 0.0, "brake": 0.8 if t > 5.25 and t < 6.1 else 0.0}},
 		{"name": "shlarp_flat", "dur": 10.0, "crash": false, "shots": [6.6], "f": func(t: float) -> Dictionary:
 			var on := t > 5.5 and t < 7.0
 			return {"throttle": pedal.call(t, 5.5), "steer": 1.0 if on else 0.0, "whip": 1.0 if on else 0.0}},
@@ -2144,6 +2237,14 @@ func _scenarios() -> Array:
 		# 360s, thrown up into real air: held all the way, let go half way (180), let go late, and a 720
 		# realistic spins: a 360 from the takeoff goes round; pushing the other way slows it but never
 		# turns it round; one asked for late in the air doesn't start
+		# Same full stick on both runs. Only a fresh push after centering should spin.
+		{"name": "carry_turn", "set": {"real_spins": true}, "dur": 5.5, "crash": false, "spun": 0, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 6.0)
+			return {"throttle": pedal.call(t, 2.7), "steer": -1.0 if t > 2.75 and t < 3.8 else 0.0}},
+		{"name": "carry_rearm", "set": {"real_spins": true}, "dur": 6.5, "crash": false, "spun": 220, "f": func(t: float) -> Dictionary:
+			_throw_up(t, 7.6)
+			var steer := -1.0 if (t > 2.75 and t < 3.04) or t > 3.14 else 0.0
+			return {"throttle": pedal.call(t, 2.7), "steer": steer}},
 		{"name": "real_spin_takeoff", "set": {"real_spins": true}, "dur": 7.0, "crash": false, "spun": 220, "one_way": true, "f": func(t: float) -> Dictionary:
 			_throw_up(t, 7.6)
 			return {"throttle": pedal.call(t, 3.0), "steer": -1.0 if t > 3.05 and t < 9.0 else 0.0}},
@@ -2405,27 +2506,13 @@ func _auto_drive(delta: float) -> void:
 		return
 	if _sc.is_empty():
 		_sc = _scenarios()
-		# --leg-comparison runs identical inputs with passive leg travel off/on.
-		if OS.get_cmdline_user_args().has("--leg-comparison"):
-			var courses := _sc.filter(func(d: Dictionary) -> bool:
-				return d.name in ["rock_steps", "drop_to_slope", "cmp_rollers", "cmp_rollers_pump"])
-			_sc.clear()
-			for m in BikeCatalog.count():
-				var tag: String = BikeCatalog.at(m)["tag"]
-				for course: Dictionary in courses:
-					for enabled in [false, true]:
-						var ride := course.duplicate(true)
-						ride.name = "%s_%s_%s" % [tag, course.name, "on" if enabled else "off"]
-						ride.model = m
-						ride["set"] = {"leg_suspension": enabled}
-						_sc.append(ride)
 		progress.trick_landed.connect(func(i: Dictionary) -> void: _st["trick"] = (String(_st.get("trick", "")) + " " + String(i.name)).strip_edges())
 		var only := OS.get_cmdline_user_args().find("--only")
 		if only >= 0:
 			var nm: String = OS.get_cmdline_user_args()[only + 1]
 			var names := nm.split(",")
 			_sc = _sc.filter(func(d: Dictionary) -> bool: return names.has(d["name"]))
-		elif not OS.get_cmdline_user_args().has("--all") and not OS.get_cmdline_user_args().has("--leg-comparison"):
+		elif not OS.get_cmdline_user_args().has("--all"):
 			# default: a short core set; --all runs every scenario
 			var core := ["cruise", "carve", "whip_return", "whip_held_landing", "wheelie", "manual_hold", "loopout", "descent_carve", "drop_to_slope"]
 			_sc = _sc.filter(func(d: Dictionary) -> bool: return core.has(d["name"]))
@@ -2440,6 +2527,71 @@ func _auto_drive(delta: float) -> void:
 	bike.in_brake_front = inp.get("brake_front", 0.0)
 	bike.in_steer = inp.get("steer", 0.0)
 	bike.in_pitch = inp.get("pitch", 0.0)
+	bike.in_flip = inp.get("flip", 0.0)
+	if sc.has("bump"):
+		var hill: bool = sc.get("spawn", "") == "descent"
+		var lifted := -bike.global_basis.z.dot(bike.avg_normal) > 0.09 if hill else -bike.global_basis.z.y > 0.32
+		if not _st.has("bump_at") and t > 2.5 and lifted:
+			if hill:
+				bike.linear_velocity += bike.avg_normal * 3.2
+				bike.angular_velocity += bike.global_basis.x * 4.5
+				print("TRIM lip ", -bike.global_basis.z.y, " ground ", -bike.global_basis.z.dot(bike.avg_normal))
+			else:
+				bike.linear_velocity.y = 3.2
+			_st["bump_at"] = t
+		var elapsed := t - float(_st.get("bump_at", t))
+		var pull := 0.87 if t > 2.5 and elapsed < 0.47 else 0.0
+		Input.parse_input_event(_joy_axis(JOY_AXIS_LEFT_Y, pull if sc.bump == "left" else 0.0))
+		Input.parse_input_event(_joy_axis(JOY_AXIS_RIGHT_Y, pull if sc.bump == "right" else 0.0))
+		Input.flush_buffered_events()
+		_read_pitch(true, bool(sc.get("lean_left", false)), false, 1.0)
+		if bike._manual_skip:
+			_st["guard"] = true
+		if bike.flipping != 0.0:
+			_st["committed"] = true
+	if sc.has("trim") or sc.has("flip_axis"):
+		var lean_left := bool(sc.get("lean_left", true))
+		var lean := 0.9 * float(sc.get("trim", 0.0)) if t > 3.65 and t < 4.12 else 0.0
+		var flip := 0.95 if sc.has("flip_axis") and t > 2.95 and t < 4.4 else 0.0
+		Input.parse_input_event(_joy_axis(JOY_AXIS_LEFT_Y, lean if lean_left else flip))
+		Input.parse_input_event(_joy_axis(JOY_AXIS_RIGHT_Y, flip if lean_left else lean))
+		Input.flush_buffered_events()
+		_read_pitch(true, lean_left, false, 1.0)
+	if sc.has("trim") and t >= 3.95 and not _st.has("trim_pitch"):
+		var bar := (bike.rider._grip(-1.0) + bike.rider._grip(1.0)) * 0.5
+		bike._apply_body_to_rider()
+		bike.rider.update_pose()
+		var joints := bike.rider.seg
+		var pel: Vector3 = joints["torso"][0]
+		var chest := pel.lerp(joints["torso"][1], 0.9)
+		_st["limbs"] = true
+		for side in ["l", "r"]:
+			var angles := Vector2.ZERO
+			for i in 2:
+				var upper: Array = joints[("ua_" if i == 0 else "th_") + side]
+				var lower: Array = joints[("fa_" if i == 0 else "sh_") + side]
+				angles[i] = rad_to_deg((upper[0] - upper[1] as Vector3).angle_to(lower[1] - upper[1]))
+			print("TRIM ", sc.name, " ", side, " elbow/knee ", angles)
+			if sc.trim > 0.0:
+				_st["limbs"] = _st.limbs and angles.x < 80.0 and angles.y > 140.0 and chest.distance_to(bar) < 0.34
+			elif sc.trim < 0.0:
+				_st["limbs"] = _st.limbs and angles.x > 140.0 and angles.y < 110.0
+		_st["trim_input"] = bike._air_trim()
+		_st["response"] = rad_to_deg(asin(-bike.global_basis.z.y) - bike._pull_start) * float(sc.trim)
+		_st["trim_pitch"] = rad_to_deg(asin(-bike.global_basis.z.y))
+		print("TRIM ", sc.name, " response=", _st.response, " pitch=", _st.trim_pitch, " reach=", chest.distance_to(bar), " hips=", pel, " legs=", pel.distance_to((bike.rider._pedal(-1.0) + bike.rider._pedal(1.0)) * 0.5))
+	if sc.has("inside") and bike.in_brake > 0.0:
+		var side := float(sc.inside)
+		var torso := -bike._rider_body.basis.x.y * side
+		_st["lead"] = maxf(float(_st.get("lead", 0.0)), bike._brake_lead * side)
+		_st["inside"] = maxf(float(_st.get("inside", 0.0)), torso)
+		_st["outward"] = maxf(float(_st.get("outward", 0.0)), -bike.rear_lateral_speed * side)
+	if sc.has("combined"):
+		var rates: Vector2 = Vector2(bike.angular_velocity.y, bike.angular_velocity.dot(bike.global_basis.x)) * sc.combined
+		if rates.x > 2.0 and rates.y > 2.0:
+			_st["overlap"] = float(_st.get("overlap", 0.0)) + delta
+			if sc.combined.y > 0 and t > 3.6 and t < 4.2:
+				_st["mix_rates"] = Vector2(_st.get("mix_rates", Vector2.ZERO)) + rates
 	bike.in_whip = inp.get("whip", 0.0)
 	bike.in_rear_whip = inp.get("rear", 0.0)
 	bike.in_pop = inp.get("pop", false)
@@ -2487,6 +2639,8 @@ func _auto_drive(delta: float) -> void:
 	if not bike.trick_log.is_empty():
 		_st["tricks"] = str(bike.trick_log)
 	if bike.spinning:
+		if sc.has("during_whip") and absf(bike.in_whip) > 0.5 and bike._spin_turned > deg_to_rad(30.0) and bike._spin_dir * bike.in_steer < 0.0:
+			_st["during_whip"] = true
 		_st["spun"] = maxf(float(_st.get("spun", 0.0)), rad_to_deg(bike._spin_turned))
 		if bike.spinning:
 			if not _st.has("spin_dir"):
@@ -2496,10 +2650,29 @@ func _auto_drive(delta: float) -> void:
 	_st["flips"] = maxi(int(_st.get("flips", 0)), bike.flip_count)
 	if t >= sc["dur"]:
 		var ok: bool = sc["crash"] == null or bike.is_crashed == sc["crash"]
+		if sc.has("combined"):
+			ok = ok and float(_st.get("overlap", 0.0)) > 0.8
+			if sc.combined.y > 0:
+				var measured: Vector2 = _st.get("mix_rates", Vector2.ZERO)
+				print("Backflip/spin ratio ", measured.y / maxf(measured.x, 0.001))
+				ok = ok and measured.y > measured.x * 0.65 and measured.y < measured.x * 0.9
 		if sc.has("did"):              # the button tricks this ride should have finished
 			ok = ok and str(_st.get("tricks", "[]")).begins_with(sc["did"])
 		if sc.get("one_way", false):   # the spin never changed direction in the air
 			ok = ok and not _st.get("reversed", false)
+		if sc.has("inside"):
+			print("BRAKE ", sc.name, " lead=", _st.get("lead"), " torso=", _st.get("inside"), " outward=", _st.get("outward"))
+			ok = ok and float(_st.get("lead", 0.0)) > 0.2 and is_zero_approx(bike._brake_lead)
+			ok = ok and float(_st.get("inside", 0.0)) > 0.37 and float(_st.get("outward", 0.0)) > 0.1
+		if sc.has("trim"):
+			ok = ok and _st.get("limbs", false) and is_equal_approx(float(_st.get("trim_input", INF)), float(sc.trim))
+			if sc.trim != 0.0:
+				ok = ok and float(_st.get("response", 0.0)) > 4.0
+			ok = ok and absf(float(_st.get("trim_pitch", INF))) < 50.0 and is_zero_approx(bike._air_trim())
+		if sc.has("bump"):
+			ok = ok and _st.get("guard", false) and not _st.get("committed", false)
+		if sc.has("during_whip"):
+			ok = ok and bool(_st.get("during_whip", false))
 		if sc.has("spun"):             # at least this far round (0: no 360 at all)
 			var spun := float(_st.get("spun", 0.0))
 			ok = ok and (spun >= float(sc["spun"]) if float(sc["spun"]) > 0.0 else spun == 0.0)
@@ -2612,14 +2785,16 @@ func _next_scenario() -> void:
 	var extras := {"weight_shift": false, "preload_tricks": false, "classic_air": false, "body_throw": false, "air_assist": 1.0, "landing_assist": 1.0, "whip_speed": 1.0,
 		"grip_assist": false, "side_weight": false, "steer_turndowns": false, "beta_whip": false, "real_spins": false, "lean_pump": false,
 		"steer_spins": false, "even_pops": false, "analog_whips": false, "brake_split": false, "brake_bias": Bike.BRAKE_BIAS, "brake_power": 1.0, "brake_front_power": 1.0, "brake_rear_power": 1.0}
-	extras["leg_suspension"] = OS.get_cmdline_user_args().has("--leg-suspension")
-	extras["body_beta"] = OS.get_environment("LOAM_DRIVE") == "1"     # (the whole suite with the body driving the bike)
+	extras["offaxis_rotations"] = false
+	extras["split_pitch"] = false
 	extras.merge(_sc[_sc_i].get("set", {}), true)
 	bike.front_sat = 0
 	bike.front_ticks = 0
 	progress.score_tests = _sc[_sc_i].has("trick")
 	for k: String in extras:
 		bike.set(k, extras[k])
+	if OS.get_cmdline_user_args().has("--roller-preset"):
+		bike.set_suspension_preset(Bike.SUSP_ROLLERS)
 	var wx: Dictionary = _sc[_sc_i].get("weather", {})
 	weather._wet = float(wx.get("wet", 0.0))          # (weather.gd writes WeatherGround from these)
 	weather._snow_cover = float(wx.get("snow", 0.0))

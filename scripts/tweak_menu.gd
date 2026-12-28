@@ -431,13 +431,9 @@ func _movement_tab() -> void:
 	_head("TERRAIN")
 	for k in ["steep_back", "rollers", "landing"]:
 		_slider(["body:" + k])
-	_head("BODY MOVEMENT (BETA)")
-	_flip("Your body drives the bike", func() -> bool: return bool(hud.settings["body_beta"]), func(on: bool) -> void:
-		hud.set_toggle("body_beta", on)
-		_again.call_deferred(), "Arms and legs soak up bumps, and moving your body moves the bike.")
-	if hud.settings["body_beta"]:
-		for k in ["soak", "soak_reach", "soak_speed", "ahead"]:
-			_slider(["body:" + k])
+	_head("SOAKING UP BUMPS")
+	for k in ["soak", "soak_reach", "soak_speed", "ahead"]:
+		_slider(["body:" + k])
 
 
 func _suspension_tab() -> void:

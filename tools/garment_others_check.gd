@@ -1,7 +1,7 @@
 extends SceneTree
 ## The Garage's modelled clothes on everybody else: riders online (RemoteRider), people in the story
 ## (CareerPerson), a look that came as JSON, and outfits shared and worn again.
-##   Godot --headless --audio-driver Dummy --path . -s tools/garment_others_check.gd -- --pit [--shots <dir>]
+##   Godot --headless --audio-driver Dummy --path . -s tools/garment_others_check.gd -- [--shots <dir>]
 ## --shots needs a window: a sheet of online riders and one of story people.
 var ok := true
 var main: Node
@@ -37,10 +37,16 @@ func _go() -> void:
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
 	current_scene = main
-	for k in 6000:
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 60000:
 		await process_frame
-		if main.get("career_world") and main.career_world.foot and not LoadingScreen.up and main.bike and not main.bike.freeze:
+		if main.get("hud"):
+			main.hud.settings["start_house"] = false     # (straight to the menu, not in the house)
+		if main.get("hud") and main.hud._main and main.hud._main.visible and not LoadingScreen.up:
+			main.hud._main.ride_pressed.emit()
 			break
+	while (paused or main.bike.freeze) and Time.get_ticks_msec() - t0 < 75000:
+		await process_frame
 	if a.has("--shots"):
 		_studio()
 		if _arg("--what", "online") == "online":
@@ -168,7 +174,6 @@ func _studio() -> void:
 	main._make_test_pad()
 	main.set_physics_process(false)
 	main.set_process(false)
-	main.career_world.process_mode = Node.PROCESS_MODE_DISABLED
 	main.net.set_process(false)
 	for n: Node in main.get_children():
 		if n is CanvasLayer or n is Node3D and n != main.bike:

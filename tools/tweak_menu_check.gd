@@ -264,7 +264,6 @@ func _initialize() -> void:
 	print("movement")
 	t.show_tab(1)
 	var d0 := 0.0001
-	var was_beta: bool = h.settings["body_beta"]
 	for k in ["turn_hips", "turn_tip", "berm_low", "steep_back", "rollers", "turn_look"]:
 		var seen := []
 		for v: float in [Movesets.BODY[k][2], Movesets.BODY[k][1]]:
@@ -292,7 +291,6 @@ func _initialize() -> void:
 				moved.append(p)
 		ok("%s changes how you move" % Movesets.BODY[k][3], not moved.is_empty(), str(moved))
 		Movesets.set_body(k, Movesets.BODY[k][2])
-	h.set_toggle("body_beta", true)
 	await wait(5)
 	var from := b.global_transform
 	var rode := await run(from)
@@ -330,7 +328,6 @@ func _initialize() -> void:
 	await wait(90)
 	ok("Bent arms holds them short of straight", b.rider.limb_soft >= 0.14, str(b.rider.limb_soft))
 	Movesets.set_body("arm_bend", 0.0)
-	h.set_toggle("body_beta", was_beta)
 
 	print("suspension and the ride")
 	for tab: int in [2, 3]:

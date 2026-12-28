@@ -326,6 +326,9 @@ func _crash_and_leave() -> void:
 
 ## Every bike in the workshop's rack: up to it, onto it, out of the door; the one you had is in its place.
 func _rack_check() -> void:
+	if not main.in_house() and not main.at_home():
+		main._enter_house()                 # (the ways out leave you on the map)
+		await wait(20)
 	ok("the rack holds the bikes you're not on", h._rack.size() == mini(House.RACK, BikeCatalog.count() - 1), "%d of them" % h._rack.size())
 	var was_look: Dictionary = GarageLook.get_look().duplicate()
 	for slot in h._rack.size():

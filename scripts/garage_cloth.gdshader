@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode cull_disabled;
+render_mode cull_disabled, specular_disabled;
 // Rider clothing with designable patterns. The mesh carries its rest-pose position in
 // UV (x, y) and UV2.x (z), and a part id in UV2.y (0 torso, 1 sleeve, 2 seat, 3 leg), so
 // patterns are drawn in body space and follow the skin as it bends.
@@ -24,12 +24,16 @@ uniform vec3 art_rect = vec3(0.34, 0.84, 1.56);
 // moving cloth (RiderSkin._cloth): air flowing past (m/s) and the inertial swing of the loose
 // parts (m), both in the mesh's own space; the hem, sleeve ends and trouser legs move, the
 // shoulders and waistband stay put
+uniform vec3 hem_motion = vec3(0.0);
 uniform vec3 cloth_wind = vec3(0.0);
 uniform vec3 cloth_lag = vec3(0.0);
 uniform bool simulated = false;
 uniform vec3 drape[92];
 uniform float drape_fit = 0.3;
 uniform float cloth_amount = 1.0;
+uniform sampler2D panel_folds : filter_linear_mipmap, repeat_enable;
+uniform vec4 panel_wave[80];
+uniform bool panel_live = false;
 // modelled clothes (rider_garments.gd): how loose each point is was painted by hand (COLOR.a, 1 pinned),
 // and COLOR.r is the way up from the open end, 0 .. 10 cm; give scales how much they move
 uniform bool anchored = false;
@@ -38,6 +42,7 @@ uniform bool in_boots = false;       // trouser legs inside tall boots: held sti
 varying float end_up;
 varying vec2 sewn_uv;
 uniform bool has_sewn_skin = false;
+uniform bool black_trim = false;
 uniform sampler2D sewn_skin : source_color, filter_linear_mipmap, repeat_disable;
 
 // Graphics style Real life: a photographed weave (Poly Haven, CC0): cotton jersey for tops and
@@ -276,13 +281,101 @@ vec3 panel(int start, int width, float column, float row) {
 		mix(drape[a + width], drape[b + width], fract(column)), fract(row));
 }
 
+// Match the OBJ bake in the unposed rider frame. Keeping the artwork UVs
+// separate lets all cuts, boot fits and custom designs use the same fabric.
+vec4 panel_coords(vec3 p, float part) {
+	float k = 0.0;
+	float row = 0.0;
+	float x = p.x;
+	float weight = 0.0;
+	if (pants && part > 2.5) {
+		k = p.x > 0.0 ? 4.0 : 3.0;
+		x = abs(p.x) - 0.095;
+		row = (1.0 - p.y) / (fabric == 3 ? 0.50 : 0.90);
+		weight = smoothstep(0.06, 0.25, row) * (1.0 - smoothstep(0.87, 1.0, row));
+		if (in_boots) weight *= smoothstep(0.44, 0.60, p.y);
+	} else if (!pants && (top_long || fabric == 2) && part < 1.5) {
+		if (part > 0.5) {
+			k = p.x > 0.0 ? 2.0 : 1.0;
+			x = abs(p.x) - 0.19;
+			row = (1.44 - p.y) / 0.55;
+			weight = smoothstep(0.04, 0.26, row) * (1.0 - smoothstep(0.83, 1.0, row));
+		} else {
+			row = (1.51 - p.y) / 0.56;
+			weight = smoothstep(0.06, 0.27, row) * (1.0 - smoothstep(0.91, 1.0, row));
+		}
+	}
+	return vec4(fract(atan(x, p.z + 0.00001) / 6.2831853), clamp(row, 0.0, 1.0), k, weight);
+}
+
+float panel_height(vec4 q, float lod) {
+	vec2 st = vec2(q.x, (q.z + (q.y * 127.0 + 0.5) / 128.0) / 5.0);
+	return (textureLod(panel_folds, st, lod).r - 0.5) * 2.0;
+}
+
+float ripple(int base, int c, int r) {
+	int i = base + r * 8 + (c % 8);
+	return panel_wave[i / 4][i % 4];
+}
+
+float sample_wave(vec4 q) {
+	int base = int(q.z) * 64;
+	vec2 grid = q.xy * vec2(8.0, 6.9999);
+	int c = int(grid.x);
+	int r = int(grid.y);
+	vec2 f = fract(grid);
+	return mix(mix(ripple(base,c,r), ripple(base,c+1,r), f.x),
+		mix(ripple(base,c,r+1), ripple(base,c+1,r+1), f.x), f.y);
+}
+
+uniform vec4 body_flex = vec4(0.0);
+uniform float body_compression = 0.0;
+
+// Compressed fabric gathers behind the knee and in front of the elbow.
+// Use the original pattern coordinates so folds stay sewn to each limb.
+float gather(vec3 p, float part) {
+	float across = abs(p.x);
+	if ((!pants && part > 0.5 && part < 1.5) || (pants && part > 2.5 && part < 3.5)) {
+		vec2 bends = pants ? body_flex.zw : body_flex.xy;
+		float bend = p.x < 0.0 ? bends.x : bends.y;
+		float d = p.y - (pants ? KNEE_Y : SH_Y - 0.30);
+		float inner = smoothstep(-0.06, 0.05, pants ? p.z : -p.z);
+		float wave = d * (105.0 + 34.0 * bend) + across * 19.0 + p.z * 9.0;
+		return bend * (1.0 - smoothstep(0.015, 0.115, abs(d))) *
+			(0.0015 + inner * 0.005 * sin(wave));
+	}
+	if (pants && part < 2.5) {
+		float bend = mix(body_flex.z, body_flex.w, smoothstep(-0.06, 0.06, p.x));
+		float hip = 1.0 - smoothstep(0.01, 0.085, abs(p.y - 0.89));
+		float crease = sin(115.0 * p.y + 35.0 * abs(p.x) - bend * 2.0);
+		return 0.004 * hip * bend * crease * (1.0 - smoothstep(-0.05, 0.07, p.z));
+	}
+	if (!pants && part < 0.5) {
+		float waist = 1.0 - smoothstep(0.02, 0.14, abs(p.y - PEL_Y - 0.075));
+		return body_compression * waist * (1.0 - smoothstep(0.0, 0.16, p.z)) *
+			0.006 * sin(p.y * 103.0 + across * 18.0 + p.z * 7.0);
+	}
+	return 0.0;
+}
+
 void vertex() {
 	vec3 p = vec3(UV.x, UV.y, UV2.x);
 	// (user: "the pockets go through" the shirt in crouches and whips) the trousers' seat and the
 	// tops of the legs are always under the shirt: tuck them in, and let the shirt's lower half
 	// hang a little looser, so the bent pose doesn't push the seat out through it
+	if (body_compression > 0.0) {
+		float fold = gather(p, mod(UV2.y, 10.0));
+		VERTEX += NORMAL * fold * (UV2.y >= 10.0 ? 1.0 : -1.0);
+	}
 	end_up = COLOR.r;
 	sewn_uv = COLOR.rg;
+	vec4 patch_uv = panel_coords(p, mod(UV2.y, 10.0));
+	if (patch_uv.w > 0.0) {
+		float moving = panel_live ? sample_wave(patch_uv) : 0.0;
+		float detail = panel_height(patch_uv, 1.0) * 0.0045;
+		float pinned = anchored && UV2.y < 10.0 ? COLOR.a : 0.0;
+		VERTEX += NORMAL * patch_uv.w * (detail + moving * (1.0 - pinned) * cloth_amount);
+	}
 	// UV2.y 10/11 marks the independently simulated sewing mesh.
 	if (UV2.y < 10.0) {
 	if (anchored && !pants) {
@@ -291,7 +384,7 @@ void vertex() {
 		// (+NORMAL is inward on these meshes) the legs' tops swing out of the shirt's sides in a
 		// whip, so they tuck in deeper than the seat
 		float under = UV2.y > 2.5 ? -0.045 * smoothstep(PEL_Y - 0.16, PEL_Y - 0.04, p.y)
-				: 0.03 * smoothstep(PEL_Y + 0.0, PEL_Y + 0.08, p.y);   // (only the part under the shirt: the seat shows below its hem)
+				: 0.03 * smoothstep(PEL_Y + 0.0, PEL_Y + 0.08, p.y) * (1.0 - smoothstep(0.02, 0.08, p.z));   // (only the part under the shirt: the seat shows below its hem)
 		VERTEX += NORMAL * under;
 	} else if (UV2.y < 0.5) {
 		VERTEX -= NORMAL * 0.02 * smoothstep(PEL_Y + 0.22, PEL_Y + 0.02, p.y);
@@ -312,6 +405,9 @@ void vertex() {
 			float row = clamp((1.4 - p.y) / 0.11, 0.0, 3.9999);
 			float col = fract(atan(p.x * 0.76, p.z + 0.00001) / 6.2831853) * 12.0;
 			vec3 shift = panel(0, 12, col, row);
+			// Release the lower band all around, including the modeled hoodie.
+			float lower = 1.0 - smoothstep(1.0, 1.24, p.y);
+			strength = mix(strength, cloth_amount * mix(0.55, 1.24, sqrt(drape_fit)), lower);
 			VERTEX += shift * strength;
 			vec3 across = panel(0, 12, mod(col + 0.5, 12.0), row) - panel(0, 12, mod(col + 11.5, 12.0), row);
 			vec3 down = panel(0, 12, col, min(3.9999, row + 0.5)) - panel(0, 12, col, max(0.0, row - 0.5));
@@ -336,11 +432,24 @@ void vertex() {
 		VERTEX += disp * w;
 	}
 	}
+	// Gather the back panel toward the waist. Fade to zero before the
+	// side seams and shoulder blades, leaving the front and sleeves alone.
+	if (!pants && mod(UV2.y, 10.0) < 0.5 && p.y < 1.31) {
+		float rear = smoothstep(0.005, 0.105, p.z);
+		float edge = clamp(1.115 - p.y, 0.0, 0.28);
+		float gather_up = edge * 0.84 + 0.026 * (1.0 - smoothstep(1.0, 1.29, p.y));
+		// The heavier hoodie already billows in the spring simulation.
+		if (fabric == 2) gather_up *= 0.76;
+		float ripple = 0.92 + 0.08 * sin(TIME * 6.0 + p.x * 17.0);
+		VERTEX += hem_motion * rear * gather_up * ripple * clamp(cloth_amount, 0.0, 1.0);
+	}
 }
 
 void fragment() {
 	vec3 p = vec3(UV.x, UV.y, UV2.x);
-	float part = mod(UV2.y, 10.0);
+	// Perspective interpolation can turn a constant torso ID of 10 into 9.999999.
+	float garment_id = round(UV2.y);
+	float part = mod(garment_id, 10.0);
 	vec3 c = pants ? trousers(p, part) : shirt(p, part);
 	if (!pants && part > 4.5)
 		c = color_b;                                               // a hoodie's cords
@@ -348,24 +457,52 @@ void fragment() {
 		vec4 a = art(p);
 		c = mix(c, a.rgb, a.a);
 	}
-	if (UV2.y >= 10.0 && has_sewn_skin) {
-		vec4 custom_skin = texture(sewn_skin, sewn_uv);
-		c = mix(c, custom_skin.rgb, custom_skin.a);
+	if (garment_id >= 10.0 && has_sewn_skin) {
+		ivec2 dims = textureSize(sewn_skin, 0);
+		float ratio = float(dims.x) / float(dims.y);
+		if (garment_id < 20.0) {
+			vec2 coord = sewn_uv;
+			// Leave room for the white margin on older square hoodie artwork.
+			if (fabric == 2 && dims.x == dims.y && part < 0.5 && all(greaterThan(textureLod(sewn_skin, vec2(0.01), 0.0), vec4(0.85)))) {
+				coord.y = mix(0.255, coord.y, 0.91);
+			}
+			vec4 custom_skin = texture(sewn_skin, coord * vec2(1.0, ratio));
+			c = mix(c, custom_skin.rgb, custom_skin.a);
+		} else {
+			vec2 swatch = black_trim ? vec2(0.25, 0.75) : vec2(0.25, 0.30);
+			vec4 base = textureLod(sewn_skin, swatch * vec2(1.0, ratio), 4.0);
+			c = mix(c, base.rgb * (part > 4.5 ? 0.42 : 1.0), base.a);
+			if (dims.y > dims.x) {
+				vec4 detail = texture(sewn_skin, sewn_uv);
+				c = mix(c, detail.rgb, detail.a);
+			}
+		}
 	}
 	float rough = roughness_value;
 	c = pants ? trouser_detail(c, p, part, rough) : shirt_detail(c, p, part, rough);
 	// matte: no fabric is whiter than ~0.85 (pure white blows out in the sun and reads as gloss),
 	// and cloth hardly reflects (the default 0.5 specular is for hard surfaces)
+	// Rest-space weave fades before it aliases at riding distance.
+	vec2 yarn = vec2(p.x + p.z * 0.68, p.y) * vec2(260.0, 340.0);
+	vec2 fade = 1.0 - smoothstep(vec2(0.2), vec2(0.55), fwidth(yarn));
+	c *= 0.99 + 0.018 * dot(sin(yarn * 6.283185), fade);
 	ALBEDO = min(c, vec3(0.85));
-	ROUGHNESS = max(rough, 0.9);
-	SPECULAR = 0.12;
+	ROUGHNESS = max(rough, 0.98);
+	SPECULAR = 0.0;
 	if (photo > 0.0) {
 		vec2 wuv = vec2(p.x + p.z * 0.8, p.y) * 16.0;
 		vec3 wn = (pants && fabric == 1) ? texture(weave_denim, wuv * 0.8).rgb : texture(weave_jersey, wuv).rgb;
 		NORMAL_MAP = mix(vec3(0.5, 0.5, 1.0), wn, photo);
-		NORMAL_MAP_DEPTH = 0.9;
+		NORMAL_MAP_DEPTH = 0.45;
 	}
-	// cloth catches light softly at grazing angles
-	RIM = 0.12;
-	RIM_TINT = 0.8;
+	// Reconstruct fine wrinkle slopes even between the simulation points.
+	vec4 q = panel_coords(p, part);
+	if (pants || top_long || fabric == 2) {
+		float h = panel_height(q, 0.5) * 0.005 * q.w;
+		vec3 dx = dFdx(VERTEX), dy = dFdy(VERTEX);
+		vec3 a = cross(dy, NORMAL), b = cross(NORMAL, dx);
+		float det = dot(dx, a);
+		vec3 slope = (dFdx(h) * a + dFdy(h) * b) * sign(det) / max(abs(det), 0.0000001);
+		NORMAL = normalize(NORMAL - slope / max(1.0, length(slope) * 1.8));
+	}
 }

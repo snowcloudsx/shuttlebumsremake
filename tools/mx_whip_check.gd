@@ -1,7 +1,7 @@
 extends SceneTree
 ## The motocross bike's whips past flat (F3 > Ride > Motor): off they stay as they were; on, the bike goes past
 ## flat, comes back the way it went and lands straight if you let go in time.
-##   Godot --headless --fixed-fps 60 --audio-driver Dummy --path . -s tools/mx_whip_check.gd [-- --trace] [--body]
+##   Godot --headless --fixed-fps 60 --audio-driver Dummy --path . -s tools/mx_whip_check.gd [-- --trace]
 var main: Node
 var bike: Bike
 var bad := 0
@@ -53,7 +53,6 @@ func _go() -> void:
 	bike.set_model(BikeCatalog.index_of("varg"))
 	main.set_physics_process(false)      # (it reads the keys into the bike)
 	main.set_process(false)
-	bike.body_beta = a.has("--body")
 	bike.beta_whip = true
 	bike.crashed.connect(func(w: String) -> void: why = w)
 	if a.has("--again"):

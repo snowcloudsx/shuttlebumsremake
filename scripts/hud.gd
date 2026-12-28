@@ -26,14 +26,16 @@ signal tutorial_requested               # the first launch's "Take the tutorial?
 const HINTS_FOR := 10.0          # seconds the control hints stay up at the start of a run
 
 var settings := {
+
+	"offaxis_rotations": false,
 	"cam_distance": 4.3, "cam_height": 1.6, "fov": 70.0, "fisheye": 0.3, "gopro_angle": 10.0, "head_look": 1,
 	"ride_motion": 0.8, "ride_volume": 0.8, "amb_volume": 0.7, "music_volume": 0.5,
 	"steer_sens": 1.0, "whip_strength": 1.0, "whip_speed": 0.5, "mx_whip_past": 0.0, "steady_tricks": true, "pop_strength": 1.0,
 	"invert_lean": false, "show_controls": true, "show_telemetry": false, "show_inputs": true, "show_start": true,
-	"qe_whips": true, "air_controls": true, "legacy_turning": false, "susp_preset": 1, "left_stick_lean": false, "steer_turndowns": false, "analog_whips": false, "build_whips": false, "invert_rear_stick": true, "music_app": false, "np_card": true, "xp_popups": true, "share_stats": true, "ghost": true, "online": true, "show_riders": true,
+	"qe_whips": true, "air_controls": true, "low_air_spin_control": true, "legacy_turning": false, "susp_preset": 1, "left_stick_lean": false, "steer_turndowns": false, "analog_whips": false, "build_whips": false, "invert_rear_stick": true, "music_app": false, "np_card": true, "lyrics_on_screen": false, "xp_popups": true, "share_stats": true, "ghost": true, "online": true, "show_riders": true,
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true, "dust": true, "dust_amount": 1.0, "cloth_lab": false,
-	"pocket_pause": false, "misc_unlocked": false, "leg_suspension": false, "test_dummy": false, "bunny": false, "bunny_found": false, "gravity": 1.0, "gravity_real": false, "school_menu": false, "school_offered": false,
-	"ride_tweaks": 0, "preload_tricks": false, "classic_air": false, "real_spins": true, "lean_pump": false, "body_beta": false, "body_throw": false, "air_assist": 1.0, "landing_assist": 1.0,
+	"pocket_pause": false, "misc_unlocked": false, "test_dummy": false, "bunny": false, "bunny_found": false, "gravity": 1.0, "gravity_real": false, "school_menu": false, "school_offered": false,
+	"ride_tweaks": 0, "preload_tricks": false, "classic_air": false, "real_spins": true, "lean_pump": false, "body_throw": false, "air_assist": 1.0, "landing_assist": 1.0,
 	"weight_shift": false, "grip_assist": true, "combo_scoring": false, "side_weight": false, "flick_hop": false,
 	"button_whips": false, "trick_1": 1, "trick_2": 3, "trick_3": 4, "trick_4": 6,
 }
@@ -183,6 +185,7 @@ func _ready() -> void:
 	_telemetry = _label("", 12)
 	_telemetry.add_theme_color_override("font_color", Color(0.85, 1.0, 0.85))
 	_telemetry_box.add_child(_telemetry)
+	add_child(_lyrics)
 	_build_np_card()
 	_build_drop()
 	_gauges = Gauges.new()
@@ -1396,6 +1399,7 @@ var _np_art: TextureRect
 var _np_title: Label
 var _np_artist: Label
 var _np_bar: ProgressBar
+var _lyrics := preload("res://scripts/lyric_overlay.gd").new()
 var _np_fade := 0.0
 var _spotify_show: Callable
 var _spotify_t := 0.0
@@ -1452,6 +1456,8 @@ func _update_np_card(delta: float) -> void:
 		return
 	var media := _media()
 	var d := media.info() if media else {}
+	var lyrics_on := bool(settings.get("lyrics_on_screen", false))
+	_lyrics.tick(lyrics_on, d, media.position() if lyrics_on and media else 0.0, not is_menu_open())
 	var has_song := str(d.get("title", "")) != ""
 	if HudLayout.editing:
 		if not has_song:
@@ -1467,7 +1473,9 @@ func _update_np_card(delta: float) -> void:
 	_np_title.text = str(d["title"])
 	var artist := str(d.get("artist", ""))
 	_np_artist.text = artist if d.get("playing", true) else ("Paused · " + artist if artist != "" else "Paused")
-	var sp := media.spotify if media and media.spotify and media.spotify.active() else null
+	if lyrics_on and d.get("playing", false) and not _lyrics.status().is_empty():
+		_np_artist.text += " · " + _lyrics.status()
+	var sp := media.spotify if media and media._use_spotify() else null
 	_np_art.texture = sp.art if sp else null
 	_np_art.visible = _np_art.texture != null
 	var length: float = d.get("length", 0.0)
@@ -1746,11 +1754,11 @@ func _build_settings() -> void:
 	_slider(p, "Steering speed", "steer_sens", 0.4, 1.6, 0.05, false, _times)
 	_option(p, "Suspension", "susp_preset", Bike.SUSP_PRESETS.map(func(sp: Dictionary) -> String: return sp["name"]),
 		func(_i: int) -> void: pass,
-		"Trail: the default. Original: the softer setup from before December 12. Stiff: the least sag. Firm: the old default. The tweak menu's sliders still adjust each.")
-	_toggle(p, "Body movement (beta)", "body_beta",
-		"A more alive rider: the arms and legs soak up bumps so the head stays level, the weight shifts before a bump instead of after, the rider crouches into a lip, stands up off it, pulls the bike up in the air and reaches it down to land, and looks further round corners. The rider's body also moves the bike: every move pushes the light bike the other way, and your weight sits wherever your body is. Off a big drop to flat the bike comes down near level. Work in progress: turn it off for the usual physics.")
+		"Trail is the default. Original is softer, Stiff has the least sag and Firm is the old default. Rollers helps both Downhill bikes and Freeride 29 follow small bumps and dips. Dirt Jumper and MX use Trail for this preset. The tweak menu's sliders still adjust each.")
 	var more := _more(p)
 	_toggle(more, "Classic steering", "legacy_turning", "The steadier handling from before December 11.")
+	_toggle(more, "Low air spin control", "low_air_spin_control",
+		"On keeps your lean over bumps and prevents a held turn from starting a spin. Off lets a firm sideways input start a spin at takeoff.")
 	_toggle(more, "Lean pumping", "lean_pump",
 		"Pump like on a real pump track: lean forward to press the front wheel into the back of a roller, then lean back to press the rear as it goes over. Pressing into the face slows you down, and each push lasts as long as your arms and legs reach. A short lean only pumps; hold it to manual. Tuck doesn't pump while this is on.")
 	_toggle(more, "Weight shift", "weight_shift",
@@ -1819,8 +1827,7 @@ func _build_settings() -> void:
 		"In the air, how far you push the right stick sets how far the bike lays over. Off: any push lays it all the way.")
 	_slider(more, "Whip speed", "whip_speed", 0.3, 1.2, 0.05, false, _times,
 		"How fast the bike lays over when you whip with a controller. How far it goes stays the same. Keys and Classic air always use 100%.")
-	_toggle(more, "Left-stick lean", "left_stick_lean",
-		"Controller: lean forward / back with the left stick's up / down instead of the right stick's. How far you push sets how far you lean.")
+	_toggle(more, "Left-stick lean", "left_stick_lean", LEAN_HELP)
 	_toggle(more, "Steady tricks", "steady_tricks",
 		"Controller: the same move gives the same trick even when your thumbs are a little off. While you whip, the left stick can't start a 360 or a flip, and a 360 takes a firm sideways push. Pops come out more even. Off: every stick counts exactly as far as it's pushed.")
 	_toggle(more, "Button whips", "button_whips",
@@ -1923,8 +1930,11 @@ func _build_settings() -> void:
 		AccountSync.poke())
 	_setting_row(p, "Bike", "Swap bikes on the spot, wherever you are: mid-run, in the air, in the story. It ends a race run.", _swap_option, _swap_option)
 	_build_gravity(p)
-	_toggle(p, "Leg suspension", "leg_suspension",
-		"Bend the knees to absorb trail chatter and keep the rider steadier over small bumps.")
+	_toggle(p, "Offaxis rotations", "offaxis_rotations",
+		"Combine left or right spin with a frontflip or backflip. Hold each direction to keep rotating, then release it to slow that axis.")
+	if not StoreBuild.steam():
+		_toggle(p, "Lyrics on screen", "lyrics_on_screen",
+			"Show synced lyrics beside the trail. Connect Spotify or enable Sound > Music app for desktop Spotify. Sends song title and artist to LRCLIB when enabled.")
 	_toggle(p, "Start in house", "start_house", "Where the game opens: walking around the house, or the main menu.")
 	_slider(p, "Walk look speed", "walk_look", 0.2, 3.0, 0.05, false, _percent, "Mouse speed on foot in the house.")
 	_toggle(p, "Walk invert look", "walk_invert", "On foot, mouse / stick up looks down.")
@@ -3009,6 +3019,8 @@ func _refresh_graphics() -> void:
 func button_whips_on() -> bool:
 	return bool(settings["button_whips"]) or bool(settings["classic_air"])
 
+
+const LEAN_HELP := "On: left stick leans the rider, right stick flips. Off: right stick leans the rider, left stick flips. On the ground either stick can lean forward and back."
 
 func _apply_visibility() -> void:
 	if _invert_rear_row:

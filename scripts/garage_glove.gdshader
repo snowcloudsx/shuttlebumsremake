@@ -104,8 +104,6 @@ void fragment() {
 	NORMAL = normalize(abs(det) * NORMAL - grad * 0.0009);
 
 	ALBEDO = c;
-	ROUGHNESS = rough;
-	SPECULAR = 0.35;
-	RIM = 0.25;
-	RIM_TINT = 0.5;
+	ROUGHNESS = max(0.95, rough);
+	SPECULAR = 0.02;
 }

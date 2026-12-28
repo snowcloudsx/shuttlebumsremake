@@ -87,7 +87,7 @@ func live() -> bool:
 
 
 func _use_spotify() -> bool:
-	return spotify != null and spotify.active()
+	return spotify != null and spotify.active() and not (enabled and spotify.playback_denied)
 
 
 func play_pause() -> void:
@@ -227,6 +227,12 @@ func _publish(d: Dictionary) -> void:
 	d["at"] = Time.get_ticks_msec()
 	_mutex.lock()
 	var old := _info
+	# Windows delivers Spotify timeline updates less often than we poll.
+	# Keep the original clock anchor for duplicate samples, reset on seek or pause.
+	if OS.get_name() == "Windows" and d.get("app") == "Spotify" and d.get("playing", false) and old.get("playing", false) \
+			and old.get("title") == d.get("title") and old.get("artist") == d.get("artist") \
+			and old.get("position") == d.get("position") and old.get("app") == d.get("app"):
+		d["at"] = old["at"]
 	_info = d
 	_mutex.unlock()
 	for k in ["app", "title", "artist", "playing"]:

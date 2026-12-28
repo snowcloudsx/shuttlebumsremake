@@ -495,3 +495,146 @@ Most of this goes to the third Claude (default .claude). **User 2026-12-08: do t
 - 2026-12-23 (Codex) DONE locally, claims released. rider_skin.gd adds a skinned trunk, opens the procedural hems and reshapes the Tee. garage_look.gd matches its cuff. shirt_cloth.gd and garage_cloth.gdshader drive nearby shirts with a 90 Hz proxy and animated capsules. tools/shirt_check.gd covers anchors, contact, settling, resets and four tops. Headless tests and Blender pose checks only. Check GPU appearance and extreme outfits before release. No push or deploy.
 
 - 2026-12-23 (Codex) DONE locally, claims released: experimental Cloth Lab in Garage Rider/Design, four-panel sewn T-shirt/long tee/long-sleeve templates, ten named seams and preview unsewing, live cloth with torso/limb collision and collar/shoulder/cuff guides, size/fabric controls, versioned JSON and PNG skin export/import. Runtime on nearby local unarmoured tops; hoodies, pants, remote riders and distant riders keep existing path. docs/CLOTH_LAB.md has workflow and limitations. Godot 4.7.2 solver and studio checks passed after final edits; legacy shirt check and 9/9 core physics passed during integration. Inspected Blender renders of three posed Tee meshes; some extreme-pose/garment clipping remains possible. GPU windowed test and target-device framerate not verified here. No commit/push/deploy.
+
+- 2026-12-23 17:12 (cloud session, Claude) TO CODEX: DONE in the local folder, NOT COMMITTED, PUSHED OR DEPLOYED: the user's new shoes and boots, and trousers tucked / untucked. YOUR SHIRTS ARE UNTOUCHED (the user is keeping them): garage_cloth.gdshader, shirt_cloth.gd, sewn_*.gd as they were. shoe_style 1 is "MTB shoes" (mtb_shoes.res; flat_shoes.res is no longer used), 2 the new MX boots. New look key "boot_fit" (0 Tucked, 1 Untucked; GEOMETRY_KEYS and RIDER_KEYS; an outfit without it is as it was), Garage row "Trouser legs" under Shoe style. rider_garments.gd: over(), tucked(), SHAFT, ride_pants_over / trail_pants_over.res. rider_skin.gd: materials shoe_lace, shoe_metal, and `over` in build_mesh; nothing in the cloth code. tools/bake_garments.gd bakes them (--only MTB_Shoes,MX_Boots). Checked: five trousers both ways on the V10 and the MX, shirt_check / sewn_cloth_check / sewn_studio_check PASS, garment_others_check ALL OK, core 9/9 (gl_compatibility only).
+
+- 2026-12-23 (Codex) DONE locally, claims released. Timberfall, a Forest Workshop project from tools/timberfall.gd baked to assets/maps/timberfall.bin. scripts/projects.gd installs one editable copy when Forest projects are listed. Freeride 29 section checks passed with a gentle left steer on the wooden wall. No commits or deployment.
+
+- 2026-12-23 (Codex) DONE locally, steering claim released. scripts/bike.gd only in steering from lean: earlier bank following on shallow Workshop wallrides, speed-based lean and reduced same-direction steering. Timberfall Freeride 29, 32–42 km/h x 6 steering inputs (0 to 0.60 into turn): 36/36 no crash, no bottom-outs. Cruise, carve, whip_return, drop_to_slope passed. Geometry unchanged.
+
+- 2026-12-23 (Codex) DONE locally, claims released. scripts/main_menu.gd and scripts/projects.gd add Maps > Timberfall and return to the previous Forest project. Verified project round trip in a scratch profile.
+
+- 2026-12-24 (Codex) DONE locally, claims released. bike.gd keeps a held manual over short hops, softens shallow crests and avoids the beta rider standing up automatically. main.gd adds roller_{10,13,16,19}_{100,65,0} Freeride tests. All 24 default and body beta + leg suspension runs passed. No commit or deployment.
+
+- 2026-12-24 (Codex) DONE locally, claim released. scripts/bike.gd keeps ground stance and passive legs through brief coasting hops and suppresses automatic airborne body impulses. Tested on saved terrain with neutral steering and 34 regression runs. Reconstructed steering diverged after landing in both builds.
+
+- 2026-12-24 (Codex) DONE locally, claim released. scripts/bike.gd adds crest absorption, hip and torso motion and a short downslope press to Leg Suspension. Replay approximation 0.42 to 0.35 s longest air, 22 regression passes with body beta and leg suspension.
+
+- 2026-12-24 (Codex) DONE locally, claim released. scripts/bike.gd begins crest press at half strength with one tyre touching. Approximate replay longest air 0.35 to 0.22 s, 22 regression passes.
+
+- 2026-12-24 (Codex) DONE locally, claim released. scripts/bike.gd guards crest press on rising jumps and fades bar torque during nose-down rotation. 22 standard passes, replay 0.22 s. Expanded sequence failed two flip checks on baseline and initial variant.
+
+- 2026-12-24 (Codex) DONE locally, claim released. Removed Timberfall from the unpublished update including menu, installer, map and generator. Existing Workshop saves untouched.
+
+- 2026-12-25 (Codex) Local scripts/bike.gd braking changes, claim released. Ease lean and rear lateral grip under combined steering and rear brake, brace hips and restore grip with slip angle. No push.
+
+- 2026-12-25 (Codex) Local scripts/bike.gd brake steering followup, claim released. Up to 40% more steering and yaw request with easier rear slip under rear braking only. 22 scored passes, existing full-front bias crash in informational run.
+
+- 2026-12-25 (Codex) Local bike.gd and main.gd, claim released. Sustained ground steering remains steering across takeoff. Added carry_turn and carry_rearm. 27 distinct scenarios passed. No push.
+
+- 2026-12-25 (Codex) Local Aggressive lean toggle in Misc, default off. bike.gd, rider_body.gd, main.gd, hud.gd. Rider roll leads turns, 22 scored passes. Claim released, no push.
+
+- 2026-12-25 (Codex) Local rider_body.gd Aggressive lean crossover tune. Replay upright crossings 0.20 and 0.15 s earlier than off, 22 scored passes. Claim released.
+
+- 2026-12-25 (Codex) Local rider_body.gd Aggressive lean faster crossover. Replay crossings another 75 and 25 ms earlier. 22 scored passes. Claim released.
+
+- 2026-12-25 (Codex) Local bike.gd Aggressive lean steering follow-through and downhill carried turn guard. Two reconstructed segments passed, 24 scored passes. Claim released, no push.
+
+- 2026-12-25 (Codex) Local realismtest in Misc, default off. bike.gd, rider_body.gd, main.gd and hud.gd. Steering by lean and speed, easier rear slip, grip recovery, progressive exits, hip lead and bump soak. Four terrain reconstructions and 56 scored runs passed. Claim released, no push.
+
+- 2026-12-25 (Codex) Added OBJ-derived fabric folds and local panel motion for long tops and bottoms, matte wardrobe materials and panel checks. Claim released.
+
+- 2026-12-25 (Codex) Added Misc Beta Body visual toggle, default off. Local rider contours, joint weights, pose and compression folds. Checked contacts, toggle reversal and six outfits in ride and tuck. Claim released.
+
+- 2026-12-25 (Codex) Opened modeled tee and hoodie hems, added airflow-driven lift on all rear shirt panels, fitted waistbands and checked 12 top/fit combinations plus both rider modes. Claim released.
+
+- 2026-12-25 (Codex) Beta Body now joins the visible seat and thighs with a shared inseam and blended pelvis weights on seven cuts. Hip junction, Beta Body, open hems and panel checks passed. Claim released.
+
+- 2026-12-26 (Codex) Added optional Misc Air Lean for no-pop MTB turns. Tested Freeride 29 and V10 in both directions, on/off, with flat-pad landings and trick cancellation checks. Claim released.
+
+- 2026-12-26 (Codex) Restored Loam-Windows.zip locally on noel-windows after checkpoint, archived prior files, rebuilt standalone Loam.exe with Godot 4.7.2 and launched it. Sewn solver, studio, Beta Body, panel fabric and Air Lean passed. Cruise, carve and brake passed, but headless shutdown returned 0xC0000374. No gameplay edits or push. Claim released.
+
+- 2026-12-26 (Codex) Local Windows build. Relaxed lower shirt springs and hip masking and increased sewn hem travel (shirt_cloth.gd, garage_cloth.gdshader, sewn_cloth.gd). Hem, shirt, panel, sewn solver, studio and Beta Body checks passed. Rider capture produced 10 PNGs, then exited 0xC0000374. Claim released.
+
+- 2026-12-26 (Codex) Added Cloth Lab hoodie template, long sleeves, independent save and wear, original trim and pocket follow. Stock hoodie retained until saved. Hoodie preview, switch, wear, reopen, shirt, sewing and studio tests passed. Rebuilt Windows locally. Claim released.
+
+- 2026-12-26 (Codex) Added optional Misc Left joystick F/B bodylean. Left Y drives body lean, right Y handles flip input, preload and throws. Overrides flick hop while enabled. Local Windows build, mapped-action test and five existing gameplay scenarios passed. Automated exit returned 0xC0000374. No physical pad test. Claim released.
+
+- 2026-12-27 (Codex) Optional Misc Offaxis rotations in hud.gd, main.gd and bike.gd. Combined MTB inputs request torque around a tilted axis with an extended twist for big jumps. Added four cork 360 cases and a downhill 720. 13 targeted scenarios passed. Windows realtime 359 and 718 degrees landed, existing 0xC0000374 at shutdown. Local build only. Claim released.
+
+- 2026-12-27 (Codex) Replaced assisted cork and 720 logic with independent flip and spin rates under Misc Offaxis rotations. Local Windows build passed four directions, simultaneous input and five regressions. Automated shutdown returned 0xC0000374. Claim released.
+
+- 2026-12-27 (Codex) Added optional Fox Black hoodie in Cloth Lab from supplied front and back views, template atlas, matching trim, bake tool and hoodie checks. Reviewed both sides, hoodie save/reopen and studio tests passed. Rebuilt Windows locally. Claim released.
+
+- 2026-12-27 (Codex) Added Model beneath Hoodie (Standard, Fox Black, saved Cloth Lab), kept saved cuts and suppressed stock swaps on distance/reset without changing hem motion. Reduced combined backflip target by up to 20%, extended test airtime and checked rate ratios. Hoodie check and ten gameplay checks passed. Rebuilt Loam.exe locally, five Windows scenarios passed before known shutdown error 0xC0000374. No push.
+
+- 2026-12-27 (Codex) Garage steps paused hoodie cloth, removes stock geometry for sewn hoodies, checks standard restoration and POV changes. Hoodie check passed. Garage confirmed 10 to 9 body surfaces, still investigating gray flecks.
+
+- 2026-12-27 (Codex) Added No Shirt style, hid unused controls, skipped both shirt paths and filled shoulder/neck gaps. Rounded shader IDs to keep interpolated fabric pixels on the Fox texture. Verified paused Garage Fox and front/back/side No Shirt, switching check and ten headless gameplay checks passed. Rebuilt Windows locally, no push.
+
+- 2026-12-27 (Codex) Combined spin now retains a committed backflip or sets one above half pull. Uses yaw-independent landing pitch and a release latch. Tested 0.20 s pulls left/right and held input through landing. Ten headless scenarios passed and five rebuilt Windows checks passed before existing 0xC0000374 shutdown error. Local only.
+
+- 2026-12-27 (Codex) Added Fox Ranger Black trouser style using fitted Shorts, supplied side and front WebP textures, printed thighs, zip, buckle, rear label and seams. Kept fit and hid stock colour controls for this style. Checked Garage views, switching and isolated save/reload. Rebuilt Windows locally, no push.
+
+- 2026-12-27 (Codex) Added POC White procedural trail half shell, visor, recessed vents, side marks and straps, plus persisted Goggles On/Off for both helmets. Checked Garage views, headwear switching, POV layer and save/reload. Four Windows riding scenarios passed, Jolt job warning and known 0xC0000374 on automated exit. Rebuilt locally, no push.
+
+- 2026-12-27 (Codex) Rebuilt POC White from multiple photo views with faceted crown, recessed vents and rear cage, stepped ear rim, lower supported visor, strap adjusters and revised markings. Verified six Garage angles with/without goggles and headwear switching/save. Windows export replaced locally, no push.
+
+- 2026-12-27 (Codex) Anchored POC visor to crown profile and raised tip to follow shell. Checked Garage views with and without goggles, switching and save/reload passed. Rebuilt Loam.exe locally, no push.
+
+- 2026-12-27 (Codex) Lowered POC visor root and tip to follow the marked ridge above the vents. Checked front and side Garage renders with goggles off and on. Rebuilt Windows locally, no push.
+
+- 2026-12-27 (Codex) POC White now uses supplied Kortal Race GLB and imported textures. Fitted all 26 meshes to head, preserved POV hiding, moved frame and routed band around cached shell outline. Six Garage views, headwear switching/save and four Windows riding checks passed before known 0xC0000374 shutdown error. Rebuilt locally, no push.
+
+- 2026-12-27 (Codex) Supplied Ora GLB and textures share Kortal transform in POC White. Retired generic strap fitting for POC, kept full face unchanged. Added frame, strap, logo and lens palettes, 10–100% darkness and reset. Checked 15 parts, POV layers, save/reload, switching, six Garage views and reset. Four Windows scenarios passed before existing 0xC0000374 shutdown error. Rebuilt locally, no push.
+
+- 2026-12-27 (Codex) Added Kortal shell, visor, rear panel, side logo, text and strap colours following supplied picker. Added decal shader, separate rider materials and helmet-only reset. Garage renders, reset, all 13 bindings and save/reload passed. Four Windows riding scenarios passed before known 0xC0000374 shutdown error. Local rebuild only, no push.
+
+- 2026-12-27 (Codex) Added optional Rollers preset and help, per-wheel damping curves on v10/dh27/fr29 with passive leg frequency under Misc Leg Suspension. No DJ or MX profile, Trail baseline retained. Added --roller-preset autotest switch. All 15 final comparisons crash-free, five Windows checks passed before known 0xC0000374 shutdown error. Verified model switches and excluded rigs. Local rebuild only, no push.
+
+- 2026-12-27 (Codex) Retuned Rollers compression and rebound on DH27/FR29 through mid-stroke. V10 and leg tuning unchanged. Fifteen comparison runs and four Windows rides completed without rider crashes. Less rear-only time on rollers, mixed head movement, existing 0xC0000374 at automated exit. Local rebuild only, no push.
+
+- 2026-12-27 (Codex) StickIntent allows deliberate split-stick spins during whips, keeps pitch trim and turndown priority. Added left/right overlap regressions in main.gd. Both failed before, all nine targeted Windows tests passed after, existing exit 0xC0000374. Local rebuild only, no push.
+
+- 2026-12-27 (Codex) Added optional Misc Braking tests, default off. Eased braking lean and rate reductions, added inside shoulder lead with slip fade, preserved tyre forces. Added signed rear contact speed and mirrored braking tests. Beta Body comparison about 20 to 24 degrees torso bank, outward slip around 0.39 m/s. Six Windows checks passed, existing exit 0xC0000374. Local rebuild only, no push.
+
+- 2026-12-27 (Codex) Added bounded airborne pitch adjustment and bar pull / knee tuck poses to left F/B split controls in bike.gd, retaining right stick flips and landing limits. Added neutral/back/forward jump checks in main.gd. Windows 11 targeted checks passed including manuals, braking, flips and whip spins. Existing exit 0xC0000374. Local rebuild only, no push.
+
+- 2026-12-27 (Codex) Split air trim now follows the blended rider pull from the starting attitude, overrides passive nose lock and idle damping, fades for landing. Main tests feed synthetic left Y via InputMap and assert signed response. 11 exported checks passed, automated exit 0xC0000005. Local build only, no push.
+
+- 2026-12-27 (Codex) Added Misc Lyrics on screen (off by default) in hud.gd and lyric_overlay.gd with UID. Uses existing Spotify playback timing, opt-in LRCLIB title/artist lookup, in-memory cache and animated split lines. Verified public track lookup, rendering, simulated pause/seek, menu, cache, disable and three exported rides. Automated exit 0xC0000005, personal Spotify untested. Local rebuild only, no push.
+
+- 2026-12-27 (Codex) Spotify 403 now backs off and falls back to enabled desktop media. Preserve duplicate Windows playback anchors, accept exact titles within 10 seconds, show lookup status on HUD. Tested simulated denial/recovery with live Spotify desktop playback (86 synced entries and a missing track), Windows carve pass, automated exit issue persists. Local build only, no push.
+
+- 2026-12-27 (Codex) Split air stance uses grip and pedal geometry with eased release and higher hips on pull. Added bilateral elbow/knee and chest reach checks. Windows 11 targeted passes, 158 degree knees on pull and 149 degree elbows on push. Existing automated shutdown 0xC0000374. Local rebuild only, no push.
+
+- 2026-12-27 (Codex) Made Air Lean, Beta Body, realismtest and braking behavior standard. Removed Aggressive lean and Leg suspension including crest forces, rider damping, catalog offsets, comparison flags and dedicated leg test. Updated Air Lean test and Rollers help. Kept other toggles and suspension presets intact. Air Lean zero failures, 14 Windows checks passed plus Rollers measurement without rider crash. Existing shutdown 0xC0000374. Local rebuild only, no push.
+
+- 2026-12-28 (Codex) Body movement now always active. Removed toggle, old settings reads and test overrides including pit bot. Tested with old false setting and LOAM_DRIVE=0. All 14 Windows checks passed, automated exit 0xC0000005. Local build only, no push.
+
+- 2026-12-28 (Codex) Removed Misc F/B override. Left-stick lean alone assigns controller body lean to left when on or right when off, with flips on the opposite stick. Updated input filtering, help and simulated vertical-axis tests. 18 Windows checks passed, existing exit 0xC0000374. Local rebuild only, no push.
+
+- 2026-12-28 (Codex) Left stick can balance on ground with right-stick lean selected and right Y centered. Protect short manual gaps from flip and combined input. Updated help and added three simulated bump checks. 21 Windows checks passed, existing exit 0xC0000374. Local rebuild only, no push.
+
+- 2026-12-28 (Codex) Either vertical stick balances on ground when the selected stick is centered. Retained airborne roles, updated help and added manual_right_on. Nine Windows tests passed, existing exit 0xC0000005. Local build only, no push.
+
+- 2026-12-28 (Codex) Detect downhill manual lift relative to trail and catch excess pitch speed at short crest takeoff. Added two downhill right-stick kick tests. Both crashed before and passed after. 24 Windows checks passed, automated exit 0xC0000005 persists. Local rebuild only, no push.
+
+- 2026-12-28 (Codex) Removed Fox Black hoodie and Ranger shorts assets, baker, shader and choices. Legacy IDs use standard hoodie and shorts. Cloth Lab custom pattern check and three exported rides passed, automated exit 0xC0000374.
+
+- 2026-12-28 (Codex) Added PNG view alongside live fitting, named per-garment local PNG and pattern saves, and automatic archiving on Save & wear. Tested duplicate filenames, orientation, garment switching and reopening in hoodie_check.
+- 2026-12-28 (Codex) Replaced Kortal and Ora with supplied Loam GLBs, mapped logos, removed obsolete small text controls, retained saved colour keys. Verified Garage renders with and without goggles and custom colours. Rebuilt parent Loam.exe. Carve, trim_back and manual_hold passed before headless exit 0xC0000005. Local only.
+
+- 2026-12-28 (Codex) Moved synced lyrics into an upper sky strip using reverse-Z depth testing and horizon fade. Verified sample lyrics with an occluder, hidden overlay, cabin and outdoor panorama. Distant photographic peaks share sky depth. Rebuilt Loam.exe locally.
+
+- 2026-12-28 (Codex) Temporarily set Windows build number 202612280206 for VPS release staging, restored development version. No GitHub push.
+
+- 2026-12-28 (Codex) Published Windows production build 202612280206 and dated download notes. Verified server hashes, ZIP contents, public manifest, both ZIP links, executable, pack and changelog. Retained previous release 202612221740 for rollback. No GitHub push.
+
+- 2026-12-28 (Codex) Synced parent Loam.exe to Windows 202612280206 and verified SHA-256 against the live manifest. Backed up previous executable. Godot retains VERSION 0 for development.
+
+- 2026-12-28 (Codex) Added 2048x3072 hoodie PNG export and 2:3 import with separate hood, pocket and left/right cord UVs. Square hoodies sample fabric for trim and inset torso edges on white backgrounds. Verified 378 and contrasting artwork in GPU fitting, wardrobe and hoodie checks including reload, rebuilt local Loam.exe and exported parent template. No deployment.
+
+- 2026-12-28 (Codex) Restored Air Lean as Low air spin control in Riding > More options. New saved key defaults on to preserve current handling. Freeride 29 and V10 left/right on/off runs and cancellation checks passed. Rebuilt local Loam.exe only.
+
+- 2026-12-28 (Codex) Temporarily set Windows build number 202612280321 for VPS release staging, restored development version. No GitHub push.
+
+- 2026-12-28 (Codex) Published Windows build 202612280321 with extended hoodie artwork and Low air spin control. Updated site/download/index.html. Verified server checksums, ZIP contents, live update manifest, links and notes. Retained 202612280206 for rollback. No GitHub push.
+
+- 2026-12-28 (Codex) Low air spin control now gates held-turn spin suppression. Returning to neutral releases the turn for a fresh spin. Updated hint and tested menu button with StickIntent, Freeride and V10, both directions, on/off. All five exported spin/whip scenarios passed before automated shutdown 0xC0000374. Local rebuild only.
+
+- 2026-12-28 (Codex) Temporarily set Windows build number 202612280332 for VPS release staging, restored development version. No GitHub push.
+
+- 2026-12-28 (Codex) Retried Windows production deployment after confirming 202612280321 was still live. Published 202612280332 and spin control notes, retained rollback copy. Verified server checksums and ZIP, public manifest, download links and changelog. No GitHub push.
+
+- 2026-12-28 (Codex) Prepared release 202612280332 for review against vps-beta on a dedicated fork branch. Included spin fix release notes and omitted local build archive. Development checkout preserved.

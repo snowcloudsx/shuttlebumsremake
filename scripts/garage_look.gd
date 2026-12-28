@@ -20,7 +20,8 @@ const ART := {
 const FH_KEYS := ["fh_shell_on", "fh_shell", "fh_accent_on", "fh_accent", "fh_clean", "fh_stickers", "fh_finish"]
 
 ## (new styles go at the end: the numbers are saved, and sent to other riders)
-const TOP_STYLES := ["Tee", "Long-sleeve jersey", "Long tee", "Hoodie"]
+const NO_SHIRT := 4
+const TOP_STYLES := ["Tee", "Long-sleeve jersey", "Long tee", "Hoodie", "No Shirt"]
 const TOP_PATTERNS := ["Solid", "Chest band", "Hoops", "Contrast sleeves", "Shoulder yoke",
 	"Side panels", "Sash", "Pinstripes", "Split", "Camo", "Fade"]
 const BOTTOM_PATTERNS := ["Solid", "Side stripe", "Knee panels", "Two-tone", "Camo"]
@@ -34,15 +35,18 @@ const BOTTOM_FABRIC := [0, 1, 2, 3, 0, 2, 3]
 const BOTTOM_GIVE := [1.0, 1.0, 1.0, 1.0, 0.42, 1.0, 0.4]      # (shorts: 3 cm of room over the knee)
 const ARMOR := ["None", "Chest protector", "Knee pads", "Chest protector + knee pads"]
 ## Garage keys that change the rider's geometry (RiderSkin.style; a change rebuilds the mesh).
-const GEOMETRY_KEYS := ["top_style", "helmet", "bottom_style", "armor", "hair_style", "beanie_cuff", "top_fit", "bottom_fit", "shoe_style", "boot_fit"]
+const HOODIE_STANDARD := 0
+const HOODIE_LAB := 2
+const GEOMETRY_KEYS := ["top_style", "hoodie_model", "goggles_on", "helmet", "bottom_style", "armor", "hair_style", "beanie_cuff", "top_fit", "bottom_fit", "shoe_style", "boot_fit"]
 ## Hair (personal: stock kits leave it alone).
 const HAIR_STYLES := ["Buzzed", "Short", "Flow", "Long"]
 ## Gear every stock kit resets unless it sets it.
 const GEAR_KEYS := ["bottom_style", "armor", "armor_a", "armor_b", "shoe_style", "shoe_trim"]
 ## Headwear choices as saved / sent ("helmet": 0 full face, 2 beanie, 3 with pom-pom). 1 was the
 ## built half shell, removed 2026-12-20 (user): it shows as the full face (see geometry_style).
-const HELMETS := ["Full face", "Beanie", "Beanie with pom-pom"]
-const HELMET_IDS := [0, 2, 3]
+const POC := 4
+const HELMETS := ["Full face", "Loam", "Beanie", "Beanie with pom-pom"]
+const HELMET_IDS := [0, POC, 2, 3]
 const BEANIE_PATTERNS := ["Solid", "Contrast cuff", "Stripes", "Cuff stripe"]
 ## beanie_cuff: 1 a folded-up cuff, 0 a toque (no fold, a plain ribbed hem).
 const BEANIE_STYLES := ["Toque (no fold)", "Beanie (folded cuff)"]
@@ -58,12 +62,16 @@ const SKIN_TONES := ["#f1d0b8", "#dba98a", "#c98d6a", "#a26a4a", "#7a4b32", "#4e
 ## Everything with a default (the look from the videos: white tee, black trousers, full face).
 const DEFAULT := {
 	"kit": 0, "name": "My outfit",
+	"hoodie_model": HOODIE_STANDARD,
 	"top_style": 0, "top_pattern": 0, "top_a": "#f0f0ee", "top_b": "#151618", "top_c": "#f06a1d",
 	"bottom_pattern": 0, "bottom_a": "#121214", "bottom_b": "#3a3d42", "bottom_c": "#f06a1d",
 	"bottom_style": 0, "armor": 0, "armor_a": "#151618", "armor_b": "#f2f2ef",
 	"gloves": "#101010", "shoe_style": 0, "boot_fit": 0, "shoes": "#101010", "shoe_trim": "#ecece6", "soles": "#404143",
 	"helmet": 0, "helmet_a": "#f2f2f3", "helmet_b": "#0b0b0d",
-	"lens": "#08080a", "goggle": "#0b0b0d",
+	"goggles_on": 1, "lens": "#08080a", "goggle": "#0b0b0d",
+	"ora_frame": "#ebeced", "ora_strap": "#eaeaea", "ora_logo": "#24262b", "ora_lens": "#6f7177", "ora_tint": 42,
+	"poc_shell": "#ebeced", "poc_visor": "#ebeced", "poc_panel": "#1f2123",
+	"poc_logo": "#1d1d1f", "poc_strap": "#2b2c30",
 	"beanie_a": "#151618", "beanie_b": "#f06a1d", "beanie_pattern": 1, "beanie_cuff": 1, "top_fit": 30, "bottom_fit": 30,
 	"fh_shell_on": false, "fh_shell": "#151618", "fh_accent_on": false, "fh_accent": "#c6e43a",
 	"fh_clean": false, "fh_stickers": true, "fh_finish": 0,
@@ -194,8 +202,10 @@ const BIKE_KITS := [
 		"decal_on": true, "decal": "#151618", "fork_on": true, "fork": "#f2f2ef", "finish": 1}],
 ]
 
-const RIDER_KEYS := ["name", "top_style", "top_pattern", "top_a", "top_b", "top_c", "bottom_pattern", "bottom_a",
-	"bottom_b", "bottom_c", "bottom_style", "armor", "armor_a", "armor_b", "gloves", "shoe_style", "boot_fit", "shoes", "shoe_trim", "soles", "helmet", "helmet_a", "helmet_b", "lens", "goggle",
+const RIDER_KEYS := ["name", "top_style", "hoodie_model", "top_pattern", "top_a", "top_b", "top_c", "bottom_pattern", "bottom_a",
+	"ora_frame", "ora_strap", "ora_logo", "ora_lens", "ora_tint",
+	"poc_shell", "poc_visor", "poc_panel", "poc_logo", "poc_strap",
+	"bottom_b", "bottom_c", "bottom_style", "armor", "armor_a", "armor_b", "gloves", "shoe_style", "boot_fit", "shoes", "shoe_trim", "soles", "helmet", "helmet_a", "helmet_b", "lens", "goggle", "goggles_on",
 	"beanie_a", "beanie_b", "beanie_pattern", "beanie_cuff", "top_fit", "bottom_fit", "skin", "hair", "hair_style", "fh_shell_on", "fh_shell", "fh_accent_on", "fh_accent", "fh_clean", "fh_stickers", "fh_finish"]
 const BIKE_KEYS := ["frame_on", "frame", "accent_on", "accent", "decal_on", "decal", "fork_on", "fork", "finish", "hub", "bike_model", "bike",
 	"p_grips", "p_bar", "p_stem", "p_levers", "p_cables", "p_saddle", "p_seatpost", "p_tread", "p_sidewall",
@@ -275,9 +285,11 @@ static func get_look() -> Dictionary:
 	if current.is_empty():
 		current = DEFAULT.duplicate()
 		var cf := ConfigFile.new()
+		if RiderSkin.SewnPattern.has_saved(3):
+			current.hoodie_model = HOODIE_LAB
 		if cf.load(SAVE_PATH) == OK:
 			for k: String in DEFAULT:
-				current[k] = cf.get_value("look", k, DEFAULT[k])
+				current[k] = cf.get_value("look", k, current[k])
 			if not cf.has_section_key("look", "boot_fit"):
 				current["boot_fit"] = _boot_fit_was(current)
 			if not cf.has_section_key("look", "motor_stock"):
@@ -287,6 +299,7 @@ static func get_look() -> Dictionary:
 					current["motor_hp"] = DEFAULT["motor_hp"]
 				if int(current["motor_slide"]) == 100:
 					current["motor_slide"] = DEFAULT["motor_slide"]
+		_normalize_clothing(current)
 		if int(current["helmet"]) == 1:
 			current["helmet"] = 0
 		# the bike: by id when saved with one (the list may have grown since), else by position
@@ -414,6 +427,15 @@ static func _take(look: Dictionary, src: Dictionary, keys: Array) -> void:
 			look[k] = int(v)
 		elif DEFAULT[k] is String and v is String and (k == "name" or DEFAULT[k] == "" and v == "" or Color.html_is_valid(v)):
 			look[k] = (v as String).left(40)
+	_normalize_clothing(look)
+
+
+# Retired garment IDs in existing saves and shared outfits. Keep Cloth Lab at 2.
+static func _normalize_clothing(look: Dictionary) -> void:
+	if int(look.get("hoodie_model", 0)) == 1:
+		look.hoodie_model = HOODIE_STANDARD
+	if int(look.get("bottom_style", 0)) == 7:
+		look.bottom_style = 6
 
 
 static func _take_art(tex: Dictionary) -> void:
@@ -498,6 +520,7 @@ static func geometry_style(look: Dictionary) -> Dictionary:
 	var d := {}
 	for k: String in GEOMETRY_KEYS:
 		d[k] = int(look.get(k, DEFAULT[k]))
+	_normalize_clothing(d)
 	if not look.has("boot_fit"):
 		d["boot_fit"] = _boot_fit_was(look)
 	if d["helmet"] == 1:
@@ -603,7 +626,21 @@ static func apply_rider_to(look: Dictionary, mat: Callable, with_art: bool, othe
 			var kind := int(look["shoe_style"])
 			sm.normal_enabled = kind == 1          # MTB shoes are woven (their model brings the UVs for it)
 			sm.albedo_texture = preload("res://assets/garments/warp.png") if kind == 1 else null
-			sm.roughness = 0.45 if kind == RiderSkin.Garments.BOOTS and key == "shoe" else 0.8      # (moulded plastic)
+			var shell := kind == RiderSkin.Garments.BOOTS and key == "shoe"
+			sm.roughness = 0.45 if shell else 0.98
+			sm.metallic_specular = 0.5 if shell else 0.02
+	if int(look.helmet) == POC:
+		for slot in ["poc_shell", "poc_visor", "poc_panel", "poc_logo", "poc_strap"]:
+			var surface := mat.call(slot) as BaseMaterial3D
+			if surface:
+				surface.albedo_color = col(look,slot)
+		for slot in ["ora_frame", "ora_strap", "ora_logo", "ora_lens"]:
+			var ora_mat := mat.call(slot) as BaseMaterial3D
+			if ora_mat:
+				var paint := col(look,slot)
+				if slot == "ora_lens":
+					paint.a = clampf(float(look.ora_tint),10.0,100.0)/100.0
+				ora_mat.albedo_color = paint
 	var band := mat.call("gband") as ShaderMaterial
 	if band:
 		band.set_shader_parameter("albedo_color", col(look, "goggle"))

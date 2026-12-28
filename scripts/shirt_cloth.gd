@@ -129,7 +129,8 @@ func _step(wind: Vector3, gravity: Vector3, inertia: Vector3) -> void:
 		if i < BODY:
 			air += skin[B.SPINE].basis.y * tail * (16.0 + wave * 7.0)
 		var force := gravity + inertia + pressure * air
-		var spring := 185.0 if i < BODY else 490.0
+		# Let the last two torso rings swing independently of the hips.
+		var spring := lerpf(185.0, 145.0, smoothstep(0.5, 1.0, u)) if i < BODY else 490.0
 		velocity[i] += (u * force - spring * offset[i] - 13.0 * velocity[i]) * STEP
 		offset[i] += STEP * velocity[i]
 	for iteration in 2:
@@ -156,7 +157,8 @@ func _step(wind: Vector3, gravity: Vector3, inertia: Vector3) -> void:
 			else:
 				var c := 5 if i < BODY + 16 else 8
 				p = _contact(_contact(p, c), c + 1)
-			offset[i] = (p - target[i]).limit_length((0.122 if i < BODY else 0.028) * freedom[i])
+			var travel := lerpf(0.122, 0.145, smoothstep(0.5, 1.0, freedom[i])) if i < BODY else 0.028
+			offset[i] = (p - target[i]).limit_length(travel * freedom[i])
 	for i in COUNT:
 		velocity[i] = ((offset[i] - prev[i]) / STEP).limit_length(2.5)
 

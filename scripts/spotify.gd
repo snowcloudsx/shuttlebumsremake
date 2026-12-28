@@ -49,6 +49,7 @@ var _poll_in := 0.0
 var _backoff := 0.0
 var _info := {}                   # same keys as MediaControl.info()
 var _art_url := ""
+var playback_denied := false
 var _pending_cmd := ""            # a command waiting for a fresh token
 var _req_poll: HTTPRequest
 var _req_cmd: HTTPRequest
@@ -144,6 +145,7 @@ func connect_account() -> void:
 
 ## Forget the account (and the saved sign-in).
 func disconnect_account(emit := true) -> void:
+	playback_denied = false
 	_stop_server()
 	_refresh = ""
 	_access = ""
@@ -338,9 +340,17 @@ func _on_poll(result: int, code: int, headers: PackedStringArray, body: PackedBy
 		return
 	_backoff = 0.0
 	match code:
+		403:
+			playback_denied = true
+			_poll_in = 60.0
+			error = "Spotify playback denied. Use Sound > Music app with desktop Spotify."
+			_set_info({"app": "Spotify", "title": "", "playing": false})
 		200:
+			playback_denied = false
 			_read_player(body)
 		204:
+			playback_denied = false
+			error = ""
 			_set_info({"app": "Spotify", "title": "", "playing": false})
 		401:
 			_access = ""

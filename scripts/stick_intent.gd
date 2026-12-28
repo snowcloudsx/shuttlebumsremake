@@ -2,8 +2,8 @@ class_name StickIntent
 extends RefCounted
 ## Settings > Riding > Consistent tricks (controller). Thumbs are never exact: the left stick is still
 ## steering or pulling back off the lip while the right one whips, and a push sideways is always a bit
-## diagonal. This works out which ONE trick is meant in the air and keeps the rest out of it:
-## - whipping wins: the left stick can't start a 360 or a flip until it's been let go
+## diagonal. This works out which trick is meant in the air and keeps the rest out of it:
+## - unless pitch is split, whipping wins: the left stick can't start a 360 or a flip until it's been let go
 ## - a 360 takes a firm sideways push held for a moment, then keeps going until the stick is let go
 ## - a mostly sideways push is all sideways, a mostly forward / back one all lean
 ## - three quarters of a push is already a full whip (less is still a smaller one)
@@ -84,9 +84,13 @@ func step(bike: Bike, dt: float, one_stick: bool) -> void:
 		whipping = false
 		return
 	var whip_meant := absf(whip) > (WHIP_OFF if whipping else WHIP_ON) and (one_stick or whipping or absf(whip) >= absf(lean))
+	# Split controls keep left-stick spin independent of right-stick whip.
+	var split_whip := bike.split_pitch and whip_meant and bike._turndown_ask() == 0.0
+	if split_whip:
+		lean = clampf(lean, -LEAN_SOFT, LEAN_SOFT)
 	if spin != 0.0:
 		_spin_t += dt
-		if whip_meant and not whipping and _spin_t < SPIN_BACK:
+		if whip_meant and not split_whip and not whipping and _spin_t < SPIN_BACK:
 			spin = 0.0                    # the whip was what was meant
 			_blocked = true
 		elif push < LET_GO or steer * spin < 0.0:
@@ -97,7 +101,7 @@ func step(bike: Bike, dt: float, one_stick: bool) -> void:
 		bike.stick_spin = 1
 		bike.in_steer = spin
 		bike.in_pitch = 0.0 if one_stick else lean
-	elif whipping:
+	elif whipping and not split_whip:
 		_blocked = _blocked or push >= LET_GO
 		bike.stick_spin = -1
 		bike.in_pitch = clampf(lean, -LEAN_SOFT, LEAN_SOFT)
@@ -106,7 +110,7 @@ func step(bike: Bike, dt: float, one_stick: bool) -> void:
 			or bike.hard_turndowns and bike.td_stick >= Bike.TD_STICK_FROM
 		bike.in_steer = steer * 0.5 if _held_lip and not turndown else steer
 	else:
-		if _side and absf(steer) >= SPIN_PUSH and not _blocked:
+		if (_side or split_whip) and absf(steer) >= SPIN_PUSH and not _blocked:
 			_push_t += dt
 		else:
 			_push_t = 0.0

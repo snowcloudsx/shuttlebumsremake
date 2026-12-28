@@ -61,6 +61,54 @@ const BODY_PATH := "res://assets/rider/rider_body.res"
 const HANDS_PATH := "res://assets/rider/rider_hands.res"
 static var _hands_cache: Array = []
 static var _body_cache := {}
+static var beta_body := true
+var _flex := Vector4.ZERO  # left/right elbows, then left/right knees
+var _compression := 0.0
+
+
+static func set_beta_body(on: bool) -> void:
+	if beta_body == on:
+		return
+	beta_body = on
+	for ref in _skins:
+		var sk := ref.get_ref() as RiderSkin
+		if is_instance_valid(sk) and sk.own_style.is_empty():
+			sk._flex = Vector4.ZERO
+			sk._compression = 0.0
+			for i in [B.CHEST, B.PELVIS, B.TH_L, B.TH_R]:
+				sk.skeleton.set_bone_pose_scale(i, Vector3.ONE)
+	for key in ["shirt", "pants"]:
+		var fabric := mat(key) as ShaderMaterial
+		if fabric:
+			fabric.set_shader_parameter("body_flex", Vector4.ZERO)
+			fabric.set_shader_parameter("body_compression", 0.0)
+	rebuild_all()
+
+
+# Shape the skin before binding it. Keep the original UVs, wrist and ankle openings.
+static func _contour(p: Vector3, region: float) -> Vector3:
+	var side := signf(p.x)
+	if region < 0.12:
+		var chest := exp(-pow((p.y - 1.36) / 0.11, 2))
+		var traps := exp(-pow((p.y - 1.47) / 0.052, 2))
+		p.x *= 1.0 + chest * 0.035 + traps * 0.045
+		p.z *= 1.0 + chest * 0.05 + traps * 0.04
+	elif region >= 0.37:
+		var arm := region < 0.62
+		var axis := side * (SH_X if arm else HIP_X)
+		var gain := 0.0
+		if arm:
+			gain = 0.09 * exp(-pow((p.y - SH_Y + 0.04) / 0.065, 2))
+			gain += 0.07 * exp(-pow((p.y - 1.28) / 0.08, 2))
+			gain += 0.09 * exp(-pow((p.y - 1.055) / 0.07, 2))
+			gain -= 0.04 * exp(-pow((p.y - 0.93) / 0.05, 2))
+		else:
+			gain = 0.06 * exp(-pow((p.y - 0.78) / 0.14, 2))
+			gain += 0.05 * exp(-pow((p.y - 0.405) / 0.10, 2))
+		p.x += (p.x - axis) * gain
+		p.z *= 1.0 + gain
+	return p
+
 
 ## Full-face helmet model (CC-BY, see CREDITS.md). When present it replaces the built
 ## half-shell; HELMET_FIT orients the imported model (glTF +Z forward -> rider -Z forward).
@@ -140,7 +188,7 @@ func _init() -> void:
 
 ## Helmet choice 2 / 3: a knit beanie (no helmet, no goggles), 3 with a pom-pom.
 static func wears_beanie() -> bool:
-	return int(style.get("helmet", 0)) >= 2
+	return int(style.get("helmet", 0)) in [2, 3]
 
 
 static func has_body_model() -> bool:
@@ -151,7 +199,8 @@ static func has_body_model() -> bool:
 ## (computed once, cached: they don't depend on the Garage look).
 ## hem: legs under shorts: drawn in from there up, so they stay inside the cloth when the knee bends.
 static func _add_body(am: ArrayMesh, surf: int, key: String, off := Callable(), hem := INF) -> void:
-	var arr: Array = _body_cache.get(surf, [])
+	var slot := surf + (10 if beta_body else 0)
+	var arr: Array = _body_cache.get(slot, [])
 	if arr.is_empty():
 		var src := load(BODY_PATH) as ArrayMesh
 		arr = src.surface_get_arrays(surf)
@@ -162,6 +211,8 @@ static func _add_body(am: ArrayMesh, surf: int, key: String, off := Callable(), 
 		for i in pos.size():
 			var p := pos[i]
 			var r := col[i].r
+			if beta_body and key == "skin":
+				pos[i] = _contour(p, r)
 			var w: Array
 			if r < 0.12:
 				w = _w_torso(p)
@@ -175,8 +226,9 @@ static func _add_body(am: ArrayMesh, surf: int, key: String, off := Callable(), 
 			ws.append_array(w[1])
 		arr[Mesh.ARRAY_BONES] = bones
 		arr[Mesh.ARRAY_WEIGHTS] = ws
+		arr[Mesh.ARRAY_VERTEX] = pos
 		arr[Mesh.ARRAY_COLOR] = null
-		_body_cache[surf] = arr
+		_body_cache[slot] = arr
 	if off.is_valid():
 		arr = arr.duplicate()
 		arr[Mesh.ARRAY_INDEX] = Garments.without(arr, off)
@@ -230,7 +282,7 @@ func _as_bunny() -> void:
 
 
 static func has_helmet_model() -> bool:
-	return not dummy and not bunny and int(style.get("helmet", 0)) == 0 and _helmet_loads()
+	return not dummy and not bunny and (int(style.get("helmet", 0)) == GarageLook.POC or (int(style.get("helmet", 0)) == 0 and _helmet_loads()))
 
 
 ## The full-face model is there AND actually loads with meshes in it (a playtester got no helmet
@@ -290,6 +342,8 @@ static func for_other_rider(their_style: Dictionary) -> RiderSkin:
 	GarageLook.get_look()                    # loads the player's look first (it sets `style`)
 	var keep_style := style
 	var keep_mesh := _mesh
+	var keep_beta := beta_body
+	beta_body = false
 	var keep_dummy := dummy
 	var keep_bunny := bunny
 	dummy = false                             # (the dummy is only ever your own rider)
@@ -306,6 +360,7 @@ static func for_other_rider(their_style: Dictionary) -> RiderSkin:
 	sk.own_style = style
 	style = keep_style
 	_mesh = keep_mesh
+	beta_body = keep_beta
 	dummy = keep_dummy
 	bunny = keep_bunny
 	var by_mat := {}
@@ -320,6 +375,8 @@ static func for_other_rider(their_style: Dictionary) -> RiderSkin:
 		if not sk.own_mats.has(key):
 			sk.own_mats[key] = m.duplicate()
 			if key in ["shirt", "pants"]:
+				sk.own_mats[key].set_shader_parameter("body_flex", Vector4.ZERO)
+				sk.own_mats[key].set_shader_parameter("body_compression", 0.0)
 				Graphics.style_material(sk.own_mats[key])     # Real life: the weave
 		sk.mesh_instance.set_surface_override_material(i, sk.own_mats[key])
 	var helmet := sk.skeleton.get_node_or_null("Helmet")
@@ -331,6 +388,11 @@ static func for_other_rider(their_style: Dictionary) -> RiderSkin:
 					if not sk.own_mats.has("helmet_fh"):
 						sk.own_mats["helmet_fh"] = hm.duplicate()
 					mi.set_surface_override_material(i, sk.own_mats["helmet_fh"])
+				var slot: String = KORTAL_PARTS.get(str(mi.name), "")
+				if slot != "" and mi.get_surface_override_material(i):
+					if not sk.own_mats.has(slot):
+						sk.own_mats[slot] = mi.get_surface_override_material(i).duplicate()
+					mi.set_surface_override_material(i, sk.own_mats[slot])
 				mi.layers = 1       # the first-person camera hides only the player's own helmet
 	var gog := sk.skeleton.get_node_or_null("Goggles")
 	if gog:
@@ -374,10 +436,33 @@ static func _bend_strap(src: Mesh, xf: Transform3D, x0: float, x_back: float, sx
 
 ## Hang the goggles model on the head bone: frame on the face at eye level, strap stretched
 ## round the helmet that is on.
+const ORA := preload("res://assets/goggles/loam/Loam_Goggles.glb")
+const ORA_PARTS := {"Frame":"ora_frame", "Strap_brackets":"ora_frame", "Strap_sliders":"ora_frame",
+	"Strap":"ora_strap", "Frame_logo_Loam":"ora_logo", "Strap_logo_Loam":"ora_logo", "Lens":"ora_lens"}
+
 func _attach_goggles(head_rest: Transform3D) -> void:
 	if dummy or bunny:
 		return
-	if not has_goggles_model() or wears_beanie():
+	if wears_beanie() or not int(style.get("goggles_on", 1)):
+		return
+	if int(style.get("helmet", 0)) == GarageLook.POC:
+		# Both GLBs were exported in the same frame, including the fitted band.
+		var ora_mount := BoneAttachment3D.new()
+		ora_mount.name = "Goggles"
+		ora_mount.bone_name = NAMES[B.HEAD]
+		skeleton.add_child(ora_mount)
+		var pivot := Node3D.new()
+		pivot.transform = (skeleton.get_node("Helmet").get_child(0) as Node3D).transform
+		ora_mount.add_child(pivot)
+		var ora := ORA.instantiate()
+		pivot.add_child(ora)
+		for part: MeshInstance3D in ora.find_children("*", "MeshInstance3D", true, false):
+			part.layers = POV_HIDDEN_LAYER
+			var slot: String = ORA_PARTS.get(str(part.name), "")
+			if slot != "":
+				part.set_surface_override_material(0, mat(slot))
+		return
+	if not has_goggles_model():
 		return
 	var scene := load(GOGGLES_PATH) as PackedScene
 	if scene == null:
@@ -575,7 +660,7 @@ static func _hull_radius(hull: PackedVector2Array, dir: Vector2) -> float:
 func set_pov(on: bool) -> void:
 	if bunny and own_style.is_empty():          # (its head is left out by its layer, like a helmet)
 		return
-	var m := mesh_instance.mesh
+	var m := _stock_body if _stock_body != null else mesh_instance.mesh
 	if m == null:
 		return
 	var full: Mesh = m
@@ -626,7 +711,33 @@ static func _headless(full: Mesh) -> Mesh:
 
 
 ## Hang the helmet model on the head bone, scaled and centred on the head.
+const KORTAL := preload("res://assets/helmet/loam/Loam_Helmet.glb")
+const KORTAL_PARTS := {
+	"Shell_white":"poc_shell", "Visor":"poc_visor", "Logo_Loam_visor_raised":"poc_visor",
+	"Shell_rear_panel":"poc_panel", "Logo_Loam_rear_raised":"poc_panel",
+	"Decal_Loam_left":"poc_logo", "Decal_Loam_right":"poc_logo", "Straps":"poc_strap",
+	"Logo_Loam_dial":"poc_logo"
+}
+
 func _attach_helmet(head_rest: Transform3D) -> void:
+	if int(style.get("helmet", 0)) == GarageLook.POC:
+		var mount := BoneAttachment3D.new()
+		mount.name = "Helmet"
+		mount.bone_name = NAMES[B.HEAD]
+		skeleton.add_child(mount)
+		var pivot := Node3D.new()
+		# Loam GLB faces +Z. Keep the supplied shell, straps and decals together.
+		var fit := Basis(Vector3.RIGHT, -0.064) * Basis(Vector3.UP, PI).scaled(Vector3.ONE * 1.06)
+		pivot.transform = head_rest.affine_inverse() * Transform3D(fit, Vector3(0, NECK_Y + 0.193, 0.008))
+		mount.add_child(pivot)
+		var kortal := KORTAL.instantiate()
+		pivot.add_child(kortal)
+		for part: MeshInstance3D in kortal.find_children("*", "MeshInstance3D", true, false):
+			part.layers = POV_HIDDEN_LAYER
+			var slot: String = KORTAL_PARTS.get(str(part.name), "")
+			if slot != "":
+				part.set_surface_override_material(0, mat(slot))
+		return
 	var scene := load(HELMET_PATH) as PackedScene
 	if scene == null:
 		return
@@ -818,6 +929,8 @@ const CLOTH_C := 8.0         # its damping (a couple of wobbles after a bump)
 const CLOTH_MAX := 0.07      # metres the hem can swing out
 const ShirtCloth = preload("res://scripts/shirt_cloth.gd")
 var _shirt: ShirtCloth
+const PanelFabric = preload("res://scripts/panel_fabric.gd")
+var _panels: PanelFabric
 const SewnPattern = preload("res://scripts/sewn_pattern.gd")
 const SewnCloth = preload("res://scripts/sewn_cloth.gd")
 var _sewn: SewnCloth
@@ -825,6 +938,23 @@ var _sewn_node: MeshInstance3D
 var _sewn_key := ""
 var _sewn_hidden: ShaderMaterial
 var _sewn_overrides := {}
+var _stock_body: Mesh
+
+# Cache a body without any baked hoodie triangles. Keep the shared original
+# intact for Standard, remote riders, the studio and first-person switching.
+func _remove_stock_hoodie(source: Material) -> void:
+	_stock_body = mesh_instance.mesh
+	if not _stock_body.has_meta("without_hoodie"):
+		var body := ArrayMesh.new()
+		for i in _stock_body.get_surface_count():
+			var material := _stock_body.surface_get_material(i)
+			if material == source:
+				continue
+			body.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _stock_body.surface_get_arrays(i))
+			body.surface_set_material(body.get_surface_count() - 1, material)
+		_stock_body.set_meta("without_hoodie", body)
+	mesh_instance.mesh = _stock_body.get_meta("without_hoodie")
+
 var _sewn_skin: ImageTexture
 ## Studio controls its own cloth on an independent preview rider.
 var external_cloth := false
@@ -834,6 +964,9 @@ var external_cloth := false
 static var cloth_lab := false
 
 func _clear_sewn() -> void:
+	if _stock_body != null:
+		mesh_instance.mesh = _stock_body
+		_stock_body = null
 	if is_instance_valid(_sewn_node):
 		_sewn_node.hide()
 		_sewn_node.queue_free()
@@ -852,29 +985,39 @@ func _update_sewn(dt: float, wind: Vector3, gravity: Vector3, inertia: Vector3) 
 	var fit := int(style.get("top_fit", FIT_DEFAULT))
 	var camera := get_viewport().get_camera_3d()
 	var nearby := not camera or camera.global_position.distance_squared_to(mesh_instance.global_position) < 400.0
-	# Keep all remote outfits, the dummy, bunny, armoured tops and hoodie on
-	# their existing inexpensive path; no changes to any physical body.
-	if not cloth_lab or external_cloth or not own_style.is_empty() or dummy or bunny or top not in [0, 1, 2] or int(style.get("armor", 0)) in [1, 3] or not nearby:
+	# Off unless the player turns Cloth Lab shirts on (it costs frames). Everyone else's outfits, the
+	# dummy, bunny and armoured tops always keep the inexpensive path.
+	var model := int(style.get("hoodie_model", 0)) if top == 3 else 0
+	# Don't replace the local rider's chosen hoodie with the stock mesh on camera cuts.
+	if not cloth_lab or top == GarageLook.NO_SHIRT or external_cloth or not own_style.is_empty() or dummy or bunny or (top == 3 and model != GarageLook.HOODIE_LAB) or int(style.get("armor", 0)) in [1, 3] or (not nearby and top != 3):
 		_clear_sewn()
 		return false
-	var key := "%s/%s/%s" % [top, fit, SewnPattern.revision]
+	var key := "%s/%s/%s/%s" % [top, fit, model, SewnPattern.revision]
 	if _sewn == null or _sewn_key != key:
 		_clear_sewn()
 		var source := mat("shirt") as ShaderMaterial
+		var cut := SewnPattern.saved(top)
+		var template := SewnPattern.new(top, cut, fit)
 		var skin_image := SewnPattern.load_skin(top)
 		var fabric_mat: ShaderMaterial = source
+		if top == 3:
+			fabric_mat = source.duplicate()
+			fabric_mat.set_shader_parameter("top_long", true)
+			fabric_mat.set_shader_parameter("black_trim", skin_image != null and cut.get("black_trim", false))
 		if skin_image:
 			skin_image.generate_mipmaps()
 			_sewn_skin = ImageTexture.create_from_image(skin_image)
-			fabric_mat = source.duplicate()
+			if fabric_mat == source: fabric_mat = source.duplicate()
 			fabric_mat.set_shader_parameter("has_sewn_skin", true)
 			fabric_mat.set_shader_parameter("sewn_skin", _sewn_skin)
-		_sewn = SewnCloth.new(SewnPattern.new(top, SewnPattern.saved(top), fit), fabric_mat)
+		_sewn = SewnCloth.new(template, fabric_mat)
 		_sewn_key = key
 		_sewn_node = MeshInstance3D.new()
 		_sewn_node.name = "SewnFabric"
 		_sewn_node.layers = mesh_instance.layers
 		mesh_instance.add_child(_sewn_node)
+		if top == 3:
+			_remove_stock_hoodie(source)
 		if _sewn_hidden == null:
 			_sewn_hidden = ShaderMaterial.new()
 			var shader := Shader.new()
@@ -888,6 +1031,7 @@ func _update_sewn(dt: float, wind: Vector3, gravity: Vector3, inertia: Vector3) 
 		_sewn_node.mesh = _sewn.update_mesh()
 	return true
 
+var _hem_lift := 0.0
 var _cl_pos := Vector3.INF
 var _cl_vel := Vector3.ZERO
 var _cl_lag := Vector3.ZERO
@@ -909,6 +1053,8 @@ func _cloth(dt: float) -> void:
 		_cl_lag = Vector3.ZERO
 		_cl_lag_v = Vector3.ZERO
 		_cl_wind = Vector3.ZERO
+		_hem_lift = 0.0
+		_panels = null
 		_shirt = null
 		_clear_sewn()
 		var shirt := own_mats.get("shirt", _mats.get("shirt")) as ShaderMaterial
@@ -916,6 +1062,9 @@ func _cloth(dt: float) -> void:
 			shirt.set_shader_parameter("simulated", false)
 			shirt.set_shader_parameter("cloth_lag", Vector3.ZERO)
 			shirt.set_shader_parameter("cloth_wind", Vector3.ZERO)
+			shirt.set_shader_parameter("hem_motion", Vector3.ZERO)
+		if int(style.get("top_style", 0)) == 3:
+			_update_sewn(dt, Vector3.ZERO, mesh_instance.global_basis.inverse() * Vector3.DOWN * 9.81, Vector3.ZERO)
 		return
 	# frame-to-frame positions jitter (physics ticks don't line up with frames): smooth the
 	# velocity before taking its change, or every frame reads as a jolt
@@ -932,14 +1081,42 @@ func _cloth(dt: float) -> void:
 		_cl_lag_v *= 0.5
 	_cl_wind = _cl_wind.lerp(-vel, 1.0 - exp(-dt * 8.0))
 	var to_mesh := mesh_instance.global_basis.inverse()
+	# Air catches the rear edge. Let it settle more slowly than it rises.
+	var back := skeleton.get_bone_pose(B.SPINE).basis
+	var air := to_mesh * _cl_wind
+	var gust := maxf(0.0, -back.y.dot(to_mesh * acc))
+	var lift := smoothstep(5.5, 15.0, maxf(air.z, 0.0) + 0.22 * gust)
+	_hem_lift = lerpf(_hem_lift, lift, 1.0 - exp(-dt * (7.0 if lift > _hem_lift else 3.8)))
 	var using_sewn := _update_sewn(dt, to_mesh * _cl_wind, to_mesh * Vector3.DOWN * 9.81, to_mesh * -acc)
+	var outfit := style if own_style.is_empty() else own_style
+	var long_top := int(outfit.get("top_style", 0)) in [1, 3]
+	var view := get_viewport().get_camera_3d()
+	var nearby := not view or view.global_position.distance_squared_to(pos) < 225.0
+	var live := nearby and not dummy and not bunny and own_style.is_empty()
+	if live and _panels == null:
+		_panels = PanelFabric.new()
+	if not live:
+		_panels = null
+	var changed := live and _panels.advance(dt, skeleton, to_mesh * _cl_wind, to_mesh * -acc, long_top)
 	for key: String in ["shirt", "pants"]:
+		if key == "shirt" and int(outfit.get("top_style", 0)) == GarageLook.NO_SHIRT:
+			_shirt = null
+			continue
 		var m := own_mats.get(key, _mats.get(key)) as ShaderMaterial
 		if m:
 			m.set_shader_parameter("cloth_wind", to_mesh * _cl_wind)
 			m.set_shader_parameter("cloth_lag", to_mesh * _cl_lag)
+			var surface := _sewn.material as ShaderMaterial if key == "shirt" and using_sewn else m
+			if beta_body and own_style.is_empty():
+				surface.set_shader_parameter("body_flex", _flex)
+				surface.set_shader_parameter("body_compression", _compression)
+			var waves := live and (key == "pants" or long_top)
+			surface.set_shader_parameter("panel_live", waves)
+			if waves and changed:
+				surface.set_shader_parameter("panel_wave", _panels.wave)
 			if key != "shirt":
 				continue
+			surface.set_shader_parameter("hem_motion", (back.y + back.z * 0.18) * _hem_lift)
 			if using_sewn:
 				m.set_shader_parameter("simulated", false)
 				_shirt = null
@@ -950,7 +1127,6 @@ func _cloth(dt: float) -> void:
 				m.set_shader_parameter("simulated", false)
 				_shirt = null
 				continue
-			var outfit := style if own_style.is_empty() else own_style
 			var long_arm := int(outfit.get("top_style", 0)) in [1, 3]
 			if _shirt == null or _shirt.long_arm != long_arm:
 				_shirt = ShirtCloth.new(long_arm)
@@ -983,8 +1159,36 @@ func _pose(ends: Callable, level_feet: bool) -> void:
 	var pel_x := (x - pel_y * x.dot(pel_y)).normalized()
 	var pelvis := Basis(pel_x, pel_y, pel_x.cross(pel_y))
 	var chest := spine * Basis(Vector3.RIGHT, -BACK_ROUND - back_curve)   # rounding of the upper back (shoulders hunched)
+	var active := beta_body and level_feet and own_style.is_empty() and not dummy and not bunny
+	_flex = Vector4.ZERO
+	_compression = 0.0
+	if active:
+		# Drive the rib cage from reach and the pelvis from pedal stagger.
+		# Use the rendered pose only, so replays don't depend on frame rate.
+		for side in ["l", "r"]:
+			var n := 0 if side == "l" else 1
+			for pair in [["ua_", "fa_"], ["th_", "sh_"]]:
+				var upper: Array = ends.call(pair[0] + side)
+				var lower: Array = ends.call(pair[1] + side)
+				var u: Vector3 = upper[1] - upper[0]
+				var v: Vector3 = lower[1] - lower[0]
+				_flex[n] = smoothstep(0.18, 2.15, u.angle_to(v))
+				n += 2
+		_compression = 0.2 * (_flex.x + _flex.y) + 0.3 * (_flex.z + _flex.w)
+		var stagger := clampf(spine.z.dot(tr[1] - tl[1]) / 0.42, -1.0, 1.0)
+		var reach := _flex.x - _flex.y
+		pelvis *= Basis(Vector3.UP, -0.095 * stagger) * Basis(Vector3.BACK, 0.055 * (_flex.z - _flex.w))
+		chest *= Basis(Vector3.UP, 0.105 * reach + 0.035 * stagger) * Basis(Vector3.RIGHT, 0.022 - 0.12 * _compression)
+	# Preserve limb lengths and add volume across the chest, seat and quads.
+	# Scale in each bone's transverse plane, including the clothing it carries.
+	if own_style.is_empty():
+		skeleton.set_bone_pose_scale(B.CHEST, Vector3(1.038, 1, 1.045) if active else Vector3.ONE)
+		skeleton.set_bone_pose_scale(B.PELVIS, Vector3(1.028, 1, 1.05) if active else Vector3.ONE)
+		for offset in [0, 3]:
+			var load := _flex.z if offset == 0 else _flex.w
+			skeleton.set_bone_pose_scale(B.TH_L + offset, Vector3(1.025, 1, 1.035 + load * 0.04) if active else Vector3.ONE)
 	_set_bone(B.PELVIS, pelvis, pel)
-	_set_bone(B.SPINE, pelvis.slerp(chest, 0.55), pel)
+	_set_bone(B.SPINE, pelvis.slerp(chest, 0.55 - 0.10 * _compression), pel)
 	_set_bone(B.CHEST, chest, neck - chest * Vector3(0, NECK_Y - CHEST_Y, 0))
 	var head_b := spine * Basis(Vector3.UP, deg_to_rad(head_turn)) * Basis(Vector3.RIGHT, deg_to_rad(HEAD_TILT))
 	if gaze != Vector3.ZERO and absf(gaze.normalized().dot(gaze_up.normalized())) < 0.97:
@@ -1032,7 +1236,11 @@ func _pose(ends: Callable, level_feet: bool) -> void:
 		var ua: Array = ends.call("ua_" + s)
 		var fa: Array = ends.call("fa_" + s)
 		var arm_x := _bend_axis("arm_" + s, ua[0], ua[1], fa[1], spine.x)
-		_set_bone(B.UA_L + o, _limb_basis(ua[1] - ua[0], arm_x), ua[0])
+		var shoulder: Vector3 = ua[0]
+		if active:
+			shoulder += (chest.x - spine.x) * (SH_X if o else -SH_X)
+			shoulder += spine.y * (0.013 * _compression)
+		_set_bone(B.UA_L + o, _limb_basis(ua[1] - shoulder, arm_x), shoulder)
 		var fb := _limb_basis(fa[1] - fa[0], arm_x)
 		_set_bone(B.FA_L + o, fb, fa[0])
 		var grip: Array = _grips.get(s, [])
@@ -1051,7 +1259,10 @@ func _pose(ends: Callable, level_feet: bool) -> void:
 		var th: Array = ends.call("th_" + s)
 		var sh: Array = ends.call("sh_" + s)
 		var leg_x := _bend_axis("leg_" + s, th[0], th[1], sh[1], -spine.x)
-		_set_bone(B.TH_L + o, _limb_basis(th[1] - th[0], leg_x), th[0])
+		var hip: Vector3 = th[0]
+		if active:
+			hip += (pelvis.x - pel_x) * (HIP_X if o else -HIP_X)
+		_set_bone(B.TH_L + o, _limb_basis(th[1] - hip, leg_x), hip)
 		var sb := _limb_basis(sh[1] - sh[0], leg_x)
 		_set_bone(B.SH_L + o, sb, sh[0])
 		# feet: level with the bike while riding; rigid with the shin (90 deg ankle) when ragdolled
@@ -1096,6 +1307,27 @@ func _set_bone(i: int, b: Basis, o: Vector3) -> void:
 static func mat(key: String) -> Material:
 	if _mats.has(key):
 		return _mats[key]
+	if key.begins_with("poc_"):
+		var helmet := KORTAL.instantiate()
+		for part: MeshInstance3D in helmet.find_children("*", "MeshInstance3D", true, false):
+			var slot: String = KORTAL_PARTS.get(str(part.name), "")
+			if slot == "" or _mats.has(slot):
+				continue
+			var source := part.mesh.surface_get_material(0) as BaseMaterial3D
+			var paint := source.duplicate() as BaseMaterial3D
+			if slot == "poc_strap":
+				paint.albedo_texture = null
+			_mats[slot] = paint
+		helmet.free()
+		return _mats[key]
+	if key.begins_with("ora_"):
+		var ora := ORA.instantiate()
+		for part: MeshInstance3D in ora.find_children("*", "MeshInstance3D", true, false):
+			var slot: String = ORA_PARTS.get(str(part.name), "")
+			if slot != "" and not _mats.has(slot):
+				_mats[slot] = part.mesh.surface_get_material(0).duplicate()
+		ora.free()
+		return _mats[key]
 	if key == "gband":
 		var bm := ShaderMaterial.new()
 		bm.shader = GOGGLE_BAND_SHADER
@@ -1126,6 +1358,7 @@ static func mat(key: String) -> Material:
 		var sm := ShaderMaterial.new()
 		sm.shader = preload("res://scripts/garage_cloth.gdshader")
 		sm.set_shader_parameter("pants", key == "pants")
+		sm.set_shader_parameter("panel_folds", PanelFabric.ATLAS)
 		sm.set_shader_parameter("color_a", SHIRT if key == "shirt" else PANTS)
 		_mats[key] = sm
 		return sm
@@ -1160,6 +1393,7 @@ static func mat(key: String) -> Material:
 		"dummy": m.albedo_color = Color(0.12, 0.42, 0.88); m.roughness = 0.6
 		"dummy_head": m.albedo_color = Color(0.96, 0.96, 0.96); m.roughness = 0.5
 		"sock": m.albedo_color = Color(0.93, 0.93, 0.91); m.roughness = 0.95
+
 		"eye":
 			m.albedo_texture = load("res://assets/rider/textures/brown_eye.png"); m.roughness = 0.15
 			m.cull_mode = BaseMaterial3D.CULL_BACK
@@ -1177,6 +1411,9 @@ static func mat(key: String) -> Material:
 	if key in ["shoe", "shoe_pad"]:              # (GarageLook turns it on for the MTB shoes)
 		m.normal_texture = preload("res://assets/garments/woven.png")
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if key in ["sock", "cuff", "shoe_lace", "shoe_trim", "shirt", "pants", "glove"]:
+		m.roughness = 0.98
+		m.metallic_specular = 0.02
 	_mats[key] = m
 	return m
 
@@ -1198,7 +1435,7 @@ static func _wt(pairs: Array) -> Array:
 
 
 static func _w_torso(p: Vector3) -> Array:
-	var t := smoothstep(NECK_Y - 0.01, NECK_Y + NECK_TOP + 0.01, p.y)   # neck bends along its length
+	var t := smoothstep(NECK_Y - (0.036 if beta_body else 0.01), NECK_Y + NECK_TOP + 0.01, p.y)   # neck bends along its length
 	var a := smoothstep(PEL_Y - 0.03, PEL_Y + 0.15, p.y)      # pelvis -> abdomen
 	var b := smoothstep(PEL_Y + 0.13, CHEST_Y + 0.06, p.y)    # abdomen -> chest
 	var body := 1.0 - t
@@ -1211,8 +1448,8 @@ static func _w_head(_p: Vector3) -> Array:
 
 static func _w_arm(p: Vector3, s: float) -> Array:
 	var o := 0 if s < 0.0 else 3
-	var t_sh := smoothstep(SH_Y + 0.05, SH_Y - 0.05, p.y)
-	var t_el := smoothstep(ELB_Y + 0.05, ELB_Y - 0.05, p.y)
+	var t_sh := smoothstep(SH_Y + (0.073 if beta_body else 0.05), SH_Y - (0.073 if beta_body else 0.05), p.y)
+	var t_el := smoothstep(ELB_Y + (0.076 if beta_body else 0.05), ELB_Y - (0.076 if beta_body else 0.05), p.y)
 	var t_wr := smoothstep(WR_Y + 0.03, WR_Y - 0.03, p.y)
 	return _wt([[B.CHEST, 1.0 - t_sh], [B.UA_L + o, t_sh * (1.0 - t_el)],
 		[B.FA_L + o, t_sh * t_el * (1.0 - t_wr)], [B.HAND_L + o, t_sh * t_el * t_wr]])
@@ -1225,7 +1462,7 @@ static func _w_hand(_p: Vector3, s: float) -> Array:
 static func _w_leg(p: Vector3, s: float) -> Array:
 	var o := 0 if s < 0.0 else 3
 	var t_h := smoothstep(PEL_Y + 0.06, PEL_Y - 0.08, p.y)
-	var t_k := smoothstep(KNEE_Y + 0.07, KNEE_Y - 0.07, p.y)
+	var t_k := smoothstep(KNEE_Y + (0.095 if beta_body else 0.07), KNEE_Y - (0.095 if beta_body else 0.07), p.y)
 	var t_a := smoothstep(ANK_Y + 0.05, ANK_Y - 0.02, p.y)
 	return _wt([[B.PELVIS, 1.0 - t_h], [B.TH_L + o, t_h * (1.0 - t_k)],
 		[B.SH_L + o, t_h * t_k * (1.0 - t_a)], [B.FOOT_L + o, t_h * t_k * t_a]])
@@ -2032,7 +2269,7 @@ static func build_mesh() -> ArrayMesh:
 	var st := _begin()
 	_part = 0.0
 	_set_fit(BODY_TORSO, top_fit, 0.16, 1.0, 0.12)        # hem billows, collar stays near the neck
-	if Garments.has_top(top):
+	if top == GarageLook.NO_SHIRT or Garments.has_top(top):
 		pass                          # (a modelled one, below)
 	elif long_sleeves:
 		# fitted race jersey: follows the chest, tapers to the waist and ends at the top of the
@@ -2101,7 +2338,7 @@ static func build_mesh() -> ArrayMesh:
 	_set_fit([], FIT_DEFAULT)
 	if Garments.has_top(top):
 		Garments.add_top(am, top, top_fit, armor == 1 or armor == 3)
-	else:
+	elif top != GarageLook.NO_SHIRT:
 		_commit(am, st, "shirt")
 	_part = 4.0
 
@@ -2120,6 +2357,24 @@ static func build_mesh() -> ArrayMesh:
 		[1.48, 0.054, 0.049],
 		[1.50, 0.046, 0.043],
 	], 28, w_torso, Transform3D(), 0.0, 0.0, 2)
+	if top == GarageLook.NO_SHIRT:
+		# The baked arms end below the deltoids. Blend the shoulder into the
+		# chest medially and follow the upper arm toward the sleeve opening.
+		_loft(st, [[1.432, 0.09, 0.065], [1.476, 0.063, 0.054],
+			[1.52, 0.054, 0.05], [1.566, 0.052, 0.048]], 20, w_torso)
+		for side: float in [-1.0, 1.0]:
+			var shoulder := func(p: Vector3) -> Array:
+				var arm := smoothstep(0.103, 0.17, absf(p.x)) * smoothstep(1.49, 1.387, p.y)
+				return _wt([[B.CHEST, 1.0 - arm], [B.UA_L if side < 0 else B.UA_R, arm]])
+			_loft(st, [
+				[1.493, 0.021, 0.021, 0.105 * side],
+				[1.477, 0.089, 0.051, 0.119 * side],
+				[1.450, 0.108, 0.069, 0.131 * side],
+				[1.414, 0.088, 0.071, 0.161 * side],
+				[1.373, 0.061, 0.058, 0.186 * side],
+				[1.335, 0.048, 0.046, SH_X * side],
+				[1.306, 0.032, 0.033, SH_X * side],
+			], 24, shoulder)
 	_commit(am, st, "skin")
 
 	# ---------------- skin: neck, arms, face (the MakeHuman body when it is baked, see
@@ -2127,7 +2382,7 @@ static func build_mesh() -> ArrayMesh:
 	var hc := Vector3(0, NECK_Y + 0.185, -0.005)
 	if has_body_model():
 		# Keep skin under the sewn tops; the legacy hoodie still has its original coverage.
-		_add_body(am, 0, "skin", (func(p: Vector3) -> bool: return absf(p.x) > 0.12 and p.y > WR_Y + 0.08 and p.y < SH_Y + 0.1) if top == 3 else Callable())
+		_add_body(am, 0, "skin", (func(p: Vector3) -> bool: return absf(p.x) > 0.12 and p.y > WR_Y + 0.08 and p.y < SH_Y + 0.1) if top == 3 or (beta_body and top == 1) else Callable())
 		if bottom in SHORTS:
 			_add_body(am, 1, "skin", Callable(), 0.61 if bottom == 6 else KNEE_Y - 0.065)      # bare shins with shorts
 		_add_body(am, 2, "eye")
@@ -2185,6 +2440,9 @@ static func build_mesh() -> ArrayMesh:
 	# (shorts use the riding pants' seat)
 	_set_fit(BODY_SEAT, bottom_fit, 0.13, 0.9, 0.75)
 	if not Garments.has_bottom(bottom):
+		# End the hidden seat extension at the same waist as the baked trousers.
+		seat[-2][0] = PEL_Y + 0.005
+		seat[-1][0] = PEL_Y + 0.044
 		_loft(st, seat, 24, w_torso)
 	_set_fit(BODY_LEG, bottom_fit, 0.20, 0.65, 1.2)       # legs flare out toward the hem
 	for s: float in [] if Garments.has_bottom(bottom) else [-1.0, 1.0]:
@@ -2229,12 +2487,26 @@ static func build_mesh() -> ArrayMesh:
 	else:
 		_commit(legs, st, "pants")
 	var arr := legs.surface_get_arrays(0)
-	if Garments.has_top(top):
+	if beta_body:
+		arr = preload("res://scripts/rider_hips.gd").new().build(arr, bottom, bottom_fit)
+	elif Garments.has_top(top):
 		arr[Mesh.ARRAY_VERTEX] = Garments.under(arr[Mesh.ARRAY_VERTEX])
 	if boots:
 		arr[Mesh.ARRAY_VERTEX] = Garments.over(arr) if over else Garments.tucked(arr)
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	am.surface_set_material(am.get_surface_count() - 1, mat("pants"))
+	if Garments.has_bottom(bottom) and not beta_body:
+		# The baked cuts narrow under the shirt. Finish the waist around the
+		# actual torso so the skin can't poke through the centre of the belt.
+		_part = 2.0
+		var band := _begin()
+		_loft(band, [
+			[0.923, 0.134, 0.095, 0.0, 0.012],
+			[0.976, 0.148, 0.111, 0.0, 0.011],
+			[1.035, 0.154, 0.117, 0.0, 0.012],
+			[1.046, 0.148, 0.110, 0.0, 0.008],
+		], 32, w_torso, Transform3D(), 0.0, 0.0, 2, 0)
+		_commit(am, band, "pants")
 	_part = 4.0
 
 	# ---------------- socks (shorts)
@@ -2296,11 +2568,12 @@ static func build_mesh() -> ArrayMesh:
 	# following the face, a single wide lens with a nose cut-out, and the strap
 	var ey := hc.y + 0.004
 	var st_lens := _begin()
-	if not has_goggles_model() and not beanie:
+	var fallback := not has_goggles_model() and not beanie and bool(style.get("goggles_on", 1))
+	if fallback:
 		_goggles(st, st_lens, Vector3(0, ey, hc.z + 0.004), w_head)
-	if not model and not has_goggles_model() and not beanie:
+	if not model and fallback:
 		_loft(st, [[ey - 0.017, 0.088, 0.099, 0.0, hc.z + 0.006], [ey + 0.017, 0.088, 0.099, 0.0, hc.z + 0.006]], 24, w_head, Transform3D(), 0.0, 0.0, 1, 0)
-	if not has_goggles_model() and not beanie:
+	if fallback:
 		_commit(am, st, "stripe")
 		_commit(am, st_lens, "lens")
 	_mesh = am

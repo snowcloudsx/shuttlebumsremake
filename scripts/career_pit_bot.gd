@@ -33,9 +33,6 @@ func _ready() -> void:
 		_lat = float(a[a.find("--lat") + 1])
 	if a.has("--rides"):
 		_rides = int(a[a.find("--rides") + 1])
-	if a.has("--beta"):                    # Body movement (beta) on
-		main.hud.settings["body_beta"] = true
-		main._apply_settings()
 	main.career_world.event.connect(func(what: String, d: Dictionary) -> void:
 		print("PITBOT   %.2fs %s %s  s=%.1f kmh=%.1f pitch=%.0f" % [_t, what, d,
 			_l.s_of(main.bike.global_position), main.bike.speed * 3.6, _pitch()]))
