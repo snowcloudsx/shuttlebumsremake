@@ -96,7 +96,7 @@ func _build() -> void:
 	rec.position = Vector2(SIZE.x - 110, 12)
 	rec.add_theme_font_override("font", UiStyle.bold_font())
 	rec.add_theme_font_size_override("font_size", 18)
-	rec.add_theme_color_override("font_color", UiStyle.ORANGE)
+	rec.add_theme_color_override("font_color", UiStyle.ACCENT_TEXT)
 	vp.add_child(rec)
 	_puppet = RemoteRider.new()
 	add_child(_puppet)

@@ -3,11 +3,18 @@ extends Control
 ## BODY POSITION (day2video2 16.5-25.6 s): pick one of the 15 body poses (Q / E), and shape it
 ## by dragging the joints of the rider frozen mid-air or with the sliders. Orange joints are
 ## physics (they move the body the simulation uses), blue ones only change how the limbs look.
-## All values go through BodyPoses (saved as you go). Opened from the main menu like the Garage.
+## All values go through BodyPoses (saved as you go).
+## Nothing opens this any more: the tweak menu (Body > Shape) has its sliders. Only the joints you
+## drag and the camera presets are still just here.
 
 signal closed
 
-const ORANGE := Color("#d4743c")       # clay (Loam palette, UiStyle)
+static var ACCENT: Color:
+	get:
+		return UiStyle.ACCENT
+static var ACCENT_TEXT: Color:
+	get:
+		return UiStyle.ACCENT_TEXT
 const LOOK_BLUE := Color(0.35, 0.65, 0.98)
 const PANEL_W := 440.0
 const BG := Color(0.09, 0.09, 0.10, 0.94)
@@ -151,7 +158,7 @@ func _label(text: String, size: int, color := Color.WHITE) -> Label:
 	return l
 
 
-func _flat(color: Color, radius := 6, border_left := 0, border_color := ORANGE) -> StyleBoxFlat:
+func _flat(color: Color, radius := 6, border_left := 0, border_color := ACCENT) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = color
 	sb.set_corner_radius_all(radius)
@@ -282,8 +289,8 @@ func _build_ui() -> void:
 	tm.add_child(tcol)
 	var trow := HBoxContainer.new()
 	trow.add_theme_constant_override("separation", 14)
-	_top_title = _label("", 12, ORANGE)
-	_top_kind = _label("", 12, ORANGE)
+	_top_title = _label("", 12, ACCENT_TEXT)
+	_top_kind = _label("", 12, ACCENT_TEXT)
 	trow.add_child(_top_title)
 	trow.add_child(_top_kind)
 	tcol.add_child(trow)
@@ -316,7 +323,7 @@ func _build_ui() -> void:
 		foot.add_child(_label(k[1], 14, Color(1, 1, 1, 0.6)))
 
 
-func _section(text: String, size := 14, color := ORANGE) -> Control:
+func _section(text: String, size := 14, color := ACCENT_TEXT) -> Control:
 	var v := VBoxContainer.new()
 	var gap := Control.new()
 	gap.custom_minimum_size = Vector2(0, 6)
@@ -342,7 +349,7 @@ func _toggle_row(list: VBoxContainer, text: String, getter: Callable, setter: Ca
 	sw.draw.connect(func() -> void:
 		var on: bool = getter.call()
 		var r := Rect2(Vector2(0, 2), Vector2(44, 20))
-		sw.draw_style_box(_flat(ORANGE if on else Color(0.3, 0.3, 0.32), 10), r)
+		sw.draw_style_box(_flat(ACCENT if on else Color(0.3, 0.3, 0.32), 10), r)
 		sw.draw_circle(Vector2(34 if on else 10, 12), 8, Color.WHITE))
 	sw.gui_input.connect(func(e: InputEvent) -> void:
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
@@ -444,7 +451,7 @@ func _draw_dial() -> void:
 	_dial.draw_circle(c, r, Color(0, 0, 0, 0.6))
 	_dial.draw_arc(c, r, 0, TAU, 40, Color(1, 1, 1, 0.5), 1.5, true)
 	var stick: Vector2 = BodyPoses.POSES[_pose_i][4]
-	_dial.draw_circle(c + Vector2(stick.x, -stick.y).limit_length(1.0) * (r - 5.0), 5.0, ORANGE)
+	_dial.draw_circle(c + Vector2(stick.x, -stick.y).limit_length(1.0) * (r - 5.0), 5.0, ACCENT)
 
 
 func _select_pose(i: int) -> void:
@@ -506,7 +513,7 @@ func _refresh() -> void:
 		(r[1] as HSlider).value = x
 		(r[2] as Label).text = _fmt(p, x)
 		var sel := p == _param
-		var col := ORANGE if BodyPoses.is_physics(p) else LOOK_BLUE
+		var col := ACCENT if BodyPoses.is_physics(p) else LOOK_BLUE
 		(r[0] as PanelContainer).add_theme_stylebox_override("panel",
 			_flat(Color(1, 1, 1, 0.07), 4, 3, col) if sel else _flat(Color(0, 0, 0, 0), 4))
 		(r[1] as HSlider).add_theme_stylebox_override("grabber_area", _flat(col if sel else Color(1, 1, 1, 0.85), 2))
@@ -515,8 +522,8 @@ func _refresh() -> void:
 	# top strip
 	_top_title.text = String(j[1]).to_upper()
 	_top_kind.text = "PHYSICS" if j[2] else "LOOK ONLY"
-	_top_title.add_theme_color_override("font_color", ORANGE if j[2] else LOOK_BLUE)
-	_top_kind.add_theme_color_override("font_color", ORANGE if j[2] else LOOK_BLUE)
+	_top_title.add_theme_color_override("font_color", ACCENT_TEXT if j[2] else LOOK_BLUE)
+	_top_kind.add_theme_color_override("font_color", ACCENT_TEXT if j[2] else LOOK_BLUE)
 	var parts: Array[String] = []
 	for p: String in _joint_params(j[0]):
 		var x := BodyPoses.get_value(_pose_id(), p)
@@ -715,7 +722,7 @@ func _draw() -> void:
 		var phys: bool = JOINTS[i][2]
 		var r := 7.0 if i == _joint_i else 5.0
 		draw_circle(_px(p), r + 1.8, Color(1, 1, 1, 0.9))
-		draw_circle(_px(p), r, ORANGE if phys else LOOK_BLUE)
+		draw_circle(_px(p), r, ACCENT if phys else LOOK_BLUE)
 
 
 func _arrow(from: Vector3, d: Vector3, color: Color) -> void:

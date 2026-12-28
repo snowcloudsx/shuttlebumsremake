@@ -67,7 +67,7 @@ func _init() -> void:
 	var head := VBoxContainer.new()
 	head.position = Vector2(64, 48)
 	root.add_child(head)
-	var small := UiStyle.label("THE MAP BOARD", 18, UiStyle.ORANGE)
+	var small := UiStyle.label("THE MAP BOARD", 18, UiStyle.ACCENT_TEXT)
 	UiStyle.shadow(small)
 	head.add_child(small)
 	_title = UiStyle.heading("", 72)
@@ -200,7 +200,7 @@ func _highlight(i: int) -> void:
 		var on := j == i
 		var card: Panel = _cards[j].get_node("Card")
 		var sb := UiStyle.box(UiStyle.ROW_ON if on else Color(0.07, 0.055, 0.042, 0.85), on)
-		sb.border_color = UiStyle.ORANGE if on else Color(1, 1, 1, 0.12)
+		sb.border_color = UiStyle.ACCENT if on else Color(1, 1, 1, 0.12)
 		sb.set_border_width_all(4 if on else 1)
 		card.add_theme_stylebox_override("panel", sb)
 

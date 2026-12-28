@@ -19,6 +19,7 @@ const SVG := {
 	"chevron_left": '<path d="M15 5l-7 7 7 7" %s/>',
 	"arrow_right": '<path d="M4 12h15M13 6l6 6-6 6" %s/>',
 	"dot": '<circle cx="12" cy="12" r="9" fill="#fff"/>',
+	"undo": '<path d="M9 4.5 4.5 9 9 13.5M4.5 9H14a5.5 5.5 0 0 1 0 11H8" %s/>',
 	"check": '<path d="M4.5 12.5l5 5L19.5 7" %s/>',
 	"play": '<path d="M7 4.5v15l12.5-7.5Z" fill="#fff"/>',
 	"pause": '<rect x="5.5" y="4.5" width="4.5" height="15" rx="1" fill="#fff"/><rect x="14" y="4.5" width="4.5" height="15" rx="1" fill="#fff"/>',

@@ -1,6 +1,9 @@
 # Cloth Lab (experimental)
 
-Open **Garage > Rider > Cloth Lab — cut & sew** (also on Design).
+Open **Garage > Rider > Cloth Lab: cut & sew (experimental)** (also on Design).
+Your saved cut and PNG only show on the rider with **Settings > Visuals > Graphics >
+More options > Cloth Lab shirts** on. It's off by default: solving the cloth takes 9-18 ms a frame on
+a laptop.
 It runs in an isolated 3D viewport with a copy of the rider and the actual
 runtime sewing solver, not a separate mesh animation. No changes were made to
 bike forces, mass, inertia, rider segments or collision bodies.

@@ -8,7 +8,9 @@ const BG := Color("#151917")
 const PANEL := Color("#222925")
 const INK := Color("#e8e8de")
 const MUTED := Color("#96a49b")
-const ACCENT := Color("#d4743c")
+static var ACCENT: Color:
+	get:
+		return UiStyle.ACCENT
 var top := 0
 var fit := 30
 var cfg: Dictionary
@@ -354,6 +356,7 @@ func _build() -> void:
 	_inspect_seam()
 	_tick(1.0 / 60.0)
 	status.text = "%d particles · %d / %d seams sewn" % [sim.p.size(), pattern.seams.size() - cfg.open_seams.size(), pattern.seams.size()]
+	if not RiderSkin.cloth_lab: status.text += " · To wear it on the bike, turn on Settings > Visuals > Graphics > More options > Cloth Lab shirts."
 	if int(GarageLook.get_look().armor) in [1, 3]: status.text += " · Remove chest armour to wear simulated fabric."
 
 func _select_panel(i: int) -> void:

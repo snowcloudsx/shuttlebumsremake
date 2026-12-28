@@ -52,7 +52,7 @@ class_name BikeCatalog
 ##                                  A model with a "linkage" meta (prep_bike.gd) moves its shock and links
 ##                                  (BikeLinkage)
 ##   moto                           a motor instead of pedals: torque (Nm at the rear wheel), sprockets (front turns per wheel turn), hp (stock; hp_min ..
-##                                  hp_max in the Garage), regen (motor braking, stock %), reduction (motor turns
+##                                  hp_max in the Garage), regen (motor braking, stock %), slide (the rear's slide on the gas, stock, 1/100 s), reduction (motor turns
 ##                                  per wheel turn), top_speed (m/s). With it: pegs (right footpeg, model space), no
 ##                                  pedalling, no crank, MotorSynth instead of the freehub (Bike.moto, motor_rate ...)
 ##   part_names                     {part: Garage label} where BikeParts' own label doesn't fit this bike
@@ -179,7 +179,7 @@ const BIKES := [
 		"rear": {"anti_squat": [1.01, 0.08], "anti_rise": [1.22, 0.48]},
 		"damp": [1.55, 1.50], "hbo": [4200.0, 5200.0],
 		"pop": 0.48, "lean_rate": 4.3, "steer_low": 40.0, "countersteer": 0.72, "air": [0.84, 0.74, 0.89],
-		"moto": {"torque": 938.0, "hp": 60, "hp_min": 10, "hp_max": 80, "regen": 30, "reduction": 11.27, "sprockets": 3.43, "top_speed": 42.8},
+		"moto": {"torque": 938.0, "hp": 80, "hp_min": 10, "hp_max": 80, "regen": 30, "slide": 40, "reduction": 11.27, "sprockets": 3.43, "top_speed": 42.8},
 		"story": false,       # (bike_mass: the real one is 118, the user wanted it a little lighter)
 		"paint": {"frame": {"M_Varg_Frame": 0.994, "M_Varg_Frame2": 0.0}, "accents": {}},
 		"parts": "names",

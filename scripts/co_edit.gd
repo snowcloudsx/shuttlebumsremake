@@ -646,7 +646,7 @@ func _refresh_ui() -> void:
 		c.queue_free()
 	_code_edit = null
 	var top := HBoxContainer.new()
-	var title := UiStyle.label("BUILD TOGETHER", 15, Color("#f08a3c"))
+	var title := UiStyle.label("BUILD TOGETHER", 15, UiStyle.ACCENT_TEXT)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(title)
 	if state == State.OFF and not guest:

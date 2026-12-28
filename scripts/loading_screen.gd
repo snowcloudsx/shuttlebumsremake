@@ -148,7 +148,7 @@ func _init(community_name: String, style: int) -> void:
 
 	# a thin bar along the bottom edge
 	_fill = ColorRect.new()
-	_fill.color = UiStyle.ORANGE
+	_fill.color = UiStyle.ACCENT
 	_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_fill)
 	_show()

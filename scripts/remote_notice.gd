@@ -131,7 +131,7 @@ func _build() -> void:
 	st.bg_color = Color(0.06, 0.07, 0.08, 0.94)
 	st.set_corner_radius_all(6)
 	st.set_content_margin_all(12)
-	st.border_color = UiStyle.ORANGE
+	st.border_color = UiStyle.ACCENT
 	st.border_width_bottom = 2
 	_banner.add_theme_stylebox_override("panel", st)
 	_banner.set_anchors_preset(Control.PRESET_CENTER_TOP)

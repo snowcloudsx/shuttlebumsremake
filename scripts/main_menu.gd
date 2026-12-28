@@ -2,12 +2,12 @@ class_name MainMenu
 extends Control
 ## Title screen shown at launch (and from Pause > Main menu): LOAM and the map name top-left, then
 ## plain text rows, kept short like the pause menu (RIDE, ONLINE, MAPS, GARAGE, SETTINGS, QUIT):
-## the selected one bright with a short clay bar. ONLINE opens its own rows in place (MULTIPLAYER,
+## the selected one bright with a short red bar. ONLINE opens its own rows in place (MULTIPLAYER,
 ## COMMUNITY MAPS, BACK); MAPS lists the maps, then TUTORIAL, URBAN and CUSTOM MAPS (those two open
 ## their own rows, BACK returns to MAPS).
 ## RACE is hidden until the race system is redone. Top right: your profile (account, friends,
 ## your posts).
-## Roller line and Trail Workshop are in the pause menu; Body position is in the Garage.
+## Roller line and Trail Workshop are in the pause menu; body positions are in the tweak menu.
 ## The paused world stays visible behind a dark gradient on the left.
 
 signal ride_pressed
@@ -24,7 +24,12 @@ signal settings_pressed
 signal quit_pressed
 signal house_pressed                   # the house (house.gd); from inside it, back to walking
 
-const ORANGE := Color("#d4743c")       # clay (Loam palette, UiStyle)
+static var ACCENT: Color:
+	get:
+		return UiStyle.ACCENT
+static var ACCENT_TEXT: Color:
+	get:
+		return UiStyle.ACCENT_TEXT
 const ROW_W := 360.0
 
 var map_name := "Green Hills"
@@ -117,7 +122,8 @@ func _ready() -> void:
 	_custom_list.hide()
 	col.add_child(_custom_list)
 	_row("RIDE", func() -> void: ride_pressed.emit())
-	_row("CAREER", func() -> void: career_pressed.emit()).tooltip_text = "Chapter 1: Slash Pile"
+	if Career.ENABLED:                   # (hidden for now: career.gd)
+		_row("CAREER", func() -> void: career_pressed.emit()).tooltip_text = "Chapter 1: Slash Pile"
 	_house_row = _row("THE HOUSE", func() -> void: house_pressed.emit())
 	_house_row.tooltip_text = "Walk around, sit down, see who's there"
 	_house_row.hide()
@@ -377,7 +383,7 @@ func _build_profile_button() -> void:
 	var ring := StyleBoxFlat.new()          # controller focus: a thin underline, nothing more
 	ring.bg_color = Color(0, 0, 0, 0)
 	ring.border_width_bottom = 2
-	ring.border_color = ORANGE
+	ring.border_color = ACCENT
 	_pfp.add_theme_stylebox_override("focus", ring)
 	_pfp.pressed.connect(func() -> void: profile_pressed.emit())
 	add_child(_pfp)
@@ -413,7 +419,7 @@ func _build_profile_button() -> void:
 	avatar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	avatar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var round := StyleBoxFlat.new()
-	round.bg_color = ORANGE
+	round.bg_color = ACCENT
 	round.set_corner_radius_all(20)
 	avatar.add_theme_stylebox_override("panel", round)
 	h.add_child(avatar)
@@ -499,7 +505,7 @@ func set_interactive(on: bool) -> void:
 ## The title: LOAM in heavy capitals, nothing else.
 func _wordmark() -> Control:
 	var title := _text("LOAM", 88, UiStyle.TEXT)
-	title.add_theme_font_override("font", UiStyle.heavy_font())
+	title.add_theme_font_override("font", UiStyle.wordmark_font())
 	title.add_theme_constant_override("line_spacing", -18)
 	title.mouse_filter = Control.MOUSE_FILTER_STOP
 	title.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -518,15 +524,15 @@ func _show_egg() -> void:
 		return
 	var was := _sub.text
 	_sub.text = EGG
-	_sub.add_theme_color_override("font_color", ORANGE)
-	var corner := _text(EGG_CORNER, 18, ORANGE)
+	_sub.add_theme_color_override("font_color", ACCENT_TEXT)
+	var corner := _text(EGG_CORNER, 18, ACCENT_TEXT)
 	corner.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_KEEP_SIZE, 28)
 	corner.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	add_child(corner)
 	get_tree().create_timer(4.0).timeout.connect(corner.queue_free)
 	# (sized to the window: the long line fits across a small one too)
-	var big := _text(EGG_BIG, clampi(int(get_viewport_rect().size.x / 28.0), 24, 96), ORANGE)
-	big.add_theme_font_override("font", UiStyle.heavy_font())
+	var big := _text(EGG_BIG, clampi(int(get_viewport_rect().size.x / 28.0), 24, 96), ACCENT_TEXT)
+	big.add_theme_font_override("font", UiStyle.wordmark_font())
 	big.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	big.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	big.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -550,32 +556,13 @@ func _text(t: String, size_px: int, c: Color) -> Label:
 	return l
 
 
-## A plain text row: dim until selected (mouse over or controller focus), then full white with
-## a short clay bar at its left.
+## A plain text row: dim until selected (mouse over or controller focus), then a red sticker.
 func _row(label: String, cb: Callable, into: VBoxContainer = null) -> Button:
 	var b := Button.new()
 	b.custom_minimum_size = Vector2(ROW_W, 46)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	b.text = label
-	b.add_theme_font_override("font", UiStyle.bold_font())
-	b.add_theme_font_size_override("font_size", 30)
-	var dim := Color(UiStyle.TEXT, 0.62 if label not in ["QUIT", "BACK"] else 0.42)
-	b.add_theme_color_override("font_color", dim)
-	for k in ["font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color"]:
-		b.add_theme_color_override(k, Color.WHITE)
-	b.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.45))
-	b.add_theme_constant_override("shadow_offset_y", 2)
-	var plain := StyleBoxEmpty.new()
-	plain.content_margin_left = 18
-	var lit := StyleBoxFlat.new()
-	lit.bg_color = Color(0, 0, 0, 0)
-	lit.border_width_left = 4
-	lit.border_color = ORANGE
-	lit.content_margin_left = 18
-	for st in ["normal", "disabled"]:
-		b.add_theme_stylebox_override(st, plain)
-	for st in ["hover", "focus", "pressed", "hover_pressed"]:
-		b.add_theme_stylebox_override(st, lit)
+	UiStyle.menu_row(b, 33, Color(UiStyle.TEXT, 0.78 if label not in ["QUIT", "BACK"] else 0.5))
 	b.mouse_entered.connect(b.grab_focus)
 	b.focus_entered.connect(func() -> void: _last_row = b)
 	b.pressed.connect(cb)
@@ -591,5 +578,5 @@ func _box(c: Color, accent: bool) -> StyleBoxFlat:
 	s.content_margin_left = 10
 	if accent:
 		s.border_width_left = 4
-		s.border_color = ORANGE
+		s.border_color = ACCENT
 	return s

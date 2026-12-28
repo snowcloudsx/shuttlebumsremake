@@ -14,10 +14,10 @@ extends CanvasLayer
 ## finishing is bronze. The best medal you've earned on a track is kept
 ## even if the record gets faster later. Only shared (ranked) tracks give medals.
 ##
-## On screen (setting "Trick & XP popups"): a small tilted trick card at the right edge that builds the
+## On screen (setting "Trick & XP popups"): a tilted trick sticker at the right edge that builds the
 ## trick's name as you do it ("RIGHT 360 FLAT WHIP HIGH"), then gets a tag on landing (CLEAN /
 ## BAILED, metres, XP counting up) and a
-## LEVEL UP sticker above it with a fanfare (the only sound). Both hug the right edge, kept small. Everything is kept in user://progress.cfg. One instance (main.gd); the Garage, race and pause
+## LEVEL UP sticker above it with a fanfare (the only sound). Both hug the right edge, and wait while a menu is open. Everything is kept in user://progress.cfg. One instance (main.gd); the Garage, race and pause
 ## menu read it through the static functions.
 
 signal changed                    # XP, level or medals changed
@@ -33,6 +33,7 @@ const LAND_CHECK := 0.6                      # ride away this long without crash
 ## Whips: degrees the bike is laid over (peak), and the name for each step up.
 const WHIP_TIERS := [[25.0, "WHIP"], [45.0, "TWEAKED WHIP"], [65.0, "FLAT WHIP"], [80.0, "PANCAKE WHIP"]]
 const WHIP_XP := 0.004                       # × degrees²: 30° 4, 50° 10, 70° 20, 85° 29
+const WHIP_XP_MOST := 100.0                  # (past flat, on the motocross bike with that turned up, pays no more than this)
 ## Laid over, the trick is named by where the nose points against the way you're flying (at the
 ## deepest lay-over): nearly straight is a TABLETOP (flat but still pointing where you go: the
 ## hardest to hold), turned against the lay-over is a WHIP, turned with it a TURNDOWN.
@@ -60,13 +61,14 @@ const GRIND_XP := 6.0
 const SPIN_XP := 150                         # per 360
 const FLIP_XP := 250                         # per flip
 const COMBO_STEP := 0.5                      # each extra trick in one air adds ×0.5
-const CARD := Color("#d4743c")               # the trick card's stripe (Loam clay)
-const CARD_GOLD := Color("#e6b84a")          # PANCAKE whips, flips, 720s
-const CARD_BAIL := Color("#77706a")
-const CARD_PAPER := Color("#f1e7d3")         # the card itself: bone / trail-map paper
-const CARD_PAPER_BAIL := Color("#bdb6ac")
-const CARD_INK := Color("#1d1510")
-const TAG_BG := Color("#1e3328")             # the tag: forest green
+static var CARD: Color:                  # the trick sticker
+	get:
+		return UiStyle.ACCENT
+const CARD_GOLD := Color("#e6b84a")          # PANCAKE whips, flips, 720s: gold lettering on a black one
+const CARD_BAIL := Color("#a39a90")           # washed out
+const CARD_PAPER := Color("#f1e7d3")
+const CARD_INK := UiStyle.STICKER_INK
+const TAG_BG := UiStyle.STICKER_INK          # the tag hung on its corner
 const GREEN := Color("#b5e35a")              # CLEAN (lime)
 const FINISH_XP := 30
 const MEDAL_XP := [0, 50, 100, 200]          # none, bronze, silver, gold (the first time)
@@ -316,6 +318,7 @@ var _notes := {}
 
 func _ready() -> void:
 	layer = 6
+	add_to_group("hud_preview")
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	ensure_loaded()
 	_build_ui()
@@ -372,7 +375,7 @@ func maps_paid(key: String, total: int) -> int:
 
 
 func add_xp(amount: int, _why: String) -> void:
-	if amount <= 0:
+	if amount <= 0 or (Engine.time_scale < 0.99 and not score_tests):      # (none in slow motion: the tweak menu)
 		return
 	var before := level()
 	xp += amount
@@ -404,7 +407,11 @@ func _riding() -> bool:
 
 
 func _process(delta: float) -> void:
-	_animate(delta)
+	var hud = main.get("hud") if main and is_instance_valid(main) else null
+	var covered: bool = hud != null and hud.is_menu_open()
+	_root.visible = not covered or HudLayout.editing      # (stickers wait behind the menus)
+	if not covered:
+		_animate(delta)
 	_save_in -= delta
 	if _dirty and _save_in <= 0.0:      # (not only on quit: a closed browser tab never says so)
 		_dirty = false
@@ -675,7 +682,7 @@ func _air_score(landed: bool) -> Dictionary:
 		tier = maxi(tier, 2 if float(btn.xp) < 100.0 else 3)
 	if whip:
 		words.append(tiers[wt][1])
-		gain += WHIP_XP * deg * deg * style_xp
+		gain += WHIP_XP * pow(minf(deg, WHIP_XP_MOST), 2.0) * style_xp
 		tricks += 1
 		tier = maxi(tier, wt + 1 + (1 if tiers == TABLE_TIERS else 0))
 	if landed and _air_t >= MIN_AIR:
@@ -806,22 +813,14 @@ func _build_ui() -> void:
 	_banner.anchor_right = 0.975
 	_banner.anchor_top = 0.24
 	_banner.anchor_bottom = 0.24
-	_banner.rotation = deg_to_rad(2.0)
+	_banner.rotation = deg_to_rad(UiStyle.TILT)
 	_banner.modulate.a = 0.0
-	_root.add_child(_banner)
+	HudLayout.make("level", _root, func() -> Rect2:
+		return Rect2(_banner.position + _banner_card.position, _banner_card.size).merge(Rect2(_banner.position + _banner_tag.position, _banner_tag.size))
+		).add_child(_banner)
 	_banner_card = PanelContainer.new()
-	var bs := StyleBoxFlat.new()
-	bs.bg_color = Color("#15110e")
-	bs.set_corner_radius_all(3)
-	bs.content_margin_left = 9
-	bs.content_margin_right = 9
-	bs.content_margin_top = 2
-	bs.content_margin_bottom = 4
-	bs.shadow_color = Color(0, 0, 0, 0.45)
-	bs.shadow_size = 1
-	bs.shadow_offset = Vector2(2, 3)
-	bs.border_width_bottom = 4
-	bs.border_color = CARD
+	var bs := UiStyle.sticker(UiStyle.STICKER_INK, 14.0, 1.0)
+	bs.shadow_color = CARD
 	_banner_card.add_theme_stylebox_override("panel", bs)
 	_banner_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_banner.add_child(_banner_card)
@@ -830,46 +829,27 @@ func _build_ui() -> void:
 	_banner_card.add_child(row)
 	var words := Label.new()
 	words.text = "LEVEL\nUP"
-	words.add_theme_font_override("font", _slant_font())
-	words.add_theme_font_size_override("font_size", 14)
-	words.add_theme_constant_override("line_spacing", -7)
+	words.add_theme_font_override("font", UiStyle.slant_font())
+	words.add_theme_font_size_override("font_size", 18)
+	words.add_theme_constant_override("line_spacing", -8)
 	words.add_theme_color_override("font_color", Color("#f3ead8"))
 	words.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(words)
 	_banner_num = Label.new()
-	_banner_num.add_theme_font_override("font", _slant_font())
-	_banner_num.add_theme_font_size_override("font_size", 38)
-	_banner_num.add_theme_color_override("font_color", CARD)
+	_banner_num.add_theme_font_override("font", UiStyle.slant_font())
+	_banner_num.add_theme_font_size_override("font_size", 46)
+	_banner_num.add_theme_color_override("font_color", UiStyle.ACCENT_TEXT)
 	row.add_child(_banner_num)
 	_banner_tag = PanelContainer.new()
-	var bt := StyleBoxFlat.new()
-	bt.bg_color = TAG_BG
-	bt.set_corner_radius_all(2)
-	bt.content_margin_left = 7
-	bt.content_margin_right = 7
-	bt.content_margin_top = 1
-	bt.content_margin_bottom = 2
+	var bt := UiStyle.sticker(CARD, 9.0, 0.0, 3.0)
 	_banner_tag.add_theme_stylebox_override("panel", bt)
 	_banner_tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_banner.add_child(_banner_tag)
 	_banner_sub = Label.new()
-	_banner_sub.add_theme_font_override("font", _slant_font())
-	_banner_sub.add_theme_font_size_override("font_size", 10)
-	_banner_sub.add_theme_color_override("font_color", GREEN)
+	_banner_sub.add_theme_font_override("font", UiStyle.slant_font())
+	_banner_sub.add_theme_font_size_override("font_size", 14)
+	_banner_sub.add_theme_color_override("font_color", UiStyle.STICKER_TEXT)
 	_banner_tag.add_child(_banner_sub)
-
-
-var _slant: FontVariation
-
-
-## Barlow Condensed ExtraBold, slanted: the trick card and level sticker lettering.
-func _slant_font() -> FontVariation:
-	if _slant == null:
-		_slant = FontVariation.new()
-		_slant.base_font = load("res://assets/fonts/BarlowCondensed-ExtraBold.ttf")
-		_slant.variation_transform = Transform2D(Vector2(1, 0), Vector2(-0.2, 1), Vector2.ZERO)
-		_slant.spacing_glyph = 2
-	return _slant
 
 
 func _label(text: String, size: int, colour: Color, bold: bool) -> Label:
@@ -896,64 +876,50 @@ func _centre(c: Control, y: float) -> void:
 
 
 func _build_card() -> void:
-	var font := _slant_font()
+	var font := UiStyle.slant_font()
 	_card_box = Control.new()
 	_card_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_card_box.anchor_left = 0.975
 	_card_box.anchor_right = 0.975
 	_card_box.anchor_top = 0.4
-	_card_box.anchor_bottom = 0.36
-	_card_box.rotation = deg_to_rad(2.0)
+	_card_box.anchor_bottom = 0.4
+	_card_box.rotation = deg_to_rad(UiStyle.TILT)
 	_card_box.modulate.a = 0.0
-	_root.add_child(_card_box)
+	HudLayout.make("tricks", _root, func() -> Rect2:      # (with room for the tag, there or not)
+		return Rect2(_card_box.position + _card.position, _card.size + Vector2(0.0, 20.0))).add_child(_card_box)
 	_card_move = Control.new()             # slides the card off (the box keeps its anchors)
 	_card_move.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_card_box.add_child(_card_move)
 
 	_card = PanelContainer.new()
-	_card_style = StyleBoxFlat.new()
-	_card_style.bg_color = CARD_PAPER
-	_card_style.border_color = CARD
-	_card_style.border_width_left = 6
-	_card_style.set_corner_radius_all(2)
-	_card_style.content_margin_left = 9
-	_card_style.content_margin_right = 9
-	_card_style.content_margin_top = 2
-	_card_style.content_margin_bottom = 4
-	_card_style.shadow_color = Color(0, 0, 0, 0.45)
-	_card_style.shadow_size = 1
-	_card_style.shadow_offset = Vector2(2, 3)
+	_card_style = UiStyle.sticker(CARD, 18.0, 5.0, 5.0)
+	_card_style.content_margin_bottom = 9.0          # (the tag hangs over the bottom edge)
 	_card.add_theme_stylebox_override("panel", _card_style)
 	_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_card_move.add_child(_card)
 	_card_text = Label.new()
 	_card_text.add_theme_font_override("font", font)
-	_card_text.add_theme_font_size_override("font_size", 17)
+	_card_text.add_theme_font_size_override("font_size", 24)
 	_card_text.add_theme_color_override("font_color", CARD_INK)
-	_card_text.add_theme_constant_override("line_spacing", -5)
+	_card_text.add_theme_constant_override("line_spacing", -7)
 	_card_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_card.add_child(_card_text)
 
 	_tag = PanelContainer.new()
-	var ts := StyleBoxFlat.new()
-	ts.bg_color = TAG_BG
-	ts.set_corner_radius_all(2)
-	ts.content_margin_left = 6
-	ts.content_margin_right = 6
-	ts.content_margin_top = 1
-	ts.content_margin_bottom = 2
+	var ts := UiStyle.sticker(TAG_BG, 10.0, 0.0)
+	ts.shadow_size = 0
 	_tag.add_theme_stylebox_override("panel", ts)
 	_tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_card_move.add_child(_tag)
 	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", 6)
+	h.add_theme_constant_override("separation", 9)
 	_tag.add_child(h)
 	_tag_status = Label.new()
 	_tag_dist = Label.new()
 	_tag_xp = Label.new()
 	for l: Label in [_tag_status, _tag_dist, _tag_xp]:
 		l.add_theme_font_override("font", font)
-		l.add_theme_font_size_override("font_size", 11)
+		l.add_theme_font_size_override("font_size", 17)
 		h.add_child(l)
 	_tag_dist.add_theme_color_override("font_color", CARD_PAPER)
 	_tag_xp.add_theme_color_override("font_color", CARD_GOLD)
@@ -976,12 +942,12 @@ static func _card_lines(name: String) -> String:
 	return best
 
 
-## Lay the card out round its anchor, and hang the tag off its bottom right corner.
+## Lay the card out round its anchor, and hang the tag off its bottom left corner.
 func _card_layout() -> void:
 	_card.reset_size()
 	_card.position = Vector2(-_card.size.x, -_card.size.y / 2.0)
 	_tag.reset_size()
-	_tag.position = Vector2(_card.position.x + 12.0, _card.position.y + _card.size.y - 4.0)
+	_tag.position = Vector2(_card.position.x + 10.0, _card.position.y + _card.size.y - 6.0)
 	_tag.pivot_offset = _tag.size / 2.0
 
 
@@ -990,8 +956,10 @@ func _set_card(name: String, colour: Color) -> bool:
 	var changed := lines != _card_text.text
 	_card_text.text = lines
 	_card_name = name
-	_card_style.border_color = colour
-	_card_style.bg_color = CARD_PAPER_BAIL if colour == CARD_BAIL else CARD_PAPER
+	var dark := colour != CARD and colour != CARD_BAIL      # gold tricks, medals: a black sticker lettered in it
+	_card_style.bg_color = CARD_INK if dark else colour
+	_card_style.shadow_color = colour if dark else CARD_INK
+	_card_text.add_theme_color_override("font_color", colour if dark else (UiStyle.STICKER_TEXT if colour == CARD else CARD_INK))
 	_card_layout()
 	return changed
 
@@ -1008,10 +976,10 @@ func _card_live(sc: Dictionary) -> void:
 		_card_box.modulate.a = 1.0
 		_card_move.position = Vector2.ZERO
 		_card_box.scale = Vector2.ONE * 0.7
-		_card_box.rotation = deg_to_rad(5.0)
+		_card_box.rotation = deg_to_rad(UiStyle.TILT - 4.0)
 		_card_tween = create_tween().set_parallel()
 		_card_tween.tween_property(_card_box, "scale", Vector2.ONE, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-		_card_tween.tween_property(_card_box, "rotation", deg_to_rad(2.0), 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		_card_tween.tween_property(_card_box, "rotation", deg_to_rad(UiStyle.TILT), 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	elif sc.name != _card_name:
 		# a new word: a little punch and a tick
 		_set_card(sc.name, colour)
@@ -1042,11 +1010,11 @@ func _card_land(name: String, status: String, status_colour: Color, dist: String
 	_set_card(name, colour)
 	_card_box.modulate.a = 1.0
 	_card_move.position = Vector2.ZERO
-	_card_box.rotation = deg_to_rad(2.0)
+	_card_box.rotation = deg_to_rad(UiStyle.TILT)
 	var tw := create_tween()
 	_card_tween = tw
 	if tier < 0:
-		tw.tween_property(_card_box, "rotation", deg_to_rad(4.0), 0.18).set_trans(Tween.TRANS_QUAD)
+		tw.tween_property(_card_box, "rotation", deg_to_rad(3.0), 0.18).set_trans(Tween.TRANS_QUAD)
 	else:
 		_card_box.scale = Vector2.ONE * (1.06 + 0.02 * tier)
 		tw.tween_property(_card_box, "scale", Vector2.ONE, 0.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
@@ -1057,7 +1025,7 @@ func _card_land(name: String, status: String, status_colour: Color, dist: String
 			_tag_xp.text = "+%d XP" % roundi(v)
 			_card_layout(), 0.0, float(gain), 0.45 + 0.08 * maxi(tier, 0)).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	tw.tween_interval(1.3 + 0.15 * maxi(tier, 0))
-	tw.tween_property(_card_move, "position:x", 70.0, 0.35).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_property(_card_move, "position:x", -70.0 if HudLayout.side("tricks") == HORIZONTAL_ALIGNMENT_LEFT else 70.0, 0.35).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	tw.parallel().tween_property(_card_box, "modulate:a", 0.0, 0.35)
 
 
@@ -1069,6 +1037,40 @@ func _card_out() -> void:
 		_card_tween.kill()
 	_card_tween = create_tween()
 	_card_tween.tween_property(_card_box, "modulate:a", 0.0, 0.2)
+
+
+func _banner_layout() -> void:
+	_banner_card.reset_size()
+	_banner_card.position = Vector2(-_banner_card.size.x, -_banner_card.size.y / 2.0)
+	_banner_tag.reset_size()
+	_banner_tag.position = Vector2(_banner_card.position.x + _banner_card.size.x - _banner_tag.size.x, _banner_card.position.y + _banner_card.size.y - 4.0)
+
+
+## The HUD editor opened (closed): a trick and a level-up to place.
+func layout_preview(on: bool) -> void:
+	if _card_tween:
+		_card_tween.kill()
+	_tag.visible = on
+	_banner_t = 0.0
+	_card_box.modulate.a = 1.0 if on else 0.0
+	_banner.modulate.a = _card_box.modulate.a
+	if not on:
+		return
+	_tag_status.text = "CLEAN"
+	_tag_status.add_theme_color_override("font_color", GREEN)
+	_tag_dist.text = "12 M"
+	_tag_dist.show()
+	_tag_xp.text = "+240 XP"
+	_tag_xp.show()
+	_tag.scale = Vector2.ONE
+	_card_box.scale = Vector2.ONE
+	_card_box.rotation = deg_to_rad(UiStyle.TILT)
+	_card_move.position = Vector2.ZERO
+	_set_card("BACKFLIP TABLETOP", CARD)
+	_banner_num.text = "12"
+	_banner_sub.text = "UNLOCKED  MOTO KIT"
+	_banner.scale = Vector2.ONE
+	_banner_layout()
 
 
 func _flash_screen(a: float) -> void:
@@ -1096,10 +1098,7 @@ func _animate(delta: float) -> void:
 	_queue.clear()
 	_banner_num.text = str(top_level)
 	_banner_sub.text = ("UNLOCKED  " + ", ".join(unlocked)).to_upper() if not unlocked.is_empty() else "LEVEL UP"
-	_banner_card.reset_size()
-	_banner_card.position = Vector2(-_banner_card.size.x, -_banner_card.size.y / 2.0)
-	_banner_tag.reset_size()
-	_banner_tag.position = Vector2(_banner_card.position.x + _banner_card.size.x - _banner_tag.size.x, _banner_card.position.y + _banner_card.size.y - 4.0)
+	_banner_layout()
 	_banner.modulate.a = 1.0
 	_banner.scale = Vector2.ONE * 0.4
 	var tw := create_tween()

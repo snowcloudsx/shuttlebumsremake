@@ -242,7 +242,7 @@ func _build_invite_box() -> void:
 	_invite_box.anchor_bottom = 1.0
 	_invite_box.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_invite_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_invite_box.offset_bottom = -120          # above the speed / gauges, clear of the banners
+	_invite_box.offset_bottom = -168          # above the key hints and dials, clear of the banners
 	_invite_box.theme = UiStyle.theme()
 	_layer.add_child(_invite_box)
 	var row := HBoxContainer.new()

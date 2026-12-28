@@ -52,7 +52,9 @@ const MIN_LEN := 0.25                    # s, the shortest clip or title
 
 const TEXT := Color("#efe7da")
 const DIM := Color("#a39a8c")
-const CLAY := Color("#d4743c")
+static var ACCENT: Color:
+	get:
+		return UiStyle.ACCENT
 const SEG := Color("#3f5a6b")
 const SEG_SEL := Color("#5f86a0")
 const CAM_COLORS := [Color("#3d8bff"), Color("#2f6fd0"), Color("#5aa0ff"), Color("#2a5fb0")]
@@ -390,9 +392,9 @@ func _draw() -> void:
 	if marks.x >= 0.0:
 		var a := _x(marks.x)
 		var b := _x(marks.y if marks.y >= 0.0 else playhead)
-		draw_rect(Rect2(minf(a, b), 0, absf(b - a), size.y), Color(CLAY, 0.16))
+		draw_rect(Rect2(minf(a, b), 0, absf(b - a), size.y), Color(ACCENT, 0.16))
 		for x: float in [a, b]:
-			draw_line(Vector2(x, 0), Vector2(x, size.y), Color(CLAY, 0.9), 2.0)
+			draw_line(Vector2(x, 0), Vector2(x, size.y), Color(ACCENT, 0.9), 2.0)
 	# V1: clips
 	var y1 := _row_y(1)
 	for i in segs.size():
@@ -418,13 +420,13 @@ func _draw() -> void:
 		if int(s.tr) != 0 and i > 0:
 			var tw := maxf(_x(s.p0 + float(s.td) * 0.5) - _x(s.p0 - float(s.td) * 0.5), 10.0)
 			var tr := Rect2(x0 - tw * 0.5, y1 + V1_H - 16, tw, 14)
-			draw_rect(tr, Color(CLAY, 0.9))
+			draw_rect(tr, Color(ACCENT, 0.9))
 			var tn: String = transition_names[int(s.tr)] if int(s.tr) < transition_names.size() else ""
 			draw_string(_font, tr.position + Vector2(3, 11), tn, HORIZONTAL_ALIGNMENT_LEFT, maxf(tw - 4, 1.0), 10, Color.BLACK)
 	if _drag == "seg" and _drag_moved:
 		var to := _drop_index(_drag_p)
 		var xi := _x(segs[to].p0) if to < segs.size() else _x(total)
-		draw_line(Vector2(xi, y1 - 2), Vector2(xi, y1 + V1_H + 2), CLAY, 3.0)
+		draw_line(Vector2(xi, y1 - 2), Vector2(xi, y1 + V1_H + 2), ACCENT, 3.0)
 	# speed graph and jumps / crashes inside the clips
 	if graph.size() > 1:
 		var pts := PackedVector2Array()
@@ -501,8 +503,8 @@ func _draw() -> void:
 	# playhead
 	var px := _x(playhead)
 	if px >= GUTTER - 1.0:
-		draw_line(Vector2(px, 0), Vector2(px, size.y), CLAY, 2.0)
-		draw_colored_polygon(PackedVector2Array([Vector2(px - 6, 0), Vector2(px + 6, 0), Vector2(px, 8)]), CLAY)
+		draw_line(Vector2(px, 0), Vector2(px, size.y), ACCENT, 2.0)
+		draw_colored_polygon(PackedVector2Array([Vector2(px - 6, 0), Vector2(px + 6, 0), Vector2(px, 8)]), ACCENT)
 
 
 static func _clock(t: float) -> String:

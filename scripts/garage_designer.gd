@@ -62,7 +62,7 @@ func _size() -> Vector2i:
 
 func _build() -> void:
 	var head := HBoxContainer.new()
-	var title := _label("PAINT THE " + {"shirt": "SHIRT", "pants": "TROUSERS", "helmet": "HELMET", "beanie": "BEANIE"}[layer], 13, Color(0.95, 0.47, 0.16))
+	var title := _label("PAINT THE " + {"shirt": "SHIRT", "pants": "TROUSERS", "helmet": "HELMET", "beanie": "BEANIE"}[layer], 13, UiStyle.ACCENT_TEXT)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(title)
 	head.add_child(_btn("‹ Back", func() -> void: finished.emit()))

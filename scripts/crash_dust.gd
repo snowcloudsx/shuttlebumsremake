@@ -15,6 +15,8 @@ var _slide: CPUParticles3D
 var _t := -1.0
 var _ragdoll: Node
 var _web := OS.has_feature("web")
+var _k := 1.0                   # the Dust intensity (TireDust.intensity) the counts are set for
+var _base := {}                 # emitter -> its particle count at intensity 1
 
 
 func setup(bike: Node3D, puff: Mesh) -> void:
@@ -41,6 +43,14 @@ func _ready() -> void:
 	_slide.initial_velocity_max = 1.8
 	_slide.scale_amount_min = 1.4
 	_slide.scale_amount_max = 3.0
+	_base = {_burst: _burst.amount, _slide: _slide.amount}
+	_fit_intensity()
+
+
+func _fit_intensity() -> void:
+	_k = TireDust.intensity
+	for e: CPUParticles3D in _base:
+		e.amount = maxi(1, roundi(int(_base[e]) * _k))
 
 
 func clear() -> void:
@@ -54,6 +64,8 @@ func clear() -> void:
 func _on_crash(_reason: String) -> void:
 	if not TireDust.enabled:
 		return
+	if _k != TireDust.intensity:
+		_fit_intensity()
 	_t = 0.0
 	_ragdoll = null
 	var p := _ground_point(_bike.global_position)
@@ -170,5 +182,5 @@ func _make(count: int, one_shot: bool) -> CPUParticles3D:
 
 static func _tint(dirt: float, opacity: float) -> Color:
 	var soil := Color(0.61, 0.56, 0.40).lerp(Color(0.84, 0.67, 0.48), dirt)
-	soil.a = opacity
+	soil.a = minf(opacity * sqrt(TireDust.intensity), 1.0)
 	return soil

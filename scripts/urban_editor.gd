@@ -11,7 +11,9 @@ extends Node
 
 const SNAP := 0.25
 const TURN := 15.0
-const OUTLINE := Color("#d4743c")
+static var OUTLINE: Color:
+	get:
+		return UiStyle.ACCENT
 
 var spot: UrbanSpot
 var active := false
@@ -556,7 +558,7 @@ func _build_ui() -> void:
 	list.add_theme_constant_override("separation", 1)
 	scroll.add_child(list)
 	for group: String in UrbanSpot.GROUPS:
-		var gl := UiStyle.label(group.to_upper(), 13, UiStyle.ORANGE)
+		var gl := UiStyle.label(group.to_upper(), 13, UiStyle.ACCENT_TEXT)
 		gl.add_theme_font_override("font", UiStyle.bold_font())
 		var pad := Control.new()
 		pad.custom_minimum_size = Vector2(0, 8)
@@ -616,7 +618,7 @@ func _row_button(text: String, size_px: int) -> Button:
 	b.focus_mode = Control.FOCUS_NONE
 	UiStyle.style_button(b, size_px)
 	b.add_theme_color_override("font_color", Color(UiStyle.TEXT, 0.7))
-	b.add_theme_stylebox_override("pressed", UiStyle.pill(UiStyle.ORANGE))
+	b.add_theme_stylebox_override("pressed", UiStyle.pill(UiStyle.ACCENT))
 	return b
 
 
@@ -631,7 +633,7 @@ func _fill_props() -> void:
 	var gap := Control.new()
 	gap.custom_minimum_size = Vector2(0, 10)
 	_props.add_child(gap)
-	var title := UiStyle.label("SELECTED: %s" % String(UrbanSpot.CATALOG[d["t"]][0]).to_upper(), 13, UiStyle.ORANGE)
+	var title := UiStyle.label("SELECTED: %s" % String(UrbanSpot.CATALOG[d["t"]][0]).to_upper(), 13, UiStyle.ACCENT_TEXT)
 	title.add_theme_font_override("font", UiStyle.bold_font())
 	_props.add_child(title)
 	var spec: Dictionary = UrbanSpot.CATALOG[d["t"]][2]

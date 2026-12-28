@@ -84,6 +84,9 @@ global uniform vec2 weather_pack_origin;
 // (0.5 = none, 1.5 mm a step).
 global uniform sampler2D rut_tex : filter_linear, repeat_enable;
 global uniform vec3 rut_window;
+// RutFar: how torn up the ground is (0 .. 1), coarser, for the ruts further off; the same kind of window
+global uniform sampler2D rut_far_tex : filter_linear_mipmap_anisotropic, repeat_enable;
+global uniform vec3 rut_far_window;
 // the 2.4 m chunks round the camera whose dug ground RutMesh draws (a bit each, wrapped like the map)
 uniform int rut_rows[24];
 varying float cut;                 // 1 on those pieces: this vertex is really down in the rut
@@ -325,7 +328,19 @@ void fragment() {
 	vec2 rut_p = world_xz;
 	float rut0 = 0.0;
 	float dug = 0.0;                   // 0 .. 1: torn open to the soil
-	float rut_near = 1.0 - smoothstep(18.0, 26.0, length(world_xz - CAMERA_POSITION_WORLD.xz));
+	float rut_off = length(world_xz - CAMERA_POSITION_WORLD.xz);
+	float rut_near = 1.0 - smoothstep(18.0, 26.0, rut_off);
+	// ... and past that only how torn up it is, from the coarse map: bare dark soil, no shape to it
+	float rut_far = 0.0;
+	vec2 far_x = dFdx(world_xz) / rut_far_window.z;
+	vec2 far_y = dFdy(world_xz) / rut_far_window.z;
+	if (rut_off > 18.0 && rut_off < 76.0) {
+		vec2 rel = abs(world_xz - rut_far_window.xy - 0.5 * rut_far_window.z);
+		rut_far = textureGrad(rut_far_tex, world_xz / rut_far_window.z, far_x, far_y).r * (1.0 - rut_near)
+			* (1.0 - smoothstep(56.0, 76.0, rut_off)) * (1.0 - smoothstep(-6.0, -2.0, max(rel.x, rel.y) - 0.5 * rut_far_window.z));
+		if (ground_kind != 0)
+			dd = max(dd, smoothstep(0.1, 0.5, rut_far));
+	}
 	if (rut_near > 0.0) {
 		rut0 = rut_h(world_xz);
 #if defined(RUT_CUT) || CURRENT_RENDERER == RENDERER_COMPATIBILITY
@@ -342,6 +357,8 @@ void fragment() {
 		vec2 par = to_cam.xz / max(to_cam.y, 0.35 * length(to_cam.xz) + 0.05);
 		rut_p = world_xz + par * max(rut0, -0.08) * rut_near * (1.0 - cut);
 	}
+	if (rut_far > 0.0 && ground_kind == 0)
+		dug = max(dug, smoothstep(0.1, 0.5, rut_far));
 	vec2 wp = rut_p;
 	// metres per pixel: fade detail smaller than a few pixels
 	float mpp = max(length(fwidth(wp)), 1e-4);
@@ -643,6 +660,11 @@ void fragment() {
 		float major_a = bold * 0.85 * (1.0 - smoothstep(0.35, 0.9, fw));
 		float a = contour_alpha * max(minor_a, major_a);
 		col = mix(col, vec3(0.02, 0.02, 0.02), a);
+	}
+	if (rut_far > 0.0) {
+		// (stronger than the soil's own damp: far off, a line's a pixel or two wide)
+		float seen = sqrt(rut_far) * (1.0 - smoothstep(0.2, 0.5, weather_snow));
+		col = mix(col, vec3(dot(col, vec3(0.3, 0.55, 0.15))) * vec3(0.62, 0.52, 0.42), seen * 0.75);
 	}
 	if (rut_near > 0.0 && abs(rut0) + abs(rut_h(world_xz + vec2(0.06, 0.0))) + abs(rut_h(world_xz + vec2(0.0, 0.06))) > 0.0005) {
 		// the dug surface's slope lights the groove's walls and lips like the real dent they are;

@@ -89,7 +89,7 @@ func _ready() -> void:
 	var mi := args.find("--map")          # -- --map N: start on this ground (Terrain.Style) if nothing is saved
 	if mi >= 0 and args.size() > mi + 1:
 		Terrain.default_style = clampi(int(args[mi + 1]), 0, Terrain.STYLE_NAMES.size() - 1)
-	if args.has("--pit") or args.has("--career") and Career.asked():   # career's first line, straight in (its test start)
+	if Career.ENABLED and (args.has("--pit") or args.has("--career") and Career.asked()):   # career's first line, straight in (its test start)
 		CareerWorld.enter("pit")
 	_setup_input()
 	_mark("engine + autoloads")
@@ -192,7 +192,11 @@ func _ready() -> void:
 	hud.tutorial = tutorial      # (made in _setup_env, before the HUD: the main menu's TUTORIAL and Pause > Tutorial use it)
 	_mark("hud")
 	hud.bike = bike
-	hud.reset_requested.connect(reset_bike)
+	hud.reset_requested.connect(func() -> void:
+		if at_home():
+			_ride_home(house.restart_xf())
+		else:
+			reset_bike())
 	hud.tutorial_requested.connect(func() -> void:
 		if _loader:
 			_tutorial_after_load = true      # (the first launch's question can be answered while it loads)
@@ -294,13 +298,14 @@ func _ready() -> void:
 	_mark("net")
 	hud.look_changed.connect(net.look_changed)
 	hud.bike_swapped.connect(func() -> void:
-		if in_house():                       # (on its stand: at that bike's height)
-			bike.global_transform = house.stand_bike(bike)
-			bike.reset_physics_interpolation())
+		if in_house():                       # (where it stands: at that bike's height)
+			bike.global_transform = house.repark(bike)
+			bike.reset_physics_interpolation()
+			house.yard._write_boards())
 	community.join_requested.connect(func(rider: String) -> void:
 		if rider != "":
 			net.join(rider)
-		if hud.is_main_menu_open() or in_house():
+		if hud.is_main_menu_open() or at_home():
 			hud.leave_main_menu()
 			_start_ride(false))
 	build.exited.connect(_on_build_exited)
@@ -324,6 +329,7 @@ func _ready() -> void:
 		house.build()
 		house.net = net
 		house.used.connect(_use_in_house)
+		house.yard.off_to_trails.connect(_use_in_house.bind("ride"))
 		hud.house_requested.connect(_enter_house)
 		hud.has_house()
 		community.house_requested.connect(func(rider: String) -> void:
@@ -417,7 +423,7 @@ func _ready() -> void:
 			_start_ride(false)
 			if terrain.is_tutorial():
 				tutorial.start(Tutorial.step_index(Tutorial.pending_from) if Tutorial.pending_from != "" else -1)
-	elif (args.has("--pit") or Career.asked()) and not _auto:
+	elif Career.ENABLED and (args.has("--pit") or Career.asked()) and not _auto:
 		_start_ride(false)
 		if Career.asked():    # career mode's story on the Pit (career.gd)
 			Career.attach(self)
@@ -430,7 +436,7 @@ func _ready() -> void:
 		if bool(hud.settings.get("start_house", true)):
 			_touch_was_visible = touch.visible
 			var left := Career.to_menu()        # (you've just left the story)
-			_enter_house(House.been_here or left)       # a new map was picked: next to your bike
+			_enter_house()
 			if left:
 				for i in 4:                     # (the menu stops everything: the camera's in the house first)
 					await get_tree().process_frame
@@ -872,7 +878,7 @@ func _flick_step(delta: float, y: float, left: bool) -> bool:
 func _setup_input() -> void:
 	_add_action("throttle", [_key(KEY_W), _joy_axis(JOY_AXIS_TRIGGER_RIGHT, 1.0)])
 	_add_action("brake", [_key(KEY_S), _joy_axis(JOY_AXIS_TRIGGER_LEFT, 1.0)])
-	_add_action("brake_front", [_key(KEY_C), _joy_btn(JOY_BUTTON_X)])      # Garage > Bike > Brakes > Separate
+	_add_action("brake_front", [_key(KEY_C), _joy_btn(JOY_BUTTON_X)])      # tweak menu > Ride > Brakes: Separate
 	_add_action("steer_left", [_key(KEY_A), _joy_axis(JOY_AXIS_LEFT_X, -1.0)])
 	_add_action("steer_right", [_key(KEY_D), _joy_axis(JOY_AXIS_LEFT_X, 1.0)])
 	_add_action("lean_back", [_key(KEY_DOWN), _joy_axis(JOY_AXIS_RIGHT_Y, 1.0)])
@@ -970,6 +976,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			replay.close()
 		get_viewport().set_input_as_handled()
 		return
+	if at_home() and house.riding and not hud.is_menu_open() and house.wants_off(event):
+		_get_off_home()
+		get_viewport().set_input_as_handled()
+		return
 	if in_house():                     # on foot: none of the riding keys
 		if event.is_action_pressed("menu"):
 			_show_main_menu()
@@ -1029,7 +1039,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		_open_start_wheel(true)
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("reset") and not hud.is_menu_open():
-		if not (train and train.handle_reset()):
+		if at_home():
+			_ride_home(house.restart_xf())
+		elif not (train and train.handle_reset()):
 			reset_bike()
 
 
@@ -1082,7 +1094,7 @@ func _on_start_picked(e: Dictionary) -> void:
 		_use_rollers = false
 		_use_pad = false
 		var sx: Transform3D = e["xf"]
-		_editor_start = {"spawn": sx, "velocity": -sx.basis.z * float(e.get("speed", 0.0))}
+		_editor_start = {"spawn": sx, "velocity": -sx.basis.z * float(e.get("speed", 0.0)), "name": str(e["name"])}
 		if train and train.is_leader():
 			train.start()                       # the whole train goes from this flag
 		else:
@@ -1136,8 +1148,10 @@ func _apply_settings() -> void:
 		RiderSkin.dummy = bool(s.get("test_dummy", false))
 		RiderSkin.bunny = bunny
 		RiderSkin.rebuild_all()           # (rebuilds your rider; others keep their own look)
+	RiderSkin.cloth_lab = bool(s.get("cloth_lab", false))
 	Bike.TireDust.enabled = bool(s.get("dust", true))
 	Bike.TireDust.roost_enabled = bool(s.get("dust_roost", true))
+	Bike.TireDust.intensity = clampf(float(s.get("dust_amount", 1.0)), 0.1, 2.0)
 	if int(s.get("cam_mode", 0)) != cam.mode:
 		cam.set_mode(int(s.get("cam_mode", 0)))
 	ride_audio.volume = s["ride_volume"]
@@ -1156,6 +1170,7 @@ func _apply_settings() -> void:
 	Bike.gravity = 1.0 if _auto or Bike.real_fall else snappedf(clampf(float(s.get("gravity", 1.0)), 0.1, 3.0), 0.01)
 	bike.steer_sensitivity = s["steer_sens"]
 	bike.whip_strength = s["whip_strength"]
+	bike.whip_past = 0.0 if _auto else float(s.get("mx_whip_past", 0.0))
 	bike.pop_strength = s["pop_strength"]
 	# front / rear air controls: out of beta, on by default (new key, so old "off" saves switch on too)
 	bike.beta_whip = bool(s.get("air_controls", true)) and not _auto
@@ -1198,7 +1213,7 @@ func _apply_graphics() -> void:
 	var cull: Array[Node] = [features]
 	Graphics.apply(self, hud.settings, cam, terrain, cull, _web)
 	weather.apply(hud.settings)
-	if in_house():
+	if at_home():
 		# a roof needs shadows, whatever the setting: without them the sun shines on the floor. (The
 		# map isn't drawn from here, so there's room for it)
 		Graphics._apply_shadows(weather.sun, maxi(int(hud.settings["gfx_shadows"]), 1), _web)
@@ -1323,8 +1338,11 @@ func _physics_process(delta: float) -> void:
 			bike.in_pop = false
 			bike.in_tuck = false
 			bike.in_trick = 0
-	if bike.global_position.y < (-460.0 if _use_pad else -120.0):
-		reset_bike()
+	if bike.global_position.y < (-460.0 if _use_pad else (House.ORIGIN.y - 8.0 if at_home() else -120.0)):
+		if at_home():
+			_ride_home(house.restart_xf())
+		else:
+			reset_bike()
 
 
 func _on_pad_changed() -> void:
@@ -1345,21 +1363,21 @@ func _process(delta: float) -> void:
 		_dyn_ok = 1 if not _web and not _auto and _arg_after("--render-replay") == "" else 0
 	if _dyn_ok == 1:
 		Graphics.dyn_tick(get_viewport(), delta)
-	if in_house():
+	if at_home():
 		_house_frame()
 	if _auto and _bench_on:
 		_bench_frame()
 	if net:
 		# online in the Workshop too (user: see the people riding while you build); the hidden,
 		# frozen bike isn't sent, so others just don't see you until you ride again
-		var riding := (not hud.is_main_menu_open() or in_house()) and not replay.active
+		var riding := (not hud.is_main_menu_open() or at_home()) and not replay.active
 		net.want = riding and (not _auto or OS.get_cmdline_user_args().has("--online"))
 
 
 # ------------------------------------------------------------------ crash / reset
 
 func _on_crash(reason: String) -> void:
-	hud.show_crash(reason if train and train.in_run() else reason + Keybinds.fill("  -  {reset} to reset"))
+	hud.show_crash(reason, not (train and train.in_run()))
 	ragdoll = Ragdoll.new()
 	ragdoll.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(ragdoll)
@@ -1425,6 +1443,17 @@ func train_start_spec() -> Array:
 	return [terrain.roller_spawn_transform() if _use_rollers else terrain.spawn_transform(), Vector3.ZERO]
 
 
+## What the start train_start_spec picks is called (the panel in the HUD's corner).
+func start_label() -> String:
+	if _use_pad:
+		return "Test pad"
+	if race != null and race.active and not race.auto:
+		return "Start gate"
+	if not _editor_start.is_empty():
+		return str(_editor_start.get("name", "Start flag"))
+	return "Roller line" if _use_rollers else "Trail start"
+
+
 ## A train run puts you at its start: `hold` waits there (frozen) until your turn.
 func train_place(xf: Transform3D, velocity: Vector3, hold: bool) -> void:
 	bike.freeze = false
@@ -1445,6 +1474,7 @@ func _place_bike(xf: Transform3D, velocity: Vector3) -> void:
 		race.on_reset()
 	ride_audio.reset()
 	replay.clear()
+	hud.start_name = start_label()
 	hud.reset_run()
 	hud.show_crash("")
 	cam.snap()
@@ -1457,12 +1487,18 @@ var map_picker: HouseMapPicker  # the house's map board (made the first time it'
 var desktop: HouseDesktop      # the bedroom computer (likewise)
 
 
+## Home, on foot (none of the riding keys, no ride HUD).
 func in_house() -> bool:
+	return house != null and house.active and not house.riding
+
+
+## Home at all: on foot, or riding round the yard (home_yard.gd).
+func at_home() -> bool:
 	return house != null and house.active
 
 
-## Walk around the house (house.gd): the bike stands in the workshop, frozen, until you ride.
-func _enter_house(by_bike := false) -> void:
+## Walk around the house (house.gd): the bike stands on the drive, frozen, until you ride.
+func _enter_house() -> void:
 	if house == null or build.active or replay.active:
 		return
 	if Career.running():               # (the house isn't in the story's world)
@@ -1476,16 +1512,19 @@ func _enter_house(by_bike := false) -> void:
 	race.leave()
 	_sync_race_menu()
 	_editor_start.clear()
-	_place_bike(house.bike_xf(), Vector3.ZERO)
+	var drive := Transform3D(Basis(Vector3.UP, PI + 0.22), House.DRIVE)
+	_place_bike(house.global_transform * drive, Vector3.ZERO)          # (out of the yard too, if you were riding in it)
 	bike.freeze = true
-	bike.global_transform = house.stand_bike(bike)
+	bike.global_transform = house.park(bike, drive)
 	bike.reset_physics_interpolation()
+	house.map_name = map_name
+	house.yard.set_map(map_name)
 	House.been_here = true
 	hud.on_foot = true
 	hud._set_ride_hud(false)
 	house.walker.touch = touch.visible
 	house.tv.refresh(map_name)          # your saved clips on this map, on the TV
-	house.enter(by_bike)
+	house.enter()
 	net.place = {"key": House.KEY, "name": "The house", "id": 0}
 	net.walker = house.walker
 	net.refresh_map()
@@ -1494,10 +1533,60 @@ func _enter_house(by_bike := false) -> void:
 	_apply_graphics()
 
 
+## On the bike and round the yard: from where it stands, or from `at` (R, over there).
+func _ride_home(at := Transform3D()) -> void:
+	if not at_home():
+		return
+	var from := get_viewport().get_camera_3d()
+	var eye := from.global_position if from and not house.riding else Vector3.INF
+	var xf := at if at != Transform3D() else house.mount_xf()
+	race.leave()
+	house.get_on()
+	_use_pad = false
+	_editor_start = {"spawn": xf, "velocity": Vector3.ZERO, "name": "Home"}
+	_staying_home = true
+	hud.home_ride = true
+	_place_bike(xf, Vector3.ZERO)
+	_staying_home = false
+	bike.freeze = false
+	bike.rider.visible = true
+	hud.on_foot = false
+	hud._set_ride_hud(true)
+	cam.walls = true
+	cam.make_current()
+	if eye != Vector3.INF:                 # (the picture glides from your eyes to the riding camera)
+		cam.global_position = eye
+		cam.reset_physics_interpolation()
+	net.walker = null
+	weather.afoot = false
+
+
+var _staying_home := false
+
+
+## Off the bike again, wherever in the yard it stands.
+func _get_off_home() -> void:
+	bike.linear_velocity = Vector3.ZERO
+	bike.angular_velocity = Vector3.ZERO
+	bike.freeze = true
+	bike.global_transform = house.get_off()
+	bike.reset_physics_interpolation()
+	ride_audio.reset()
+	hud.on_foot = true
+	hud.home_ride = false
+	hud._set_ride_hud(false)
+	net.walker = house.walker
+	weather.afoot = true
+
+
 func _leave_house() -> void:
-	if not in_house():
+	if not at_home() or _staying_home:
 		return
 	house.leave()
+	if str(_editor_start.get("name", "")) == "Home":
+		_editor_start.clear()              # (R out there isn't back here)
+	hud.home_ride = false
+	cam.walls = false
 	bike.freeze = false
 	bike.rider.visible = true
 	hud.on_foot = false
@@ -1514,7 +1603,8 @@ func _leave_house() -> void:
 
 
 func _house_frame() -> void:
-	bike.rider.visible = bike.is_previewing()        # (the Garage shows the rider; your bike's stand doesn't)
+	if not house.riding:
+		bike.rider.visible = bike.is_previewing()        # (the Garage shows the rider; your parked bike doesn't)
 	var eye := get_viewport().get_camera_3d()
 	var inside := eye != null and house.roofed(eye.global_position)
 	weather.covered = inside
@@ -1522,6 +1612,9 @@ func _house_frame() -> void:
 	if _auto:
 		return
 	house.walker.touch = touch.visible
+	if house.riding:
+		house.ride_ui(hud.visible and not hud.is_menu_open() and not community.visible and not get_tree().paused)
+		return
 	var on := hud.visible and not hud.is_menu_open() and not community.visible and not train_menu.visible \
 		and not (map_picker != null and map_picker.visible) and not (desktop != null and desktop.visible) \
 		and not net_hud.typing and not get_tree().paused
@@ -1530,7 +1623,20 @@ func _house_frame() -> void:
 
 
 func _use_in_house(what: String) -> void:
+	if what.begins_with("bike:"):          # one out of the rack: onto it, and off
+		GarageLook.swap_bike(bike, int(what.trim_prefix("bike:")))
+		house.sort_rack(bike.model)
+		hud.look_changed.emit()
+		hud.bike_swapped.emit()
+		hud._build_hints()
+		AccountSync.poke()
+		_ride_home(house.rack_start())
+		return
 	match what:
+		"home":
+			_ride_home()
+		"off":
+			_get_off_home()
 		"ride":
 			WeatherFx.wash()
 			_start_ride(false)
@@ -1578,6 +1684,8 @@ func _desktop_app(what: String) -> void:
 			_use_in_house("closet")
 			if hud._garage:
 				hud._garage._show_tab(Garage.OUTFITS)
+		"tweaks":
+			hud.open_tweaks()
 		"garage":
 			house.place_walker(House.BIKE_AT + Vector3(-1.3, 0, 0))
 			_use_in_house("garage")
@@ -1706,7 +1814,7 @@ func _leave_editor() -> void:
 func _start_editor_test(spawn: Transform3D, speed: float) -> void:
 	race.leave()
 	_leave_editor()
-	_editor_start = {"spawn": spawn, "velocity": -spawn.basis.z * speed}
+	_editor_start = {"spawn": spawn, "velocity": -spawn.basis.z * speed, "name": "Workshop start"}
 	build.tracer.show_live(build.trace_on)
 	reset_bike()
 
@@ -1764,7 +1872,7 @@ func _start_park(station: int) -> void:
 		park.station_requested.connect(_start_park)
 	var start := park.spawn(station)
 	race.leave()
-	_editor_start = {"spawn": start["xf"], "velocity": start["vel"]}
+	_editor_start = {"spawn": start["xf"], "velocity": start["vel"], "name": "Physics park"}
 	reset_bike()
 
 
@@ -1820,7 +1928,7 @@ func _start_custom_map(folder: String) -> void:
 
 func _urban_ride(xf: Transform3D) -> void:
 	bike.freeze = false
-	_editor_start = {"spawn": xf, "velocity": Vector3.ZERO}
+	_editor_start = {"spawn": xf, "velocity": Vector3.ZERO, "name": "Map start"}
 	reset_bike()
 	cam.snap()
 
@@ -1925,7 +2033,7 @@ func _scenarios() -> Array:
 			return {"throttle": pedal.call(t, 3.7), "pop": t > 3.7 and t < 4.0, "pitch": 1.0 if t > 4.0 else 0.0}},
 		{"name": "brake", "dur": 7.0, "crash": false, "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 4.0), "brake": 1.0 if t > 4.0 else 0.0}},
-		# Garage > Bike > Brakes: all rear / all front bias, then separate rear, front and both
+		# tweak menu > Ride > Brakes: all rear / all front bias, then separate rear, front and both
 		{"name": "brake_bias_rear", "set": {"brake_bias": 0.0}, "dur": 9.0, "crash": false, "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 4.0), "brake": 1.0 if t > 4.0 else 0.0}},
 		{"name": "brake_bias_front", "set": {"brake_bias": 1.0}, "dur": 9.0, "crash": null, "f": func(t: float) -> Dictionary:

@@ -10,7 +10,7 @@ extends Node3D
 ## What it looks like is in house_build.gd (built in code with house_kit.gd); what you bump into is
 ## a separate set of plain boxes. Main owns what the things do: it listens to `used`.
 
-signal used(what: String)          # ride / maps / garage / closet / computer
+signal used(what: String)          # home (ride round here) / ride (the map) / maps / garage / closet / computer
 
 ## The photographed sky over the house (Poly Haven "Alps Field", CC0): 2k on desktop, 1k on the web.
 ## Sun at (u, v) in the panorama and its sky's average luminance, measured once from the file.
@@ -27,13 +27,21 @@ const REACH := 1.5
 const SMALL := 32                          # collision layer for thin things the camera ignores
 const BIKE_AT := Vector3(4.4, 0, 1.6)
 const BIKE_LIFT := 0.24                    # in the work stand: the wheels hang clear of the floor
+const DRIVE := Vector3(5.35, HouseBuild.LAWN, 11.4)       # where the bike waits when you come home: outside, ready to go
+const RACK := 4                             # places in the workshop's rack: the bikes you're not on
 const MIRROR_LAYER := 1 << 18              # only the closet mirror sees this layer
 
 static var been_here := false              # this run (survives a map change)
 
 var net: Net
 var walker: Walker
-var active := false
+var active := false                         # you're home: on foot, or ...
+var riding := false                        # ... on the bike, round the yard (home_yard.gd)
+var yard: HomeYard
+var map_name := ""                         # the map the road leads to
+var cows: Array[Dictionary] = []           # {n, ap, run, dir, turn, [walk]}
+var parked := Transform3D()                # the bike's place: on the ground, facing -Z of it (house space)
+var in_stand := false                      # ... or up in the work stand
 var radio := false                         # the record player: Main fades the music in
 var volume := 0.7                          # Main: the ride sounds' volume setting
 var seats: Array[Dictionary] = []          # {xf, h, recline, foot, reach, label, [use]}
@@ -68,7 +76,16 @@ var _tv_t := 0.0
 var _prompt: Button
 var _prompt_text: Label
 var _prompt_chip: Label
-var _hint: Label
+var _prompt2: Button
+var _prompt2_text: Label
+var _prompt2_chip: Label
+var _title: VBoxContainer
+var _title_sub: Label
+var _hint: HBoxContainer
+var _slow_t := 0.0                         # how long you've been (nearly) standing still on the bike
+var _bike_thing := {}
+var _bike_solid: StaticBody3D
+var _kick: MeshInstance3D                  # the parked bike's kickstand
 var _ui: CanvasLayer
 var _steps: Array[AudioStreamWAV] = []
 var _step_player: AudioStreamPlayer
@@ -94,6 +111,26 @@ func build() -> void:
 	walker.stepped.connect(_on_step)
 	_build_mirror()
 	_cows()
+	yard = HomeYard.new()
+	yard.name = "HomeYard"
+	add_child(yard)
+	yard.build(self, mats)
+	walker.flipped.connect(yard.tick_off.bind("flip"))
+	_fill_rack()
+	_bike_thing = {"at": Vector3.ZERO, "label": "Ride", "use": "home", "label2": "Go to %s", "use2": "ride", "near": 1.3, "reach": 2.8}
+	things.append(_bike_thing)
+	things.append({"at": yard.arch.origin + Vector3(0, 1.0, 0), "label": "Go to the trails", "use": "ride", "near": 2.0})
+	_bike_solid = StaticBody3D.new()           # (what you bump into: it goes where the bike's left)
+	_bike_solid.collision_layer = 1
+	_bike_solid.collision_mask = 0
+	for e: Array in [[Vector3(0, 0.62, 0), Vector3(0.34, 1.24, 1.9)], [Vector3(0, 0.95, -0.45), Vector3(0.76, 0.5, 0.26)]]:
+		var cs := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = e[1]
+		cs.shape = box
+		cs.position = e[0]
+		_bike_solid.add_child(cs)
+	add_child(_bike_solid)
 	props = HouseProps.new(self)
 	props.build()
 	tv = HouseTV.new()
@@ -122,9 +159,9 @@ func _cows() -> void:
 	rng.seed = 77
 	var brown: StandardMaterial3D
 	var lawn := HouseBuild.LAWN
-	for e: Array in [[18.0, 30.0, 30.0], [24.0, 34.0, 200.0], [-26.0, 28.0, 80.0], [30.0, 12.0, -40.0],
-			[-30.0, -18.0, 120.0], [-22.0, -24.0, 15.0], [12.0, -28.0, 250.0], [40.0, 40.0, 140.0],
-			[-36.0, 8.0, 0.0, 9.0], [26.0, -14.0, 0.0, 7.0]]:
+	for e: Array in [[-19.0, 13.0, 60.0], [-24.0, 17.0, 200.0], [-31.0, 24.0, 80.0], [28.0, 46.0, -40.0],
+			[-30.0, -18.0, 120.0], [-22.0, -24.0, 15.0], [12.0, -28.0, 250.0], [34.0, 44.0, 140.0],
+			[-38.0, 6.0, 0.0, 9.0], [28.0, -20.0, 0.0, 7.0]]:
 		var cow: Node3D = scene.instantiate()
 		cow.scale = Vector3.ONE * COW_SCALE * rng.randf_range(0.92, 1.06)
 		cow.position = Vector3(e[0], lawn + HouseBuild.ground(e[0], e[1]), e[1])
@@ -149,10 +186,31 @@ func _cows() -> void:
 			ap.speed_scale = rng.randf_range(0.8, 1.1)
 		ap.active = false
 		_cow_anims.append(ap)
+		cows.append({"n": cow, "ap": ap, "run": 0.0, "dir": Vector3.FORWARD, "turn": 1.0 if rng.randf() < 0.5 else -1.0, "calm": anim, "pace": ap.speed_scale})
 		if walk:
 			var r: float = e[3]
 			_cow_walk.append({"n": cow, "o": Vector3(e[0], lawn, e[1]), "r": r, "a": rng.randf() * TAU,
 				"w": 0.45 / r * (1.0 if rng.randf() < 0.5 else -1.0)})
+			cows[-1]["walk"] = _cow_walk[-1]
+
+
+## A startled cow: running, and after that back to what it was doing, wherever it got to.
+func cow_play(c: Dictionary, anim: String) -> void:
+	var ap: AnimationPlayer = c["ap"]
+	if not ap.has_animation(anim):
+		return
+	ap.get_animation(anim).loop_mode = Animation.LOOP_LINEAR
+	ap.play(anim, 0.2)
+	ap.speed_scale = 1.15 if anim.ends_with("Run") else float(c["pace"])
+
+
+func cow_rest(c: Dictionary) -> void:
+	c["run"] = 0.0
+	cow_play(c, c["calm"])
+	if c.has("walk"):                            # its loop goes on from here
+		var w: Dictionary = c["walk"]
+		var a: float = w["a"]
+		w["o"] = (c["n"] as Node3D).position - Vector3(cos(a), 0, sin(a)) * float(w["r"])
 
 
 # ---------------------------------------------------------------- things you can switch
@@ -255,24 +313,273 @@ func _on_step(hard: bool) -> void:
 
 # ---------------------------------------------------------------- being there
 
-## by_bike: next to your bike in the workshop (after picking a map); else inside the front door.
-func enter(by_bike: bool) -> void:
+## You come out by your bike on the drive, the yard in front of you (Main parked it: park()).
+func enter() -> void:
 	active = true
+	riding = false
 	show()
-	walker.process_mode = Node.PROCESS_MODE_INHERIT
+	_on_foot(true)
 	_fire_player.play()
-	var xf := HouseBuild.at(BIKE_AT.x - 1.35, BIKE_AT.z - 0.5, -75) if by_bike \
-		else HouseBuild.at(-0.3 + randf_range(-0.3, 0.3), 3.7, 28)
+	var xf := HouseBuild.at(3.75, 9.5, 187, HouseBuild.LAWN)
 	walker.place(Transform3D(xf.basis, to_global(xf.origin)))
 	walker.cam.make_current()
 	_hint_t = 14.0
+	_title_sub.text = ("Hop on and ride around, or take the road to %s" % map_name) if map_name != "" else "Hop on and ride around"
 	_plant_trees()
 	_skin_floor(true)
 
 
+func _on_foot(on: bool) -> void:
+	walker.process_mode = Node.PROCESS_MODE_INHERIT if on else Node.PROCESS_MODE_DISABLED
+	walker.visible = on
+	walker.skin.visible = on
+	for cs: CollisionShape3D in _bike_solid.get_children():
+		cs.disabled = not on
+	if _kick:
+		_kick.visible = on and not in_stand
+
+
+# ---------------------------------------------------------------- the rack: your other bikes
+
+var _rack: Array[Dictionary] = []          # {model, n (its copy), thing, paint}
+var _rack_on := -1                         # the bike you were on when it was last put in order
+var _rack_look := 0
+var _rack_t := 0.0
+
+## A place in the rack, on the floor (house space): front wheel to the wall, at a slant.
+static func rack_xf(i: int) -> Transform3D:
+	return Transform3D(Basis(Vector3.UP, -PI * 0.5 + 0.42), Vector3(6.0, 0.0, 4.2 - i * 0.92))
+
+
+## Copies of the bikes you're not on, in your paint. Walk up to one and ride it; yours takes its place.
+func _fill_rack() -> void:
+	if OS.has_feature("web"):
+		return                               # (five bikes at once is a lot for a browser)
+	var on := BikeCatalog.index_for_look(GarageLook.get_look())
+	_rack_on = on
+	for i in BikeCatalog.count():
+		if i == on or _rack.size() >= RACK:
+			continue
+		var at := rack_xf(_rack.size())
+		var thing := {"at": at * Vector3(0, 0.9, 0.35), "label": "", "use": "", "near": 1.4, "reach": 1.7}
+		things.append(thing)
+		var body := StaticBody3D.new()
+		body.collision_layer = 1
+		body.collision_mask = 0
+		var cs := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(0.36, 1.2, 1.9)
+		cs.shape = box
+		cs.position = Vector3(0, 0.6, 0)
+		body.add_child(cs)
+		body.transform = at
+		add_child(body)
+		_rack.append({"model": -1, "n": null, "thing": thing, "paint": {}})
+		_rack_put(_rack.size() - 1, i)
+	_paint_rack()
+
+
+func _rack_put(slot: int, model: int) -> void:
+	var e := _rack[slot]
+	if e["n"]:
+		(e["n"] as Node3D).queue_free()
+	var m: Dictionary = Bike.MODELS[model]
+	var n := Bike.visual_copy(model)
+	n.transform = rack_xf(slot) * Transform3D(Basis(), Vector3(0, float(m["r"]) + 0.024, 0))
+	n.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	for mi: MeshInstance3D in n.find_children("*", "MeshInstance3D", true, false):
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visibility_range_end = 15.0
+	add_child(n)
+	e["n"] = n
+	e["model"] = model
+	e["paint"] = {}
+	var thing: Dictionary = e["thing"]
+	thing["label"] = "Ride the %s" % BikeCatalog.at(model)["name"]
+	thing["use"] = "bike:%d" % model
+
+
+func _paint_rack() -> void:
+	var look := GarageLook.get_look()
+	_rack_look = _paint_key(look)
+	for e in _rack:
+		Bike.paint_tree(e["n"], look, e["paint"])
+
+
+func _paint_key(look: Dictionary) -> int:
+	var v := []
+	for key: String in GarageLook.BIKE_KEYS:
+		if key != "bike" and key != "bike_model":
+			v.append(look.get(key))
+	return hash(v)
+
+
+## You're on another bike (from the rack, the Garage, Settings): the one you had goes where it was.
+func sort_rack(now: int) -> void:
+	if _rack.is_empty():
+		return
+	if now != _rack_on:
+		for i in _rack.size():
+			if int(_rack[i]["model"]) == now:
+				_rack_put(i, _rack_on)
+				_rack_look = 0
+				break
+		_rack_on = now
+	if _rack_look != _paint_key(GarageLook.get_look()):
+		_paint_rack()
+
+
+## Where you set off on a bike out of the rack (world).
+func rack_start() -> Transform3D:
+	return global_transform * Transform3D(Basis(Vector3.UP, PI), Vector3(3.85, 0.0, 2.6))
+
+
+# ---------------------------------------------------------------- your bike, here
+
+## Stood on its kickstand at `at` (on the ground, house space, facing its -Z). Returns where that puts the
+## bike in the world.
+func park(b: Bike, at: Transform3D) -> Transform3D:
+	bike = b
+	yard.bike = b
+	if _stand == null:
+		stand_bike(b)                        # (the work stand's there, empty)
+	in_stand = false
+	parked = at
+	var up := b.wheel_r + float(b.rig["down"])
+	var lean := Basis(Vector3.BACK, deg_to_rad(7.0))       # over to the left, onto the stand
+	var xf := at * Transform3D(lean, lean * Vector3(0, up, 0))
+	var k := HouseKit.new()
+	var bb: Vector3 = b.rig["bb"]
+	var top := xf * (bb + Vector3(-0.05, -0.02, 0.12))
+	var foot := at * Vector3(-0.27, 0.0, bb.z + 0.2)
+	k.cyl("metal", top, foot, 0.011, 0.011, Color("#1c1d20"), 8)
+	k.box("metal", foot + Vector3(0, 0.008, 0), Vector3(0.05, 0.016, 0.07), Color("#1c1d20"), at.basis)
+	if _kick == null:
+		_kick = MeshInstance3D.new()
+		add_child(_kick)
+	_kick.mesh = k.mesh(mats)
+	_kick.visible = true
+	_bike_placed(at)
+	return global_transform * xf
+
+
+func _bike_placed(at: Transform3D) -> void:
+	_bike_thing["at"] = at * Vector3(0, 0.85, 0)
+	_bike_solid.transform = at
+
+
+## The same spot, another bike (the Garage, Settings > Bike).
+func repark(b: Bike) -> Transform3D:
+	return stand_bike(b) if in_stand else park(b, parked)
+
+
+## Where you ride off from (world, on the ground): out of the stand, or just as it's parked.
+func mount_xf() -> Transform3D:
+	var at := parked
+	if in_stand:
+		at = Transform3D(Basis(Vector3.UP, PI), BIKE_AT + Vector3(-0.55, 0, 0.9))
+	return global_transform * at
+
+
+func get_on() -> void:
+	riding = true
+	_slow_t = 0.0
+	target = {}
+	walker.control = false
+	if walker.sitting():
+		walker.seat = {}
+		walker.sit_k = 0.0
+	_on_foot(false)
+	_free_mouse()
+	yard.fresh()
+
+
+## Slow enough to step off?
+func can_get_off() -> bool:
+	return riding and bike != null and not bike.is_crashed and bike.since_ground < 0.1 and bike.speed < 1.8
+
+
+## Off the bike, right here: it stands where you stopped, and you beside it. Returns where the bike goes (world).
+func get_off() -> Transform3D:
+	riding = false
+	yard.fresh()
+	var space := get_world_3d().direct_space_state
+	var f := -bike.global_basis.z
+	f = Vector3(f.x, 0, f.z).normalized()
+	var down := func(p: Vector3) -> Vector3:
+		var q := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 0.8, p + Vector3.DOWN * 2.5, 1)
+		var hit := space.intersect_ray(q)
+		return hit["position"] if not hit.is_empty() else p + Vector3.DOWN * (bike.wheel_r + float(bike.rig["down"]))
+	var a: Vector3 = down.call(bike.global_position + f * 0.6)
+	var b: Vector3 = down.call(bike.global_position - f * 0.6)
+	if (a - b).length() < 0.4:
+		a = b + f
+	var at := global_transform.affine_inverse() * Transform3D(Basis.looking_at((a - b).normalized()), (a + b) * 0.5)
+	var to := park(bike, at)
+	_on_foot(true)
+	# onto free ground: the left, the right, behind, in front
+	var shape := CapsuleShape3D.new()
+	shape.radius = Walker.RADIUS + 0.02
+	shape.height = Walker.HEIGHT
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = shape
+	q.collision_mask = walker.collision_mask
+	var spot := to_global(at * Vector3(-0.85, 0.05, 0.1))
+	for e: Vector3 in [Vector3(-0.85, 0, 0.1), Vector3(0.85, 0, 0.1), Vector3(-1.1, 0, 0.7), Vector3(1.1, 0, 0.7), Vector3(0, 0, 1.6), Vector3(0, 0, -1.6),
+			Vector3(-1.6, 0, 0), Vector3(1.6, 0, 0)]:
+		var p: Vector3 = down.call(to_global(at * e))
+		q.transform = Transform3D(Basis(), p + Vector3(0, Walker.HEIGHT * 0.5 + 0.05, 0))
+		if space.intersect_shape(q, 1).is_empty():
+			spot = p + Vector3(0, 0.02, 0)
+			break
+	walker.place(Transform3D(Basis.looking_at(f), spot))
+	walker.cam.make_current()
+	_skin_floor(true)
+	return to
+
+
+## Where R puts you while you ride here (world): the nearest place to start from.
+func restart_xf() -> Transform3D:
+	var p := to_local(bike.global_position)
+	var best := Transform3D(Basis(Vector3.UP, PI), DRIVE)
+	for e: Transform3D in [yard.track_xf("loop", 11.6), yard.track_xf("pump", 0.4), yard.track_xf("loop", 131.0),
+			Transform3D(Basis(Vector3.UP, -PI * 0.5), Vector3(HomeYard.BARN.position.x + 1.5, HouseBuild.LAWN + 0.03, HomeYard.BARN.get_center().y))]:
+		if e.origin.distance_to(p) < best.origin.distance_to(p):
+			best = e
+	return global_transform * best
+
+
+## Every frame from Main while you ride here: `on`: nothing's open over it.
+func ride_ui(on: bool) -> void:
+	_ui.visible = on
+
+
+## E / X while riding: off the bike, if it's standing still.
+func wants_off(event: InputEvent) -> bool:
+	if event.is_echo() or _slow_t < 0.2 or not can_get_off():
+		return false
+	var key := (event as InputEventKey).physical_keycode if event is InputEventKey and event.pressed else KEY_NONE
+	var btn: int = (event as InputEventJoypadButton).button_index if event is InputEventJoypadButton and event.pressed else -1
+	return key == KEY_E or btn == JOY_BUTTON_X
+
+
+func _physics_process(dt: float) -> void:
+	if not active or yard == null:
+		return
+	yard.ball_step(dt)
+	if riding:
+		yard.ride_step(dt)
+	else:
+		yard.walk_step(dt)
+
+
 func leave() -> void:
 	active = false
+	riding = false
 	hide()
+	walker.show()
+	yard.fresh()
+	yard._ui.hide()
 	walker.control = false
 	walker.process_mode = Node.PROCESS_MODE_DISABLED
 	walker.seat = {}
@@ -284,15 +591,12 @@ func leave() -> void:
 	_mirror_frame()
 
 
-## Where the bike stands (wheels on the floor), for Main to put it.
-func bike_xf() -> Transform3D:
-	return Transform3D(Basis(Vector3.UP, PI), to_global(BIKE_AT))
-
-
 ## Under a roof at p (world)? Rain and snow stay out.
 func roofed(p: Vector3) -> bool:
 	var l := to_local(p)
-	return absf(l.x) < 7.3 and l.z > -5.3 and l.z < (7.8 if l.x < 1.6 else 5.3)
+	if HomeYard.BARN.has_point(Vector2(l.x, l.z)):
+		return l.y < 8.0
+	return absf(l.x) < 7.3 and l.z > -5.3 and l.z < (7.8 if l.x < 1.6 else 5.3) and l.y < 8.0
 
 
 func _process(dt: float) -> void:
@@ -307,7 +611,12 @@ func _process(dt: float) -> void:
 		return
 	_time += dt
 	props.update(dt)
+	for cow in cows:
+		if cow.has("walk"):
+			(cow["walk"] as Dictionary)["off"] = float(cow["run"]) > 0.0
 	for c: Dictionary in _cow_walk:              # the two that wander: slowly round a loop
+		if bool(c.get("off", false)):
+			continue
 		c["a"] = float(c["a"]) + dt * float(c["w"])
 		var o: Vector3 = c["o"]
 		var r: float = c["r"]
@@ -317,8 +626,18 @@ func _process(dt: float) -> void:
 		cp.y = HouseBuild.LAWN + HouseBuild.ground(cp.x, cp.z)
 		n.position = cp
 		n.rotation.y = -a + (PI if float(c["w"]) > 0.0 else 0.0)
-	if walker.global_position.y < ORIGIN.y - 6.0:          # (shouldn't happen; never leave you falling)
-		enter(false)
+	if not riding and walker.global_position.y < ORIGIN.y - 6.0:          # (shouldn't happen; never leave you falling)
+		enter()
+	walker.pace = 1.0 if roofed(walker.global_position) else 1.35
+	yard.frame(dt, riding, _ui.visible)
+	if not active:
+		return                               # (out through the arch: the map's loading in)
+	_slow_t = _slow_t + dt if can_get_off() and not Input.is_action_pressed("throttle") else 0.0       # (not as you set off)
+	_rack_t -= dt
+	if _rack_t <= 0.0 and bike:
+		_rack_t = 0.5
+		if _stage == "":
+			sort_rack(bike.model)
 	for i in fires.size():
 		var f: Dictionary = fires[i]
 		var flick := 0.85 + 0.10 * sin(_time * 9.0 + i) + 0.08 * sin(_time * 23.0 + i * 2.0) + 0.05 * sin(_time * 41.0)
@@ -366,7 +685,7 @@ func _find_target() -> void:
 			var at: Vector3 = (e["xf"] as Transform3D) * (e.get("aim", Vector3.ZERO) as Vector3) + Vector3(0, float(e["h"]) + 0.25, 0) if seat else e["at"]
 			var to := Vector3(at.x - me.x, 0, at.z - me.z)
 			var d := to.length()
-			if d > (REACH if seat else REACH + 0.35):
+			if d > (REACH if seat else float(e.get("reach", REACH + 0.35))):
 				continue
 			var face := to.normalized().dot(look) if d > 0.25 else 1.0
 			if face < 0.35:
@@ -399,8 +718,18 @@ func _taken(s: Dictionary) -> bool:
 	return false
 
 
+## F / Y: the other thing it's for (the bike: straight to the map).
+func interact_other() -> void:
+	if not riding and not walker.sitting() and target.has("use2"):
+		used.emit(str(target["use2"]))
+
+
 ## E / X: sit, get up, or use what's in front of you.
 func interact() -> void:
+	if riding:
+		if can_get_off():
+			used.emit("off")
+		return
 	if walker.sitting():
 		if walker.seated() and walker.seat.has("use"):
 			used.emit(str(walker.seat["use"]))
@@ -451,7 +780,9 @@ func handle(event: InputEvent) -> bool:
 		return false
 	var key := (event as InputEventKey).physical_keycode if event is InputEventKey and event.pressed else KEY_NONE
 	var btn: int = (event as InputEventJoypadButton).button_index if event is InputEventJoypadButton and event.pressed else -1
-	if key == KEY_E or key == KEY_F or btn == JOY_BUTTON_X:
+	if (key == KEY_F or btn == JOY_BUTTON_Y) and target.has("use2") and not walker.sitting():
+		interact_other()
+	elif key == KEY_E or key == KEY_F or btn == JOY_BUTTON_X:
 		interact()
 	elif event.is_action_pressed("camera_cycle"):
 		walker.first_person = not walker.first_person
@@ -514,35 +845,59 @@ func _build_ui() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_ui.add_child(root)
-	_prompt = Button.new()
-	_prompt.focus_mode = Control.FOCUS_NONE
-	for st in ["normal", "hover", "pressed", "focus", "disabled"]:
-		_prompt.add_theme_stylebox_override(st, StyleBoxEmpty.new())
-	_prompt.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_prompt.offset_left = -240
-	_prompt.offset_right = 240
-	_prompt.offset_top = -190
-	_prompt.offset_bottom = -140
-	_prompt.pressed.connect(interact)
-	root.add_child(_prompt)
-	var row := HBoxContainer.new()
-	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 10)
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_prompt.add_child(row)
-	var chip := UiStyle.chip("E")
-	chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_child(chip)
-	_prompt_chip = chip.find_children("*", "Label", true, false)[0]
-	_prompt_text = UiStyle.shadow(UiStyle.label("", 20))
-	row.add_child(_prompt_text)
-	_hint = UiStyle.shadow(UiStyle.label("", 15))
-	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_hint.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	_hint.offset_top = -72
-	_hint.offset_bottom = -24
+	var col := VBoxContainer.new()
+	col.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	col.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	col.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	col.offset_bottom = -118
+	col.add_theme_constant_override("separation", 7)
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(col)
+	var made := []
+	for i in 2:                            # E: use it; F: the other thing it's for
+		var b := Button.new()
+		b.focus_mode = Control.FOCUS_NONE
+		b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		for st in ["normal", "hover", "pressed", "focus", "disabled"]:
+			b.add_theme_stylebox_override(st, UiStyle.glass(16.0, 7.0))
+		b.pressed.connect(interact if i == 0 else interact_other)
+		col.add_child(b)
+		var row := HBoxContainer.new()
+		row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.add_theme_constant_override("separation", 10)
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b.add_child(row)
+		var chip := UiStyle.chip("E" if i == 0 else "F")
+		chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(chip)
+		var text := UiStyle.slanted("", 23 if i == 0 else 18, UiStyle.CREAM)
+		text.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(text)
+		row.minimum_size_changed.connect(func() -> void: b.custom_minimum_size = row.get_combined_minimum_size() + Vector2(34, 12))
+		made.append([b, text, chip.find_children("*", "Label", true, false)[0]])
+	_prompt = made[0][0]
+	_prompt_text = made[0][1]
+	_prompt_chip = made[0][2]
+	_prompt2 = made[1][0]
+	_prompt2_text = made[1][1]
+	_prompt2_chip = made[1][2]
+	# where you are, and the keys along the bottom, for the first seconds
+	_title = VBoxContainer.new()
+	_title.position = Vector2(34, 26)
+	_title.add_theme_constant_override("separation", -4)
+	_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_title)
+	_title.add_child(UiStyle.slanted("HOME", 50, UiStyle.CREAM, 3))
+	_title_sub = UiStyle.shadow(UiStyle.caption("", 15, UiStyle.TEXT))
+	_title.add_child(_title_sub)
+	_hint = HBoxContainer.new()
+	_hint.alignment = BoxContainer.ALIGNMENT_CENTER
+	_hint.add_theme_constant_override("separation", 22)
+	_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	_hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_hint.offset_bottom = -26
 	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_hint)
 
@@ -566,25 +921,35 @@ func _update_ui(dt: float) -> void:
 	if not _ui.visible:
 		return
 	var pad := Pad.using_pad
-	var label := _prompt_label()
+	var label := _prompt_label() if not riding else ("Get off" if _slow_t > 0.35 else "")
+	var other := str(target.get("label2", "")) if not riding and not walker.sitting() else ""
+	if other.contains("%s"):
+		other = other % map_name
 	_prompt.visible = label != ""
-	_prompt_text.text = label
+	_prompt_text.text = label.to_upper()
 	_prompt_chip.text = "Tap" if walker.touch else (Pad.glyphs("X") if pad else "E")
+	_prompt2.visible = other != ""
+	_prompt2_text.text = other.to_upper()
+	_prompt2_chip.text = "Tap" if walker.touch else (Pad.glyphs("Y") if pad else "F")
 	_hint_t -= dt
-	var web_click := OS.has_feature("web") and not pad and not walker.touch and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED
-	_hint.visible = _hint_t > 0.0 or web_click
+	var web_click := OS.has_feature("web") and not riding and not pad and not walker.touch and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED
+	_title.visible = _hint_t > 0.0 and not riding
+	_title.modulate.a = clampf(_hint_t, 0.0, 1.0)
+	_hint.visible = (_hint_t > 0.0 and not riding) or web_click
 	_hint.modulate.a = 1.0 if web_click else clampf(_hint_t, 0.0, 1.0)
 	var mode := 0 if web_click else (1 if walker.touch else (2 if pad else 3))
 	if mode != _hint_mode:                  # (key names are looked up once, not every frame)
 		_hint_mode = mode
-		var bike_line := "\nYour bike is in the workshop, through the door on the right"
+		for c in _hint.get_children():
+			_hint.remove_child(c)
+			c.queue_free()
+		var keys := []
 		match mode:
-			0: _hint.text = "Click to look around"
-			1: _hint.text = bike_line.strip_edges()
-			2: _hint.text = "Left stick walk   ·   L3 run   ·   %s jump   ·   D-pad up first / third person   ·   %s menu" \
-				% [Pad.glyphs("A"), Pad.glyphs("Start")] + bike_line
-			3: _hint.text = "WASD walk   ·   Shift run   ·   Space jump   ·   %s first / third person   ·   Esc menu" \
-				% Keybinds.short("camera_cycle", false) + bike_line
+			0: keys = [["Click", "Look around"]]
+			2: keys = [["LS", "Walk"], ["L3", "Run"], [Pad.glyphs("A"), "Jump"], ["D-pad up", "First / third person"], [Pad.glyphs("Start"), "Menu"]]
+			3: keys = [["WASD", "Walk"], ["Shift", "Run"], ["Space", "Jump"], [Keybinds.short("camera_cycle", false), "First / third person"], ["Esc", "Menu"]]
+		for e: Array in keys:
+			_hint.add_child(UiStyle.prompt(e[0], e[1], 14))
 
 
 # ---------------------------------------------------------------- upstairs light, the mirror
@@ -704,7 +1069,7 @@ func _plant_trees() -> void:
 	var lawn := HouseBuild.LAWN
 	var spots := []                       # [foot, height, seed, spruce]
 	# groves of spruce out on the meadow (gaps between, so the mountains show), a few lone ones
-	for g: Array in [[-30.0, -20.0, 9], [34.0, 22.0, 7], [-58.0, 30.0, 12], [62.0, -10.0, 10], [10.0, -48.0, 8], [-20.0, 72.0, 9], [75.0, 55.0, 8]]:
+	for g: Array in [[-30.0, -20.0, 9], [92.0, 12.0, 7], [-62.0, 34.0, 12], [60.0, -16.0, 10], [10.0, -48.0, 8], [-24.0, 76.0, 9], [58.0, 77.0, 8]]:
 		for i in int(g[2]):
 			var p := Vector3(float(g[0]) + rng.randf_range(-7.0, 7.0), lawn, float(g[1]) + rng.randf_range(-7.0, 7.0))
 			p.y += HouseBuild.ground(p.x, p.z) - 0.3
@@ -712,11 +1077,11 @@ func _plant_trees() -> void:
 	for i in 10:
 		var a := rng.randf() * TAU
 		var p := Vector3(cos(a), 0, sin(a)) * rng.randf_range(22.0, 60.0) + Vector3(0, lawn, 4.0)
-		if absf(p.x - 4.4) < 3.2 and p.z > 0.0:
-			continue                          # (the drive)
+		if not HomeYard.clear_at(p.x, p.z, 1.5):
+			continue                          # (the drive, the tracks)
 		p.y += HouseBuild.ground(p.x, p.z) - 0.3
 		spots.append([p, rng.randf_range(7.0, 13.0), rng.randi() & 0xFFFFFF, true])
-	var inside: Array[Vector3] = [Vector3(-11.6, lawn, -8.4), Vector3(11.4, lawn, -8.6), Vector3(-11.8, lawn, 16.6), Vector3(9.8, lawn, 16.9)]
+	var inside: Array[Vector3] = [Vector3(-11.6, lawn, -8.4), Vector3(11.4, lawn, -8.6), Vector3(-11.8, lawn, 16.6)]
 	for p in inside:
 		spots.append([p, rng.randf_range(6.0, 9.0), rng.randi() & 0xFFFFFF, false])
 	if rich == 1:
@@ -754,10 +1119,10 @@ func _plant_trees() -> void:
 			var side := i % 4
 			var t := rng.randf()
 			var inset := rng.randf_range(0.5, 1.6)
-			var p := [Vector3(lerpf(-13.6, 13.6, t), lawn, -11.0 + inset), Vector3(13.8 - inset, lawn, lerpf(-10.6, 18.6, t)),
-				Vector3(lerpf(-13.6, 13.6, t), lawn, 19.0 - inset), Vector3(-13.8 + inset, lawn, lerpf(-10.6, 18.6, t))][side] as Vector3
-			if absf(p.x - 4.4) < 2.4 and p.z > 15.0:
-				continue
+			var p := [Vector3(lerpf(-13.6, 7.6, t), lawn, -11.0 + inset), Vector3(-13.8 + inset, lawn, lerpf(-10.6, 4.0, t)),
+				Vector3(lerpf(-13.6, 0.6, t), lawn, 19.0 - inset), Vector3(-13.8 + inset, lawn, lerpf(-10.6, 18.6, t))][side] as Vector3
+			if absf(p.z - 3.0) < 1.8 and p.x < -11.0:
+				continue                          # (the bench)
 			if rng.randf() < 0.6:
 				Undergrowth.fern(shrubs, rng, p, rng.randf_range(0.5, 0.95))
 			else:
@@ -770,17 +1135,20 @@ func _plant_trees() -> void:
 		var smi := MeshInstance3D.new()
 		smi.mesh = shrubs.mesh(sm)
 		_trees.add_child(smi)
-	# the trunks in the yard are solid
+	# the trunks are solid
 	var body := StaticBody3D.new()
 	body.collision_layer = 1
 	body.collision_mask = 0
-	for p in inside:
+	var trunk := CylinderShape3D.new()
+	trunk.radius = 0.3
+	trunk.height = 5.0
+	for e: Array in spots:
+		var foot: Vector3 = e[0]
+		if Vector2(foot.x, foot.z - 4.0).length() > HomeYard.EDGE:
+			continue
 		var cs := CollisionShape3D.new()
-		var cyl := CylinderShape3D.new()
-		cyl.radius = 0.32
-		cyl.height = 4.0
-		cs.shape = cyl
-		cs.position = p + Vector3(0, 2.0, 0)
+		cs.shape = trunk
+		cs.position = foot + Vector3(0, 2.4, 0)
 		body.add_child(cs)
 	_trees.add_child(body)
 
@@ -798,10 +1166,10 @@ func _grass(rng: RandomNumberGenerator) -> void:
 			var z := -11.0 + (j + rng.randf()) * STEP
 			var r1 := rng.randf()
 			var r2 := rng.randf()
-			if not (absf(x) > 12.4 or z < -9.4 or z > 17.4) or r1 > 0.17:
+			if not (x < -12.4 or z < -9.4 or z > 17.4) or r1 > 0.17:
 				continue                                  # (only the band along the fence, and thinly)
-			if absf(x - 4.4) < 1.9 and z > 5.0:
-				continue                                  # (the drive)
+			if (x > 0.5 and z > 5.0) or x > 8.0:
+				continue                                  # (the drive, and the way to the tracks)
 			var pick := rng.randf()
 			var cell := ForestPlants.FERN if pick < 0.35 else (ForestPlants.LEAFY if pick < 0.5 else ForestPlants.GREEN_GRASS)
 			var size := lerpf(0.35, 0.75, rng.randf())
@@ -829,6 +1197,10 @@ func _grass(rng: RandomNumberGenerator) -> void:
 ## fit this bike (the clamp on its seat post), so call it again when the bike changes.
 func stand_bike(b: Bike) -> Transform3D:
 	bike = b
+	in_stand = true
+	if _kick:
+		_kick.visible = false
+	_bike_placed(Transform3D(Basis(Vector3.UP, PI), BIKE_AT))
 	var xf := Transform3D(Basis(Vector3.UP, PI), to_global(BIKE_AT + Vector3.UP * (b.wheel_r + float(b.rig["down"]) + BIKE_LIFT)))
 	if _stand:
 		_stand.queue_free()
@@ -875,9 +1247,15 @@ func stage_begin(mode: String) -> void:
 	walker.velocity = Vector3.ZERO
 	_work_t = 0.0
 	_work_focus = Vector3.INF
+	var spot: Vector3 = mirror["stand"] if mode == "closet" else _shop_spot(BIKE_AT.z)
+	if to_local(walker.global_position).distance_to(spot) > 6.0:
+		place_walker(spot)                       # (from out in the yard: walls in between)
 	if mode == "closet":
 		walker.go_to(to_global(mirror["stand"]), 0.0)
 	else:
+		if not in_stand and bike:              # up into the stand to work on
+			bike.global_transform = stand_bike(bike)
+			bike.reset_physics_interpolation()
 		walker.go_to(to_global(_shop_spot(BIKE_AT.z)), -PI * 0.5)
 
 

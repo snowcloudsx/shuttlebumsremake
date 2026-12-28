@@ -16,8 +16,8 @@ const PATH := "user://keybinds.cfg"
 ## [id, label, keyboard action, controller action, hint]; "" = no slot of that kind.
 const ROWS := [
 	["throttle", "Pedal / throttle", "throttle", "throttle", "Hold to pedal. On the electric MX it's the throttle."],
-	["brake", "Brake", "brake", "brake", "Hold to brake. With Garage > Bike > Brakes on Separate, this is the rear brake."],
-	["brake_front", "Front brake", "brake_front", "brake_front", "Garage > Bike > Brakes > Separate: the front brake's own control."],
+	["brake", "Brake", "brake", "brake", "Hold to brake. With Brakes on Separate in the tweak menu (Ride), this is the rear brake."],
+	["brake_front", "Front brake", "brake_front", "brake_front", "The front brake's own control, with Brakes on Separate in the tweak menu (Ride)."],
 	["steer_left", "Steer left", "steer_left", "steer_left", ""],
 	["steer_right", "Steer right", "steer_right", "steer_right", ""],
 	["lean_forward", "Lean forward", "lean_forward", "lean_forward", "Body forward over the bars (pitch forward in the air)."],
@@ -40,6 +40,7 @@ const ROWS := [
 	["keep_line", "Keep line", "keep_line", "keep_line", "Traced test rides: keep this line."],
 	["flashlight", "Flashlight", "flashlight", "flashlight", "Off, low, high."],
 	["telemetry", "Telemetry", "telemetry", "telemetry", "Speed, lean and steering numbers."],
+	["tweak_menu", "Tweak menu", "tweak_menu", "tweak_menu", "Sliders for your body, suspension and bike, while you ride."],
 	["build_toggle", "Workshop", "build_toggle", "build_toggle", "Open / close the trail editor."],
 	["menu", "Pause menu", "menu", "menu", ""],
 	["music_prev", "Music: previous", "music_prev", "music_prev", "Settings > Audio > Use my music app."],

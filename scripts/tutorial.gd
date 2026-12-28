@@ -17,7 +17,9 @@ const RETRY_T := 2.4                   # s after a miss or a crash before you're
 
 const PAPER := Color("#f1e7d3")
 const INK := Color("#1d1510")
-const CLAY := Color("#d4743c")
+static var ACCENT: Color:
+	get:
+		return UiStyle.ACCENT
 const TAG_BG := Color("#1e3328")
 const KEY := "[b][color=#b5e35a]%s[/color][/b]"     # a control's name in the how-to
 
@@ -265,7 +267,7 @@ func _place(count: bool) -> void:
 	var spec := TutorialCourse.start(_lane())
 	var xf := BuildMode.start_xf(main.terrain, spec)
 	var v := -xf.basis.z * float(spec["speed"]) / 3.6
-	main._editor_start = {"spawn": xf, "velocity": v}      # (the start wheel and Workshop starts use this too)
+	main._editor_start = {"spawn": xf, "velocity": v, "name": "Tutorial"}      # (the start wheel and Workshop starts use this too)
 	_att = {"xf": xf, "v": v, "air": 0.0, "max_air": 0.0, "pedal": false, "landed_t": -1.0,
 		"names": [], "crashed": false, "entry_v": -1.0, "exit_v": -1.0, "berm_k": 0}
 	if _check() == "info":
@@ -641,7 +643,7 @@ func needs(id: String) -> String:
 	match id:
 		"flat":
 			if _lay() < 67.0:
-				return "Your moves only lay the bike over %d°, and this takes 65°. Pick another set in Garage > Moves, or turn up its lay-over." % roundi(_lay())
+				return "Your moves only lay the bike over %d°, and this takes 65°. Pick another set in Garage > Moves, or turn up \"Bike laid over\" for your whips in the tweak menu (Body > Shape)." % roundi(_lay())
 		"turndown":
 			if not c.td and not c.pad and not (c.beta and c.rear):
 				return "Turn on Settings > Controls > More options > Steer turndowns."
@@ -841,7 +843,7 @@ func _build() -> void:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = PAPER
 	sb.border_width_left = 6
-	sb.border_color = CLAY
+	sb.border_color = ACCENT
 	sb.content_margin_left = 14
 	sb.content_margin_right = 12
 	sb.content_margin_top = 8
@@ -891,7 +893,7 @@ func _build() -> void:
 	_how.add_theme_color_override("default_color", PAPER)
 	tag.add_child(_how)
 	v.add_child(tag)
-	_note = _label(13, Color("#a4471b"), true)
+	_note = _label(13, Color("#a32630"), true)
 	v.add_child(_note)
 	_foot = _label(10, Color(INK, 0.55), false)
 	v.add_child(_foot)

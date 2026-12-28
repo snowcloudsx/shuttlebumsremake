@@ -10,15 +10,22 @@ extends Control
 ##   UPLOAD  put a photo on your gear, and share this outfit with the community.
 ##   OUTFITS community outfits: browse, search and wear them.
 ##   MOVES   how the rider moves (Movesets): pick or make a moveset, the trick buttons, how tricks
-##           look (playing on the bike), the body positions, and sharing movesets.
+##           look (playing on the bike), and sharing movesets.
+## How the bike and your body ride (suspension, brakes, motor, stance, poses) is the tweak menu's
+## (TweakMenu), where you feel each change: here there's only the way to it.
 ## In the house (stage = the House) it opens where you are instead of the showroom: "shop" at the
 ## workbench (Bike, Moves: the real bike in its work stand, and you go and do each change to it)
 ## or "closet" at the mirror (the outfit tabs, on you). Moves still shows the showroom.
 
 signal closed
-signal body_requested      # Moves > Stance, whips and body positions (hud.gd swaps to the pose editor)
+signal tweaks_requested    # Bike and Moves > Tweak menu (hud.gd: out on the ride, with it open)
 
-const ORANGE := Color("#d4743c")       # clay (Loam palette, UiStyle)
+static var ACCENT: Color:
+	get:
+		return UiStyle.ACCENT
+static var ACCENT_TEXT: Color:
+	get:
+		return UiStyle.ACCENT_TEXT
 const PANEL_W := 500.0
 const TAB_NAMES := ["RIDER", "BIKE", "MOVES", "DESIGN", "UPLOAD", "OUTFITS"]
 enum { RIDER, BIKE, MOVES, DESIGN, UPLOAD, OUTFITS }
@@ -49,8 +56,8 @@ var _open_palette: Control         # the one colour palette that's open (one at 
 var _status: Label                 # Upload / Outfits messages
 var _outfit_sort := "new"
 var _outfit_search := ""
+var _liked := {}               # id -> true, this session
 var _thumbs := {}
-var _confirm_delete := 0
 var _reset_button: Button
 var stage = null                  # (a House, untyped: no class cycle) set before it's added: the Garage is in the house (see above)
 var stage_mode := ""              # "shop" / "closet"
@@ -320,7 +327,7 @@ func _build_ui() -> void:
 	title.add_theme_font_override("font", UiStyle.heavy_font())
 	title.add_theme_constant_override("line_spacing", -14)
 	panel.add_child(title)
-	panel.add_child(_text({"shop": "TUNE AND PAINT THE BIKE", "closet": "WHAT TO WEAR"}.get(stage_mode, "DRESS THE RIDER  ·  PAINT THE BIKE"), 15, ORANGE))
+	panel.add_child(_text({"shop": "PAINT THE BIKE", "closet": "WHAT TO WEAR"}.get(stage_mode, "DRESS THE RIDER  ·  PAINT THE BIKE"), 15, ACCENT_TEXT))
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 4)
 	panel.add_child(tabs)
@@ -384,7 +391,6 @@ func _show_tab(i: int) -> void:
 	if _reset_button:
 		_reset_button.visible = i in [RIDER, BIKE, DESIGN] and _design == ""
 		_reset_button.text = "CLEAR DRAWINGS" if i == DESIGN else "RESET TAB"
-	_confirm_delete = 0
 	if _designer != null and _design == "":
 		_want_yaw = NAN        # leaving the designer: back to the slow turntable
 		_want_dist = _home_dist()
@@ -438,7 +444,7 @@ func _reset_tab() -> void:
 # ------------------------------------------------------------------ rider tab
 
 func _build_rider() -> void:
-	_link("Cloth Lab — cut & sew", _open_cloth_studio)
+	_link("Cloth Lab: cut & sew (experimental)", _open_cloth_studio)
 	_kits("Stock kit", GarageLook.KITS, "kit", func(i: int) -> void: GarageLook.use_kit(_look, i))
 	_fold("TOP")
 	_choice("Style", "top_style", GarageLook.TOP_STYLES, true)
@@ -497,9 +503,6 @@ func _build_rider() -> void:
 	_colors("Skin tone", "skin", GarageLook.SKIN_TONES, true)
 	_choice("Hair style", "hair_style", GarageLook.HAIR_STYLES, true, false)
 	_colors("Hair", "hair", ["#2a1c14", "#5a3a22", "#9a6a3a", "#d8b26a", "#151515", "#8a8a8a", "#b8442a"], true)
-	_list = _tab_list
-	_section("RIDING STYLE")
-	_link("Stance, whips and tricks", func() -> void: _show_tab(MOVES))
 
 
 func _link(text: String, cb: Callable) -> void:
@@ -527,7 +530,7 @@ func _play(i: int) -> void:
 func _build_moves() -> void:
 	Movesets.ensure_loaded()
 	_section("MOVESET")
-	_list.add_child(_wrap("How you ride: stance, whips, how loose you are and how tricks look. Make as many as you like and switch between them."))
+	_list.add_child(_wrap("How you ride as one set: your body, whips and tricks. Make as many as you like and switch between them."))
 	_drop("Using", Movesets.sets.map(func(s: Dictionary) -> String:
 			return str(s["name"]) + (" (by %s)" % s["by"] if str(s["by"]) != "" else "")), Movesets.active,
 		func(i: int) -> void:
@@ -606,17 +609,8 @@ func _build_moves() -> void:
 		_slide(d[3], d[0], d[1], 1.0 if k == "tilt" else 0.01, float(look[k]), _percent_or_deg.bind(k == "tilt"), d[4],
 			func(v: float) -> void: Movesets.set_trick(id, k, v))
 
-	_section("HOW YOU MOVE")
-	for k: String in Movesets.STYLE:
-		var d: Array = Movesets.STYLE[k]
-		if k == "side":
-			_drop(d[3], ["Left", "Right"], 1 if Movesets.style_value(k) > 0.0 else 0,
-				func(i: int) -> void: Movesets.set_style("side", 1.0 if i == 1 else -1.0), d[4])
-			continue
-		_slide(d[3], d[0], d[1], 0.01, Movesets.style_value(k), _percent_or_deg.bind(false), d[4],
-			func(v: float) -> void: Movesets.set_style(k, v))
-	_link("Stance, whips and body positions", func() -> void: body_requested.emit())
-	_list.add_child(_wrap("18 positions: riding, carving, preloading, landing, whips, tables and more. What you change is saved in this moveset."))
+	_section("HOW YOU RIDE")
+	_link("Your body and how you move: Tweak menu", tweaks_requested.emit)
 
 	_section("SHARE IT")
 	if Account.signed_in():
@@ -626,33 +620,18 @@ func _build_moves() -> void:
 		_list.add_child(share)
 	else:
 		_list.add_child(_wrap("Sign in to share movesets: use the profile button at the top right of the home screen."))
-	_status = _text("", 14, ORANGE)
+	_status = _text("", 14, UiStyle.CREAM)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status.hide()
 	_list.add_child(_status)
 
 	_section("OTHER RIDERS' MOVESETS")
-	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 6)
-	var search := LineEdit.new()
-	search.placeholder_text = "Search movesets, riders or codes"
-	search.text = _move_search
-	search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_child(search)
-	var sort := OptionButton.new()
-	for e: String in ["Newest", "Most liked", "Most used"]:
-		sort.add_item(e)
-	sort.select(["new", "top", "downloads"].find(_move_sort))
-	top.add_child(sort)
-	_list.add_child(top)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 6)
-	_list.add_child(box)
-	search.text_submitted.connect(func(t: String) -> void:
-		_move_search = t.strip_edges()
-		_load_movesets(box))
-	sort.item_selected.connect(func(i: int) -> void:
-		_move_sort = ["new", "top", "downloads"][i]
-		_load_movesets(box))
+	var box := _shared_list()
+	_list.add_child(_search_row("Search movesets, riders or codes", _move_search, _move_sort, "Most used", func(text: String, sort: String) -> void:
+		_move_search = text
+		_move_sort = sort
+		_load_movesets(box)))
+	_list.add_child(box.get_parent())
 	_load_movesets(box)
 
 
@@ -760,47 +739,125 @@ func _load_movesets(box: VBoxContainer) -> void:
 
 
 func _moveset_row(it: Dictionary) -> Control:
-	var row := PanelContainer.new()
-	row.add_theme_stylebox_override("panel", _box(Color(0.15, 0.115, 0.085, 0.8), false))
-	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", 8)
-	row.add_child(h)
-	var col := VBoxContainer.new()
-	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	col.add_theme_constant_override("separation", -2)
-	h.add_child(col)
-	var n := _text(str(it.name), 15, Color.WHITE)
-	n.clip_text = true
-	col.add_child(n)
-	col.add_child(Icons.stats([["", "by %s" % it.author], ["heart", str(int(it.likes))], ["", str(it.code)]]))
 	var mine: bool = Account.signed_in() and bool(it.get("owned", false)) and str(it.author) == Account.user_name
+	var row := _shared_row(it, mine, false)
+	var h := row.get_child(0) as HBoxContainer
 	if mine:
-		var upd := _button("Update", func() -> void:
+		var upd := _button("Update", Callable(), 14)
+		upd.tooltip_text = "Replace it with the moveset you're using now"
+		UiStyle.sure(upd, "Sure?", func() -> void:
 			_say("Updating “%s”…" % it.name)
 			var r := await Account.request(self, HTTPClient.METHOD_POST, "/api/items/%d/update" % int(it.id),
 				{"data": Marshalls.raw_to_base64(Movesets.export_active())})
-			_say("Updated “%s” with the moveset you're using." % it.name if r[0] else _moves_error(r)), 13)
-		upd.tooltip_text = "Replace it with the moveset you're using now"
+			_say("Updated “%s” with the moveset you're using." % it.name if r[0] else _moves_error(r)))
 		h.add_child(upd)
-	else:
-		var like := _button("", func() -> void:
-			var r := await Account.request(self, HTTPClient.METHOD_POST, "/api/items/%d/like" % int(it.id), {})
-			_say("Liked “%s”." % it.name if r[0] else _moves_error(r)), 13)
-		Icons.on_button(like, "heart", 16)
-		like.tooltip_text = "Like"
-		h.add_child(like)
 	if mine or Account.is_admin:
-		var del := _button("Delete", Callable(), 13)
-		del.pressed.connect(func() -> void:
-			if del.text != "Sure?":
-				del.text = "Sure?"
-				return
+		var del := _button("Delete", Callable(), 14)
+		UiStyle.quiet(del, 14)
+		UiStyle.sure(del, "Sure?", func() -> void:
 			var r := await Account.request(self, HTTPClient.METHOD_POST, "/api/items/%d/delete" % int(it.id), {})
 			_say("Deleted “%s”." % it.name if r[0] else _moves_error(r))
 			if r[0] and is_instance_valid(row):
 				row.queue_free())
 		h.add_child(del)
-	h.add_child(_button("Use", func() -> void: _use_moveset(it), 14, true))
+	h.add_child(_button("Use", func() -> void: _use_moveset(it), 16))
+	return row
+
+
+# ------------------------------------------------------------------ lists of what riders shared
+
+## Search (as you type) and order, over a shared list. `cb`(text, sort) loads it again.
+func _search_row(hint: String, text: String, sort: String, third: String, cb: Callable) -> Control:
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 6)
+	var search := LineEdit.new()
+	search.placeholder_text = hint
+	search.text = text
+	search.clear_button_enabled = true
+	search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(search)
+	const KEYS := ["new", "top", "downloads"]
+	var order := OptionButton.new()
+	order.add_theme_font_size_override("font_size", 16)
+	for e: String in ["Newest", "Most liked", third]:
+		order.add_item(e)
+	order.select(KEYS.find(sort))
+	top.add_child(order)
+	var wait := Timer.new()
+	wait.one_shot = true
+	wait.wait_time = 0.4
+	top.add_child(wait)
+	var go := func(_x: Variant = null) -> void:
+		wait.stop()
+		cb.call(search.text.strip_edges(), KEYS[order.selected])
+	wait.timeout.connect(go)
+	search.text_changed.connect(func(_t: String) -> void: wait.start())
+	search.text_submitted.connect(go)
+	order.item_selected.connect(go)
+	return top
+
+
+## The rows' column, clear of the scroll bar: add its parent to the tab.
+func _shared_list() -> VBoxContainer:
+	var clear := MarginContainer.new()
+	clear.add_theme_constant_override("margin_right", 10)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	clear.add_child(box)
+	return box
+
+
+## A shared outfit or moveset: its picture, name, maker and likes (your own: its code), then Like.
+## The caller adds the buttons that do something to it.
+func _shared_row(it: Dictionary, mine: bool, picture := true) -> PanelContainer:
+	var row := PanelContainer.new()
+	var face := _box(Color(0.15, 0.115, 0.085, 0.8), false)
+	face.set_content_margin_all(8)
+	row.add_theme_stylebox_override("panel", face)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 8)
+	row.add_child(h)
+	if picture:
+		var thumb := TextureRect.new()
+		thumb.custom_minimum_size = Vector2(96, 48)
+		thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		h.add_child(thumb)
+		if it.get("has_thumb", false):
+			_load_thumb(int(it.id), thumb)
+	var col := VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	col.add_theme_constant_override("separation", 0)
+	h.add_child(col)
+	for e: Array in [[str(it.name), 16, UiStyle.TEXT], ["code %s" % it.code if mine else "by %s" % it.author, 13, UiStyle.DIM]]:
+		var l := _text(e[0], e[1], e[2])
+		l.clip_text = true
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		l.tooltip_text = e[0]
+		col.add_child(l)
+	if mine:
+		return row
+	var like := _button("", Callable(), 14)
+	UiStyle.quiet(like, 14)
+	var show_likes := func(done: bool) -> void:
+		like.text = str(int(it.likes))
+		like.disabled = done
+		Icons.on_button(like, "heart" if done else "heart_outline", 16)
+	show_likes.call(_liked.has(int(it.id)))
+	like.tooltip_text = "Like"
+	like.pressed.connect(func() -> void:
+		var r := await Account.request(self, HTTPClient.METHOD_POST, "/api/items/%d/like" % int(it.id), {})
+		if not r[0]:
+			_say(str(r[2].get("error", "")))
+			return
+		if not r[2].get("already", false):
+			it.likes = int(it.likes) + 1
+		_liked[int(it.id)] = true
+		if is_instance_valid(like):
+			show_likes.call(true))
+	h.add_child(like)
 	return row
 
 
@@ -826,7 +883,7 @@ func _use_moveset(it: Dictionary) -> void:
 # ------------------------------------------------------------------ design tab
 
 func _build_design() -> void:
-	_link("Cloth Lab — cut & sew", _open_cloth_studio)
+	_link("Cloth Lab: cut & sew (experimental)", _open_cloth_studio)
 	_section("DRAW YOUR OWN GEAR")
 	_list.add_child(_wrap("Paint, fill, add stickers and text straight onto your gear. It goes over the colours from the Rider tab."))
 	_name_row()
@@ -913,14 +970,14 @@ func _build_upload() -> void:
 		var share := _button("Share outfit as %s" % Account.user_name, _share_outfit, 16, true)
 		share.custom_minimum_size = Vector2(0, 42)
 		_list.add_child(share)
-	_status = _text("", 14, ORANGE)
+	_status = _text("", 14, UiStyle.CREAM)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status.hide()
 	_list.add_child(_status)
 	if Account.signed_in():
 		_section("YOUR SHARED OUTFITS")
-		var mine := VBoxContainer.new()
-		mine.add_theme_constant_override("separation", 6)
-		_list.add_child(mine)
+		var mine := _shared_list()
+		_list.add_child(mine.get_parent())
 		_load_my_outfits(mine)
 
 
@@ -990,12 +1047,7 @@ func _update_outfit(it: Dictionary) -> void:
 	_say("Updated “%s” with what you're wearing now." % it.name)
 
 
-func _delete_outfit(it: Dictionary, button: Button, mine := true) -> void:
-	if _confirm_delete != int(it.id):
-		_confirm_delete = int(it.id)
-		button.text = "Sure?"
-		_say("Press Sure? to delete “%s” by %s for everyone." % [it.name, it.author])
-		return
+func _delete_outfit(it: Dictionary, mine := true) -> void:
 	var r := await Account.request(self, HTTPClient.METHOD_POST, "/api/items/%d/delete" % int(it.id), {})
 	if not r[0]:
 		_say(str(r[2].get("error", "delete failed")))
@@ -1007,25 +1059,11 @@ func _delete_outfit(it: Dictionary, button: Button, mine := true) -> void:
 # ------------------------------------------------------------------ outfits tab (community)
 
 func _build_outfits() -> void:
-	var top := HBoxContainer.new()
-	top.add_theme_constant_override("separation", 6)
-	var search := LineEdit.new()
-	search.placeholder_text = "Search outfits, riders or codes"
-	search.text = _outfit_search
-	search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	search.text_submitted.connect(func(t: String) -> void:
-		_outfit_search = t.strip_edges()
-		_show_tab(OUTFITS))
-	top.add_child(search)
-	var sort := OptionButton.new()
-	for e: String in ["Newest", "Most liked", "Most worn"]:
-		sort.add_item(e)
-	sort.select(["new", "top", "downloads"].find(_outfit_sort))
-	sort.item_selected.connect(func(i: int) -> void:
-		_outfit_sort = ["new", "top", "downloads"][i]
-		_show_tab(OUTFITS))
-	top.add_child(sort)
-	_list.add_child(top)
+	var box := _shared_list()
+	_list.add_child(_search_row("Search outfits, riders or codes", _outfit_search, _outfit_sort, "Most worn", func(text: String, sort: String) -> void:
+		_outfit_search = text
+		_outfit_sort = sort
+		_load_outfits(box)))
 	if AccountSync.has_kept():
 		_list.add_child(_wrap("Signing in put on your account's outfit. The one this device had is still here."))
 		var again := _button("Wear this device's outfit", func() -> void:
@@ -1035,74 +1073,55 @@ func _build_outfits() -> void:
 				_say("Swapped. Press it again to go back."), 15)
 		again.custom_minimum_size = Vector2(0, 40)
 		_list.add_child(again)
-	_status = _text("Loading…", 14, ORANGE)
+	_status = _text("", 14, UiStyle.CREAM)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status.hide()
 	_list.add_child(_status)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 6)
-	_list.add_child(box)
+	_list.add_child(box.get_parent())
+	_say("Loading…")
 	await Account.refresh_me(self)       # moderators get Delete on every outfit
-	if not is_instance_valid(box):
-		return
-	var q := "/api/items?kind=outfit&sort=%s&limit=40" % _outfit_sort
+	if is_instance_valid(box):
+		_load_outfits(box)
+
+
+func _load_outfits(box: VBoxContainer) -> void:
+	var want := _outfit_search + "|" + _outfit_sort
+	var q := "/api/items?kind=outfit&sort=%s&limit=60" % _outfit_sort
 	if _outfit_search != "":
 		q += "&q=" + _outfit_search.uri_encode()
 	var r := await Account.request(self, HTTPClient.METHOD_GET, q)
-	if not is_instance_valid(box):
+	if not is_instance_valid(box) or want != _outfit_search + "|" + _outfit_sort:
 		return
 	if not r[0]:
 		_say(str(r[2].get("error", "could not load outfits")))
 		return
+	for c in box.get_children():
+		c.queue_free()
 	var items: Array = r[2].get("items", [])
-	_say("" if not items.is_empty() else "No outfits found. Share yours from the Upload tab!")
+	_say("" if not items.is_empty() else ("Nothing found for “%s”." % _outfit_search if _outfit_search != ""
+		else "No outfits yet. Share yours from the Upload tab!"))
 	for it: Dictionary in items:
 		box.add_child(_outfit_row(it, false))
 
 
 func _outfit_row(it: Dictionary, mine: bool) -> Control:
-	var row := PanelContainer.new()
-	row.add_theme_stylebox_override("panel", _box(Color(0.15, 0.115, 0.085, 0.8), false))
-	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", 8)
-	row.add_child(h)
-	var thumb := TextureRect.new()
-	thumb.custom_minimum_size = Vector2(72, 36)
-	thumb.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	thumb.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	h.add_child(thumb)
-	if it.get("has_thumb", false):
-		_load_thumb(int(it.id), thumb)
-	var col := VBoxContainer.new()
-	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	col.add_theme_constant_override("separation", -2)
-	h.add_child(col)
-	var n := _text(str(it.name), 15, Color.WHITE)
-	n.clip_text = true
-	col.add_child(n)
+	var row := _shared_row(it, mine)
+	var h := row.get_child(0) as HBoxContainer
 	if mine:
-		col.add_child(_text("code %s" % it.code, 12, Color(1, 1, 1, 0.55)))
-	else:
-		col.add_child(Icons.stats([["", "by %s" % it.author], ["heart", str(int(it.likes))]]))
-	if mine:
-		var upd := _button("Update", func() -> void: _update_outfit(it), 13)
+		var upd := _button("Update", Callable(), 14)
 		upd.tooltip_text = "Replace it with what you're wearing now"
+		UiStyle.sure(upd, "Sure?", func() -> void: _update_outfit(it), func() -> void:
+			_say("Press Sure? to replace “%s” with what you're wearing now." % it.name))
 		h.add_child(upd)
-		var del := _button("Delete", Callable(), 13)
-		del.pressed.connect(func() -> void: _delete_outfit(it, del))
-		h.add_child(del)
-		return row
-	var like := _button("", func() -> void:
-		var r := await Account.request(self, HTTPClient.METHOD_POST, "/api/items/%d/like" % int(it.id), {})
-		_say("Liked “%s”." % it.name if r[0] else str(r[2].get("error", ""))), 13)
-	Icons.on_button(like, "heart", 16)
-	like.tooltip_text = "Like"
-	h.add_child(like)
-	var wear := _button("Wear", func() -> void: _wear(it), 14, true)
-	h.add_child(wear)
-	if Account.is_admin:
-		var del := _button("Delete", Callable(), 13)
-		del.tooltip_text = "Moderator: delete this for everyone"
-		del.pressed.connect(func() -> void: _delete_outfit(it, del, false))
+	else:
+		h.add_child(_button("Wear", func() -> void: _wear(it), 16))
+	if mine or Account.is_admin:
+		var del := _button("Delete", Callable(), 14)
+		UiStyle.quiet(del, 14)
+		if not mine:
+			del.tooltip_text = "Moderator: delete this for everyone"
+		UiStyle.sure(del, "Sure?", func() -> void: _delete_outfit(it, mine), func() -> void:
+			_say("Press Sure? to delete “%s” by %s for everyone." % [it.name, it.author]))
 		h.add_child(del)
 	return row
 
@@ -1144,6 +1163,7 @@ func _load_thumb(id: int, target: TextureRect) -> void:
 func _say(t: String) -> void:
 	if _status and is_instance_valid(_status):
 		_status.text = t
+		_status.visible = t != ""        # (no empty line while there's nothing to say)
 
 
 func _wrap(t: String) -> Label:
@@ -1165,6 +1185,7 @@ func _build_bike() -> void:
 		_choice("Bike", "bike_model", ids.map(func(i: int) -> String: return BikeCatalog.names()[i]), false, false, ids)
 		# the picked bike's own line (BikeCatalog "desc"; the tab rebuilds when the bike changes)
 		_list.add_child(_wrap(str(kind.get("desc", ""))))
+	_link("Suspension, brakes%s: Tweak menu" % (" and motor" if moto else ""), tweaks_requested.emit)
 	_kits("Stock paint", GarageLook.BIKE_KITS, "bike_kit", func(i: int) -> void: GarageLook.use_bike_kit(_look, i))
 	_fold("CUSTOM PAINT", true)
 	_paint_row("Frame", "frame_on", "frame")
@@ -1173,230 +1194,11 @@ func _build_bike() -> void:
 	_paint_row("Fork & shock accents", "fork_on", "fork")
 	_choice("Finish", "finish", GarageLook.FINISHES, false)
 	_part_colours()
-	if moto:
-		_build_motor(kind["moto"])
-	else:                                      # (a motorbike's hub doesn't freewheel)
+	if not moto:                               # (a motorbike's hub doesn't freewheel)
 		_section("PARTS")
 		var hubs: Array = FreehubSynth.PROFILES.map(func(p: Dictionary) -> String: return str(p.name))
 		_choice("Rear hub", "hub", hubs, false, false)
 		_list.add_child(_wrap("Fart hub: the loud, high-pitched buzz. Recorded BMX freewheel: a real hub recording."))
-	_build_brakes()
-	_build_suspension()
-
-
-# ------------------------------------------------------------------ motor
-
-## An electric motorbike's power and motor braking (`m`: its BikeCatalog "moto").
-func _build_motor(m: Dictionary) -> void:
-	_fold("MOTOR", true)
-	_list.add_child(_wrap("How much power the throttle gives you, how hard the motor slows you when you let go of it, and how long the back slides on the gas."))
-	_tune_row("Power", "motor_hp", int(m["hp_min"]), int(m["hp_max"]), "Stock is %d hp. Less is easier to hold on to: full power lifts the front and spins the back wheel." % int(m["hp"]),
-		func(x: float) -> String: return "%d hp" % int(x))
-	_tune_row("Motor braking", "motor_regen", 0, 100, "Stock is %d%%. 0%% rolls on freely when you let go of the throttle; 100%% slows you like a dragging rear brake." % int(m["regen"]))
-	_tune_row("Rear slide", "motor_slide", 0, 300, "Stock is 1.0 s. How long the back steps out when you open the throttle in a turn, before the tyre hooks up again. Off keeps it on its line.",
-		func(x: float) -> String: return "Off" if x < 0.5 else "%.2f s" % (x / 100.0))
-	var reset := Button.new()
-	reset.text = "RESET MOTOR TO STOCK"
-	UiStyle.style_button(reset, 16, true)
-	reset.custom_minimum_size.y = 40
-	reset.pressed.connect(func() -> void:
-		_look["motor_hp"] = int(m["hp"])
-		_look["motor_regen"] = int(m["regen"])
-		_look["motor_slide"] = 100
-		_changed()
-		_show_tab(_tab))
-	_list.add_child(reset)
-
-
-# ------------------------------------------------------------------ suspension tuning
-
-## [key suffix, label, min %, max %, help]
-const SUSP_ROWS := [
-	["spring", "Spring rate", 50, 200, "Firmer = less sag, harder to bottom out; softer = more grip and comfort."],
-	["comp", "Compression", 25, 300, "Slows the squish: more holds you up on big hits, too much feels harsh."],
-	["reb", "Rebound", 25, 300, "Slows the spring back: less = poppy, more = calm but packs down."],
-	["bottom", "Bottom-out", 25, 400, "The end-stroke ramp: more saves heavy landings from bottoming out (and crashing)."],
-]
-
-## Damper clicks and volume spacers, as on a real fork. Stored as % of stock like the rows above.
-const CLICKS := 24                 # from closed; stock is half way
-const SPACERS := 8                 # stock is 4
-
-
-static func _click_pct(c: float) -> float:
-	var t := (c - CLICKS * 0.5) / (CLICKS * 0.5)
-	return 100.0 * (pow(3.0, -t) if t < 0.0 else pow(0.25, t))
-
-
-static func _pct_click(pct: float) -> float:
-	var r := pct / 100.0
-	return roundf(CLICKS * 0.5 * (1.0 - (log(r) / log(3.0) if r > 1.0 else log(r) / log(4.0))))
-
-
-## The suspension in the units a rider sets a real bike up with.
-func _build_real_suspension() -> void:
-	_list.add_child(_wrap("Set it up like a real bike: pick the travel, set the sag, then clicks and spacers. Measured at the wheel, with the rider (88 kg) stood on the %s." % ("pedals" if bike.moto.is_empty() else "footpegs")))
-	for wi: int in [1, 0]:
-		var legs: bool = wi == 0 and bike.rig.get("hardtail", false)
-		var p := "fork_" if wi == 1 else "shock_"
-		_list.add_child(_text("FORK (FRONT)" if wi == 1 else ("REAR (YOUR LEGS)" if legs else "SHOCK (REAR)"), 14, ORANGE))
-		if legs:
-			_list.add_child(_wrap("A hardtail has no shock. This is how your knees and ankles take the hits."))
-		var info := _wrap("")
-		var refresh := func() -> void:
-			var k: float = bike.susp_rate(wi) / 1000.0
-			info.text = "Sag is %d%% of the travel. Spring %.1f N/mm (%d lb/in)." % [
-				roundi(100.0 * bike.susp_sag(wi) / bike.susp_travel(wi)), k, roundi(k * 5.710)]
-		var say_sag := func(_x: float) -> String: return "%d mm" % roundi(bike.susp_sag(wi) * 1000.0)
-		if not legs:
-			var full := roundi((float(bike.rig["up"][wi]) + bike.susp_down) * 1000.0)
-			_real_row("Travel", full * Bike.TRAVEL_MIN, full, 1 if not bike.moto.is_empty() else (5 if full > 120 else 2), full * float(_look[p + "travel"]) / 100.0,
-				func(x: float) -> String: return "%d mm" % roundi(x),
-				"How far the wheel can move. Less is firmer and more direct, but bottoms out sooner on big hits.",
-				func(x: float) -> void:
-					_look[p + "travel"] = roundi(100.0 * x / full)
-					_changed()
-					if sag_labels.has(wi):
-						(sag_labels[wi] as Label).text = say_sag.call(0.0)
-					refresh.call())
-		# (dragged right = more sag = a softer spring)
-		var sag := _real_row("Sag", -200, -50, 1, -float(_look[p + "spring"]), say_sag,
-			"How far it sinks under you before you hit anything. More sag: softer, more grip. Less: firmer, harder to bottom out.",
-			func(x: float) -> void:
-				_look[p + "spring"] = roundi(-x)
-				_changed()
-				refresh.call())
-		sag_labels[wi] = sag
-		_list.add_child(info)
-		refresh.call()
-		var clicks := func(x: float) -> String: return "closed" if x < 0.5 else ("%d click%s" % [roundi(x), "" if roundi(x) == 1 else "s"])
-		for d: Array in [["Compression", "comp", "Clicks out from closed (stock 12). Fewer clicks: slower squish, more support. More clicks: plusher over bumps."],
-				["Rebound", "reb", "Clicks out from closed (stock 12). Fewer clicks: the spring comes back slower and calmer. More clicks: faster and poppier."]]:
-			_real_row(d[0], 0, CLICKS, 1, _pct_click(float(_look[p + d[1]])), clicks, d[2],
-				func(x: float) -> void:
-					_look[p + d[1]] = roundi(_click_pct(x))
-					_changed())
-		_real_row("Volume spacers", 0, SPACERS, 1, roundf(4.0 + 2.0 * log(float(_look[p + "bottom"]) / 100.0) / log(2.0)),
-			func(x: float) -> String: return str(roundi(x)),
-			"Stock is 4. More spacers ramp up harder at the end of the travel, so big landings don't bottom out (and throw you off).",
-			func(x: float) -> void:
-				_look[p + "bottom"] = roundi(100.0 * pow(2.0, (x - 4.0) / 2.0))
-				_changed())
-
-
-var sag_labels := {}               # wheel -> the Sag row's value label
-
-
-## _slide, returning its value label; the value is written after cb so it can read the bike.
-func _real_row(label: String, lo: float, hi: float, step: float, at: float, say: Callable, help: String, cb: Callable) -> Label:
-	var row := HBoxContainer.new()
-	row.tooltip_text = help
-	var l := _text(label, 15, Color.WHITE)
-	l.custom_minimum_size = Vector2(130, 0)
-	row.add_child(l)
-	var s := HSlider.new()
-	s.min_value = lo
-	s.max_value = hi
-	s.step = step
-	s.value = at
-	s.tooltip_text = help
-	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	row.add_child(s)
-	var v := _text(say.call(s.value), 15, Color.WHITE)
-	v.custom_minimum_size = Vector2(80, 0)
-	v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	row.add_child(v)
-	s.value_changed.connect(func(x: float) -> void:
-		cb.call(x)
-		v.text = say.call(x))
-	_list.add_child(row)
-	return v
-
-
-func _build_suspension() -> void:
-	_fold("SUSPENSION")
-	if bike and bike.has_method("susp_sag"):
-		_choice("Show in", "susp_units", GarageLook.SUSP_UNITS, false, false)
-		if int(_look["susp_units"]) == 0:
-			_build_real_suspension()
-			_susp_reset()
-			return
-	_list.add_child(_wrap("Tune the fork and shock (100% = stock). Heavy flat landings crash when the suspension bottoms out: more Bottom-out or Spring helps."))
-	for end: Array in [["fork_", "FORK (FRONT)"], ["shock_", "SHOCK (REAR)"]]:
-		_list.add_child(_text(end[1], 14, ORANGE))
-		for r: Array in SUSP_ROWS:
-			_tune_row(r[1], end[0] + r[0], r[2], r[3], r[4])
-		if end[0] == "fork_" or not (bike and bike.rig.get("hardtail", false)):
-			_tune_row("Travel", end[0] + "travel", 60, 100, "How far the wheel can move. Less is firmer, but bottoms out sooner.")
-	_susp_reset()
-
-
-func _susp_reset() -> void:
-	var reset := Button.new()
-	reset.text = "RESET SUSPENSION TO STOCK"
-	UiStyle.style_button(reset, 16, true)
-	reset.custom_minimum_size.y = 40
-	reset.pressed.connect(func() -> void:
-		for k: String in GarageLook.SUSPENSION_KEYS:
-			_look[k] = 100
-		_changed()
-		_show_tab(_tab))
-	_list.add_child(reset)
-
-
-# ------------------------------------------------------------------ brakes
-
-## Combined (one control, with a front / rear bias) or separate brakes, and how strong they are.
-func _build_brakes() -> void:
-	_fold("BRAKES")
-	_choice("Brakes", "brake_mode", GarageLook.BRAKE_MODES, false, false)
-	if int(_look["brake_mode"]) == 1:
-		_list.add_child(_wrap(Keybinds.fill("Each brake has its own control: rear {key:brake} / {pad:brake}, front {key:brake_front} / {pad:brake_front}. Change them in Settings > Controls. With the front turned up, a hard stop can throw you over the bars.")))
-		_tune_row("Front power", "brake_front", 50, 150, "The front brake stops you hardest; too much locks the wheel.")
-		_tune_row("Rear power", "brake_rear", 50, 150, "More locks the rear sooner, for skids.")
-	else:
-		_list.add_child(_wrap(Keybinds.fill("One control works both brakes ({key:brake} / {pad:brake}). Bias sets how much of it goes to the front: more rear skids sooner, more front stops harder. Past about 70% front, a hard stop can throw you over the bars.")))
-		_tune_row("Front / rear", "brake_bias", 0, 100, "Stock is 45% front, 55% rear.",
-			func(x: float) -> String: return "%d / %d" % [int(x), 100 - int(x)])
-		_tune_row("Power", "brake_power", 50, 150, "How hard both brakes pull together.")
-	var reset := Button.new()
-	reset.text = "RESET BRAKES TO STOCK"
-	UiStyle.style_button(reset, 16, true)
-	reset.custom_minimum_size.y = 40
-	reset.pressed.connect(func() -> void:
-		for k: String in GarageLook.BRAKE_KEYS:
-			_look[k] = GarageLook.DEFAULT[k]
-		_changed()
-		_show_tab(_tab))
-	_list.add_child(reset)
-
-
-func _tune_row(label: String, key: String, lo: int, hi: int, help: String, shown := Callable()) -> void:
-	var say := shown if shown.is_valid() else func(x: float) -> String: return "%d%%" % int(x)
-	var row := HBoxContainer.new()
-	row.tooltip_text = help
-	var l := _text(label, 15, Color.WHITE)
-	l.custom_minimum_size = Vector2(130, 0)
-	row.add_child(l)
-	var s := HSlider.new()
-	s.min_value = lo
-	s.max_value = hi
-	s.step = 5
-	s.value = float(_look.get(key, 100))
-	s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	s.tooltip_text = help
-	row.add_child(s)
-	var v := _text(say.call(s.value), 15, Color.WHITE)
-	v.custom_minimum_size = Vector2(64, 0)
-	v.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	row.add_child(v)
-	s.value_changed.connect(func(x: float) -> void:
-		_look[key] = int(x)
-		v.text = say.call(x)
-		_changed())
-	_list.add_child(row)
 
 
 ## Bagginess slider: 0 skin tight .. 30 as the style is cut .. 100 the baggiest thing ever.
@@ -1506,7 +1308,7 @@ func _section(t: String) -> void:
 	var gap := Control.new()
 	gap.custom_minimum_size = Vector2(0, 6)
 	_list.add_child(gap)
-	var l := _text(t, 13, ORANGE)
+	var l := _text(t, 13, ACCENT_TEXT)
 	_list.add_child(l)
 	var line := ColorRect.new()
 	line.color = Color(1, 1, 1, 0.12)
@@ -1518,7 +1320,7 @@ func _section(t: String) -> void:
 func _kits(label: String, kits: Array, key: String, use: Callable) -> void:
 	# rider level, and what the next level unlocks (Progress)
 	var lp := Progress.level_progress()
-	var lv := _text("RIDER LEVEL %d  ·  %d / %d XP" % [Progress.level(), lp.x, lp.y], 14, ORANGE)
+	var lv := _text("RIDER LEVEL %d  ·  %d / %d XP" % [Progress.level(), lp.x, lp.y], 14, ACCENT_TEXT)
 	lv.add_theme_font_override("font", UiStyle.bold_font())
 	_list.add_child(lv)
 	var bar := ProgressBar.new()
@@ -1529,7 +1331,7 @@ func _kits(label: String, kits: Array, key: String, use: Callable) -> void:
 	var bg := StyleBoxFlat.new()
 	bg.bg_color = Color(1, 1, 1, 0.12)
 	var fg := StyleBoxFlat.new()
-	fg.bg_color = ORANGE
+	fg.bg_color = ACCENT
 	bar.add_theme_stylebox_override("background", bg)
 	bar.add_theme_stylebox_override("fill", fg)
 	_list.add_child(bar)
@@ -1580,14 +1382,14 @@ func _fold(title: String, open_default := false) -> void:
 	head.text = title
 	Icons.on_button(head, "chevron_down" if open else "chevron_right", 14)
 	for c in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_focus_color"]:
-		head.add_theme_color_override(c, ORANGE)
+		head.add_theme_color_override(c, ACCENT_TEXT)
 	head.add_theme_font_size_override("font_size", 15)
 	_row_style(head)
 	head.add_theme_font_override("font", UiStyle.bold_font())
 	head.add_theme_font_size_override("font_size", 19)
 	head.text = title.to_upper()
 	for c in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color"]:
-		head.add_theme_color_override(c, ORANGE)
+		head.add_theme_color_override(c, ACCENT_TEXT)
 	_tab_list.add_child(head)
 	var body := VBoxContainer.new()
 	body.add_theme_constant_override("separation", 6)
@@ -1622,7 +1424,7 @@ func _choice(label: String, key: String, items: Array, rider: bool, marks_kit :=
 			_preview_hub(i)
 		if key in ["helmet", "armor", "bottom_style", "bike_model"]:
 			_show_tab(_tab)
-		elif key in ["brake_mode", "susp_units", "shoe_style"]:      # (far down the list: stay there)
+		elif key in ["shoe_style"]:      # (far down the list: stay there)
 			var at := _scroll.scroll_vertical
 			_show_tab(_tab)
 			for k in 3:
@@ -1815,7 +1617,7 @@ func _swatch_style(b: Button, c: Color, selected: bool) -> void:
 	if str(b.get_meta("c", "")) == BikeParts.CHROME:
 		for st in ["normal", "hover", "pressed", "focus", "hover_pressed"]:
 			var lit: bool = st in ["hover", "focus"]
-			b.add_theme_stylebox_override(st, _chrome_style(3 if selected else 2 if lit else 1, Color.WHITE if selected else ORANGE if lit else Color(0.4, 0.4, 0.42)))
+			b.add_theme_stylebox_override(st, _chrome_style(3 if selected else 2 if lit else 1, Color.WHITE if selected else ACCENT if lit else Color(0.4, 0.4, 0.42)))
 		return
 	for st in ["normal", "hover", "pressed", "focus", "hover_pressed"]:
 		var s := StyleBoxFlat.new()
@@ -1823,7 +1625,7 @@ func _swatch_style(b: Button, c: Color, selected: bool) -> void:
 		s.set_corner_radius_all(4)
 		var w := 3 if selected else (2 if st in ["hover", "focus"] else 1)
 		s.set_border_width_all(w)
-		s.border_color = Color.WHITE if selected else (ORANGE if st in ["hover", "focus"] else Color(1, 1, 1, 0.18))
+		s.border_color = Color.WHITE if selected else (ACCENT if st in ["hover", "focus"] else Color(1, 1, 1, 0.18))
 		b.add_theme_stylebox_override(st, s)
 
 
@@ -1884,9 +1686,9 @@ func _button(t: String, cb: Callable, size_px := 15, accent := false) -> Button:
 	return b
 
 
-## Buttons: the menus' cream pill with bold condensed text; selected / main action = clay.
+## Buttons: the menus' cream pill with bold condensed text; selected / main action = red.
 func _style(b: Button, on: bool) -> void:
-	var face := ORANGE if on else UiStyle.CREAM
+	var face := ACCENT if on else UiStyle.CREAM
 	var ink := Color.WHITE if on else UiStyle.INK
 	b.add_theme_font_override("font", UiStyle.bold_font())
 	var ring := func(c: Color, border: bool) -> StyleBoxFlat:
@@ -1898,7 +1700,7 @@ func _style(b: Button, on: bool) -> void:
 		if border:
 			p.set_border_width_all(2)
 			p.border_width_bottom = 3
-			p.border_color = Color.WHITE if on else ORANGE
+			p.border_color = Color.WHITE if on else ACCENT
 		return p
 	b.add_theme_stylebox_override("normal", ring.call(face, false))
 	b.add_theme_stylebox_override("disabled", ring.call(Color(face, 0.35), false))
@@ -1913,13 +1715,13 @@ func _style(b: Button, on: bool) -> void:
 	b.add_theme_color_override("font_disabled_color", Color(ink, 0.4))
 
 
-## Setting rows that hold their own labels (colour rows, fold headers): dark row, clay bar on hover.
+## Setting rows that hold their own labels (colour rows, fold headers): dark row, red bar on hover.
 func _row_style(b: Button) -> void:
 	var on := false
 	for st in ["normal", "disabled"]:
-		b.add_theme_stylebox_override(st, _box(Color(0.55, 0.29, 0.14, 0.9) if on else Color(0.15, 0.115, 0.085, 0.8), on))
+		b.add_theme_stylebox_override(st, _box(Color(UiStyle.ROW_ON, 0.9) if on else Color(0.15, 0.115, 0.085, 0.8), on))
 	# selected = filled orange; hover / keyboard focus = outlined, so they don't look selected
-	var hover := _box(Color(0.55, 0.29, 0.14, 0.9) if on else Color(0.23, 0.18, 0.14, 0.9), true)
+	var hover := _box(Color(UiStyle.ROW_ON, 0.9) if on else Color(0.23, 0.18, 0.14, 0.9), true)
 	for st in ["hover", "pressed", "hover_pressed"]:
 		b.add_theme_stylebox_override(st, hover)
 	var focus := StyleBoxFlat.new()
@@ -1940,5 +1742,5 @@ func _box(c: Color, accent: bool) -> StyleBoxFlat:
 	s.content_margin_right = 8
 	if accent:
 		s.border_width_left = 4
-		s.border_color = ORANGE
+		s.border_color = ACCENT
 	return s

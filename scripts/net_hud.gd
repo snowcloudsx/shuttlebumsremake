@@ -27,6 +27,7 @@ var _list_text: Label
 
 func _ready() -> void:
 	layer = 3
+	add_to_group("hud_preview")
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	var root := Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -35,13 +36,13 @@ func _ready() -> void:
 	add_child(root)
 
 	_chip = PanelContainer.new()
-	_chip.add_theme_stylebox_override("panel", _panel(0.62, 14))
+	_chip.add_theme_stylebox_override("panel", UiStyle.glass(12.0, 4.0))
 	_chip.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	_chip.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_chip.offset_right = -14
-	_chip.offset_top = 14
+	_chip.offset_right = -20
+	_chip.offset_top = 16
 	_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(_chip)
+	HudLayout.make("online", root).add_child(_chip)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 7)
 	_chip.add_child(row)
@@ -49,7 +50,8 @@ func _ready() -> void:
 	_chip_dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(_chip_dot)
 	_chip_text = Label.new()
-	_chip_text.add_theme_font_size_override("font_size", 14)
+	_chip_text.add_theme_font_override("font", UiStyle.caps_font())
+	_chip_text.add_theme_font_size_override("font_size", 17)
 	row.add_child(_chip_text)
 
 	_feed = VBoxContainer.new()
@@ -61,7 +63,10 @@ func _ready() -> void:
 	_feed.alignment = BoxContainer.ALIGNMENT_END
 	_feed.add_theme_constant_override("separation", 3)
 	_feed.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(_feed)
+	var chat := HudLayout.make("chat", root, func() -> Rect2:      # (the lines and the box you type in)
+		var tall := maxf(_feed.size.y, 52.0)
+		return Rect2(20.0, _feed.get_parent_area_size().y - 150.0 - tall, 420.0, tall + 40.0))
+	chat.add_child(_feed)
 
 	_input_box = PanelContainer.new()
 	_input_box.add_theme_stylebox_override("panel", _panel(0.8, 8))
@@ -71,7 +76,7 @@ func _ready() -> void:
 	_input_box.offset_bottom = -110
 	_input_box.custom_minimum_size = Vector2(420, 0)
 	_input_box.visible = false
-	root.add_child(_input_box)
+	chat.add_child(_input_box)
 	_chat_edit = LineEdit.new()
 	_chat_edit.placeholder_text = "Say something (Enter to send, Esc to cancel)"
 	_chat_edit.max_length = 120
@@ -120,13 +125,17 @@ func _riding() -> bool:
 
 func _process(delta: float) -> void:
 	var show := _riding()
-	_chip.visible = show and (net.state != Net.State.OFF or net.status != "")
-	_feed.visible = show
+	_chip.visible = HudLayout.editing or show and (net.state != Net.State.OFF or net.status != "")
+	_feed.visible = show or HudLayout.editing
 	if typing and not show:
 		_close_input()
 	var held := _dpad_t >= 0.0 and Time.get_ticks_msec() / 1000.0 - _dpad_t > 0.3
 	_list.visible = show and net.state == Net.State.ONLINE and (Input.is_physical_key_pressed(KEY_TAB) or held) and not typing
 	for line: Label in _feed.get_children():
+		line.horizontal_alignment = HudLayout.side("chat")
+		if HudLayout.editing:
+			line.modulate.a = 1.0
+			continue
 		var t: float = line.get_meta("t") - delta
 		line.set_meta("t", t)
 		line.modulate.a = clampf(t / 1.5, 0.0, 1.0) if not typing else 1.0
@@ -141,7 +150,7 @@ func _input(event: InputEvent) -> void:
 		if event.pressed:
 			_dpad_t = now
 		else:
-			if _dpad_t >= 0.0 and now - _dpad_t <= 0.3 and net.state == Net.State.ONLINE:
+			if _dpad_t >= 0.0 and now - _dpad_t <= 0.3 and net.state == Net.State.ONLINE and not HudLayout.hidden.has("chat"):
 				_open_input()
 				var pad := get_tree().root.get_node_or_null(Pad.NAME) as Pad
 				if pad:
@@ -156,7 +165,7 @@ func _input(event: InputEvent) -> void:
 			_close_input()
 			get_viewport().set_input_as_handled()
 		return
-	if (k == KEY_ENTER or k == KEY_KP_ENTER) and _riding() and net.state == Net.State.ONLINE:
+	if (k == KEY_ENTER or k == KEY_KP_ENTER) and _riding() and net.state == Net.State.ONLINE and not HudLayout.hidden.has("chat"):
 		_open_input()
 		get_viewport().set_input_as_handled()
 
@@ -324,12 +333,29 @@ func _refresh() -> void:
 		+ "\n\n" + ("%s to chat" % Pad.glyphs("D-pad right") if Pad.using_pad else "Enter to chat")
 
 
+## The HUD editor opened (closed): a badge and some chat to place.
+func layout_preview(on: bool) -> void:
+	_refresh()
+	if on:
+		if net.state != Net.State.ONLINE:
+			_chip_text.text = "ONLINE  ·  3 riders"
+			_chip_dot.modulate = Color("#4cd07d")
+		for e: Array in [["Rider", "that drop is huge"], ["Rider", "wait for me at the start"]]:
+			_add_line(e[0], e[1])
+			_feed.get_child(-1).set_meta("sample", true)
+		return
+	for line in _feed.get_children():
+		if line.has_meta("sample"):
+			_feed.remove_child(line)
+			line.queue_free()
+
+
 func _add_line(who: String, text: String) -> void:
 	var l := Label.new()
-	l.add_theme_font_size_override("font_size", 15)
-	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
-	l.add_theme_constant_override("shadow_offset_x", 1)
-	l.add_theme_constant_override("shadow_offset_y", 1)
+	l.add_theme_font_override("font", UiStyle.caps_font())
+	l.add_theme_font_size_override("font_size", 18)
+	l.add_theme_color_override("font_outline_color", UiStyle.STICKER_INK)
+	l.add_theme_constant_override("outline_size", 6)
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.custom_minimum_size = Vector2(420, 0)
 	if who == "":
@@ -338,7 +364,7 @@ func _add_line(who: String, text: String) -> void:
 	else:
 		l.text = "%s:  %s" % [who, text]
 		if who == Account.user_name:
-			l.add_theme_color_override("font_color", Color("#f5a25d"))
+			l.add_theme_color_override("font_color", UiStyle.ACCENT_TEXT.lightened(0.25))
 	l.set_meta("t", FEED_FOR)
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_feed.add_child(l)

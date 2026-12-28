@@ -71,7 +71,7 @@ func build(_src: Bike, look: Dictionary, who: String) -> void:
 	_lvl_tag.font_size = 14
 	_lvl_tag.outline_size = 5
 	_lvl_tag.outline_modulate = Color(0, 0, 0, 0.55)
-	_lvl_tag.modulate = Color(UiStyle.ORANGE, 0.85)
+	_lvl_tag.modulate = Color(UiStyle.ACCENT_TEXT, 0.85)
 	_lvl_tag.render_priority = Material.RENDER_PRIORITY_MAX    # after the helmet cam's fisheye (head_cam.gd), like rain
 	_fade_tag(_lvl_tag)
 	_lvl_tag.offset = Vector2(0, 20)

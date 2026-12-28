@@ -1,19 +1,23 @@
 class_name Gauges
 extends Control
 ## Ride gauges. mode picks what this one draws:
-##   SPEED  - the speed and KM/H on their own, unboxed (the riding HUD's bottom-left)
-##   INPUTS - STEER and BODY input dials with an orange dot and F / R suspension bars, unboxed
-##            (the riding HUD's bottom-middle, Settings > Screen "Input display")
-##   ALL    - everything on one panel (the replay)
-## A crash turns the speed red and reads CRASH.
+##   RIDE - the riding HUD's cockpit, bottom middle, unboxed: the speed between the two input dials,
+##          like the middle of a pair of bars, with the fork's travel on the left end and the shock's on
+##          the right. `inputs` off (Settings > Visuals > HUD "Input display") leaves just the speed.
+##   ALL  - everything in a row on one panel (the replay)
+## A crash turns the speed red.
 ## Reusable: drive it with show_state() from live riding or from replay data.
 
-const ORANGE := Color("#de7a3e")       # clay (Loam palette)
-const DIAL_BG := Color(0.12, 0.12, 0.13, 0.75)
-const DIAL_RIM := Color(1, 1, 1, 0.18)
-const BAR_BG := Color(0.1, 0.1, 0.1, 0.35)
-const BAR_FG := Color(1, 1, 1, 0.85)
-const LABEL := Color(1, 1, 1, 0.75)
+static var ACCENT: Color:
+	get:
+		return UiStyle.ACCENT
+static var ACCENT_TEXT: Color:
+	get:
+		return UiStyle.ACCENT_TEXT
+const INK := UiStyle.STICKER_INK
+const CREAM := UiStyle.STICKER_TEXT
+const DIAL_BG := Color(0.08, 0.063, 0.047, 0.78)
+const DIAL_RIM := Color(0.98, 0.96, 0.92, 0.85)
 
 var _display_speed := -1
 var _steer := Vector2.ZERO
@@ -30,41 +34,56 @@ var rear_label := "BODY":
 			rear_label = value
 			queue_redraw()
 
-enum Mode { ALL, SPEED, INPUTS }
+enum Mode { ALL, RIDE }
 var mode := Mode.ALL
 var _font: Font
+var _small_font: Font
 var _speed_w := 0.0            # the speed's slot: three digits wide, so it doesn't shift as it changes
 var _crashed := false
+var _panel_box: StyleBoxFlat
 
 # layout: one panel; the speed, the two dials and the two bars share a centre line, and every
 # small label shares one baseline
 const PAD := 16.0
 const H := 80.0
 const MID := 33.0              # centre line of the dials and bars
-const LABEL_Y := 66.0          # baseline of KM/H, STEER, BODY, F, R
-const SPEED_PX := 40
-const SMALL_PX := 10
-const R := 16.0                # dial radius
+const LABEL_Y := 67.0          # baseline of KM/H, STEER, BODY, F, R
+const SPEED_PX := 44
+const SMALL_PX := 13
+const R := 17.0                # dial radius
 const BAR_H := 34.0
-const BAR_W := 5.0
-const PANEL := Color(0.07, 0.055, 0.042, 0.62)     # the online chip's colour (net_hud.gd)
+const BAR_W := 7.0
+
+# the cockpit
+const RIDE_SIZE := Vector2(330.0, 86.0)
+const RIDE_PX := 62            # the speed
+const DIAL_OUT := 98.0         # middle to each dial
+const BAR_OUT := 138.0         # middle to each travel bar
+
+var inputs := true:            # (RIDE) the dials and travel bars either side of the speed
+	set(value):
+		if inputs != value:
+			inputs = value
+			queue_redraw()
+var top_speed := 0:            # (RIDE) the fastest of this run, km/h
+	set(value):
+		if top_speed != value:
+			top_speed = value
+			queue_redraw()
 
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_font = get_theme_default_font()
+	_font = UiStyle.slant_font()
+	_small_font = UiStyle.caps_font()
 	_speed_w = _font.get_string_size("888", HORIZONTAL_ALIGNMENT_LEFT, -1, SPEED_PX).x
-	match mode:
-		Mode.SPEED:
-			custom_minimum_size = Vector2(_speed_w + 4.0, H - 10.0)
-		_:
-			custom_minimum_size = Vector2(_bars_x() + BAR_W * 2.0 + 8.0 + PAD, H)
+	_panel_box = UiStyle.glass()
+	custom_minimum_size = RIDE_SIZE if mode == Mode.RIDE else Vector2(_bars_x() + BAR_W * 2.0 + 8.0 + PAD, H)
 	size = custom_minimum_size
 
 
 func _dial_x(i: int) -> float:
-	var x0 := PAD if mode == Mode.INPUTS else PAD + _speed_w + 18.0
-	return x0 + R + i * (R * 2.0 + 16.0)
+	return PAD + _speed_w + 18.0 + R + i * (R * 2.0 + 18.0)
 
 
 func _bars_x() -> float:
@@ -87,58 +106,71 @@ func show_state(speed_kmh: float, steer: float, body: float, susp_f: float, susp
 		queue_redraw()
 
 
-func _small(text: String, centre_x: float, col := LABEL) -> void:
-	var w := _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, SMALL_PX).x
-	_text(Vector2(centre_x - w * 0.5, LABEL_Y), text, SMALL_PX, col)
+func _small(text: String, centre_x: float) -> void:
+	var w := _small_font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, SMALL_PX).x
+	_text(_small_font, Vector2(centre_x - w * 0.5, LABEL_Y), text, SMALL_PX, CREAM, 2)
 
 
-## Text with a soft drop shadow, so it reads over bright ground without a box behind it.
-func _text(pos: Vector2, t: String, px: int, col: Color) -> void:
-	draw_string(_font, pos + Vector2(1.5, 1.5), t, HORIZONTAL_ALIGNMENT_LEFT, -1, px, Color(0, 0, 0, 0.5 * col.a))
-	draw_string(_font, pos, t, HORIZONTAL_ALIGNMENT_LEFT, -1, px, col)
+## Text with a dark edge, so it reads over bright ground without a box behind it.
+func _text(font: Font, pos: Vector2, t: String, px: int, col: Color, edge: int) -> void:
+	draw_string_outline(font, pos, t, HORIZONTAL_ALIGNMENT_LEFT, -1, px, edge * 2, INK)
+	draw_string(font, pos, t, HORIZONTAL_ALIGNMENT_LEFT, -1, px, col)
 
 
 func _draw() -> void:
-	if mode == Mode.ALL:
-		var panel := StyleBoxFlat.new()
-		panel.bg_color = PANEL
-		panel.set_corner_radius_all(8)
-		draw_style_box(panel, Rect2(Vector2.ZERO, size))
-	if mode != Mode.INPUTS:
-		# speed: right-aligned in its slot, KM/H under it
-		var px := PAD if mode == Mode.ALL else 0.0
-		var t := str(maxi(_display_speed, 0))
-		var w := _font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, SPEED_PX).x
-		var red := Color(1.0, 0.36, 0.3)
-		var unit := "CRASH" if _crashed else "KM/H"
-		var uw := _font.get_string_size(unit, HORIZONTAL_ALIGNMENT_LEFT, -1, SMALL_PX).x
-		if mode == Mode.SPEED:
-			# on its own: left-aligned to the screen edge, bigger, unit tucked under
-			var big := SPEED_PX + 8
-			_text(Vector2(0, 44), t, big, red if _crashed else Color.WHITE)
-			_text(Vector2(2, 62), unit, SMALL_PX + 1, red if _crashed else Color(1, 1, 1, 0.75))
-			return
-		_text(Vector2(px + _speed_w - w, MID + SPEED_PX * 0.36), t, SPEED_PX, red if _crashed else Color.WHITE)
-		draw_string(_font, Vector2(px + _speed_w - uw, LABEL_Y), unit, HORIZONTAL_ALIGNMENT_LEFT, -1, SMALL_PX,
-			red if _crashed else LABEL)
-		# a hairline between the speed and the inputs
-		var dx := PAD + _speed_w + 9.0
-		draw_line(Vector2(dx, 14.0), Vector2(dx, H - 14.0), Color(1, 1, 1, 0.1), 1.0)
-	# input dials: where the stick / keys are pushing
+	if mode == Mode.RIDE:
+		_draw_ride()
+		return
+	draw_style_box(_panel_box, Rect2(Vector2.ZERO, size))
+	# speed: right-aligned in its slot, KM/H under it
+	var t := str(maxi(_display_speed, 0))
+	var w := _font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, SPEED_PX).x
+	var unit := "CRASH" if _crashed else "KM/H"
+	var uw := _small_font.get_string_size(unit, HORIZONTAL_ALIGNMENT_LEFT, -1, SMALL_PX).x
+	_text(_font, Vector2(PAD + _speed_w - w, MID + SPEED_PX * 0.36), t, SPEED_PX, ACCENT_TEXT if _crashed else CREAM, 2)
+	_text(_small_font, Vector2(PAD + _speed_w - uw, LABEL_Y), unit, SMALL_PX, ACCENT_TEXT, 2)
+	# a hairline between the speed and the inputs
+	var dx := PAD + _speed_w + 9.0
+	draw_line(Vector2(dx, 14.0), Vector2(dx, H - 14.0), Color(1, 1, 1, 0.1), 1.0)
 	for i in 2:
-		var c := Vector2(_dial_x(i), MID)
-		draw_circle(c, R, DIAL_BG)
-		draw_arc(c, R, 0, TAU, 40, DIAL_RIM, 1.5, true)
-		draw_circle(c, 1.5, Color(1, 1, 1, 0.25))
-		var v: Vector2 = _steer if i == 0 else _body
-		draw_circle(c + v * (R - 6.0), 5.0, ORANGE)
-		_small(front_label if i == 0 else rear_label, c.x)
-	# suspension bars: fill from the bottom with compression, red near bottom-out
-	for i in 2:
-		var bx := _bars_x() + i * (BAR_W + 8.0)
-		var top := MID - BAR_H * 0.5
-		draw_rect(Rect2(bx, top, BAR_W, BAR_H), BAR_BG)
-		var f: float = _susp.x if i == 0 else _susp.y
-		var fill := Color(1.0, 0.36, 0.3) if f >= 0.91 else BAR_FG
-		draw_rect(Rect2(bx, top + BAR_H * (1.0 - f), BAR_W, BAR_H * f), fill)
-		_small("F" if i == 0 else "R", bx + BAR_W * 0.5)
+		_draw_dial(i, _dial_x(i))
+		_draw_bar(i, _bars_x() + i * (BAR_W + 9.0) + BAR_W * 0.5)
+
+
+## The speed in the middle, "km/h" and this run's fastest under it; the bars' ends either side.
+func _draw_ride() -> void:
+	var mid := size.x * 0.5
+	var t := str(maxi(_display_speed, 0))
+	var w := _font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, RIDE_PX).x
+	_text(_font, Vector2(mid - w * 0.5, 54.0), t, RIDE_PX, ACCENT_TEXT if _crashed else CREAM, 4)
+	var under := "km/h" if top_speed <= 0 else "km/h  ·  max %d" % top_speed
+	var uw := _small_font.get_string_size(under, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+	_text(_small_font, Vector2(mid - uw * 0.5, 76.0), under, 16, CREAM, 3)
+	if inputs:
+		for i in 2:
+			var side := -1.0 if i == 0 else 1.0
+			_draw_dial(i, mid + side * DIAL_OUT)
+			_draw_bar(i, mid + side * BAR_OUT)
+
+
+## Input dial i (0 steer, 1 body): where the stick / keys are pushing.
+func _draw_dial(i: int, x: float) -> void:
+	var c := Vector2(x, MID)
+	draw_circle(c, R, DIAL_BG, true, -1.0, true)
+	draw_arc(c, R + 1.5, 0, TAU, 40, INK, 2.0, true)
+	draw_arc(c, R, 0, TAU, 40, DIAL_RIM, 2.0, true)
+	draw_circle(c, 1.5, Color(1, 1, 1, 0.3))
+	var at := c + (_steer if i == 0 else _body) * (R - 7.0)
+	draw_circle(at, 7.0, INK, true, -1.0, true)
+	draw_circle(at, 5.5, ACCENT, true, -1.0, true)
+	_small(front_label if i == 0 else rear_label, c.x)
+
+
+## Suspension bar i (0 fork, 1 shock): fills from the bottom with compression, red near bottom-out.
+func _draw_bar(i: int, x: float) -> void:
+	var top := MID - BAR_H * 0.5
+	var left := x - BAR_W * 0.5
+	draw_rect(Rect2(left - 1.5, top - 1.5, BAR_W + 3.0, BAR_H + 3.0), INK)
+	var f: float = _susp.x if i == 0 else _susp.y
+	draw_rect(Rect2(left, top + BAR_H * (1.0 - f), BAR_W, BAR_H * f), ACCENT_TEXT if f >= 0.91 else CREAM)
+	_small("F" if i == 0 else "R", x)

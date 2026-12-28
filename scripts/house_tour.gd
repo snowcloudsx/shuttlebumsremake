@@ -78,7 +78,7 @@ func _go(d: Vector3, run := false) -> void:
 func checks(m: Node) -> void:
 	_begin(m)
 	await _wait(0.5)
-	_say(w.is_on_floor() and absf(_local().y) < 0.03, "stands", str(_local()))
+	_say(w.is_on_floor() and absf(_local().y - HouseBuild.LAWN) < 0.03, "stands", str(_local()))
 	# a lap: workshop, drive, yard, fire, steps, porch, front door, kitchen
 	# ... and up the stairs: hall, bedroom, closet, back down
 	var lap: Array[Vector3] = [Vector3(0, 0, 1.85), Vector3(2.4, 0, 1.85), Vector3(3.2, 0, 3.9), Vector3(4.4, 0, 5.5), Vector3(4.4, 0, 8.0),
@@ -112,8 +112,8 @@ func checks(m: Node) -> void:
 	_put(Vector3(-1.2, 0, 4.4))
 	_go(Vector3(-1, 0, 1).normalized())
 	await _wait(0.2)
-	_put(Vector3(13.4, -0.3, 14.0))
-	_go(Vector3(0.7, 0, -0.7))
+	_put(Vector3(-13.4, -0.3, 13.0))              # (the fence by the fire pit)
+	_go(Vector3(-0.7, 0, -0.7))
 	await _wait(0.6)
 	var hi := 0.0
 	for i in 400:
@@ -168,7 +168,7 @@ func checks(m: Node) -> void:
 	_say(n_bad == 0, "seats", "%d of %d fine" % [house.seats.size() - n_bad, house.seats.size()])
 	# the things you can use are offered from a step away
 	var miss := ""
-	for e: Array in [["Go riding", Vector3(3.2, 0, 1.6)], ["Pick a map", Vector3(0.3, 0, 3.15)], ["Work on the bike", Vector3(4.0, 0, -3.5)],
+	for e: Array in [["Ride", house.parked.origin + Vector3(-1.4, 0, 0.2)], ["Pick a map", Vector3(0.3, 0, 3.15)], ["Work on the bike", Vector3(4.0, 0, -3.5)],
 			["Record player", Vector3(-2.2, 0, 3.75)], ["TV", Vector3(-5.6, 0, 1.2)], ["Lamps", Vector3(-1.7, 0, 3.6)],
 			["Change clothes", Vector3(-5.0, HouseBuild.F, 2.4)]]:
 		var at := Vector3.ZERO
@@ -222,8 +222,9 @@ func checks(m: Node) -> void:
 			await main.get_tree().physics_frame
 		var l := _local()
 		var on_stairs := l.x > HouseBuild.ST_X0 - 0.1 and l.x < HouseBuild.ST_X1 and l.z > HouseBuild.ST_Z0 - 0.6 and l.z < HouseBuild.ST_Z1 + 0.2
-		if l.y < -0.36 or l.y > HouseBuild.F + 0.8 or (l.y > 0.8 and l.y < HouseBuild.F - 0.1 and not on_stairs) \
-				or absf(l.x) > 14.0 or l.z > 19.0 or l.z < -11.0:
+		var indoors := absf(l.x) < 7.0 and absf(l.z) < 5.0
+		if l.y < HouseBuild.LAWN + HouseBuild.ground(l.x, l.z) - 0.06 or l.y > HouseBuild.F + 0.8 or (indoors and l.y > 0.8 and l.y < HouseBuild.F - 0.1 and not on_stairs) \
+				or Vector2(l.x, l.z - 4.0).length() > HomeYard.EDGE:
 			out += 1
 			print("   out at ", l, " from ", p)
 		var start := l
@@ -276,7 +277,7 @@ func checks(m: Node) -> void:
 	main._start_ride(false)
 	_say(not main.in_house() and not main.bike.freeze and main.bike.rider.visible and main.net.place.is_empty(), "rides off")
 	await _wait(0.5)
-	main._enter_house(true)
+	main._enter_house()
 	await _wait(0.3)
 	_say(main.in_house() and main.bike.freeze and w.is_on_floor(), "comes back")
 	print("house checks: %d failed" % fails)

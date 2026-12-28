@@ -1,8 +1,8 @@
 class_name Movesets
 extends RefCounted
 ## Movesets: how the rider moves. One moveset is every body position (BodyPoses: stance, whips,
-## tables, carving, landing), the way the body follows the bike (STYLE) and how each button trick
-## looks (TRICK). The player keeps up to MAX of their own, switches between them in Garage > Moves
+## tables, carving, landing), how your body sits on top of them all (BODY, the tweak menu), the way
+## the body follows the bike (STYLE) and how each button trick looks (TRICK). The player keeps up to MAX of their own, switches between them in Garage > Moves
 ## and can share them (kind "moveset" on the community server).
 ##
 ## The one in use is always one of the player's own: the styles the game comes with and other
@@ -24,6 +24,50 @@ const TRICK := {
 	"speed": [0.75, 1.35, 1.0, "Speed", "How quick it is. Slower looks better but needs more air."],
 	"stretch": [0.55, 1.08, 1.0, "Stretch", "How far it's pushed out."],
 	"tilt": [-25.0, 25.0, 0.0, "Body angle", "Sit up or fold down through it."],
+}
+
+## The tweak menu's own part (tweak_menu.gd, F3): how your body sits whatever it's doing, on top of
+## every pose. name -> [min, max, default, label, hint]; "_l" / "_r" are the two sides. Metres and
+## degrees; 0 is the pose as it is.
+const BODY := {
+	"hips_up": [-0.20, 0.20, 0.0, "Hips height", "How high you stand over the bike. Your arms and legs stop you where they run out."],
+	"hips_fwd": [-0.25, 0.25, 0.0, "Hips forward", "Right: forward, over the pedals. Left: back, over the rear wheel."],
+	"hips_side": [-0.15, 0.15, 0.0, "Hips sideways", "Sit off to one side of the bike. Right: to your right."],
+	"hips_twist": [-40.0, 40.0, 0.0, "Hips turned", "Turn your hips against the bike. Right: to your right."],
+	"chest": [-40.0, 40.0, 0.0, "Chest up", "Left: chest down over the bars. Right: sat up tall."],
+	"back": [-20.0, 40.0, 0.0, "Back curve", "Left: a flat back. Right: rounded, shoulders hunched."],
+	"shoulder_up": [-0.05, 0.07, 0.0, "Shoulders up", "Left: dropped and relaxed. Right: shrugged up."],
+	"shoulder_fwd": [-0.06, 0.08, 0.0, "Shoulders forward", "Right: rolled forward, reaching for the bars."],
+	"head_nod": [-25.0, 25.0, 0.0, "Head up", "Left: chin down. Right: chin up. On top of wherever you're looking."],
+	"head_turn": [-40.0, 40.0, 0.0, "Head turned", "Turn your head from where you're looking. Right: to your right."],
+	"head_tilt": [-25.0, 25.0, 0.0, "Head tilted", "Tip your head toward a shoulder. Right: the right one."],
+	"elbow_l": [-50.0, 60.0, 0.0, "elbow out", "Right: elbow up and out. Left: tucked in."],
+	"elbow_r": [-50.0, 60.0, 0.0, "elbow out", "Right: elbow up and out. Left: tucked in."],
+	"arm_bend": [0.0, 0.15, 0.0, "Bent arms", "How far short of straight your arms stop. More: always some bend left in the elbows."],
+	"wrist_l": [-35.0, 35.0, 0.0, "wrist down", "Left: wrist up over the grip. Right: wrist dropped under it."],
+	"wrist_r": [-35.0, 35.0, 0.0, "wrist down", "Left: wrist up over the grip. Right: wrist dropped under it."],
+	"hands": [-0.06, 0.02, 0.0, "Hands apart", "Left: closer to the stem. Right: out at the ends."],
+	"knee_l": [-40.0, 60.0, 0.0, "knee out", "Right: knee out wide. Left: tucked in to the frame."],
+	"knee_r": [-40.0, 60.0, 0.0, "knee out", "Right: knee out wide. Left: tucked in to the frame."],
+	"heel_l": [-30.0, 30.0, 0.0, "heel down", "Left: heel up, on your toes. Right: heel dropped."],
+	"heel_r": [-30.0, 30.0, 0.0, "heel down", "Left: heel up, on your toes. Right: heel dropped."],
+	"toe_l": [-20.0, 40.0, 0.0, "toes out", "Right: toes pointed out. Left: pointed in."],
+	"toe_r": [-20.0, 40.0, 0.0, "toes out", "Right: toes pointed out. Left: pointed in."],
+	"foot_l": [-0.07, 0.07, 0.0, "foot forward", "Left: further back on the pedal. Right: further forward."],
+	"foot_r": [-0.07, 0.07, 0.0, "foot forward", "Left: further back on the pedal. Right: further forward."],
+	# how much of each move you make (1 = as the game does it)
+	"turn_hips": [0.0, 2.5, 1.0, "Hips out in turns", "How far your hips hang to the outside of a hard turn."],
+	"turn_tip": [0.0, 2.0, 1.0, "Bike tipped under", "How far the bike lies over under you in a turn, past your own lean."],
+	"turn_look": [0.0, 1.5, 1.0, "Look into turns", "How far round a turn you look before the bike gets there."],
+	"berm_low": [0.0, 2.0, 1.0, "Crouch in berms", "How low a berm pushes you, and how tall you stand coming out."],
+	"steep_back": [0.0, 2.0, 1.0, "Back on steeps", "How far your hips go back on a steep descent."],
+	"rollers": [0.0, 2.5, 1.0, "Work the rollers", "How much you push down the back of a roller and rise up its face."],
+	"landing": [0.0, 2.0, 1.0, "Crouch on landings", "How deep you fold when you land."],
+	# Body movement (beta) only
+	"soak": [0.0, 1.0, 1.0, "Soak up bumps", "How much of a bump your arms and legs take, so your head stays level."],
+	"soak_reach": [0.10, 0.45, 0.30, "Soak reach", "How far your hips move over the bike to soak a bump up."],
+	"soak_speed": [2.0, 5.0, 3.5, "Soak speed", "How quickly your arms and legs follow the ground. Fast can lift the front over rollers."],
+	"ahead": [0.0, 2.5, 1.0, "Read the trail", "How far your weight shifts ahead of a bump that's coming."],
 }
 
 ## The styles the game comes with: [name, what it is, style, tricks, poses (differences from stock)].
@@ -50,6 +94,10 @@ const STOCK := [
 ]
 
 static var style := {}                 # STYLE values now
+static var body := {}                  # BODY values that differ
+static var body_rev := 0               # goes up when they change
+static var body_shifts := false        # the hips, chest, elbows or knees are off where the poses put them
+static var hold := false               # (the tweak menu's open: files are written when it says, not on every step of a slider)
 static var tricks := {}                # trick id -> {TRICK values that differ}
 static var sets: Array[Dictionary] = []    # the player's own: {name, style, tricks, poses, whips, by}
 static var active := 0
@@ -93,6 +141,29 @@ static func set_style(key: String, v: float) -> void:
 	capture()
 
 
+static func body_value(key: String) -> float:
+	ensure_loaded()
+	return float(body.get(key, BODY[key][2]))
+
+
+static func set_body(key: String, v: float) -> void:
+	ensure_loaded()
+	v = clampf(v, BODY[key][0], BODY[key][1])
+	if is_equal_approx(v, BODY[key][2]):
+		body.erase(key)
+	else:
+		body[key] = v
+	_body_changed()
+	capture()
+
+
+static func _body_changed() -> void:
+	body_rev += 1
+	body_shifts = false
+	for k: String in ["hips_up", "hips_fwd", "hips_side", "hips_twist", "chest", "elbow_l", "elbow_r", "knee_l", "knee_r"]:
+		body_shifts = body_shifts or body.has(k)
+
+
 ## {speed, stretch, tilt} for one trick.
 static func trick_look(id: String) -> Dictionary:
 	ensure_loaded()
@@ -117,6 +188,7 @@ static func capture() -> void:
 		return
 	var s := sets[active]
 	s["style"] = style.duplicate()
+	s["body"] = body.duplicate()
 	s["tricks"] = tricks.duplicate(true)
 	s["poses"] = BodyPoses.export_values()
 	s["whips"] = BodyPoses.use_whips_in_air
@@ -124,6 +196,8 @@ static func capture() -> void:
 
 
 static func save() -> void:
+	if hold:
+		return
 	var cf := ConfigFile.new()
 	cf.set_value("movesets", "sets", sets)
 	cf.set_value("movesets", "active", active)
@@ -177,6 +251,8 @@ static func remove_active() -> void:
 static func _put_on(s: Dictionary) -> void:
 	_busy = true
 	style = (s["style"] as Dictionary).duplicate()
+	body = (s["body"] as Dictionary).duplicate()
+	_body_changed()
 	tricks = (s["tricks"] as Dictionary).duplicate(true)
 	BodyPoses.import_values(s["poses"], bool(s["whips"]))
 	_busy = false
@@ -199,13 +275,18 @@ static func _free_name(t: String) -> String:
 
 ## Only what a moveset can hold, every number inside its limits (shared ones come from anyone).
 static func clean(d: Dictionary) -> Dictionary:
-	var out := {"name": _name(str(d.get("name", ""))), "by": str(d.get("by", "")).left(24), "style": {}, "tricks": {}, "poses": {},
+	var out := {"name": _name(str(d.get("name", ""))), "by": str(d.get("by", "")).left(24), "style": {}, "body": {}, "tricks": {}, "poses": {},
 		"whips": d.get("whips", true) != false}
 	var st: Variant = d.get("style", {})
 	if st is Dictionary:
 		for k: String in STYLE:
 			if _num(st.get(k)):
 				out["style"][k] = clampf(float(st[k]), STYLE[k][0], STYLE[k][1])
+	var bo: Variant = d.get("body", {})
+	if bo is Dictionary:
+		for k: String in BODY:
+			if _num(bo.get(k)) and not is_equal_approx(float(bo[k]), BODY[k][2]):
+				out["body"][k] = clampf(float(bo[k]), BODY[k][0], BODY[k][1])
 	var tr: Variant = d.get("tricks", {})
 	if tr is Dictionary:
 		for t: Dictionary in Tricks.LIST:

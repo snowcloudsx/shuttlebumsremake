@@ -36,10 +36,12 @@ var _bar_bg: ColorRect
 var _bar: ColorRect
 var _run_lbl: Label
 var _flash_lbl: Label
+var _box: VBoxContainer
 
 
 func _ready() -> void:
 	layer = 5
+	add_to_group("hud_preview")
 	var cf := ConfigFile.new()
 	if cf.load(SAVE) == OK:
 		_best = cf.get_value("best", "runs", {})
@@ -48,6 +50,7 @@ func _ready() -> void:
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_root)
 	var box := VBoxContainer.new()
+	_box = box
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.anchor_left = 0.5
 	box.anchor_right = 0.5
@@ -56,7 +59,8 @@ func _ready() -> void:
 	box.offset_top = 64.0
 	box.alignment = BoxContainer.ALIGNMENT_BEGIN
 	box.add_theme_constant_override("separation", 4)
-	_root.add_child(box)
+	HudLayout.make("combo", _root, func() -> Rect2:
+		return HudLayout.text_rect("combo", _box, [_run_lbl, _combo_lbl, _names_lbl, _flash_lbl], 208.0)).add_child(box)
 	_run_lbl = _label(18, Color(UiStyle.TEXT, 0.8))
 	box.add_child(_run_lbl)
 	_combo_lbl = _label(34, Color("#e6b84a"))
@@ -83,18 +87,17 @@ func _ready() -> void:
 
 
 func _label(size: int, colour: Color) -> Label:
-	var l := UiStyle.label("", size, colour)
-	l.add_theme_font_override("font", UiStyle.bold_font())
+	var l := UiStyle.slanted("", size, colour)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.7))
-	l.add_theme_constant_override("outline_size", 6)
+	l.add_theme_color_override("font_outline_color", UiStyle.STICKER_INK)
+	l.add_theme_constant_override("outline_size", 8)
 	return l
 
 
 ## Progress.trick_landed: {name, tricks, air, xp}.
 func on_trick(info: Dictionary) -> void:
-	if not enabled or not _running:
+	if not enabled or not _running or Engine.time_scale < 0.99:      # (slow motion doesn't score)
 		return
 	var name := String(info.get("name", ""))
 	var gain := int(info.get("xp", 0))
@@ -122,7 +125,36 @@ static func _trick_key(name: String) -> String:
 	return " ".join(words)
 
 
+## Lettering on the side of the screen it's on; under the race clock while that's in its place.
+func _place() -> void:
+	var at := HudLayout.side("combo")
+	for l: Label in [_run_lbl, _combo_lbl, _names_lbl, _flash_lbl]:
+		l.horizontal_alignment = at
+	_bar_bg.anchor_left = 0.0 if at == HORIZONTAL_ALIGNMENT_LEFT else (0.6 if at == HORIZONTAL_ALIGNMENT_RIGHT else 0.3)
+	_bar_bg.anchor_right = _bar_bg.anchor_left + 0.4
+	var clock := HudLayout.slot("clock")
+	var y := 64.0
+	if clock and clock.get_child(0).is_visible_in_tree() and not HudLayout.moved("clock"):
+		y = clock.on_screen().end.y + 8.0
+	_box.offset_top = y / HudLayout.size_of("combo")
+
+
+## The HUD editor opened (closed): a line of tricks to place.
+func layout_preview(on: bool) -> void:
+	_show()
+	_flash_lbl.text = ""
+	if on:
+		_run_lbl.text = "RUN 4,200     BEST 12,600"
+		_combo_lbl.text = "3× COMBO   1,850"
+		_names_lbl.text = "BACKFLIP + TABLETOP + WHIP"
+		_bar_bg.visible = true
+
+
 func _process(delta: float) -> void:
+	if HudLayout.editing:
+		_root.visible = true
+		_place()
+		return
 	if not enabled or main == null:
 		_root.visible = false
 		return
@@ -132,6 +164,8 @@ func _process(delta: float) -> void:
 		return
 	var riding: bool = progress._riding()
 	_root.visible = riding
+	if riding:
+		_place()
 	if _flash_t > 0.0:
 		_flash_t -= delta
 		if _flash_t <= 0.0:

@@ -754,6 +754,11 @@ static func rest_poses() -> Array[Transform3D]:
 ## Pose from the Rider's segments (rider-local space; feet stay level with the bike).
 ## Head yaw relative to the chest, degrees (body pose look param; + = turn left).
 var head_turn := 0.0
+# your own tweaks (Rider.take_tweaks), rad
+var head_add := Vector3.ZERO
+var back_curve := 0.0
+var heels := Vector2.ZERO
+var toes_out := Vector2.ZERO
 ## Where the head looks (skin-local direction; ZERO = as posed) and world up (skin-local).
 var gaze := Vector3.ZERO
 var gaze_up := Vector3.UP
@@ -823,6 +828,10 @@ var _sewn_overrides := {}
 var _sewn_skin: ImageTexture
 ## Studio controls its own cloth on an independent preview rider.
 var external_cloth := false
+## Settings > Graphics "Cloth Lab shirts": your top is the sewn cloth (SewnCloth, with your own cut
+## and PNG). It's solved in script, 9-18 ms a frame on a laptop, so it's off unless you ask for it:
+## the shirt then has its ordinary cut and the light ShirtCloth. The Cloth Lab itself always sews.
+static var cloth_lab := false
 
 func _clear_sewn() -> void:
 	if is_instance_valid(_sewn_node):
@@ -845,7 +854,7 @@ func _update_sewn(dt: float, wind: Vector3, gravity: Vector3, inertia: Vector3) 
 	var nearby := not camera or camera.global_position.distance_squared_to(mesh_instance.global_position) < 400.0
 	# Keep all remote outfits, the dummy, bunny, armoured tops and hoodie on
 	# their existing inexpensive path; no changes to any physical body.
-	if external_cloth or not own_style.is_empty() or dummy or bunny or top not in [0, 1, 2] or int(style.get("armor", 0)) in [1, 3] or not nearby:
+	if not cloth_lab or external_cloth or not own_style.is_empty() or dummy or bunny or top not in [0, 1, 2] or int(style.get("armor", 0)) in [1, 3] or not nearby:
 		_clear_sewn()
 		return false
 	var key := "%s/%s/%s" % [top, fit, SewnPattern.revision]
@@ -973,7 +982,7 @@ func _pose(ends: Callable, level_feet: bool) -> void:
 		pel_y = (y * 0.65 - thigh.normalized() * 0.35).normalized()
 	var pel_x := (x - pel_y * x.dot(pel_y)).normalized()
 	var pelvis := Basis(pel_x, pel_y, pel_x.cross(pel_y))
-	var chest := spine * Basis(Vector3.RIGHT, -BACK_ROUND)   # rounding of the upper back (shoulders hunched)
+	var chest := spine * Basis(Vector3.RIGHT, -BACK_ROUND - back_curve)   # rounding of the upper back (shoulders hunched)
 	_set_bone(B.PELVIS, pelvis, pel)
 	_set_bone(B.SPINE, pelvis.slerp(chest, 0.55), pel)
 	_set_bone(B.CHEST, chest, neck - chest * Vector3(0, NECK_Y - CHEST_Y, 0))
@@ -993,6 +1002,8 @@ func _pose(ends: Callable, level_feet: bool) -> void:
 		e = Vector3(clampf(e.x, deg_to_rad(-40.0), deg_to_rad(35.0)),
 			clampf(e.y, deg_to_rad(-70.0), deg_to_rad(70.0)), clampf(e.z, deg_to_rad(-30.0), deg_to_rad(30.0)))
 		head_b = head_b * Basis.from_euler(e, EULER_ORDER_YXZ)
+	if head_add != Vector3.ZERO:
+		head_b = head_b * Basis.from_euler(head_add, EULER_ORDER_YXZ)
 	if _bodies.is_empty():
 		# riding (not the ragdoll): the head turns at a neck's pace toward its aim, so a jump in
 		# the aim (look target switching, aim fading near straight down) never snaps it round
@@ -1048,6 +1059,11 @@ func _pose(ends: Callable, level_feet: bool) -> void:
 		var toes: float = _toes[0 if s == "l" else 1]
 		if level_feet and toes > 0.0:
 			foot_b = Basis().slerp((sb * LEG_REST.inverse()).orthonormalized() * Basis(Vector3.RIGHT, deg_to_rad(-48.0)), toes)
+		if level_feet:
+			var heel: float = heels.x if s == "l" else heels.y
+			var out: float = toes_out.x if s == "l" else -toes_out.y
+			if heel != 0.0 or out != 0.0:
+				foot_b = foot_b * Basis(Vector3.UP, out) * Basis(Vector3.RIGHT, heel)
 		_set_bone(B.FOOT_L + o, foot_b, sh[1])
 
 

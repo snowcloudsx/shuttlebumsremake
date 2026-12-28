@@ -45,7 +45,7 @@ func _save() -> void:
 func _ready() -> void:
 	var box := StyleBoxFlat.new()
 	box.bg_color = Color(0.07, 0.055, 0.042, 0.94)
-	box.border_color = Color("#d4743c")
+	box.border_color = UiStyle.ACCENT
 	box.set_border_width_all(2)
 	box.set_corner_radius_all(8)
 	box.set_content_margin_all(12)
@@ -62,7 +62,7 @@ func _ready() -> void:
 	add_child(col)
 	_count = Label.new()
 	_count.add_theme_font_size_override("font_size", 12)
-	_count.add_theme_color_override("font_color", Color("#d4743c"))
+	_count.add_theme_color_override("font_color", UiStyle.ACCENT_TEXT)
 	col.add_child(_count)
 	_title = Label.new()
 	_title.add_theme_font_override("font", UiStyle.heavy_font())

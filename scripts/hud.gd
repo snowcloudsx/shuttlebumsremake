@@ -28,10 +28,10 @@ const HINTS_FOR := 10.0          # seconds the control hints stay up at the star
 var settings := {
 	"cam_distance": 4.3, "cam_height": 1.6, "fov": 70.0, "fisheye": 0.3, "gopro_angle": 10.0, "head_look": 1,
 	"ride_motion": 0.8, "ride_volume": 0.8, "amb_volume": 0.7, "music_volume": 0.5,
-	"steer_sens": 1.0, "whip_strength": 1.0, "whip_speed": 0.5, "steady_tricks": true, "pop_strength": 1.0,
-	"invert_lean": false, "show_controls": true, "show_telemetry": false, "show_inputs": true,
+	"steer_sens": 1.0, "whip_strength": 1.0, "whip_speed": 0.5, "mx_whip_past": 0.0, "steady_tricks": true, "pop_strength": 1.0,
+	"invert_lean": false, "show_controls": true, "show_telemetry": false, "show_inputs": true, "show_start": true,
 	"qe_whips": true, "air_controls": true, "legacy_turning": false, "susp_preset": 1, "left_stick_lean": false, "steer_turndowns": false, "analog_whips": false, "build_whips": false, "invert_rear_stick": true, "music_app": false, "np_card": true, "xp_popups": true, "share_stats": true, "ghost": true, "online": true, "show_riders": true,
-	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true, "dust": true,
+	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true, "dust": true, "dust_amount": 1.0, "cloth_lab": false,
 	"pocket_pause": false, "misc_unlocked": false, "leg_suspension": false, "test_dummy": false, "bunny": false, "bunny_found": false, "gravity": 1.0, "gravity_real": false, "school_menu": false, "school_offered": false,
 	"ride_tweaks": 0, "preload_tricks": false, "classic_air": false, "real_spins": true, "lean_pump": false, "body_beta": false, "body_throw": false, "air_assist": 1.0, "landing_assist": 1.0,
 	"weight_shift": false, "grip_assist": true, "combo_scoring": false, "side_weight": false, "flick_hop": false,
@@ -81,13 +81,28 @@ var tracing := false             # a traced Workshop test ride: show "Keep line"
 var bike: Bike
 var map_name := ""
 
-var _controls: HBoxContainer
+var _controls: PanelContainer   # the key hints: a see-through strip, bottom middle
+var _hint_row: HFlowContainer
 var _controls_t := 0.0
-var _crash: Label
+var _crash: Label              # on its sticker
+var _crash_box: VBoxContainer  # the sticker and how to carry on, top middle
+var _crash_tilt: Control
+var _crash_key: HBoxContainer
+var _crash_again := false      # (the reset key is worth showing)
+var _crash_tween: Tween
 var _telemetry: Label
 var _telemetry_box: PanelContainer
-var _gauges: Gauges            # input dials + suspension, bottom-middle
-var _speed_gauge: Gauges       # speed, bottom-left
+var _gauges: Gauges            # speed, input dials and suspension: the cockpit, bottom middle
+var _drop: VBoxContainer       # the map and where you're dropping in, top left, fades with the hints
+var _drop_from: Label
+var start_name := "":          # (main.gd: whenever you're put at a start)
+	set(value):
+		start_name = value
+		if _drop_from:
+			_drop_from.text = "Dropping in from %s" % value
+			(_drop.get_child(0) as Label).text = "Home" if home_ride else map_name
+			if home_ride:
+				_drop_from.text = "The road leads to %s" % map_name
 var _menu: PanelContainer
 var _pause_page: VBoxContainer
 var _settings_page: Control
@@ -98,6 +113,7 @@ var _settings_button: Button
 var _settings_back: Button
 var _watch_replay: Button
 var _house_button: Button
+var _tweak_row: Button
 var _leave_story: Button
 var _layer_was := 1
 var _story_over := Callable()      # in the story: what ends it (Career.finish)
@@ -108,9 +124,12 @@ var _race_ranked := false
 var _main: MainMenu
 var _settings_from_main := false
 var on_foot := false             # walking round the house: no ride HUD (main.gd)
+var home_ride := false           # riding round the yard at home: the pause menu's House row leads to the map
 var _garage_from_house := false
 var _garage: Garage
-var _body_editor: BodyEditor
+var _hud_editor: HudEditor
+var tweaks: TweakMenu           # F3, while it's open
+var _hud_edit_row: Button
 var _rollers_available := false
 var _run_time := 0.0
 var _top_speed := 0.0
@@ -133,17 +152,23 @@ func _ready() -> void:
 	var cl := OS.get_cmdline_user_args()
 	if first_launch and not (cl.has("--autotest") or cl.has("--tour") or cl.has("--bench") or cl.has("--tutorial-check") or cl.has("--pit-check") or cl.has("--career-check") or cl.has("--career-shots") or cl.has("--career-poses")):
 		_ask_input.call_deferred()
-	# control hints: one row of key caps, bottom right, faded out a few seconds into a run
-	_controls = HBoxContainer.new()
-	_controls.add_theme_constant_override("separation", 6)
-	_controls.alignment = BoxContainer.ALIGNMENT_END
+	# control hints: key caps along the bottom, on as many rows as they need,
+	# faded out a few seconds into a run
+	_controls = PanelContainer.new()
+	_controls.add_theme_stylebox_override("panel", UiStyle.glass(12.0, 6.0))
 	_controls.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_controls)
-	_controls.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	_controls.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	HudLayout.make("hints", self).add_child(_controls)
+	_controls.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	_controls.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_controls.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_controls.offset_right = -20
-	_controls.offset_bottom = -20
+	_hint_row = HFlowContainer.new()
+	_hint_row.alignment = FlowContainer.ALIGNMENT_CENTER
+	_hint_row.add_theme_constant_override("h_separation", 16)
+	_hint_row.add_theme_constant_override("v_separation", 3)
+	_hint_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_controls.add_child(_hint_row)
+	_controls.minimum_size_changed.connect(_fit_hints.call_deferred)      # (its rows wrapped differently)
+	get_viewport().size_changed.connect(_fit_hints)
 	Input.joy_connection_changed.connect(func(_d: int, _c: bool) -> void: _apply_visibility())
 	# telemetry (debug readout), top left in a small dark box
 	_telemetry_box = PanelContainer.new()
@@ -159,37 +184,25 @@ func _ready() -> void:
 	_telemetry.add_theme_color_override("font_color", Color(0.85, 1.0, 0.85))
 	_telemetry_box.add_child(_telemetry)
 	_build_np_card()
-	# speed bottom-left on its own; the input dials and suspension bars bottom-middle
-	_speed_gauge = Gauges.new()
-	_speed_gauge.mode = Gauges.Mode.SPEED
-	add_child(_speed_gauge)
-	_speed_gauge.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	_speed_gauge.offset_left = 22.0
-	_speed_gauge.offset_right = 22.0 + _speed_gauge.size.x
-	_speed_gauge.offset_top = -_speed_gauge.size.y - 12.0
-	_speed_gauge.offset_bottom = -12.0
+	_build_drop()
 	_gauges = Gauges.new()
-	_gauges.mode = Gauges.Mode.INPUTS
-	add_child(_gauges)
+	_gauges.mode = Gauges.Mode.RIDE
+	HudLayout.make("cockpit", self).add_child(_gauges)
 	_gauges.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_gauges.offset_left = -_gauges.size.x * 0.5
-	_gauges.offset_right = _gauges.size.x * 0.5
-	_gauges.offset_top = -_gauges.size.y - 46.0     # clear of the key hints along the bottom
-	_gauges.offset_bottom = -46.0
+	_gauges.offset_left = -Gauges.RIDE_SIZE.x * 0.5
+	_gauges.offset_right = Gauges.RIDE_SIZE.x * 0.5
 	if not InputMap.has_action("telemetry"):
 		InputMap.add_action("telemetry")
 		var k := InputEventKey.new()
 		k.physical_keycode = KEY_T
 		InputMap.action_add_event("telemetry", k)
 		# (its controller button, R3, went to Tuck: set one in Settings > Controls)
-	_crash = _label("", 20)
-	_crash.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_crash.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_crash.offset_left = -400
-	_crash.offset_right = 400
-	_crash.offset_top = 90
-	_crash.visible = false
-	add_child(_crash)
+	if not InputMap.has_action("tweak_menu"):
+		InputMap.add_action("tweak_menu")
+		var f3 := InputEventKey.new()
+		f3.physical_keycode = KEY_F3
+		InputMap.action_add_event("tweak_menu", f3)
+	_build_crash()
 	_build_menu()
 	_build_main_menu()
 	_apply_visibility()
@@ -249,6 +262,9 @@ func menu_back() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("tweak_menu") and visible and not is_menu_open() and not on_foot:
+		toggle_tweaks()
+		get_viewport().set_input_as_handled()
 	if event.is_action_pressed("telemetry") and not is_menu_open() and not on_foot:
 		settings["show_telemetry"] = not settings["show_telemetry"]
 		_apply_visibility()
@@ -258,7 +274,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	# the crash line ("Hit the ground - Y / R to reset") stays behind menus, not on top of them
-	_crash.visible = _crash.text != "" and not is_menu_open()
+	var editing := HudLayout.editing      # (the HUD editor: every piece shows, with something in it)
+	_crash_box.visible = _crash.text != "" and (editing or not is_menu_open())
 	if not visible:
 		return
 	_update_np_card(delta)
@@ -268,22 +285,35 @@ func _process(delta: float) -> void:
 		_spotify_show.call()
 	if _menu.visible:
 		_update_screen(delta)
-	_gauges.modulate.a = 0.0 if is_menu_open() else 1.0   # menus read clean
-	_speed_gauge.modulate.a = _gauges.modulate.a
-	_gauges.visible = bool(settings["show_inputs"]) and not on_foot
-	if is_instance_valid(bike):
+	_gauges.modulate.a = 0.0 if is_menu_open() and not editing else 1.0   # menus read clean
+	_gauges.visible = editing or not on_foot
+	_gauges.inputs = bool(settings["show_inputs"])
+	_gauges.top_speed = 52 if editing else roundi(_top_speed)
+	if editing:
+		_gauges.show_state(47.0, 0.4, 0.0, 0.3, 0.45, false, -0.8, 0.5)
+	elif is_instance_valid(bike):
 		var travel := bike.suspension_travel()
 		var beta_air := bike.beta_whip and bike.since_ground > 0.08 and not bike.is_crashed
 		_gauges.front_label = "FRONT" if beta_air else "STEER"
 		_gauges.rear_label = "REAR" if beta_air else "BODY"
 		_gauges.show_state(bike.speed * 3.6, bike.in_steer, bike.in_rear_whip if beta_air else bike.in_whip,
 			travel.x, travel.y, bike.is_crashed, bike.brake_level() - bike.in_throttle, bike.in_pitch)
-		_speed_gauge.show_state(bike.speed * 3.6, 0.0, 0.0, 0.0, 0.0, bike.is_crashed)
-	if _controls.visible:
-		if not get_tree().paused:
-			_controls_t += delta
-		var fade := clampf((HINTS_FOR - _controls_t) / 1.5, 0.0, 1.0)
-		_controls.modulate.a = 0.0 if is_menu_open() else fade
+	if not get_tree().paused:
+		_controls_t += delta
+	var fade := 1.0 if editing else (0.0 if is_menu_open() or tweaks else clampf((HINTS_FOR - _controls_t) / 1.5, 0.0, 1.0))
+	_controls.modulate.a = fade
+	_drop.modulate.a = fade
+	if fade > 0.0:
+		_place_drop()
+	# the cockpit sits on the hints, and drops to the bottom edge as those fade (each where it
+	# starts out: one that's been moved in the HUD editor stays put)
+	var lift := 12.0
+	if not HudLayout.moved("cockpit") and not HudLayout.moved("hints"):
+		var on_hints := (2.0 - _controls.offset_top * HudLayout.size_of("hints")) / HudLayout.size_of("cockpit")
+		lift = lerpf(12.0, on_hints, smoothstep(0.0, 1.0, _hint_alpha()))
+	if absf(_gauges.offset_bottom + lift) > 0.1:
+		_gauges.offset_top = -lift - _gauges.size.y
+		_gauges.offset_bottom = -lift
 	_telemetry_delay -= delta
 	if not _telemetry_box.visible or _telemetry_delay > 0.0:
 		return
@@ -298,24 +328,131 @@ func _process(delta: float) -> void:
 		"Y" if g[0] else "-", "Y" if g[1] else "-", "\nCRASHED" if bike.is_crashed else ""]
 
 
-func show_crash(msg: String) -> void:
-	_crash.text = msg
-	_crash.visible = msg != ""
+const EDGE := 20.0                # from the screen's edge to what's in the corners
+
+
+func _touch() -> bool:
+	return DisplayServer.is_touchscreen_available() or OS.get_cmdline_user_args().has("--touch")
+
+
+## Which map this is and where you start, in the top left corner at the start of a run.
+func _build_drop() -> void:
+	_drop = VBoxContainer.new()
+	_drop.add_theme_constant_override("separation", -4)
+	_drop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	HudLayout.make("drop", self, func() -> Rect2: return HudLayout.text_rect("drop", _drop, _drop.get_children())).add_child(_drop)
+	_drop.add_child(UiStyle.slanted(map_name, 34, UiStyle.STICKER_TEXT, 3))
+	_drop_from = UiStyle.caption("Dropping in from %s" % start_name, 18, UiStyle.STICKER_TEXT)
+	_drop_from.add_theme_constant_override("outline_size", 6)
+	_drop_from.add_theme_color_override("font_outline_color", UiStyle.STICKER_INK)
+	_drop.add_child(_drop_from)
+	for l: Label in _drop.get_children():      # (names people typed: no wider than this)
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		l.custom_minimum_size.x = 380
+
+
+## Under the music card and the telemetry, when those are up (and the card's still in this corner).
+func _place_drop() -> void:
+	var y := 14.0
+	if _telemetry_box.visible:
+		y = _telemetry_box.position.y + _telemetry_box.size.y + 8.0
+	if _np.is_visible_in_tree() and not HudLayout.moved("music"):
+		y = maxf(y, HudLayout.slot("music").on_screen().end.y + 8.0)
+	_drop.position = Vector2(EDGE, y / HudLayout.size_of("drop"))
+	for l: Label in _drop.get_children():
+		l.horizontal_alignment = HudLayout.side("drop")
+
+
+## The crash sticker, top middle, with the reset key under it.
+func _build_crash() -> void:
+	_crash_box = VBoxContainer.new()
+	_crash_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_crash_box.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_crash_box.offset_top = 84
+	_crash_box.add_theme_constant_override("separation", 12)
+	_crash_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_crash_box.hide()
+	HudLayout.make("crash", self).add_child(_crash_box)
+	_crash_tilt = Control.new()                       # (a container would undo the tilt)
+	_crash_tilt.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_crash_tilt.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_crash_box.add_child(_crash_tilt)
+	_crash = UiStyle.slanted("", 28, UiStyle.ACCENT_TEXT)
+	var face := UiStyle.sticker(UiStyle.STICKER_INK, 18.0, 3.0, 5.0)      # (black: the tricks' are red)
+	face.shadow_color = UiStyle.ACCENT
+	_crash.add_theme_stylebox_override("normal", face)
+	_crash.rotation_degrees = UiStyle.TILT
+	_crash_tilt.add_child(_crash)
+	var strip := PanelContainer.new()
+	strip.add_theme_stylebox_override("panel", UiStyle.glass(10.0, 3.0))
+	strip.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_crash_box.add_child(strip)
+	_crash_key = HBoxContainer.new()
+	_crash_key.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	strip.add_child(_crash_key)
+
+
+## You crashed: why, and (`again`) the key that puts you back at the start. "" clears it.
+func show_crash(why: String, again := true) -> void:
+	_crash.text = why.to_upper()
+	_crash_again = again
+	_crash_box.visible = why != ""
+	_crash_box.offset_top = 176.0 if (_race_active or HudLayout.editing) and not HudLayout.moved("clock") \
+		else (96.0 if settings["combo_scoring"] else 84.0)      # (under the race clock, or the run's score)
+	if _crash_tween:
+		_crash_tween.kill()
+	if why == "":
+		return
+	_crash.reset_size()
+	_crash_tilt.custom_minimum_size = _crash.get_minimum_size()
+	_crash.pivot_offset = _crash.size / 2.0
+	_crash.scale = Vector2.ONE * 1.35
+	_crash_tween = create_tween()
+	_crash_tween.tween_property(_crash, "scale", Vector2.ONE, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_crash_prompt()
+
+
+func _crash_prompt() -> void:
+	for c in _crash_key.get_children():
+		c.queue_free()
+	(_crash_key.get_parent() as Control).visible = _crash_again
+	_crash_key.add_child(UiStyle.prompt(Keybinds.short("reset", pad_active), "Reset"))
+
+
+func _hint_alpha() -> float:
+	return _controls.modulate.a if _controls.visible and settings["show_controls"] else 0.0
+
+
+## The hints along the bottom: as wide as one row needs, on more rows when the window's too narrow.
+func _fit_hints() -> void:
+	var need := 24.0
+	for c: Control in _hint_row.get_children():
+		need += c.get_combined_minimum_size().x + 16.0
+	var room := (get_viewport().get_visible_rect().size.x - EDGE * 2.0) / HudLayout.size_of("hints")
+	if need > room:                     # (rows of about the same length, not one key left over)
+		need = need / ceilf(need / room) + 90.0
+	_controls.custom_minimum_size.x = minf(need, room)
+	var tall := _controls.get_combined_minimum_size()
+	_controls.offset_left = -tall.x * 0.5
+	_controls.offset_right = tall.x * 0.5
+	_controls.offset_bottom = -12.0
+	_controls.offset_top = _controls.offset_bottom - tall.y
 
 
 ## True while the pause menu, its settings page or the main menu is up.
 ## Under PAUSED: the map, and your rider level (Progress).
 func _pause_line() -> String:
 	var lp := Progress.level_progress()
-	return "%s  ·  Rider level %d  ·  %d / %d XP" % [map_name, Progress.level(), lp.x, lp.y]
+	return "%s  ·  Rider level %d  ·  %d / %d XP" % ["Home" if get_parent().has_method("at_home") and get_parent().at_home() else map_name, Progress.level(), lp.x, lp.y]
 
 
 func is_menu_open() -> bool:
-	return _input_ask != null or _tut_ask != null or _menu.visible or _settings_page.visible or is_main_menu_open()
+	return _input_ask != null or _tut_ask != null or _menu.visible or _settings_page.visible or _hud_editor != null or is_main_menu_open()
 
 
 func is_main_menu_open() -> bool:
-	return (_main != null and _main.visible) or _settings_from_main or _garage != null or _body_editor != null
+	return (_main != null and _main.visible) or _settings_from_main or _garage != null
 
 
 ## Title screen: pauses the world behind it and hides the ride HUD.
@@ -333,8 +470,6 @@ func show_main_menu(rollers_available := _rollers_available) -> void:
 func main_menu_back() -> void:
 	if _garage:
 		_garage.back()
-	elif _body_editor:
-		_body_editor.back()
 	elif _settings_from_main:
 		_show_settings(false)
 	elif _main and _main.visible:
@@ -361,8 +496,8 @@ func _leave_main_menu() -> void:
 func _set_ride_hud(on: bool) -> void:
 	on = on and not on_foot
 	_gauges.visible = on
-	_speed_gauge.visible = on
-	_crash.modulate.a = 1.0 if on else 0.0
+	_drop.visible = on and bool(settings["show_start"])
+	_crash_box.modulate.a = 1.0 if on else 0.0
 	_apply_visibility()
 	if not on:
 		_controls.hide()
@@ -436,11 +571,7 @@ func _open_garage(mode := "", stage: Node3D = null) -> void:
 			return
 		_main.open(_rollers_available)
 		_main.focus_row("GARAGE"))
-	_garage.body_requested.connect(func() -> void:
-		# Garage > Moves > Stance, whips and body positions: swap the garage for the pose editor
-		_garage.queue_free()
-		_garage = null
-		_open_body_editor())
+	_garage.tweaks_requested.connect(open_tweaks)
 
 
 ## The workbench ("shop") or the closet mirror ("closet") in the house: the Garage, there,
@@ -473,18 +604,93 @@ func has_house() -> void:
 	_main.show_house()
 
 
-## Body position (Garage > Moves): the pose editor over the frozen rider.
-func _open_body_editor() -> void:
-	if _body_editor or bike == null:
+## Settings > Visuals > HUD > HUD editor: over the world, with a sample of every piece showing.
+func _open_hud_editor() -> void:
+	if _hud_editor:
 		return
-	_main.hide()
-	_body_editor = BodyEditor.new(bike)
-	add_child(_body_editor)
-	_body_editor.closed.connect(func() -> void:
-		_body_editor.queue_free()
-		_body_editor = null
-		_open_garage()
-		_garage._show_tab(Garage.MOVES))
+	var crash := [_crash.text, _crash_again]
+	_settings_page.hide()
+	HudLayout.editing = true
+	_hud_editor = HudEditor.new(self)
+	add_child(_hud_editor)
+	_apply_visibility()
+	show_crash("Hit the ground")
+	get_tree().call_group("hud_preview", "layout_preview", true)
+	_hud_editor.closed.connect(func() -> void:
+		_hud_editor.queue_free()
+		_hud_editor = null
+		HudLayout.editing = false
+		_np_fade = 0.0                 # (the sample song goes at once)
+		get_tree().call_group("hud_preview", "layout_preview", false)
+		show_crash(crash[0], crash[1])
+		HudLayout.place_all()
+		_apply_visibility()
+		_save()
+		_settings_page.show()
+		_hud_edit_row.grab_focus())
+
+
+## F3: the tweak menu, over the ride (the last of main's children, so it hears the D-pad first).
+func toggle_tweaks() -> void:
+	if tweaks:
+		tweaks.close()
+		return
+	var m := get_parent()
+	if bike == null or m.build.active or m.replay.active:
+		return
+	tweaks = TweakMenu.new(self, m)
+	tweaks.closed.connect(func() -> void:
+		tweaks.queue_free()
+		tweaks = null
+		_build_hints()               # (separate brakes add a key)
+		AccountSync.poke())
+	m.add_child(tweaks)
+
+
+## The same from a menu (the pause menu, the Garage, the computer in the house): out on the ride, with it open.
+func open_tweaks() -> void:
+	if _garage:
+		_garage_from_house = false       # (straight out, not back to the workbench)
+		_garage.close()
+	if is_main_menu_open():
+		_main.ride_pressed.emit()
+	elif on_foot:
+		WeatherFx.wash()
+		get_tree().paused = false
+		ride_requested.emit(false)
+	elif _menu.visible:
+		toggle_menu()
+	if not tweaks:
+		toggle_tweaks.call_deferred()
+
+
+## A number changed from outside its row (the row follows; settings_changed is the caller's to say).
+func set_number(key: String, v: float) -> void:
+	settings[key] = v
+	_tweak_touched(key)
+	if _w_sliders.has(key):
+		var e: Array = _w_sliders[key]
+		(e[0] as HSlider).set_value_no_signal(v)
+		(e[1] as Label).text = (e[2] as Callable).call(v)
+
+
+## The same for a pick from a list.
+func pick_option(key: String, i: int) -> void:
+	settings[key] = i
+	if _gfx_options.has(key):
+		(_gfx_options[key] as OptionButton).select(i)
+	_tweak_touched(key)
+	settings_changed.emit()
+
+
+## Turn an on / off setting on or off from outside its row (the row follows).
+func set_toggle(key: String, on: bool) -> void:
+	if _toggles.has(key):
+		(_toggles[key] as Button).button_pressed = on      # (says so itself)
+	elif bool(settings[key]) != on:
+		settings[key] = on
+		_apply_visibility()
+		settings_changed.emit()
 
 
 ## After Community closes: the profile button's name / friends line may have changed.
@@ -631,6 +837,8 @@ func toggle_menu() -> void:
 		# the tutorial's own rows only on its course (or in it): the main menu has it otherwise
 		var on_tut := Projects.on_tutorial() or (tutorial != null and tutorial.active())
 		_trail_map_button.set_meta("avail", not on_tut)
+		_tweak_row.set_meta("avail", not get_parent().build.active)      # (nothing to ride in the Workshop)
+		_house_button.set_meta("label", "To the trails" if home_ride else "House")
 		_set_avail(_tut_group, on_tut)
 		for st: Array[Label] in [_stats, _stats_full]:
 			st[0].text = "%d:%02d" % [floori(_run_time / 60.0), int(_run_time) % 60]
@@ -785,8 +993,12 @@ func _build_menu() -> void:
 	_first_button = _menu_button(list, "Ride", toggle_menu)
 	_house_button = _menu_button(list, "House", func() -> void:
 		toggle_menu()
-		house_requested.emit())
+		if home_ride:
+			ride_requested.emit(false)
+		else:
+			house_requested.emit())
 	_set_avail(_house_button, false)
+	_tweak_row = _menu_button(list, "Tweak menu", open_tweaks)
 	_leave_story = _menu_button(list, "Leave story", func() -> void:
 		if _story_over.is_valid():
 			_story_over.call())
@@ -834,7 +1046,7 @@ func _build_menu() -> void:
 	_menu.hide()
 
 
-## A list row on the player's screen: dark text, a clay bar across when selected, › on the right.
+## A list row on the player's screen: dark text, a red bar across when selected, › on the right.
 func _menu_button(parent: Control, text: String, cb: Callable, page := "") -> Button:
 	var b := Button.new()
 	b.set_meta("label", text)
@@ -852,7 +1064,7 @@ func _menu_button(parent: Control, text: String, cb: Callable, page := "") -> Bu
 	var plain := StyleBoxEmpty.new()
 	plain.content_margin_left = 12
 	var lit := StyleBoxFlat.new()
-	lit.bg_color = UiStyle.ORANGE
+	lit.bg_color = UiStyle.ACCENT
 	lit.content_margin_left = 12
 	for st in ["normal", "disabled"]:
 		b.add_theme_stylebox_override(st, plain)
@@ -931,11 +1143,9 @@ func _build_pause_full() -> void:
 	for name: String in ["Time", "Top km/h", "Distance", "Longest air"]:
 		var cell := VBoxContainer.new()
 		cell.add_theme_constant_override("separation", -6)
-		var v := UiStyle.shadow(UiStyle.label("-", 30, Color.WHITE))
-		v.add_theme_font_override("font", UiStyle.bold_font())
+		var v := UiStyle.shadow(UiStyle.slanted("-", 34, Color.WHITE))
 		cell.add_child(v)
-		var cap := UiStyle.shadow(UiStyle.label(name.to_upper(), 13, UiStyle.DIM))
-		cap.add_theme_font_override("font", UiStyle.bold_font())
+		var cap := UiStyle.shadow(UiStyle.caption(name.to_upper(), 14))
 		cell.add_child(cap)
 		stats.add_child(cell)
 		_stats_full.append(v)
@@ -987,32 +1197,30 @@ func _style_pause_row(b: Button, pocket: bool) -> void:
 	(b.get_meta("arrow") as Control).visible = pocket
 	if pocket:
 		b.custom_minimum_size = Vector2(0, 34)
+		b.size_flags_horizontal = Control.SIZE_FILL
+		b.add_theme_font_override("font", UiStyle.bold_font())
 		b.add_theme_font_size_override("font_size", 21)
+		for k in ["font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color"]:
+			b.add_theme_color_override(k, Color.WHITE)
 		b.add_theme_color_override("font_color", UiStyle.INK_ON_CREAM)
 		b.add_theme_color_override("font_disabled_color", Color(UiStyle.INK_ON_CREAM, 0.32))
 		b.remove_theme_color_override("font_shadow_color")
 		var plain := StyleBoxEmpty.new()
 		plain.content_margin_left = 12
 		var lit := StyleBoxFlat.new()
-		lit.bg_color = UiStyle.ORANGE
+		lit.bg_color = UiStyle.ACCENT
 		lit.content_margin_left = 12
 		for st in ["normal", "disabled"]:
 			b.add_theme_stylebox_override(st, plain)
 		for st in ["hover", "focus", "pressed", "hover_pressed"]:
 			b.add_theme_stylebox_override(st, lit)
 	else:
-		# the main menu's rows: dim capitals, white with a short clay bar when selected
+		# the main menu's rows: dim capitals, a red sticker when selected
 		var quiet: bool = b.get_meta("label") in ["Main menu", "Quit", "Back"]
 		b.custom_minimum_size = Vector2(380, 38)          # (the whole list fits a 768 px screen)
-		b.add_theme_font_size_override("font_size", 26)
-		b.add_theme_color_override("font_color", Color(UiStyle.TEXT, 0.42 if quiet else 0.62))
-		b.add_theme_color_override("font_disabled_color", Color(UiStyle.TEXT, 0.22))
-		b.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.45))
-		b.add_theme_constant_override("shadow_offset_y", 2)
-		for st in ["normal", "disabled"]:
-			b.add_theme_stylebox_override(st, _bar_box(false))
-		for st in ["hover", "focus", "pressed", "hover_pressed"]:
-			b.add_theme_stylebox_override(st, _bar_box(true))
+		b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		UiStyle.menu_row(b, 29, Color(UiStyle.TEXT, 0.5 if quiet else 0.78))
+		b.add_theme_color_override("font_disabled_color", Color(UiStyle.TEXT, 0.28))
 
 
 # ------------------------------------------------------------------ the player's screen
@@ -1097,10 +1305,10 @@ func _build_now_page(scr: Control) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 12)
 	m.add_child(row)
-	# cover: a clay square with the wordmark
+	# cover: a red square with the wordmark
 	var art := PanelContainer.new()
 	var ast := StyleBoxFlat.new()
-	ast.bg_color = UiStyle.ORANGE
+	ast.bg_color = UiStyle.ACCENT
 	ast.set_corner_radius_all(3)
 	ast.shadow_color = Color(0, 0, 0, 0.25)
 	ast.shadow_size = 4
@@ -1137,7 +1345,7 @@ func _build_now_page(scr: Control) -> void:
 	bv.add_theme_constant_override("separation", 2)
 	bars.add_child(bv)
 	_now_bar = _thin_bar(Color(UiStyle.INK_ON_CREAM, 0.75))
-	_now_vol = _thin_bar(UiStyle.ORANGE)
+	_now_vol = _thin_bar(UiStyle.ACCENT)
 	_now_vol.hide()
 	bv.add_child(_now_bar)
 	bv.add_child(_now_vol)
@@ -1197,17 +1405,14 @@ var _spotify_t := 0.0
 ## (Settings > Sound > Now playing on screen). The pause menu's player shows it big.
 func _build_np_card() -> void:
 	_np = PanelContainer.new()
-	var st := StyleBoxFlat.new()
-	st.bg_color = Color(0.07, 0.06, 0.05, 0.62)
-	st.set_corner_radius_all(6)
-	st.set_content_margin_all(8)
+	var st := UiStyle.glass(8.0, 8.0)
 	st.content_margin_right = 12
 	_np.add_theme_stylebox_override("panel", st)
 	_np.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_np.position = Vector2(16, 16)
 	_np.modulate.a = 0.0
 	_np.visible = false
-	add_child(_np)
+	HudLayout.make("music", self).add_child(_np)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
 	_np.add_child(row)
@@ -1221,12 +1426,11 @@ func _build_np_card() -> void:
 	col.alignment = BoxContainer.ALIGNMENT_CENTER
 	col.custom_minimum_size.x = 190
 	row.add_child(col)
-	_np_title = UiStyle.label("", 15)
-	_np_title.add_theme_font_override("font", UiStyle.bold_font())
+	_np_title = UiStyle.caption("", 19, Color.WHITE)
 	_np_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_np_title.custom_minimum_size.x = 190
 	col.add_child(_np_title)
-	_np_artist = UiStyle.label("", 12, UiStyle.DIM)
+	_np_artist = UiStyle.caption("", 14)
 	_np_artist.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_np_artist.custom_minimum_size.x = 190
 	col.add_child(_np_artist)
@@ -1237,7 +1441,7 @@ func _build_np_card() -> void:
 	var bg := StyleBoxFlat.new()
 	bg.bg_color = Color(1, 1, 1, 0.18)
 	var fg := StyleBoxFlat.new()
-	fg.bg_color = UiStyle.ORANGE
+	fg.bg_color = UiStyle.ACCENT
 	_np_bar.add_theme_stylebox_override("background", bg)
 	_np_bar.add_theme_stylebox_override("fill", fg)
 	col.add_child(_np_bar)
@@ -1249,7 +1453,12 @@ func _update_np_card(delta: float) -> void:
 	var media := _media()
 	var d := media.info() if media else {}
 	var has_song := str(d.get("title", "")) != ""
-	var want := bool(settings.get("np_card", true)) and has_song and not is_menu_open()
+	if HudLayout.editing:
+		if not has_song:
+			d = {"title": "Song name", "artist": "Artist"}
+			has_song = true
+		_np_fade = 1.0
+	var want := HudLayout.editing or bool(settings.get("np_card", true)) and has_song and not is_menu_open()
 	_np_fade = move_toward(_np_fade, 1.0 if want else 0.0, delta * 4.0)
 	_np.modulate.a = _np_fade
 	_np.visible = _np_fade > 0.0
@@ -1258,12 +1467,12 @@ func _update_np_card(delta: float) -> void:
 	_np_title.text = str(d["title"])
 	var artist := str(d.get("artist", ""))
 	_np_artist.text = artist if d.get("playing", true) else ("Paused · " + artist if artist != "" else "Paused")
-	var sp := media.spotify if media.spotify and media.spotify.active() else null
+	var sp := media.spotify if media and media.spotify and media.spotify.active() else null
 	_np_art.texture = sp.art if sp else null
 	_np_art.visible = _np_art.texture != null
 	var length: float = d.get("length", 0.0)
 	_np_bar.visible = length > 0.0
-	_np_bar.value = media.position() / maxf(length, 0.01)
+	_np_bar.value = media.position() / maxf(length, 0.01) if media else 0.0
 	# under the telemetry box when that's showing
 	var y := 16.0
 	if _telemetry_box.visible:
@@ -1406,7 +1615,7 @@ func _music_restart() -> void:
 # ------------------------------------------------------------------ settings page
 # Full screen in the main menu's style: SETTINGS top left, the categories under it as plain text
 # rows, and the picked category's settings to the right, one row each (name left, value right).
-# The selected row lights up with the clay bar; a hint line under the list explains it.
+# The selected row lights up with the red bar; a hint line under the list explains it.
 
 const SET_ROW_H := 46.0
 const SET_VALUE_W := 300.0
@@ -1463,7 +1672,7 @@ func _build_settings() -> void:
 	title.mouse_filter = Control.MOUSE_FILTER_STOP
 	title.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	title.focus_mode = Control.FOCUS_ALL
-	title.focus_entered.connect(func() -> void: title.add_theme_color_override("font_color", UiStyle.ORANGE))
+	title.focus_entered.connect(func() -> void: title.add_theme_color_override("font_color", UiStyle.ACCENT_TEXT))
 	title.focus_exited.connect(func() -> void: title.remove_theme_color_override("font_color"))
 	title.gui_input.connect(func(e: InputEvent) -> void:
 		if _misc_row.visible:
@@ -1537,7 +1746,7 @@ func _build_settings() -> void:
 	_slider(p, "Steering speed", "steer_sens", 0.4, 1.6, 0.05, false, _times)
 	_option(p, "Suspension", "susp_preset", Bike.SUSP_PRESETS.map(func(sp: Dictionary) -> String: return sp["name"]),
 		func(_i: int) -> void: pass,
-		"Trail: the default. Original: the softer setup from before December 12. Stiff: the least sag. Firm: the old default. Garage tuning still adjusts each.")
+		"Trail: the default. Original: the softer setup from before December 12. Stiff: the least sag. Firm: the old default. The tweak menu's sliders still adjust each.")
 	_toggle(p, "Body movement (beta)", "body_beta",
 		"A more alive rider: the arms and legs soak up bumps so the head stays level, the weight shifts before a bump instead of after, the rider crouches into a lip, stands up off it, pulls the bike up in the air and reaches it down to land, and looks further round corners. The rider's body also moves the bike: every move pushes the light bike the other way, and your weight sits wherever your body is. Off a big drop to flat the bike comes down near level. Work in progress: turn it off for the usual physics.")
 	var more := _more(p)
@@ -1634,9 +1843,11 @@ func _build_settings() -> void:
 	p = _tab(pages, gi, "Weather", "Sky, light, weather and the ground")
 	_build_weather(p)
 	p = _tab(pages, gi, "HUD", "What shows on screen while riding")
+	_hud_edit_row = _action(p, "HUD editor", "Open", _open_hud_editor, "Drag every piece of the riding HUD where you want it, resize it, hide it, and pick the accent colour.")
 	_toggle(p, "Control hints", "show_controls", "The key hints at the start of a run.")
-	_toggle(p, "Input display", "show_inputs", "The steering and body dials and the F / R suspension bars at the bottom of the screen.")
-	_toggle(p, "Trick popups", "xp_popups", "The trick card at the right edge: the trick you're doing, then CLEAN or BAILED, metres and XP. Off: only the level-up sticker, silent.")
+	_toggle(p, "Map and start", "show_start", "The map's name and where you're dropping in, top left at the start of a run.")
+	_toggle(p, "Input display", "show_inputs", "The steering and body dials and the F / R suspension bars either side of your speed.")
+	_toggle(p, "Trick popups", "xp_popups", "The trick sticker at the right edge: the trick you're doing, then CLEAN or BAILED, metres and XP. Off: only the level-up sticker, silent.")
 	_toggle(p, "Ghost", "ghost", "Your best run's ghost rides with you in timed runs.")
 	more = _more(p)
 	if not StoreBuild.steam():
@@ -1778,7 +1989,7 @@ func _show_gravity() -> void:
 		var plain := StyleBoxFlat.new()
 		plain.bg_color = Color(1, 1, 1, 0.16 if i == on else 0.05)
 		plain.set_corner_radius_all(4)
-		plain.border_color = UiStyle.ORANGE
+		plain.border_color = UiStyle.ACCENT
 		plain.border_width_bottom = 2 if i == on else 0
 		var lit := plain.duplicate() as StyleBoxFlat
 		lit.bg_color = Color(1, 1, 1, 0.26)
@@ -1871,7 +2082,7 @@ func _bind_button(id: String, pad: bool) -> Button:
 	var lit := box.duplicate() as StyleBoxFlat
 	lit.bg_color = Color(1, 1, 1, 0.14)
 	lit.border_width_bottom = 2
-	lit.border_color = UiStyle.ORANGE
+	lit.border_color = UiStyle.ACCENT
 	for st in ["normal", "disabled"]:
 		b.add_theme_stylebox_override(st, box)
 	for st in ["hover", "focus", "pressed", "hover_pressed"]:
@@ -1886,8 +2097,8 @@ func _bind_button(id: String, pad: bool) -> Button:
 
 func _bind_text(b: Button, id: String, pad: bool) -> void:
 	b.text = Keybinds.name_of(Keybinds.current(id, pad))
-	# changed from the default: in clay, so it's easy to see what you've moved
-	b.add_theme_color_override("font_color", UiStyle.ORANGE if Keybinds.is_custom(id, pad) else Color(UiStyle.TEXT, 0.85))
+	# changed from the default: in red, so it's easy to see what you've moved
+	b.add_theme_color_override("font_color", UiStyle.ACCENT_TEXT if Keybinds.is_custom(id, pad) else Color(UiStyle.TEXT, 0.85))
 
 
 func _refresh_binds() -> void:
@@ -2057,7 +2268,7 @@ func _style_tab(b: Button, lit: bool) -> void:
 	s.content_margin_right = 16
 	s.content_margin_bottom = 6
 	s.border_width_bottom = 3
-	s.border_color = UiStyle.ORANGE if lit else Color(1, 1, 1, 0.12)
+	s.border_color = UiStyle.ACCENT if lit else Color(1, 1, 1, 0.12)
 	var hover := s.duplicate() as StyleBoxFlat
 	hover.bg_color = Color(1, 1, 1, 0.05)
 	for st in ["normal", "disabled"]:
@@ -2070,23 +2281,13 @@ func _style_tab(b: Button, lit: bool) -> void:
 		b.add_theme_color_override(k, Color.WHITE)
 
 
-## A main-menu row: dim condensed capitals, white with the clay bar when selected.
+## A main-menu row: dim condensed capitals, white with the red bar when selected.
 func _cat_button(title: String, dim: float) -> Button:
 	var b := Button.new()
 	b.custom_minimum_size = Vector2(360, 46)
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	b.text = title
-	b.add_theme_font_override("font", UiStyle.bold_font())
-	b.add_theme_font_size_override("font_size", 30)
-	b.add_theme_color_override("font_color", Color(UiStyle.TEXT, dim))
-	for k in ["font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color"]:
-		b.add_theme_color_override(k, Color.WHITE)
-	b.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.45))
-	b.add_theme_constant_override("shadow_offset_y", 2)
-	for st in ["normal", "disabled"]:
-		b.add_theme_stylebox_override(st, _bar_box(false))
-	for st in ["hover", "focus", "pressed", "hover_pressed"]:
-		b.add_theme_stylebox_override(st, _bar_box(true))
+	UiStyle.menu_row(b, 33, Color(UiStyle.TEXT, dim))
 	b.mouse_entered.connect(b.grab_focus)
 	return b
 
@@ -2098,7 +2299,7 @@ func _bar_box(lit: bool, fill := 0.0) -> StyleBox:
 	s.content_margin_right = 14
 	if lit:
 		s.border_width_left = 4
-		s.border_color = UiStyle.ORANGE
+		s.border_color = UiStyle.ACCENT
 	return s
 
 
@@ -2532,7 +2733,7 @@ func _action(parent: Control, text: String, value: String, cb: Callable, hint :=
 	b.text = value
 	b.alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_value_style(b)
-	b.add_theme_color_override("font_color", UiStyle.ORANGE)
+	b.add_theme_color_override("font_color", UiStyle.ACCENT_TEXT)
 	b.pressed.connect(cb)
 	_setting_row(parent, text, hint, b, b)
 	return b
@@ -2602,7 +2803,7 @@ func _build_graphics(parent: Control) -> void:
 	var web := OS.has_feature("web")
 	# Realistic: filmic light and colour, surface detail (+ ambient occlusion, finer shadows on desktop)
 	_option(parent, "Style", "gfx_style", Graphics.STYLES, func(_i: int) -> void: pass,
-		"Realistic: filmic light and colour, more surface detail.\nReal life: photo-scanned ground, sky light and haze like real air, a film camera's colour (desktop).")
+		"Realistic: filmic light and colour, more surface detail.\nReal life: photo-scanned ground, sky light and haze like real air, a film camera's colour. Needs the Full renderer (More options, on desktop).")
 	var presets: Array = Graphics.PRESETS.duplicate()
 	presets.append("Custom")
 	_option(parent, "Quality", "gfx_preset", presets, func(i: int) -> void:
@@ -2612,17 +2813,23 @@ func _build_graphics(parent: Control) -> void:
 	_option(parent, "View distance", "gfx_view", Graphics.VIEW, _gfx_custom)
 	parent = _more(parent as VBoxContainer)
 	if not web:
-		_gfx_scale = _slider(parent, "Render scale", "gfx_scale", 0.5, Graphics.SCALE_MAX, 0.05, true, _percent)
+		_gfx_scale = _slider(parent, "Render scale", "gfx_scale", 0.5, Graphics.SCALE_MAX, 0.05, true, _percent,
+			"How many pixels the ride is drawn with. Lower is faster and softer; over 100% is sharper and slower. Below 100% the Full renderer sharpens the picture again. Fast can't, so there it looks blurrier.")
 		_toggle(parent, "Dynamic resolution", "gfx_dynres",
 			"When the graphics card can't keep up, the picture is drawn a little smaller for a moment (never below 70 % or above your Render scale), so the frame rate stays smooth.")
-	_option(parent, "Anti-aliasing", "gfx_aa", Graphics.AA, _gfx_custom)
+	_option(parent, "Anti-aliasing", "gfx_aa", Graphics.AA, _gfx_custom,
+		"Smooths jagged edges. TAA is the smoothest but needs the Full renderer: without it you get FXAA.")
 	_option(parent, "Level of detail", "gfx_lod", Graphics.LOD, _gfx_custom)
 	_option(parent, "Shadows", "gfx_shadows", Graphics.SHADOWS, _gfx_custom)
 	if not web:
 		_option(parent, "Lighting", "gfx_light", Graphics.LIGHTING, _gfx_custom,
-			"Ultra: light that bounces off the ground, sun shafts through haze, soft shadows and a gentle bloom. Needs a strong graphics card.")
+			"Ultra: light that bounces off the ground, sun shafts through haze, soft shadows and a gentle bloom. Needs the Full renderer and a strong graphics card.")
 	_toggle(parent, "Dust", "dust", "Dust from the tyres: scrubbing, landings, takeoffs, crashes. Off for none at all.")
+	_slider(parent, "Dust intensity", "dust_amount", 0.1, 2.0, 0.05, false, _percent,
+		"How much dust the tyres throw up, and how thick it is. 100 % is normal.")
 	_toggle(parent, "Dust roosts", "dust_roost", "Dirt sprays off the rear tyre in hard turns.")
+	_toggle(parent, "Cloth Lab shirts", "cloth_lab",
+		"Experimental. Your T-shirt, jersey or long tee moves like real sewn cloth, with the cut and PNG you saved in the Cloth Lab. Very heavy on the processor: it can halve your frame rate. Off: the standard cut, moving more simply.")
 	if not web:
 		_toggle(parent, "Grass", "gfx_grass", "Real life style: real grass blades out to 40 m round you (20 m on Low). Off for more frames per second.")
 		if Graphics.renderer_switchable():
@@ -2808,10 +3015,11 @@ func _apply_visibility() -> void:
 		_invert_rear_row.visible = bool(settings["air_controls"]) and button_whips_on()
 	if _controls:
 		_build_hints()
-		var touch := DisplayServer.is_touchscreen_available() or OS.get_cmdline_user_args().has("--touch")
-		_controls.visible = settings["show_controls"] and not touch and not on_foot
+		_controls.visible = HudLayout.editing or settings["show_controls"] and not _touch() and not on_foot
 	if _telemetry_box:
 		_telemetry_box.visible = settings["show_telemetry"] and not on_foot
+	if _drop:
+		_drop.visible = HudLayout.editing or settings["show_start"] and not on_foot
 
 
 ## The key caps for the current input device and air-control scheme.
@@ -2821,8 +3029,8 @@ func _net_online() -> bool:
 
 
 func _build_hints() -> void:
-	for c in _controls.get_children():
-		_controls.remove_child(c)
+	for c in _hint_row.get_children():
+		_hint_row.remove_child(c)
 		c.queue_free()
 	var beta := bool(settings["air_controls"])
 	var pad := pad_active
@@ -2869,12 +3077,10 @@ func _build_hints() -> void:
 		if e[0] == "—" or e[0] == "— —":
 			e[0] = "unbound"
 	for e: Array in list:
-		_controls.add_child(UiStyle.chip(e[0]))
-		var l := UiStyle.shadow(UiStyle.label(e[1], 13))
-		_controls.add_child(l)
-		var gap := Control.new()
-		gap.custom_minimum_size.x = 6
-		_controls.add_child(gap)
+		_hint_row.add_child(UiStyle.prompt(e[0], e[1]))
+	_fit_hints.call_deferred()
+	if _crash_box and _crash.text != "":
+		_crash_prompt()
 
 
 ## Garage > Moves changed what a trick button does.

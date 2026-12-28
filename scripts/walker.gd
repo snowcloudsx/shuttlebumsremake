@@ -70,6 +70,14 @@ var _look_yaw := 0.0             # the head, relative to the body
 var _look_pitch := 0.0
 var _time := 0.0
 var _foot_was := [0.0, 0.0]
+var pace := 1.0                  # outdoors you cover ground quicker (House)
+var spring := false              # on the trampoline (HomeYard)
+var flips := 0                   # done all the way round since the last landing
+var _flip := 0.0                 # 0 .. 1 through a flip
+var _flip_dir := 0.0             # -1 back, 1 forward, 0 none
+var _sprung := false             # the trampoline threw you up
+
+signal flipped                   # landed one
 
 
 func _ready() -> void:
@@ -215,7 +223,19 @@ func _running() -> bool:
 
 
 func jump() -> void:
+	if _sprung and _flip_dir == 0.0 and not is_on_floor() and absf(velocity.y) < 6.5:
+		_flip = 0.0                    # up off the trampoline: a flip (forward if you're walking that way)
+		_flip_dir = 1.0 if _move_input().y < -0.3 else -1.0
+		return
 	_jump_want = 0.12
+
+
+## Space / A held (the trampoline: higher every time).
+func _springing() -> bool:
+	return auto_spring if auto else control and Input.is_action_pressed("pop")
+
+
+var auto_spring := false
 
 
 # ---------------------------------------------------------------- moving
@@ -226,7 +246,9 @@ func _physics_process(dt: float) -> void:
 		velocity = Vector3.ZERO
 		return
 	var m := _move_input()
-	var want := heading() * Vector3(m.x, 0, m.y) * (RUN if _running() and m.length() > 0.5 else WALK)
+	var want := heading() * Vector3(m.x, 0, m.y) * (RUN if _running() and m.length() > 0.5 else WALK) * pace
+	if _sprung:
+		want *= 0.45                   # (stay over the trampoline)
 	var flat := Vector3(velocity.x, 0, velocity.z)
 	var on := is_on_floor()
 	_coyote = 0.1 if on else _coyote - dt
@@ -242,8 +264,30 @@ func _physics_process(dt: float) -> void:
 			_dip_v += clampf(_fall * 0.35, -2.2, 0.0)
 			stepped.emit(true)
 		velocity.y = 0.0
+		if _sprung or _flip_dir != 0.0:
+			if _flip_dir != 0.0:
+				_dip_v -= 1.6              # short of the whole way round: in a heap, and up again
+			elif flips > 0:
+				flipped.emit()
+			flips = 0
+			_flip = 0.0
+			_flip_dir = 0.0
+			_sprung = false
+		if spring and _fall < -1.2:
+			velocity.y = minf(-_fall * 0.92 + 1.3, 8.4) if _springing() else -_fall * 0.72
+			if velocity.y > 1.6:
+				_sprung = true
+				_coyote = 0.0
+			else:
+				velocity.y = 0.0
 	else:
 		velocity.y = maxf(velocity.y - 11.0 * dt, -30.0)
+		if _flip_dir != 0.0:
+			_flip += dt / 0.72
+			if _flip >= 1.0:
+				_flip = 0.0
+				_flip_dir = 0.0
+				flips += 1
 	if _jump_want > 0.0 and _coyote > 0.0:
 		velocity.y = JUMP
 		_jump_want = 0.0
@@ -327,6 +371,9 @@ func tick(dt: float) -> void:
 	_look_yaw = lerpf(_look_yaw, ly, 1.0 - exp(-10.0 * dt))
 	_look_pitch = lerpf(_look_pitch, clampf(pitch, -0.6, 0.6), 1.0 - exp(-12.0 * dt))
 	skin.global_transform = body
+	if _flip_dir != 0.0:
+		var hips := Transform3D(Basis(), Vector3(0, 0.95, 0))
+		skin.global_transform = body * hips * Transform3D(Basis(Vector3.RIGHT, -_flip_dir * TAU * smoothstep(0.0, 1.0, _flip)), Vector3.ZERO) * hips.affine_inverse()
 	var eye := _pose()
 	_camera(dt, body, eye)
 	_tool_frame()

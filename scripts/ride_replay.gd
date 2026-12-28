@@ -90,7 +90,12 @@ const LOOK_SHADER := preload("res://scripts/replay_look.gdshader")
 const RAMP := 0.3                          # s slow motion takes to ease in and out
 const BARS_ASPECT := 2.39                  # cinematic bars
 const VIDEO_DIR := "Loam"                 # desktop videos: <Videos>/Loam
-const ORANGE := Color("#d4743c")           # clay (Loam palette, UiStyle)
+static var ACCENT: Color:
+	get:
+		return UiStyle.ACCENT
+static var ACCENT_TEXT: Color:
+	get:
+		return UiStyle.ACCENT_TEXT
 const TEAL := Color("#4fd6c4")
 const TEXT := Color("#efe7da")
 const DIM := Color("#a39a8c")
@@ -275,10 +280,10 @@ class TimelineBar extends Control:
 		if trim.x >= 0.0:
 			for t: float in [trim.x, trim.y]:
 				var x := _x(t)
-				draw_line(Vector2(x, mid - 13), Vector2(x, mid + 13), Color("#f08a3c"), 3.0)
-			draw_rect(Rect2(_x(trim.x), mid + 7, _x(trim.y) - _x(trim.x), 3), Color("#f08a3c", 0.8))
+				draw_line(Vector2(x, mid - 13), Vector2(x, mid + 13), UiStyle.ACCENT, 3.0)
+			draw_rect(Rect2(_x(trim.x), mid + 7, _x(trim.y) - _x(trim.x), 3), Color(UiStyle.ACCENT, 0.8))
 		var px := _x(playhead)
-		draw_line(Vector2(px, mid - 16), Vector2(px, mid + 16), Color("#f08a3c"), 3.0)
+		draw_line(Vector2(px, mid - 16), Vector2(px, mid + 16), UiStyle.ACCENT, 3.0)
 
 
 signal closed
@@ -1899,7 +1904,7 @@ func _sync_inspector() -> void:
 	if _sel_kind == "key" and _sel_i >= 0 and _sel_i < _keys.size():
 		var ki := _sel_i
 		var k: Dictionary = _keys[ki]
-		var l := _label("KEYFRAME %d OF %d  ·  %s" % [ki + 1, _keys.size(), _clock_tenths(float(k.t))], 11, ORANGE)
+		var l := _label("KEYFRAME %d OF %d  ·  %s" % [ki + 1, _keys.size(), _clock_tenths(float(k.t))], 11, ACCENT_TEXT)
 		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		_inspector.add_child(l)
 		var mb := _tool_button("Type: %s" % ReplayShots.KEY_NAMES[int(k.mode)],
@@ -1920,7 +1925,7 @@ func _sync_inspector() -> void:
 	elif _sel_kind == "seg" and _sel_i >= 0 and _sel_i < _seq.size():
 		var i := _sel_i
 		var c: Dictionary = _seq[i]
-		var l := _label("CLIP %d OF %d" % [i + 1, _seq.size()], 11, ORANGE)
+		var l := _label("CLIP %d OF %d" % [i + 1, _seq.size()], 11, ACCENT_TEXT)
 		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		_inspector.add_child(l)
 		if i > 0:
@@ -1942,7 +1947,7 @@ func _sync_inspector() -> void:
 		_tool_button("Delete clip", "Takes this clip out of the video (Ctrl+Z brings it back)", func() -> void: _delete_seg(i), "Del", _inspector)
 	elif _sel_kind == "segs":
 		var picked := _sel_segs.duplicate()
-		var l := _label("%d CLIPS" % picked.size(), 11, ORANGE)
+		var l := _label("%d CLIPS" % picked.size(), 11, ACCENT_TEXT)
 		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		_inspector.add_child(l)
 		var joins := picked.filter(func(i: int) -> bool: return i > 0)
@@ -1979,7 +1984,7 @@ func _sync_inspector() -> void:
 		_tool_button("Select none", "Clears the selection (Esc)", func() -> void: _select("", -1), "", _inspector)
 	elif _sel_kind == "title" and _sel_i >= 0 and _sel_i < _titles.size():
 		var t: Dictionary = _titles[_sel_i]
-		var l := _label("TITLE", 11, ORANGE)
+		var l := _label("TITLE", 11, ACCENT_TEXT)
 		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		_inspector.add_child(l)
 		var edit := LineEdit.new()
@@ -2096,7 +2101,7 @@ func _update_titles(rect: Rect2) -> void:
 				l.add_theme_font_size_override("font_size", int(h * 0.05))
 				sb.bg_color = Color(0.07, 0.055, 0.042, 0.78)
 				sb.border_width_left = int(maxf(h * 0.008, 3.0))
-				sb.border_color = ORANGE
+				sb.border_color = ACCENT
 				sb.content_margin_left = h * 0.025
 				sb.content_margin_right = h * 0.025
 				sb.content_margin_top = h * 0.008
@@ -3151,7 +3156,7 @@ func _recenter_menu() -> void:
 
 
 func _section(text: String) -> Control:
-	var l := _label(text, 12, ORANGE)
+	var l := _label(text, 12, ACCENT_TEXT)
 	l.custom_minimum_size.y = 26
 	l.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 	return l
@@ -4393,7 +4398,7 @@ func _build_overlay() -> void:
 	_rate_pill.offset_top = 84          # under the top bar (_layout_ui keeps it there)
 	var rrow := HBoxContainer.new()
 	rrow.add_theme_constant_override("separation", 8)
-	rrow.add_child(_dot(ORANGE))
+	rrow.add_child(_dot(ACCENT))
 	_rate_label = _label("", 15, TEXT)
 	rrow.add_child(_rate_label)
 	_rate_pill.add_child(rrow)
@@ -4477,7 +4482,7 @@ func _build_overlay() -> void:
 	legend.alignment = BoxContainer.ALIGNMENT_CENTER
 	legend.add_theme_constant_override("separation", 6)
 	for item: Array in [[Color("#3d8bff"), "camera cut"], [Color("#4fd6c4"), "keyframe"], [Color("#f2c94c"), "slow-mo"],
-			[Color("#ffd166"), "jump"], [Color("#f08a3c"), "in / out marks"], [Color(1, 1, 1, 0.85), "clip join"]]:
+			[Color("#ffd166"), "jump"], [ACCENT, "in / out marks"], [Color(1, 1, 1, 0.85), "clip join"]]:
 		legend.add_child(_dot(item[0]))
 		legend.add_child(_label(item[1], 12, DIM))
 		var g := Control.new()
@@ -4603,7 +4608,7 @@ func _build_overlay() -> void:
 	bg.bg_color = Color(1, 1, 1, 0.12)
 	bg.set_corner_radius_all(4)
 	var fill := StyleBoxFlat.new()
-	fill.bg_color = ORANGE
+	fill.bg_color = ACCENT
 	fill.set_corner_radius_all(4)
 	_render_bar.add_theme_stylebox_override("background", bg)
 	_render_bar.add_theme_stylebox_override("fill", fill)
@@ -4855,7 +4860,7 @@ func _fx_slider(parent: Container, key: String, text: String, lo: float, hi: flo
 	track.content_margin_top = 3
 	track.content_margin_bottom = 3
 	var fill := track.duplicate() as StyleBoxFlat
-	fill.bg_color = ORANGE
+	fill.bg_color = ACCENT
 	sl.add_theme_stylebox_override("slider", track)
 	sl.add_theme_stylebox_override("grabber_area", fill)
 	sl.add_theme_stylebox_override("grabber_area_highlight", fill)

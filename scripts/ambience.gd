@@ -4,7 +4,7 @@ extends Node3D
 ## crickets and the odd owl at night, wind moving through the leaves with the weather's gusts, a
 ## woodpecker drumming somewhere far off, and pollen / dust drifting in the sunlight around the
 ## camera. Everything follows Weather (time of day, rain, snow, wind) and goes quiet in heavy rain.
-## All sounds are synthesized once, a few per frame after loading (no stall at start-up).
+## All sounds are synthesized once a launch, one a frame while the loading screen's up.
 
 const RATE := 32000
 const BIRD_KINDS := 7
@@ -12,7 +12,7 @@ const BIRD_KINDS := 7
 var weather: Weather
 var volume := 0.7                          # Settings > Ambience volume
 var indoors := 0.0                         # 0 outside .. 1 in the house: the outdoors is muffled
-var _sounds := {}                          # name -> AudioStreamWAV (filled in over a few frames)
+static var _sounds := {}                   # name -> AudioStreamWAV (kept for the next map: 1-2 s of work)
 var _todo: Array[String] = []
 var _rng := RandomNumberGenerator.new()
 var _callers: Array[AudioStreamPlayer3D] = []
@@ -33,6 +33,7 @@ func _ready() -> void:
 	for i in BIRD_KINDS:
 		_todo.append("bird%d" % i)
 	_todo.append_array(["leaves", "crickets", "owl", "woodpecker"])
+	_todo = _todo.filter(func(n: String) -> bool: return not _sounds.has(n))
 	for i in 4:
 		var p := AudioStreamPlayer3D.new()
 		p.unit_size = 14.0

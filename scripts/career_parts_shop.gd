@@ -395,7 +395,7 @@ func _build() -> void:
 	mid.move_child(over, 0)
 	_card = PanelContainer.new()
 	_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var st: StyleBox = UiStyle.pill(UiStyle.ORANGE)
+	var st: StyleBox = UiStyle.pill(UiStyle.ACCENT)
 	for side in [SIDE_LEFT, SIDE_RIGHT]:
 		st.set_content_margin(side, 34)
 	for side in [SIDE_TOP, SIDE_BOTTOM]:
@@ -460,7 +460,7 @@ func _row(left: String, right: String, under := "", right_col := UiStyle.TEXT, o
 	var b := Button.new()
 	UiStyle.style_button(b, 16)
 	if on:
-		b.add_theme_stylebox_override("normal", UiStyle.pill(UiStyle.ORANGE))
+		b.add_theme_stylebox_override("normal", UiStyle.pill(UiStyle.ACCENT))
 	var v := VBoxContainer.new()
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -499,7 +499,7 @@ func _fill_slots(focus := false) -> void:
 	for r: Array in CareerParts.slots_of(_kind()):
 		if r[2] != group:
 			group = r[2]
-			var g := UiStyle.label(group, 12, UiStyle.ORANGE)
+			var g := UiStyle.label(group, 12, UiStyle.ACCENT_TEXT)
 			g.custom_minimum_size.y = 24
 			g.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 			_slots.add_child(g)
@@ -566,7 +566,7 @@ func _fill_opts() -> void:
 			cb.set_meta("opt", "casing:" + str(c[0]))
 			cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			if c[0] == casing:
-				cb.add_theme_stylebox_override("normal", UiStyle.pill(UiStyle.ORANGE))
+				cb.add_theme_stylebox_override("normal", UiStyle.pill(UiStyle.ACCENT))
 				_opts.add_child(_note("%s casing. %s" % [c[1], c[5]]))
 			h.add_child(cb)
 	for o: Dictionary in CareerParts.options(slot, _kind()):

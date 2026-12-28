@@ -14,7 +14,9 @@ const R_IN := 70.0
 const R_OUT := 250.0
 const DEAD := 45.0               # pointer this close to the middle: nothing selected
 const FONT := 19
-const ACCENT := Color("#f06a1d")
+static var ACCENT: Color:
+	get:
+		return UiStyle.ACCENT
 
 var entries: Array = []          # {name, xf: Transform3D, speed: float, kind: String, note: String}
 var selected := -1

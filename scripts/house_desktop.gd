@@ -8,7 +8,7 @@ extends CanvasLayer
 
 const RideReplay := preload("res://scripts/ride_replay.gd")
 
-signal app(what: String)              # builder / community / outfits / garage / multiplayer / profile / maps / radio / clip:<path>
+signal app(what: String)              # builder / community / outfits / garage / tweaks / multiplayer / profile / maps / radio / clip:<path>
 signal closed
 
 ## [id, name, colour, glyph]
@@ -18,6 +18,7 @@ const APPS := [
 	["community", "Community Maps", "#3c6e71", "⛰"],
 	["outfits", "Outfit Browser", "#7b4b6b", "👕"],
 	["garage", "Bike Workshop", "#d9b36a", "⚙"],
+	["tweaks", "Tweak Menu", "#b23a48", "≡"],
 	["maps", "Map Board", "#5a6f8a", "◈"],
 	["trails", "Trail Map", "#4f7a3a", "⌇"],
 	["multiplayer", "Ride Online", "#2f4d5c", "⇄"],
@@ -94,7 +95,7 @@ func _init() -> void:
 		b.focus_mode = Control.FOCUS_ALL
 		var hi := StyleBoxFlat.new()
 		hi.bg_color = Color(1, 1, 1, 0.14)
-		hi.border_color = UiStyle.ORANGE
+		hi.border_color = UiStyle.ACCENT
 		hi.set_border_width_all(2)
 		hi.set_corner_radius_all(8)
 		b.add_theme_stylebox_override("focus", hi)
@@ -143,7 +144,7 @@ func _init() -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 18)
 	bar.add_child(row)
-	var start := UiStyle.label("◆ LOAM", 20, UiStyle.ORANGE)
+	var start := UiStyle.label("◆ LOAM", 20, UiStyle.ACCENT_TEXT)
 	start.add_theme_font_override("font", UiStyle.heavy_font())
 	row.add_child(start)
 	_status = UiStyle.label("", 18, UiStyle.DIM)
@@ -162,7 +163,7 @@ func _init() -> void:
 	# the Clips window
 	_win = PanelContainer.new()
 	var wsb := UiStyle.panel()
-	wsb.border_color = UiStyle.ORANGE
+	wsb.border_color = UiStyle.ACCENT
 	wsb.set_border_width_all(2)
 	wsb.set_corner_radius_all(8)
 	_win.add_theme_stylebox_override("panel", wsb)

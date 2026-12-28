@@ -53,6 +53,7 @@ func run() -> void:
 	assert(lab.skin_img != null)
 	lab._apply()
 	await process_frame
+	RiderSkin.cloth_lab = true      # (a setting, off by default)
 	var rider := RiderSkin.new()
 	root.add_child(rider)
 	rider.set_process(false)

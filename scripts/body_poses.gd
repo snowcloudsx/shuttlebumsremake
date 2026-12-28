@@ -248,6 +248,8 @@ static func clean_values(v: Variant) -> Dictionary:
 
 static func save() -> void:
 	Movesets.capture()
+	if Movesets.hold:
+		return
 	var cf := ConfigFile.new()
 	for id: String in _values:
 		for p: String in _values[id]:

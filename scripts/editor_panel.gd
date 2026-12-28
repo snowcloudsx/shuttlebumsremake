@@ -6,7 +6,12 @@ extends CanvasLayer
 ## line in the world. Input and editing state live in BuildMode (`editor`).
 
 const Lines := preload("res://scripts/editor_lines.gd")
-const ORANGE := Color("#d4743c")       # clay (Loam palette, UiStyle)
+static var ACCENT: Color:
+	get:
+		return UiStyle.ACCENT
+static var ACCENT_TEXT: Color:
+	get:
+		return UiStyle.ACCENT_TEXT
 const RED := Color("#ff4b3e")
 const SELECTED_BG := Color(0.42, 0.22, 0.11, 0.95)
 const PANEL_BG := Color(0.07, 0.055, 0.042, 0.9)
@@ -270,9 +275,16 @@ func _build_tool_panel() -> void:
 	var bar_col := VBoxContainer.new()
 	bar_col.add_theme_constant_override("separation", 8)
 	_bar.add_child(bar_col)
+	# title and tabs on the left, the buttons on the right; _fit_bar makes them fit the window
+	var line := HFlowContainer.new()
+	line.add_theme_constant_override("h_separation", 6)
+	line.add_theme_constant_override("v_separation", 6)
+	bar_col.add_child(line)
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 6)
-	bar_col.add_child(top)
+	top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	line.add_child(top)
+	_bar_left = top
 	var title_col := VBoxContainer.new()
 	title_col.add_theme_constant_override("separation", -4)
 	title_col.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -282,6 +294,7 @@ func _build_tool_panel() -> void:
 	title.add_theme_constant_override("line_spacing", -6)
 	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	title_col.add_child(title)
+	_bar_title = title
 	# the open project (MAP ▾ > Projects)
 	var project := str(Projects.active(Terrain.saved_style()).get("name", ""))
 	var project_label := _label(project.left(25) + "…" if project.length() > 26 else project, 12, DIM)
@@ -295,9 +308,10 @@ func _build_tool_panel() -> void:
 		tab.custom_minimum_size.y = 36
 		tab.pressed.connect(_show_group.bind(g))
 		_tabs.append(tab)
-	var fill := Control.new()
-	fill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_child(fill)
+	top = HBoxContainer.new()
+	top.add_theme_constant_override("separation", 6)
+	line.add_child(top)
+	_bar_right = top
 	_undo = _pill_button(top, "UNDO", 17, editor.undo_edit)
 	_redo = _pill_button(top, "REDO", 17, editor.redo_edit)
 	_history_btn = _pill_button(top, "HISTORY ▾", 17, _toggle_history)
@@ -362,7 +376,7 @@ func _build_tool_panel() -> void:
 	_tool_title.add_theme_font_override("font", UiStyle.heavy_font())
 	col.add_child(_tool_title)
 	var strata := ColorRect.new()
-	strata.color = ORANGE
+	strata.color = ACCENT
 	strata.custom_minimum_size = Vector2(54, 3)
 	strata.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	col.add_child(strata)
@@ -406,7 +420,7 @@ func _build_tool_panel() -> void:
 	var acol := VBoxContainer.new()
 	acol.add_theme_constant_override("separation", 6)
 	actions.add_child(acol)
-	_test_head = _label("TEST RIDE", 13, ORANGE)
+	_test_head = _label("TEST RIDE", 13, ACCENT_TEXT)
 	_test_head.add_theme_font_override("font", UiStyle.bold_font())
 	acol.add_child(_test_head)
 	var test_row := _flow(acol)
@@ -420,7 +434,7 @@ func _build_tool_panel() -> void:
 	acol.add_child(map_row)
 	var back := _pill_button(map_row, "BACK TO RIDE", 20, editor.exit)
 	back.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_paint_button(back, ORANGE, Color.WHITE)
+	_paint_button(back, ACCENT, Color.WHITE)
 
 	# the settings card hugs its rows but scrolls instead of running into the buttons below
 	var fit := func() -> void:
@@ -431,8 +445,42 @@ func _build_tool_panel() -> void:
 	# everything else starts under the toolbar (it grows if the tools wrap on a narrow window)
 	_bar.resized.connect(_layout)
 	get_viewport().size_changed.connect(_layout)
+	# (after the containers have settled: changed in the middle of that, they'd miss it)
+	get_viewport().size_changed.connect(_fit_bar, CONNECT_DEFERRED)
+	_fit_bar.call_deferred()
 	_layout.call_deferred()
 	fit.call_deferred()
+
+
+## The top line at the biggest of these sizes that fits the window (smaller still: the buttons on the
+## right go on a line of their own). SAVE and MAP were off the edge of a 1366 wide screen.
+const BAR_SIZES := [1.0, 0.92, 0.84]
+var _bar_left: HBoxContainer
+var _bar_right: HBoxContainer
+var _bar_title: Label
+var _bar_wide := -1.0
+
+
+func _fit_bar() -> void:
+	var wide := get_viewport().get_visible_rect().size.x
+	if wide == _bar_wide:
+		return
+	_bar_wide = wide
+	for k: float in BAR_SIZES:
+		_bar_title.add_theme_font_size_override("font_size", roundi(30 * k))
+		for b: Button in _tabs + _bar_right.get_children():
+			b.add_theme_font_size_override("font_size", roundi((18 if b in _tabs else 17) * k))
+			b.set_meta("pad", roundf(12.0 * k * k))
+			_paint_button(b, b.get_meta("face"), b.get_meta("ink"))
+		# (as wide as its longest name, so the bar doesn't move as you switch)
+		var font := _camera.get_theme_font("font")
+		var most := 0.0
+		for n: String in BuildMode.CAM_NAMES:
+			most = maxf(most, font.get_string_size("CAMERA: " + n.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, _camera.get_theme_font_size("font_size")).x)
+		_camera.custom_minimum_size.x = ceilf(most) + 2.0 * float(_camera.get_meta("pad"))
+		var edges := _bar.get_theme_stylebox("panel").get_minimum_size().x
+		if _bar_left.get_combined_minimum_size().x + 6.0 + _bar_right.get_combined_minimum_size().x + edges <= wide - 32.0:
+			return
 
 
 func _layout() -> void:
@@ -562,7 +610,7 @@ func _add_row(parent: Control, key: String) -> void:
 		if not _focus_mode:
 			value.release_focus())
 	var focus_box := StyleBoxFlat.new()
-	focus_box.bg_color = Color(ORANGE, 0.35)
+	focus_box.bg_color = Color(ACCENT, 0.35)
 	focus_box.set_corner_radius_all(5)
 	focus_box.content_margin_right = 6
 	value.add_theme_stylebox_override("focus", focus_box)
@@ -593,7 +641,7 @@ func _build_banner() -> void:
 	_banner.add_child(col)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
-	row.add_child(_label("EDITING FROM THE REWIND", 13, ORANGE))
+	row.add_child(_label("EDITING FROM THE REWIND", 13, ACCENT_TEXT))
 	var chip := _chip("B")
 	_banner_key = chip.get_child(0)
 	row.add_child(chip)
@@ -732,7 +780,7 @@ func sync() -> void:
 		b.visible = i in hits if searching else (i in GROUPS[group][1] or i == SELECT_ITEM)
 		if not b.has_meta("on") or b.get_meta("on") != on:
 			b.set_meta("on", on)
-			_paint_button(b, ORANGE if on else UiStyle.CREAM, Color.WHITE if on else UiStyle.INK)
+			_paint_button(b, ACCENT if on else UiStyle.CREAM, Color.WHITE if on else UiStyle.INK)
 			if b.has_meta("key_label"):
 				(b.get_meta("key_label") as Label).add_theme_color_override("font_color",
 					Color(1, 1, 1, 0.7) if on else Color(UiStyle.INK, 0.55))
@@ -740,7 +788,7 @@ func sync() -> void:
 		var on := g == group
 		if not _tabs[g].has_meta("on") or _tabs[g].get_meta("on") != on:
 			_tabs[g].set_meta("on", on)
-			_paint_button(_tabs[g], ORANGE if on else UiStyle.BTN_DARK, Color.WHITE if on else UiStyle.CREAM)
+			_paint_button(_tabs[g], ACCENT if on else UiStyle.BTN_DARK, Color.WHITE if on else UiStyle.CREAM)
 	_tool_title.text = String(ITEMS[_item][1]).to_upper()
 	var shown: Array = editor.visible_fields().duplicate()
 	if _canonical(tool) == T.FLATTEN:
@@ -866,7 +914,7 @@ func _sync_select(show: bool) -> void:
 		edit.focus_exited.connect(func() -> void: commit.call(edit.text))
 		name_row.add_child(edit)
 		_select_box.add_child(name_row)
-		var where := _label("Editing: %s" % ("section %d (only this stretch)" % (s.trail_section + 1) if s.trail_section >= 0 else "the whole trail"), 12, ORANGE)
+		var where := _label("Editing: %s" % ("section %d (only this stretch)" % (s.trail_section + 1) if s.trail_section >= 0 else "the whole trail"), 12, ACCENT_TEXT)
 		_select_box.add_child(where)
 		if s.trail_section >= 0:
 			var sec := _flow(_select_box)
@@ -1174,7 +1222,7 @@ func _flight_label(i: int) -> PanelContainer:
 	col.add_theme_constant_override("separation", 0)
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(col)
-	for c: Color in [ORANGE, RED]:
+	for c: Color in [Color("#e6b84a"), RED]:
 		var l := _label("", 12, c)
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		col.add_child(l)
@@ -1410,21 +1458,26 @@ func _pill_button(parent: Control, caption: String, size_px: int, action := Call
 
 ## Face + text colour for a pill button; hover darkens a touch, focus (controller) gets a ring.
 func _paint_button(b: Button, face: Color, ink: Color) -> void:
+	b.set_meta("face", face)
+	b.set_meta("ink", ink)
 	var margin_l := 12.0
+	var margin_r := float(b.get_meta("pad", 12.0))
 	var old := b.get_theme_stylebox("normal") as StyleBoxFlat
 	if b.has_theme_stylebox_override("normal") and old:
 		margin_l = old.content_margin_left
+	if b.has_meta("pad"):
+		margin_l = margin_r
 	var make := func(c: Color, ring: bool) -> StyleBoxFlat:
 		var s := UiStyle.pill(c)
 		s.set_corner_radius_all(6)
 		s.content_margin_left = margin_l
-		s.content_margin_right = 12
+		s.content_margin_right = margin_r
 		s.content_margin_top = 2
 		s.content_margin_bottom = 2
 		if ring:
 			s.set_border_width_all(2)
 			s.border_width_bottom = 3
-			s.border_color = Color.WHITE if c == ORANGE else ORANGE
+			s.border_color = Color.WHITE if c == ACCENT else ACCENT
 		return s
 	b.add_theme_stylebox_override("normal", make.call(face, false))
 	b.add_theme_stylebox_override("pressed", make.call(face.darkened(0.12), false))
@@ -1494,7 +1547,7 @@ func _small(parent: Control, caption: String, action: Callable, accent := false)
 	var b := _pill_button(parent, caption, 15, action)
 	b.custom_minimum_size.y = 28
 	if accent:
-		_paint_button(b, ORANGE, Color.WHITE)
+		_paint_button(b, ACCENT, Color.WHITE)
 	return b
 
 
@@ -1540,7 +1593,7 @@ func _show_projects(fresh_thumb := true) -> void:
 	col.add_theme_constant_override("separation", 8)
 	var shared := CoEdit.instance and CoEdit.instance.in_session()
 	if shared:
-		col.add_child(_label("Not while building together: leave the session first.", 14, ORANGE))
+		col.add_child(_label("Not while building together: leave the session first.", 14, ACCENT_TEXT))
 	var list := Projects.list(style)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -1582,7 +1635,7 @@ func _show_projects(fresh_thumb := true) -> void:
 		name.add_theme_font_override("font", UiStyle.bold_font())
 		name_row.add_child(name)
 		if here:
-			name_row.add_child(_label("OPEN NOW", 12, ORANGE))
+			name_row.add_child(_label("OPEN NOW", 12, ACCENT_TEXT))
 		text.add_child(name_row)
 		var kind: String = Projects.TEMPLATES.get(str(p.get("template", "")), "Generated")
 		text.add_child(_label("%s ground · built on %s" % [kind, _when(float(p.get("edited", 0)))], 12, DIM))
@@ -1627,7 +1680,7 @@ func _show_projects(fresh_thumb := true) -> void:
 		row.add_child(text)
 		rows.add_child(row)
 	# new project
-	var new_head := _label("NEW PROJECT", 13, ORANGE)
+	var new_head := _label("NEW PROJECT", 13, ACCENT_TEXT)
 	new_head.add_theme_font_override("font", UiStyle.bold_font())
 	col.add_child(new_head)
 	var new_row := HBoxContainer.new()
@@ -1678,7 +1731,7 @@ func _show_snapshots() -> void:
 	var shared := CoEdit.instance and CoEdit.instance.in_session()
 	var list := Terrain.snapshots()
 	if shared:
-		col.add_child(_label("Not while building together: leave the session first.", 14, ORANGE))
+		col.add_child(_label("Not while building together: leave the session first.", 14, ACCENT_TEXT))
 	elif list.is_empty():
 		col.add_child(_label("None yet. One is kept as soon as you change something.", 14, TEXT))
 	var scroll := ScrollContainer.new()

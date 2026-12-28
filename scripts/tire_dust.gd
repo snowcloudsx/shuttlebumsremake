@@ -54,6 +54,12 @@ var _bursts: Array[CPUParticles3D] = []
 static var roost_enabled := true
 ## The Dust setting: off, none of it shows (scrub, landings, roost, takeoff columns, crashes).
 static var enabled := true
+## Settings > Graphics "Dust intensity", 1 = normal (0.1 .. 2): how many puffs the dust emitters
+## have and how thick each one looks. The clods and pebbles thrown by roosts and carves are dirt,
+## not dust: they stay as they are.
+static var intensity := 1.0
+var _k := 1.0
+var _base := {}                      # dust emitter -> its particle count at intensity 1
 var _was_on := true
 var _spray: CPUParticles3D           # rear-tyre clods
 var _spray_dust: CPUParticles3D      # the dust cloud that goes with them
@@ -99,12 +105,23 @@ func _ready() -> void:
 	_trail.gravity = Vector3.UP * 0.25
 	_trail.damping_min = 1.6
 	_trail.damping_max = 2.6
+	for e: CPUParticles3D in _roost + _bursts + _columns + _land_clouds + [_spray_dust, _cloud, _trail]:
+		_base[e] = e.amount
+	_fit_intensity()
 	# crash dust needs the bike's crash signal and its ragdoll: only when we sit on a bike
 	var bike := get_parent()
 	if bike and bike.has_signal("crashed"):
 		var crash := CrashDust.new()
 		crash.setup(bike, _puff)
 		add_child(crash)
+
+
+## Gives the dust emitters the particle counts for the Dust intensity setting (a count change
+## starts an emitter afresh, so only when the setting moves).
+func _fit_intensity() -> void:
+	_k = intensity
+	for e: CPUParticles3D in _base:
+		e.amount = maxi(1, roundi(int(_base[e]) * _k))
 
 
 func warmup(point: Vector3) -> void:
@@ -142,6 +159,8 @@ func show_contacts(contacts: Array[Sample], active := true) -> void:
 			clear()
 		return
 	_was_on = true
+	if _k != intensity:
+		_fit_intensity()
 	for wheel in 2:
 		var sample := contacts[wheel]
 		var emitter := _roost[wheel]
@@ -281,7 +300,7 @@ func _show_roost(sample: Sample, active: bool) -> void:
 		_spray.spread = 13.0
 		_spray.scale_amount_min = 0.3
 		_spray.scale_amount_max = 1.7
-	var clod := _tint(sample.dirt, 1.0).darkened(0.25 + 0.3 * WeatherGround.wet)
+	var clod := _tint(sample.dirt, 1.0, false).darkened(0.25 + 0.3 * WeatherGround.wet)
 	if dug > scrub:                        # from under the dry top: dark, damp soil
 		clod = Color(clod.r * 0.56, clod.g * 0.47, clod.b * 0.40, clod.a)
 	clod = clod.lerp(Color(0.9, 0.92, 0.96), smoothstep(0.2, 0.6, WeatherGround.snow))
@@ -341,7 +360,7 @@ func _show_debris(sample: Sample, power: float, active: bool) -> void:
 	_debris.direction = dir
 	_debris.initial_velocity_min = lerpf(3.5, 5.0, k) + speed * 0.1
 	_debris.initial_velocity_max = lerpf(6.0, 9.5, k) + speed * 0.18
-	var c := _tint(sample.dirt, 1.0).darkened(0.3 + 0.3 * WeatherGround.wet)
+	var c := _tint(sample.dirt, 1.0, false).darkened(0.3 + 0.3 * WeatherGround.wet)
 	_debris.color = c
 
 
@@ -543,9 +562,9 @@ static func _dry() -> float:
 	return clampf(1.0 - WeatherGround.wet * 0.9 - WeatherGround.snow * 0.95, 0.0, 1.0)
 
 
-static func _tint(dirt: float, opacity: float) -> Color:
+static func _tint(dirt: float, opacity: float, dust := true) -> Color:
 	var soil := Color(0.61, 0.56, 0.40).lerp(Color(0.84, 0.67, 0.48), dirt)
-	soil.a = opacity
+	soil.a = minf(opacity * sqrt(intensity), 1.0) if dust else opacity     # (clods: dust = false)
 	return soil
 
 

@@ -19,6 +19,7 @@ extends Node
 ## - The motocross bike ploughs (_plough): real ruts, up to M_CAP deep, with walls, a floor a tyre wide
 ##   and the soil that came out of it piled up beside it. Near the rider they're cut into the ground's
 ##   mesh (RutMesh), further off they're shaded like the others.
+## - Past this map's reach a coarser one (RutFar) keeps showing them, out to ~75 m.
 ##
 ## Cells hold bytes (128 = flat, 0.625 mm a step, -8 .. +8 cm) so the texture uploads without a
 ## per-cell loop. What's deeper than 8 cm is in a second layer (_d: 128 = none, DEEP_STEP a step), stored
@@ -27,6 +28,7 @@ extends Node
 ## moves only the strip of cells the window moves onto is refilled (from _world).
 
 const RutMesh := preload("res://scripts/rut_mesh.gd")
+const RutFar := preload("res://scripts/rut_far.gd")
 const CELL := 0.075
 const SCALE := 0.08 / 128.0       # metres per byte step
 const ROLL_DIG := 0.006           # m a rolling tyre presses into dry trail dirt per pass
@@ -70,6 +72,7 @@ static var sink := [0.0, 0.0]
 
 var bike: Bike
 var mesh: RutMesh                 # the ground's shape round the deep ones
+var far: RutFar                   # the ones further off
 var _img: Image
 var _tex: ImageTexture
 var _dirty := false
@@ -107,6 +110,8 @@ func _ready() -> void:
 	_live = true
 	mesh = RutMesh.new(self)
 	add_child(mesh)
+	far = RutFar.new(self)
+	add_child(far)
 
 
 func _exit_tree() -> void:
@@ -141,6 +146,8 @@ func clear() -> void:
 	_t.fill(-1000000)
 	_dirty = true
 	_last = [Vector3.INF, Vector3.INF]
+	if far:
+		far.clear()
 	_world.clear()
 	_unsent.clear()
 	_queued.clear()
@@ -487,6 +494,8 @@ func fill(lo: Vector2i, hi: Vector2i) -> void:
 			for x in range(maxi(lo.x, at.x * CHUNK), mini(hi.x, at.x * CHUNK + CHUNK)):
 				cells[(z - at.y * CHUNK) * CHUNK + x - at.x * CHUNK] = 128
 		_world[k] = cells
+		if far:
+			far.mark(at)
 	_load_rect(maxi(lo.x, _origin.x), maxi(lo.y, _origin.y), mini(hi.x, _origin.x + _n), mini(hi.y, _origin.y + _n))
 	_dirty = true
 
@@ -533,6 +542,8 @@ func _store(at: Vector2i, k: Vector2i, layer: PackedByteArray, cx0: int, cz0: in
 	if any:
 		_world[k] = c
 		_unsent[k] = m
+		if far and k == at:
+			far.mark(k)
 
 
 ## Fill the window's cells in [x0, x1) x [z0, z1) (world cells) from the chunks.
@@ -545,6 +556,11 @@ func _load_rect(x0: int, z0: int, x1: int, z1: int) -> void:
 			_h[row + posmod(cx, _n)] = 128
 			_d[row + posmod(cx, _n)] = 128
 			_t[row + posmod(cx, _n)] = -1000000
+	_load_chunks(x0, z0, x1, z1)
+
+
+## ... what's been dug there, into cells that are blank already.
+func _load_chunks(x0: int, z0: int, x1: int, z1: int) -> void:
 	if _world.is_empty():
 		return
 	for kz in range(floori(float(z0) / CHUNK), floori(float(z1 - 1) / CHUNK) + 1):
@@ -596,6 +612,8 @@ func _apply(k: Vector2i, data: PackedByteArray) -> void:
 	_world[k] = data
 	var deep := k.x > DEEP_KEY.x / 2
 	var at := k - DEEP_KEY if deep else k
+	if far and not deep:
+		far.mark(k)
 	_copy_in(at.x, at.y, data, _origin.x, _origin.y, _origin.x + _n, _origin.y + _n, deep)
 
 
@@ -662,12 +680,19 @@ func _packet(k: Vector2i, m: PackedByteArray) -> Array:
 
 ## Keep the rider in the middle of the window: when it moves, clear the cells it moved onto.
 func _follow(at: Vector3) -> void:
+	if far:
+		far.follow(at)
 	var want := Vector2i(floori(at.x / CELL) - _n / 2, floori(at.z / CELL) - _n / 2)
 	var d := want - _origin
 	if absi(d.x) < 16 and absi(d.y) < 16:
 		return
-	if absi(d.x) >= _n or absi(d.y) >= _n:
-		_load_rect(want.x, want.y, want.x + _n, want.y + _n)
+	if absi(d.x) + absi(d.y) > _n / 4:
+		# a respawn, or the first look round: all of it again. (Blanked a cell at a time, this froze
+		# the game for 0.15 s on a laptop.)
+		_h.fill(128)
+		_d.fill(128)
+		_t.fill(-1000000)
+		_load_chunks(want.x, want.y, want.x + _n, want.y + _n)
 	else:
 		if d.x != 0:
 			var x0 := _origin.x + _n if d.x > 0 else want.x

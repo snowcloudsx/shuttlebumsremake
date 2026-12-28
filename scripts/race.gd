@@ -66,6 +66,8 @@ var _clock_track: Label
 var _clock: Label
 var _clock_delta: Label
 var _finish: PanelContainer
+var _top: VBoxContainer
+var _clock_was: Array = []      # (what the clock said before the HUD editor opened)
 var _finish_time: Label
 var _finish_vs: Label
 var _finish_post: Label
@@ -1066,8 +1068,15 @@ class GhostRider extends Node3D:
 # ================================================================== HUD: clock, finish card
 
 func _process(delta: float) -> void:
-	_ui.visible = active and hud.visible and not hud.is_main_menu_open() and not hud.is_menu_open() \
+	_ui.visible = HudLayout.editing or active and hud.visible and not hud.is_main_menu_open() and not hud.is_menu_open() \
 		and not _board.visible
+	_top.visible = not HudLayout.editing
+	if _finish.visible:                 # under the clock, when that's in the way
+		var clock := HudLayout.slot("clock")
+		var at := clock.on_screen()
+		var over := clock.visible and _clock_box.visible and at.position.y < 160.0 \
+			and at.intersects(Rect2(_top.position.x, 18.0, _top.size.x, _finish.size.y))
+		_top.offset_top = at.end.y + 8.0 if over else 18.0
 	if get_tree().paused or not active:
 		return
 	if not _run.is_empty():
@@ -1079,6 +1088,24 @@ func _process(delta: float) -> void:
 		_delta_t -= delta
 		if _delta_t <= 0.0 and not _run.is_empty():
 			_clock_delta.text = ""
+
+
+## The HUD editor opened (closed): a running clock to place.
+func layout_preview(on: bool) -> void:
+	if on:
+		_clock_was = [_clock_box.visible, _clock_track.text, _clock.text, _clock_delta.text, _medal_line.visible]
+		_clock_track.text = "Race track"
+		_clock.text = "1:23.45"
+		_clock_delta.text = "−0.42"
+		_medal_line.hide()
+		_clock_box.show()
+	elif not _clock_was.is_empty():
+		_clock_box.visible = _clock_was[0]
+		_clock_track.text = _clock_was[1]
+		_clock.text = _clock_was[2]
+		_clock_delta.text = _clock_was[3]
+		_medal_line.visible = _clock_was[4]
+		_clock_was = []
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -1095,7 +1122,8 @@ func _build_ui() -> void:
 	_ui.layer = 2
 	_ui.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(_ui)
-	var top := VBoxContainer.new()
+	var top := VBoxContainer.new()                # the finish card
+	_top = top
 	top.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 	top.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	top.offset_top = 18
@@ -1107,14 +1135,18 @@ func _build_ui() -> void:
 	_clock_box = VBoxContainer.new()
 	_clock_box.add_theme_constant_override("separation", -4)
 	_clock_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top.add_child(_clock_box)
-	_clock_track = _centered(UiStyle.shadow(UiStyle.label("", 13, UiStyle.ORANGE)))
+	_clock_box.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_clock_box.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_clock_box.offset_top = 18
+	HudLayout.make("clock", _ui).add_child(_clock_box)
+	add_to_group("hud_preview")
+	_clock_track = _centered(UiStyle.shadow(UiStyle.caption("", 16, UiStyle.ACCENT_TEXT)))
 	_clock_box.add_child(_clock_track)
-	_clock = _centered(UiStyle.shadow(UiStyle.label("0:00.00", 44, Color.WHITE)))
+	_clock = _centered(UiStyle.slanted("0:00.00", 52, Color("#fbf5ea"), 5))
 	_clock_box.add_child(_clock)
-	_clock_delta = _centered(UiStyle.shadow(UiStyle.label("", 22, GREEN)))
+	_clock_delta = _centered(UiStyle.slanted("", 26, GREEN, 4))
 	_clock_box.add_child(_clock_delta)
-	_medal_line = _centered(UiStyle.shadow(UiStyle.label("", 13, Color(1, 1, 1, 0.75))))
+	_medal_line = _centered(UiStyle.shadow(UiStyle.caption("", 15, Color(1, 1, 1, 0.85))))
 	_medal_line.visible = false
 	_clock_box.add_child(_medal_line)
 	_clock_box.hide()
@@ -1129,8 +1161,8 @@ func _build_ui() -> void:
 	var fv := VBoxContainer.new()
 	fv.add_theme_constant_override("separation", 4)
 	_finish.add_child(fv)
-	fv.add_child(_centered(UiStyle.label("FINISH", 13, UiStyle.ORANGE)))
-	_finish_time = _centered(UiStyle.label("", 40, Color.WHITE))
+	fv.add_child(_centered(UiStyle.caption("FINISH", 17, UiStyle.ACCENT_TEXT)))
+	_finish_time = _centered(UiStyle.slanted("", 52, Color.WHITE))
 	fv.add_child(_finish_time)
 	_finish_vs = _centered(UiStyle.label("", 15, UiStyle.DIM))
 	fv.add_child(_finish_vs)
@@ -1186,7 +1218,7 @@ func _build_board() -> void:
 	titles.add_theme_constant_override("separation", 0)
 	head.add_child(titles)
 	titles.add_child(UiStyle.label("LEADERBOARD", 32, Color.WHITE))
-	_board_title = UiStyle.label("", 14, UiStyle.ORANGE)
+	_board_title = UiStyle.label("", 14, UiStyle.ACCENT_TEXT)
 	titles.add_child(_board_title)
 	_board_sub = UiStyle.label("", 14, UiStyle.DIM)
 	v.add_child(_board_sub)
@@ -1299,7 +1331,7 @@ func _board_row(e: Dictionary, top: int, mine: bool) -> Control:
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 12)
 	row.add_child(h)
-	var rank := UiStyle.label("#%d" % int(e.rank), 16, UiStyle.ORANGE if int(e.rank) <= 3 else UiStyle.DIM)
+	var rank := UiStyle.label("#%d" % int(e.rank), 16, UiStyle.ACCENT_TEXT if int(e.rank) <= 3 else UiStyle.DIM)
 	rank.custom_minimum_size.x = 44
 	h.add_child(rank)
 	var n := UiStyle.label(str(e.name), 16, Color.WHITE)

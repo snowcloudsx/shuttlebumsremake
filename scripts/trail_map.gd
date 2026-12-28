@@ -164,8 +164,8 @@ func _draw_map() -> void:
 	if race_d.has("start") and race_d.has("finish"):
 		var a: Vector3 = race_d.start.point
 		var b: Vector3 = race_d.finish.point
-		_map.draw_line(_to_map(a.x, a.z), _to_map(b.x, b.z), Color(1, 0.6, 0.25, 0.6), 2.0)
-		_map.draw_circle(_to_map(a.x, a.z), 6.0, Color("#f08a3c"))
+		_map.draw_line(_to_map(a.x, a.z), _to_map(b.x, b.z), Color(UiStyle.ACCENT_TEXT, 0.7), 2.0)
+		_map.draw_circle(_to_map(a.x, a.z), 6.0, UiStyle.ACCENT)
 		_map.draw_string(font, _to_map(a.x, a.z) + Vector2(8, -6), "RACE", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color.WHITE)
 	for l: Dictionary in _lines:
 		var col: Color = TrailRecords.DIFF_COLORS[l.diff]
@@ -180,7 +180,7 @@ func _draw_map() -> void:
 	if bike and is_instance_valid(bike):
 		var p := _to_map(bike.global_position.x, bike.global_position.z)
 		_map.draw_circle(p, 7.0, Color.WHITE)
-		_map.draw_circle(p, 5.0, Color("#d4743c"))
+		_map.draw_circle(p, 5.0, UiStyle.ACCENT)
 	if _lines.is_empty():
 		_map.draw_string(font, Vector2(20, SIZE * 0.5), "No trails yet: build one with the Trail tool in the Workshop.",
 			HORIZONTAL_ALIGNMENT_LEFT, SIZE - 40, 16, Color.WHITE)

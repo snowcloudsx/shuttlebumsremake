@@ -143,6 +143,7 @@ static func renderer_boot(tree: SceneTree) -> bool:
 # ------------------------------------------------------------------ render scale + dynamic resolution
 ## Below 100 % the frame is upscaled with AMD FSR 1 (edge-aware, sharpened): on an HD 620 at 77 %
 ## it gave +18-27 % frames over full size and looks close to it; plain stretching looked blurrier.
+## Only the Full renderer has FSR: Fast (and an old graphics card's) can only stretch it.
 ## Dynamic resolution (Settings > Graphics, on by default): when the graphics card can't keep up,
 ## the render scale steps down a little (to 70 % at the least, never above the player's Render
 ## scale) and back up when there's room, so the frame rate stays even instead of dipping.
@@ -158,7 +159,8 @@ static var _dyn_wait := 0.0
 
 
 static func _set_scale(vp: Viewport, scale: float) -> void:
-	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if scale < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
+	var fsr := scale < 0.99 and RenderingServer.get_current_rendering_method() == "forward_plus"
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if fsr else Viewport.SCALING_3D_MODE_BILINEAR
 	vp.scaling_3d_scale = scale
 
 
@@ -255,6 +257,7 @@ static func apply(root: Node, settings: Dictionary, cam: Camera3D, terrain: Node
 	vp.mesh_lod_threshold = LOD_THRESHOLD[clampi(int(settings["gfx_lod"]), 0, 3)]
 	# view distance: far plane, fog to hide the cut-off, and distance culling
 	var view: float = VIEW_M[clampi(int(settings["gfx_view"]), 0, 3)]
+	view_now = view
 	var fwd := not web and RenderingServer.get_current_rendering_method() == "forward_plus"
 	ultra = fwd and int(settings.get("gfx_light", 0)) == 1
 	if cam:
@@ -557,6 +560,7 @@ static func _apply_style(env: Environment, web: bool, shadow_level := 3) -> void
 
 
 ## Ultra lighting is on (Weather keeps the haze's colour and thickness in step with the sky).
+static var view_now := 320.0          # the view distance that's set, m (where the haze ends)
 static var ultra := false
 const ULTRA_HAZE := 0.0022                  # volumetric fog density on a clear day
 const REAL_EXPOSURE := 1.05                 # Real life: AgX is darker in the mid-tones than Filmic

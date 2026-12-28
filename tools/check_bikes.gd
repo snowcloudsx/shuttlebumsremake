@@ -85,7 +85,7 @@ func _check_reference(who: String, b: Dictionary) -> void:
 		_bad(who, "reference \"up\" doesn't match bike.gd SUSP_UP")
 
 
-const MOTO_KEYS := ["torque", "hp", "hp_min", "hp_max", "regen", "reduction", "top_speed"]
+const MOTO_KEYS := ["torque", "hp", "hp_min", "hp_max", "regen", "slide", "reduction", "top_speed"]
 
 ## A motorbike: no cranks or pedals, footpegs, a motor and a long-travel linkage that make sense.
 func _check_moto(who: String, b: Dictionary) -> void:

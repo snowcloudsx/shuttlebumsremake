@@ -18,6 +18,12 @@ signal money_changed(amount: int, delta: int)
 signal message_added(thread: String, msg: Dictionary)
 signal post_changed(index: int)
 
+## The switch for career mode. Hidden 2026-12-28 (the user: off while the rest of the game is
+## polished). false: no CAREER on the main menu, and nothing starts the story or the Pit (not
+## --career, not --pit, so the career and Pit checks don't run either). All the code stays; true
+## brings it back as it was.
+const ENABLED := false
+
 const SAVE_PATH := "user://career.cfg"
 const START_MONEY := 300
 
@@ -61,6 +67,8 @@ func _process(delta: float) -> void:
 
 ## Main menu > CAREER: onto the career map; the caller reloads the scene, then main calls attach().
 static func begin() -> void:
+	if not ENABLED:
+		return
 	wanted = true
 	_left = false
 	CareerWorld.enter("pit")
@@ -68,7 +76,7 @@ static func begin() -> void:
 
 ## Is this scene to be the story: picked on the main menu, or the game was started with --career?
 static func asked() -> bool:
-	return wanted or not _left and OS.get_cmdline_user_args().has("--career")
+	return ENABLED and (wanted or not _left and OS.get_cmdline_user_args().has("--career"))
 
 
 ## Only once after leaving: the main menu's what you left for.

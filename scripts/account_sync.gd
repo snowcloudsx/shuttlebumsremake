@@ -9,7 +9,7 @@ extends Node
 ## the first time a device signs in, the account's look wins and the one it had is kept aside
 ## (Garage > Outfits offers it back). Signed out, everything stays on this device as before.
 ##
-## Syncs at start, after signing in, before signing out, when the Garage closes, and while riding
+## Syncs at start, after signing in, before signing out, when the Garage or the tweak menu closes, and while riding
 ## when there's new XP. A look from the account is only put on at the main menu, never mid-ride.
 
 signal status_changed
@@ -141,7 +141,7 @@ func _hud_prop(n: String) -> Variant:
 
 
 func _garage_open() -> bool:
-	return _hud_prop("_garage") != null or _hud_prop("_body_editor") != null
+	return _hud_prop("_garage") != null or _hud_prop("tweaks") != null
 
 
 func _can_dress() -> bool:

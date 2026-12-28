@@ -9,6 +9,12 @@ var height := 1.6
 var base_fov := 70.0
 var ride_motion := 0.8
 var _heading := Vector3.FORWARD
+# looking at the rider from any side (the tweak menu): round it and up (rad), how far off, and how much
+# of the screen's left is covered (the rider stays in the middle of the rest)
+var orbit_on := false
+var orbit := Vector2.ZERO
+var orbit_dist := 3.0
+var orbit_shift := 0.0
 
 ## Views: the classic chase cam, a GoPro on top of the helmet, one on the chin bar
 ## view, and a cinematic drone that films the rider from the side and cuts to a new
@@ -52,8 +58,35 @@ func _kick(strength: float) -> void:
 	_impact_time = 0.0
 
 
+var walls := false                 # at home (main.gd): stay on this side of the walls
+var _wall_ball := SphereShape3D.new()
+var _wall_k := 1.0
+var _free := Vector3.INF           # where it would be with no walls
+
+
+## p is on (not far under or beside) the trail map, whose ground the camera keeps above.
+func _over_map(p: Vector3) -> bool:
+	return terrain != null and absf(p.x) < 700.0 and absf(p.z) < 700.0 and p.y > terrain.get_height(p.x, p.z) - 5.0
+
+
+## Between the rider and p there's a wall (the workshop, the barn): come in front of it, and back out gently.
+func _this_side(t: Vector3, p: Vector3, delta: float) -> Vector3:
+	_wall_ball.radius = 0.18
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = _wall_ball
+	q.transform = Transform3D(Basis(), t + Vector3.UP * 0.35)
+	q.motion = p - q.transform.origin
+	q.collision_mask = 1
+	var r := get_world_3d().direct_space_state.cast_motion(q)
+	var k: float = r[0] if r.size() > 0 else 1.0
+	_wall_k = k if k < _wall_k else lerpf(_wall_k, k, 1.0 - exp(-4.0 * delta))
+	return q.transform.origin + q.motion * _wall_k
+
+
 func snap() -> void:
 	_drone_ready = false
+	_free = Vector3.INF
+	_wall_k = 1.0
 	if bike:
 		_pov_basis = bike.get_global_transform_interpolated().basis.orthonormalized()
 	_speed_effect = 0.0
@@ -198,7 +231,8 @@ func _process(delta: float) -> void:
 	# riding views need the rider on the bike: after a crash they fall back to the chase cam.
 	# Spectating keeps your view, on the rider you're watching.
 	var follow := bike.is_crashed and not spec
-	var onboard := mode in [Mode.HELMET, Mode.CHIN] and not follow and not spec
+	var orbiting := orbit_on and not spec
+	var onboard := mode in [Mode.HELMET, Mode.CHIN] and not follow and not spec and not orbiting
 	_hide_spectated(spectate if spec and mode in [Mode.HELMET, Mode.CHIN] else null)
 	set_cull_mask_value(20, not (onboard or (spec and mode in [Mode.HELMET, Mode.CHIN])))
 	set_meta("onboard", 1.0 if onboard else 0.0)
@@ -210,6 +244,9 @@ func _process(delta: float) -> void:
 		bike.rider.skin.set_pov(onboard)       # leaves the face out: the camera is inside the head
 	if not onboard:
 		_head.reset()
+	if orbiting:
+		_orbit(delta)
+		return
 	if mode == Mode.CLOSE and not follow:
 		_close(delta)
 		return
@@ -252,16 +289,17 @@ func _process(delta: float) -> void:
 	var pullback := (0.6 * _speed_effect - 0.24 * _brake_effect) * ride_motion
 	var drop := (0.16 * _speed_effect + 0.16 * _brake_effect) * ride_motion
 	var want := t - _heading * (distance + pullback) + Vector3.UP * (height - drop)
-	var p := global_position
+	var p := global_position if not walls or _free == Vector3.INF or _free.distance_to(global_position) > 6.0 else _free
 	var kxz := 1.0 - exp(-9.0 * delta)
 	var ky := 1.0 - exp(-3.2 * delta)
 	p.x = lerpf(p.x, want.x, kxz)
 	p.z = lerpf(p.z, want.z, kxz)
 	p.y = lerpf(p.y, want.y, ky)
 	# keep above the ground, but only when the bike is on the terrain (tests ride a pad far below it)
-	if terrain and t.y > terrain.get_height(t.x, t.z) - 5.0:
+	if _over_map(t):
 		p.y = maxf(p.y, terrain.get_height(p.x, p.z) + 0.5)
-	global_position = p
+	_free = p if walls else Vector3.INF
+	global_position = _this_side(t, p, delta) if walls else p
 	if p.distance_to(t) > 0.1:
 		var look_ahead := _heading * (0.65 * _speed_effect - 0.21 * _brake_effect) * ride_motion
 		look_at(t + look_ahead + Vector3.UP * (0.35 - 0.12 * _brake_effect * ride_motion))
@@ -269,6 +307,24 @@ func _process(delta: float) -> void:
 	fov = base_fov + (9.0 * _speed_effect - 2.5 * _brake_effect - 2.3 * thump) * ride_motion
 	h_offset = sin(_motion_time * 41.0) * _roughness * 0.022 * ride_motion
 	v_offset = (sin(_motion_time * 59.0) * _roughness * 0.035 - dip * 0.22) * ride_motion
+
+
+## Round the rider at arm's length, turning with the bike.
+func _orbit(delta: float) -> void:
+	var t := _target() + Vector3.UP * 0.25
+	var h := _heading.lerp(_bike_fwd(), 1.0 - exp(-6.0 * delta))
+	if h.length() > 0.05:
+		_heading = h.normalized()
+	var back := (-_heading).rotated(Vector3.UP, orbit.x)
+	var p := t + (back * cos(orbit.y) + Vector3.UP * sin(orbit.y)) * orbit_dist
+	if _over_map(t):
+		p.y = maxf(p.y, terrain.get_height(p.x, p.z) + 0.25)
+	global_position = p
+	look_at(t)
+	fov = 50.0
+	var win := get_viewport().get_visible_rect().size
+	h_offset = -orbit_shift * tan(deg_to_rad(fov) * 0.5) * win.x / maxf(win.y, 1.0) * orbit_dist
+	v_offset = 0.0
 
 
 # ------------------------------------------------------------------ first-person views
@@ -353,7 +409,7 @@ func _close(delta: float) -> void:
 	if p.distance_to(want) > 6.0:
 		p = want                      # respawn / teleport: cut, don't swoop
 	p = p.lerp(want, 1.0 - exp(-11.0 * delta))
-	if terrain and xf.origin.y > terrain.get_height(xf.origin.x, xf.origin.z) - 5.0:
+	if _over_map(xf.origin):
 		p.y = maxf(p.y, terrain.get_height(p.x, p.z) + 0.3)
 	global_position = p
 	look_at(hip + _heading * 4.0 + Vector3.UP * 0.1)
@@ -375,7 +431,7 @@ func _high(delta: float) -> void:
 	var want := t - _heading * 3.4 + Vector3.UP * 6.2
 	var p := global_position
 	p = p.lerp(want, 1.0 - exp(-5.0 * delta))
-	if terrain and t.y > terrain.get_height(t.x, t.z) - 5.0:
+	if _over_map(t):
 		p.y = maxf(p.y, terrain.get_height(p.x, p.z) + 2.0)
 	global_position = p
 	look_at(t + _heading * 2.6 + Vector3.UP * 0.2)

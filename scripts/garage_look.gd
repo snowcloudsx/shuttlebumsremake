@@ -79,23 +79,22 @@ const DEFAULT := {
 	"p_shock": "",
 	"bike_model": 0,            # BikeCatalog list position (older games read only this)
 	"bike": "v10",              # BikeCatalog id: which bike, whatever the list order (wins over bike_model)
-	# suspension tuning, % of stock (Garage > Bike > Suspension); not part of paint kits
+	# suspension tuning, % of stock (tweak menu > Suspension); not part of paint kits
 	"fork_spring": 100, "fork_comp": 100, "fork_reb": 100, "fork_bottom": 100,
 	"shock_spring": 100, "shock_comp": 100, "shock_reb": 100, "shock_bottom": 100,
 	"fork_travel": 100, "shock_travel": 100,
-	"susp_units": 0,            # how the Garage shows them: SUSP_UNITS
-	# brakes (Garage > Bike > Brakes): 0 combined (bias = front's share, %), 1 separate; power in % of stock
+	# brakes (tweak menu > Ride): 0 combined (bias = front's share, %), 1 separate; power in % of stock
 	"brake_mode": 0, "brake_bias": 45, "brake_power": 100, "brake_front": 100, "brake_rear": 100,
-	# motor (Garage > Bike > Motor; only bikes with BikeCatalog "moto"): hp, motor braking in %, and how
+	# motor (tweak menu > Ride; only bikes with BikeCatalog "moto"): hp, motor braking in %, and how
 	# long the gas in a turn breaks the rear loose, in hundredths of a second (0: never)
-	"motor_hp": 60, "motor_regen": 30, "motor_slide": 100,
+	"motor_hp": 80, "motor_regen": 30, "motor_slide": 40,
+	"motor_stock": 1,           # which stock values this was saved with (get_look)
 }
 const MOTOR_KEYS := ["motor_hp", "motor_regen", "motor_slide"]
 const BRAKE_MODES := ["Combined", "Separate"]
 const BRAKE_KEYS := ["brake_mode", "brake_bias", "brake_power", "brake_front", "brake_rear"]
 const SUSPENSION_KEYS := ["fork_spring", "fork_comp", "fork_reb", "fork_bottom",
 	"shock_spring", "shock_comp", "shock_reb", "shock_bottom", "fork_travel", "shock_travel"]
-const SUSP_UNITS := ["Real (mm, clicks)", "Percent of stock"]
 
 ## Stock rider kits: name + the keys they set (everything else keeps its value).
 const KITS := [
@@ -281,6 +280,13 @@ static func get_look() -> Dictionary:
 				current[k] = cf.get_value("look", k, DEFAULT[k])
 			if not cf.has_section_key("look", "boot_fit"):
 				current["boot_fit"] = _boot_fit_was(current)
+			if not cf.has_section_key("look", "motor_stock"):
+				# saved before Dec 28, 2026, when stock was 60 hp and a 1.0 s slide: what was left at
+				# stock follows it to 80 hp and 0.4 s, once. Anything you'd set yourself stays.
+				if int(current["motor_hp"]) == 60:
+					current["motor_hp"] = DEFAULT["motor_hp"]
+				if int(current["motor_slide"]) == 100:
+					current["motor_slide"] = DEFAULT["motor_slide"]
 		if int(current["helmet"]) == 1:
 			current["helmet"] = 0
 		# the bike: by id when saved with one (the list may have grown since), else by position

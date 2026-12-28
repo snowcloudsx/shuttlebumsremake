@@ -111,7 +111,7 @@ func open() -> void:
 	var left := _side(two, "WORK")
 	var first: Button = null
 	for j: Dictionary in CareerWork.waiting():
-		var b: Button = r.world.parts._row(CareerWork.title(j), "+$%d" % CareerWork.pay(j), CareerWork.whose(j), UiStyle.ORANGE)
+		var b: Button = r.world.parts._row(CareerWork.title(j), "+$%d" % CareerWork.pay(j), CareerWork.whose(j), UiStyle.ACCENT)
 		b.set_meta("work", j)
 		b.pressed.connect(take.bind(j))
 		left.add_child(b)

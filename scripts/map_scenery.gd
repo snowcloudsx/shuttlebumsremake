@@ -9,6 +9,10 @@ extends Node3D
 ##  - Ridgelands: only the vista ring (its grass and bushes are Undergrowth's): the ridges run
 ##    on past the edge, low at first (where the map's edge eases them down) and back to full
 ##    height further out.
+##  - Green Hills: its ground rolls on past the edge into hills. (Flat Grass: level for another 100 m
+##    past its edge, the hills are only its horizon.)
+##  - Trees and bushes stand on the hills beyond the edge (_plant_far), most in the gullies and in
+##    woods. The hills past the view distance are kept on the horizon with their trees (FarBackdrop).
 ## Trees are merged per 48 m chunk: a detailed mesh near, a simple cone mesh far, trunk
 ## collision on layer 1. Like Undergrowth, anything whose ground the Workshop edits is hidden
 ## (and comes back on undo).
@@ -63,7 +67,8 @@ static func create(t: Terrain) -> MapScenery:
 
 
 func build() -> void:
-	if terrain.style == Terrain.Style.RIDGELANDS:
+	if terrain.style == Terrain.Style.RIDGELANDS or terrain.style == Terrain.Style.GREEN_HILLS:
+		process_mode = Node.PROCESS_MODE_ALWAYS        # (the horizon follows the camera in menus too)
 		_build_ring()
 		return
 	if terrain.style != Terrain.Style.BADLANDS and terrain.style != Terrain.Style.FOREST:
@@ -565,6 +570,8 @@ func _build_water() -> void:
 ## Height of the distant ground: the map's own generator, plus islands on the lake (Forest) or
 ## flat-topped mesas on the horizon (Badlands). Nothing extra inside the map.
 func _ring_height(x: float, z: float) -> float:
+	if terrain.style == Terrain.Style.GREEN_HILLS:
+		return _green_height(x, z)
 	var h := terrain.far_height(x, z)
 	if Terrain.career_map != "":           # (the town levelled the map's edge: start from what's there)
 		var out := Vector2(maxf(absf(x) - Terrain.HALF, 0.0), maxf(absf(z) - Terrain.HALF, 0.0)).length()
@@ -599,15 +606,59 @@ func _ring_height(x: float, z: float) -> float:
 	return h
 
 
-func _ring_color(x: float, z: float, h: float, nrm: Vector3) -> Color:
+## Green Hills past its edge: the same rolling ground on from wherever the map's edge is, then round
+## hills, and a long high one behind them.
+func _green_height(x: float, z: float) -> float:
+	var out := Vector2(maxf(absf(x) - Terrain.HALF, 0.0), maxf(absf(z) - Terrain.HALF, 0.0)).length()
+	var flat := terrain.is_flat_grass()
+	var h := terrain._raw_height(x, z) * (smoothstep(100.0, 400.0, out) if flat else 1.0)
+	if out < 160.0:
+		var e := terrain.get_height(clampf(x, -Terrain.HALF + 0.5, Terrain.HALF - 0.5), clampf(z, -Terrain.HALF + 0.5, Terrain.HALF - 0.5))
+		h = lerpf(e, h, smoothstep(0.0, 160.0, out))
+	if out > (100.0 if flat else 40.0):
+		# (_n_big is ~180 m from hill to hill: read slower for bigger ones)
+		var near := terrain._n_big.get_noise_2d(x * 0.42 + 900.0, z * 0.42 - 300.0)
+		var back := terrain._n_big.get_noise_2d(x * 0.2 - 400.0, z * 0.2 + 700.0)
+		h += smoothstep(100.0 if flat else 40.0, 420.0, out) * (18.0 + 95.0 * maxf(near + 0.12, 0.0))
+		h += smoothstep(420.0, 1150.0, out) * (85.0 + 190.0 * maxf(back + 0.2, 0.0))
+	return h
+
+
+## 0 .. 1: how thick bushes grow at ring point (i, j): in the hollows and gullies, where the water runs.
+func _bushy(hs: PackedFloat32Array, n: int, i: int, j: int) -> float:
+	var h := hs[j * n + i]
+	var round_ := (hs[j * n + mini(i + 3, n - 1)] + hs[j * n + maxi(i - 3, 0)] + hs[mini(j + 3, n - 1) * n + i] + hs[maxi(j - 3, 0) * n + i]) * 0.25
+	var x := -RING_R + i * RING_STEP
+	var z := -RING_R + j * RING_STEP
+	return smoothstep(1.5, 5.5, round_ - h + 4.0 * terrain._n_col.get_noise_2d(x * 0.16 + 40.0, z * 0.16))
+
+
+## ... and how dark that and the woods make the ground there, seen from afar.
+func _shaded(hs: PackedFloat32Array, n: int, i: int, j: int) -> float:
+	var x := -RING_R + i * RING_STEP
+	var z := -RING_R + j * RING_STEP
+	return maxf(_bushy(hs, n, i, j), 0.95 * _woods(x, z) * smoothstep(Terrain.HALF + 40.0, Terrain.HALF + 220.0, maxf(absf(x), absf(z))))
+
+
+## 0 .. 1: how much of the hills at (x, z) is woods. Green Hills has more of it than the Ridgelands.
+func _woods(x: float, z: float) -> float:
+	return smoothstep(0.05, 0.3, terrain._n_col.get_noise_2d(x * 0.055 + 11.0, z * 0.055) + (0.1 if terrain.style == Terrain.Style.GREEN_HILLS else -0.06))
+
+
+const BRUSH := Color(0.085, 0.15, 0.04)
+
+
+func _ring_color(x: float, z: float, h: float, nrm: Vector3, bushy := 0.0) -> Color:
 	var slope := clampf((1.0 - nrm.y) * 4.0, 0.0, 1.0)
 	var v := terrain._n_col.get_noise_2d(x * 0.25, z * 0.25)
+	if terrain.style == Terrain.Style.GREEN_HILLS:
+		return Terrain.GRASS.lerp(Terrain.GRASS_DARK, clampf(0.35 + v * 0.6 + slope * 0.3, 0.0, 1.0) * 0.6).lerp(BRUSH, bushy * 0.75)
 	if terrain.style == Terrain.Style.BADLANDS:
 		return Terrain.badlands_color(h, v, slope)
 	if terrain.style == Terrain.Style.RIDGELANDS:
 		# the map's own grass (Terrain._vertex_color); the ring is drawn with the map's ground
 		# material too (_build_ring), so it shades the same in every graphics style
-		return Terrain.R_GRASS.lerp(Terrain.R_GRASS_DARK, clampf(0.3 + v * 0.8 + slope * 0.45, 0.0, 1.0) * 0.85)
+		return Terrain.R_GRASS.lerp(Terrain.R_GRASS_DARK, clampf(0.3 + v * 0.8 + slope * 0.45, 0.0, 1.0) * 0.85).lerp(BRUSH, bushy * 0.8)
 	# forest: tree canopy everywhere above the shore, darker on the shaded slopes
 	var c := CANOPY.lerp(CANOPY_LIGHT, clampf(0.5 + v, 0.0, 1.0) * 0.7)
 	if Terrain.career_map != "":           # (mud season: bare grey hardwoods, a dark stand of pine here and there)
@@ -632,17 +683,52 @@ func _build_ring() -> void:
 			var z := -RING_R + j * RING_STEP
 			hs[j * n + i] = _ring_height(x, z) - ((0.8 if Terrain.career_map == "" else 0.25) if maxf(absf(x), absf(z)) < Terrain.HALF + RING_STEP else 0.0) \
 				- (5.0 if Terrain.career_map != "" and maxf(absf(x), absf(z)) < Terrain.HALF - 1.0 else 0.0)
+	var ground := terrain.style != Terrain.Style.FOREST       # drawn with the map's own ground material
+	var grassy := terrain.style in [Terrain.Style.RIDGELANDS, Terrain.Style.GREEN_HILLS]
+	var mat: Material = terrain._mat if ground and terrain._mat else null
+	if mat == null:
+		var plain := StandardMaterial3D.new()
+		plain.vertex_color_use_as_albedo = true
+		plain.vertex_color_is_srgb = true
+		plain.roughness = 1.0
+		mat = plain
+	var total := 0
+	# (in tiles: only the ones in sight are drawn)
+	for tj in range(0, n - 1, RING_TILE):
+		for ti in range(0, n - 1, RING_TILE):
+			total += _ring_tile(hs, n, ti, tj, inner, ground, grassy, mat)
+	if Terrain.career_map == "":
+		if terrain.style != Terrain.Style.BADLANDS:
+			# what the horizon shows of the map itself, past the view distance: its real ground
+			for j in n:
+				for i in n:
+					var x := -RING_R + i * RING_STEP
+					var z := -RING_R + j * RING_STEP
+					if maxf(absf(x), absf(z)) < Terrain.HALF - 1.0:
+						hs[j * n + i] = terrain.get_height(x, z) - 0.8
+			_backdrop_on(hs, n)
+		if not terrain.is_virgin():
+			_plant_far(hs, n)
+	if terrain.style == Terrain.Style.BADLANDS:
+		_backdrop_on(hs, n)
+	print("map scenery: vista ring %d verts, %d far trees and bushes, %d ms" % [total, _far_count, Time.get_ticks_msec() - t0])
+
+
+const RING_TILE := 24             # ring quads a side (384 m)
+
+
+func _ring_tile(hs: PackedFloat32Array, n: int, ti: int, tj: int, inner: float, ground: bool, grassy: bool, mat: Material) -> int:
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
 	var cols := PackedColorArray()
-	var uvs := PackedVector2Array()            # Ridgelands: the ground material's (dirt 0, colour noise)
-	var ground := terrain.style in [Terrain.Style.RIDGELANDS, Terrain.Style.BADLANDS]
+	var uvs := PackedVector2Array()            # the ground material's (dirt 0, colour noise)
 	var idx := PackedInt32Array()
 	var vid := PackedInt32Array()
-	vid.resize(n * n)
+	var side := RING_TILE + 1
+	vid.resize(side * side)
 	vid.fill(-1)
-	for j in range(0, n - 1):
-		for i in range(0, n - 1):
+	for j in range(tj, mini(tj + RING_TILE, n - 1)):
+		for i in range(ti, mini(ti + RING_TILE, n - 1)):
 			var x0 := -RING_R + i * RING_STEP
 			var z0 := -RING_R + j * RING_STEP
 			var x1 := x0 + RING_STEP
@@ -650,23 +736,26 @@ func _build_ring() -> void:
 			# skip quads wholly under the map (the ring tucks under its edge by one step)
 			if x0 >= -inner and x1 <= inner and z0 >= -inner and z1 <= inner:
 				continue
-			var q := [j * n + i, j * n + i + 1, (j + 1) * n + i + 1, (j + 1) * n + i]
-			for k: int in q:
-				if vid[k] < 0:
-					var ci := k % n
-					var cj := k / n
-					var x := -RING_R + ci * RING_STEP
-					var z := -RING_R + cj * RING_STEP
-					var hx := hs[cj * n + mini(ci + 1, n - 1)] - hs[cj * n + maxi(ci - 1, 0)]
-					var hz := hs[mini(cj + 1, n - 1) * n + ci] - hs[maxi(cj - 1, 0) * n + ci]
+			var q := PackedInt32Array()
+			for c: Vector2i in [Vector2i(i, j), Vector2i(i + 1, j), Vector2i(i + 1, j + 1), Vector2i(i, j + 1)]:
+				var at := (c.y - tj) * side + c.x - ti
+				if vid[at] < 0:
+					var x := -RING_R + c.x * RING_STEP
+					var z := -RING_R + c.y * RING_STEP
+					var h := hs[c.y * n + c.x]
+					var hx := hs[c.y * n + mini(c.x + 1, n - 1)] - hs[c.y * n + maxi(c.x - 1, 0)]
+					var hz := hs[mini(c.y + 1, n - 1) * n + c.x] - hs[maxi(c.y - 1, 0) * n + c.x]
 					var nrm := Vector3(-hx, 2.0 * RING_STEP, -hz).normalized()
-					vid[k] = verts.size()
-					verts.append(Vector3(x, hs[k], z))
+					vid[at] = verts.size()
+					verts.append(Vector3(x, h, z))
 					norms.append(nrm)
-					cols.append(_ring_color(x, z, hs[k], nrm))
+					cols.append(_ring_color(x, z, h, nrm, _shaded(hs, n, c.x, c.y) if grassy else 0.0))
 					if ground:
 						uvs.append(Vector2(0.0, terrain._n_col.get_noise_2d(x * 0.25, z * 0.25)))
-			idx.append_array([vid[q[0]], vid[q[1]], vid[q[2]], vid[q[0]], vid[q[2]], vid[q[3]]])
+				q.append(vid[at])
+			idx.append_array([q[0], q[1], q[2], q[0], q[2], q[3]])
+	if idx.is_empty():
+		return 0
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = verts
@@ -677,37 +766,249 @@ func _build_ring() -> void:
 		arr[Mesh.ARRAY_TEX_UV] = uvs
 	var am := ArrayMesh.new()
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-	if ground and terrain._mat:
-		am.surface_set_material(0, terrain._mat)
-	else:
-		var mat := StandardMaterial3D.new()
-		mat.vertex_color_use_as_albedo = true
-		mat.vertex_color_is_srgb = true
-		mat.roughness = 1.0
-		am.surface_set_material(0, mat)
+	am.surface_set_material(0, mat)
 	var mi := MeshInstance3D.new()
-	mi.name = "VistaRing"
+	mi.name = "VistaRing_%d_%d" % [ti / RING_TILE, tj / RING_TILE]
 	mi.mesh = am
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
-	if terrain.style == Terrain.Style.BADLANDS:
-		# the ranges past the view distance, kept on the horizon (far_backdrop.gdshader)
-		_backdrop = MeshInstance3D.new()
-		_backdrop.name = "FarBackdrop"
-		_backdrop.mesh = _backdrop_mesh(hs, n)
-		_backdrop_mat = ShaderMaterial.new()
-		_backdrop_mat.shader = BACKDROP_SHADER
-		_backdrop.material_override = _backdrop_mat
-		_backdrop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_backdrop.custom_aabb = AABB(Vector3(-RING_R, -500.0, -RING_R), Vector3(RING_R * 2.0, 2000.0, RING_R * 2.0))
-		add_child(_backdrop)
-		_update_backdrop()
-	print("map scenery: vista ring %d verts, %d ms" % [verts.size(), Time.get_ticks_msec() - t0])
+	return verts.size()
+
+
+## The hills past the view distance, kept on the horizon (far_backdrop.gdshader).
+func _backdrop_on(hs: PackedFloat32Array, n: int) -> void:
+	_backdrop_mat = ShaderMaterial.new()
+	_backdrop_mat.shader = BACKDROP_SHADER
+	_backdrop_mat.render_priority = 100       # (last of the solid things: what's hidden behind the map isn't shaded)
+	if terrain.style != Terrain.Style.BADLANDS:
+		_backdrop_mat.set_shader_parameter("tone", 0.85)
+	_backdrop = MeshInstance3D.new()
+	_backdrop.name = "FarBackdrop"
+	_backdrop.mesh = _backdrop_mesh(hs, n, 1 if terrain.style == Terrain.Style.BADLANDS else 2)
+	_on_horizon(_backdrop)
+	_update_backdrop()
+
+
+func _on_horizon(g: GeometryInstance3D) -> void:
+	g.material_override = _backdrop_mat
+	if g is MultiMeshInstance3D:
+		g.set_instance_shader_parameter("planted", 1.0)
+	g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	g.custom_aabb = AABB(Vector3(-RING_R, -500.0, -RING_R), Vector3(RING_R * 2.0, 2000.0, RING_R * 2.0))
+	add_child(g)
+	_far_nodes.append(g)
+
+
+# ---------------------------------------------------------------- trees on the hills beyond the edge
+
+const FAR_STEP := 18.0            # m between places for one
+const FAR_TILE := 187.5
+const EDGE_TREES := 150.0         # m past the map's edge: the map's own kind of trees (you can ride right up to them)
+enum { FAR_FIR, FAR_LEAF, FAR_BUSH }
+var _far_count := 0
+var _far_nodes: Array[Node3D] = []       # everything beyond the edge that's hidden away from the map
+
+
+## Trees and bushes on the ring: woods and gullies on the grass hills, forest all over the Forest's, a
+## few junipers on the Badlands. Instanced: drawn as they are within the view distance, by tile, and
+## all of them again, simpler, on the backdrop.
+func _plant_far(hs: PackedFloat32Array, n: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = SEED + 5
+	var tiles := {}                    # Vector3i(tile x, tile z, shape) -> [transforms, colours]
+	var all := {}                      # kind, + 3 far off -> the same: all of them, for the horizon
+	var step := FAR_STEP * (1.4 if _web else 1.0)
+	var steps := int((RING_R * 2.0 - 60.0) / step)
+	for b in steps:
+		for a in steps:
+			var x := -RING_R + 30.0 + (a + rng.randf()) * step
+			var z := -RING_R + 30.0 + (b + rng.randf()) * step
+			var roll := rng.randf()
+			var pick := rng.randf()
+			var tall := rng.randf()
+			var turn := rng.randf() * TAU
+			var inside := maxf(absf(x), absf(z)) < Terrain.HALF + 5.0
+			if inside and terrain.style != Terrain.Style.FOREST:
+				continue                   # (the map has its own)
+			var fi := (x + RING_R) / RING_STEP
+			var fj := (z + RING_R) / RING_STEP
+			var i := int(fi)
+			var j := int(fj)
+			var k := j * n + i
+			var y := lerpf(lerpf(hs[k], hs[k + 1], fi - i), lerpf(hs[k + n], hs[k + n + 1], fi - i), fj - j)
+			var steep := maxf(absf(hs[k + 1] - hs[k]), absf(hs[k + n] - hs[k])) / RING_STEP
+			var kind := FAR_FIR
+			var size := 9.0 + 9.0 * tall
+			var chance := 0.0
+			match terrain.style:
+				Terrain.Style.FOREST:
+					chance = 0.85 if y > terrain.water_level + 1.5 and steep < 0.9 else 0.0
+				Terrain.Style.BADLANDS:
+					chance = 0.05 if steep < 0.3 else 0.0
+					kind = FAR_BUSH
+					size = 2.0 + 2.0 * tall
+				_:
+					var bushy := _bushy(hs, n, i, j)
+					# (Ridgelands: open grass with scrub in its gullies. Green Hills: more of it is woods)
+					var green := terrain.style == Terrain.Style.GREEN_HILLS
+					var wood := _woods(x, z)
+					chance = maxf(wood * (0.9 if green else 0.75), bushy * 0.85)
+					chance = maxf(chance, 0.035)
+					if bushy > wood:
+						kind = FAR_BUSH if pick < 0.7 else FAR_LEAF
+						size = 2.5 + 3.0 * tall if kind == FAR_BUSH else 6.0 + 5.0 * tall
+					else:
+						kind = FAR_FIR if pick < (0.7 if green else 0.35) else FAR_LEAF
+						size = 9.0 + 9.0 * tall if kind == FAR_FIR else 7.0 + 6.0 * tall
+			var off := maxf(absf(x), absf(z))
+			var way_off := off > 950.0          # (a dot from anywhere on the map: fewer, bigger)
+			if roll > chance * (0.62 if way_off else 1.0):
+				continue
+			var wide: float = size * float([0.36, 0.85, 1.7][kind]) * (0.85 + 0.3 * pick)
+			var t := Transform3D(Basis(Vector3.UP, turn).scaled(Vector3(wide, size, wide) * (1.2 if way_off else 1.0)), Vector3(x, y - 0.4 - 0.3 * wide * steep, z))
+			var c: Color = [Color(0.028, 0.075, 0.032).lerp(Color(0.05, 0.105, 0.035), pick), Color(0.075, 0.15, 0.03).lerp(Color(0.12, 0.17, 0.04), pick),
+				Color(0.055, 0.105, 0.025).lerp(Color(0.10, 0.13, 0.035), pick)][kind]
+			if terrain.style == Terrain.Style.BADLANDS:
+				c = Color(0.045, 0.06, 0.03).lerp(Color(0.10, 0.11, 0.06), pick)
+			_far_put(all, kind + (3 if way_off else 0), t, c)
+			_far_count += 1
+			if inside:
+				continue
+			var tile := Vector2i(floori(x / FAR_TILE), floori(z / FAR_TILE))
+			if off < Terrain.HALF + EDGE_TREES and terrain.style != Terrain.Style.BADLANDS:
+				# (10: one of the map's own, by variant; they're built 10 m high, bushes 1 m)
+				var k10 := size / (1.0 if kind == FAR_BUSH else 10.0) * (0.6 if kind == FAR_BUSH else 1.0)
+				_far_put(tiles, Vector3i(tile.x, tile.y, 10 + kind * EDGE_VARIANTS + int(turn * 7.0) % EDGE_VARIANTS),
+					Transform3D(Basis(Vector3.UP, turn).scaled(Vector3.ONE * k10), Vector3(x, y - 0.15 * k10 - 0.5 * steep, z)), Color.WHITE * (0.88 + 0.2 * tall))
+			else:
+				_far_put(tiles, Vector3i(tile.x, tile.y, kind), t, c)
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.roughness = 1.0
+	mat.metallic_specular = 0.0
+	WeatherGround.register(mat)
+	var close := {}
+	for kind in 3:
+		close[kind] = _far_shape(kind, 7, 3)
+	for key: Vector3i in tiles:
+		if not close.has(key.z):
+			close[key.z] = _edge_shape((key.z - 10) / EDGE_VARIANTS, (key.z - 10) % EDGE_VARIANTS)
+		var m := _instances(close[key.z], tiles[key][0], tiles[key][1])
+		m.name = "FarTrees_%d_%d_%d" % [key.x, key.y, key.z]
+		if key.z < 10:
+			m.material_override = mat
+		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(m)
+		_far_nodes.append(m)
+	if _backdrop:
+		for key: int in all:
+			_on_horizon(_instances(_far_shape(key % 3, 5, 1 if key >= 3 else 2), all[key][0], all[key][1]))
+
+
+static func _far_put(into: Dictionary, key: Variant, t: Transform3D, c: Color) -> void:
+	if not into.has(key):
+		into[key] = [[], []]
+	into[key][0].append(t)
+	into[key][1].append(c)
+
+
+const EDGE_VARIANTS := 3
+
+
+## One of the trees (10 m high) or bushes (about 1 m) that grow on the map itself.
+static func _edge_shape(kind: int, variant: int) -> ArrayMesh:
+	var g := TrailRocks.Geo.new()
+	g.collide = false
+	var rng := RandomNumberGenerator.new()
+	rng.seed = SEED + 31 * kind + variant
+	if kind == FAR_FIR:
+		Trees.pine(g, g, rng, Vector3.ZERO, 10.0, Trees.Kind.SPRUCE if variant > 0 else Trees.Kind.PINE)
+	elif kind == FAR_LEAF:
+		Trees.broadleaf(g, g, rng, Vector3.ZERO, 10.0)
+	else:
+		for k in 3:
+			var a := TAU * k / 3.0 + rng.randf()
+			Trees._lump(g, rng, Vector3(cos(a) * 0.55, 0.4 + 0.15 * rng.randf(), sin(a) * 0.55) * (1.0 if k > 0 else 0.4), rng.randf_range(0.55, 0.75), Vector3(0, 0.6, 0),
+				Trees.LEAF.lerp(Trees.LEAF_DRY, rng.randf() * 0.5).darkened(0.25))
+	return g.mesh(Trees.material())
+
+
+func _instances(mesh: Mesh, at: Array, cols: Array) -> MultiMeshInstance3D:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = mesh
+	mm.instance_count = at.size()
+	for i in at.size():
+		mm.set_instance_transform(i, at[i])
+		mm.set_instance_color(i, cols[i])
+	var m := MultiMeshInstance3D.new()
+	m.multimesh = mm
+	return m
+
+
+## One of them, 1 m high and 1 m across the middle: a fir (`rings` cones on top of each other), or a
+## round crown (an uneven lump, `rings` rings high).
+static func _far_shape(kind: int, sides: int, rings: int) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var ring := func(r: float, y: float, k: int, off: float) -> Vector3:
+		var a := TAU * (k + off) / sides
+		return Vector3(cos(a) * r, y, sin(a) * r)
+	var tri := func(p: Array, shade: float) -> void:
+		for v: Vector3 in p:
+			# (soft: lit as one round thing, not as facets)
+			st.set_color(Color.WHITE * (shade * (0.72 + 0.4 * v.y)))
+			st.set_normal((Vector3(v.x, 0.0, v.z).normalized() + Vector3.UP * (0.45 if kind == FAR_FIR else 0.2 + v.y)).normalized())
+			st.add_vertex(v)
+	if kind == FAR_FIR:
+		for c in rings:
+			var low := 0.08 + 0.9 * c / rings if rings > 1 else 0.04
+			var top := 1.0 if c == rings - 1 else low + 0.52
+			var r := lerpf(0.5, 0.26, float(c) / maxf(rings - 1, 1)) if rings > 1 else 0.46
+			for k in sides:
+				tri.call([ring.call(r, low, k, 0.5 * c), Vector3(0, top, 0), ring.call(r, low, k + 1, 0.5 * c)], 0.85 + 0.3 * (k % 2))
+	else:
+		var hs: Array = [[0.0, 0.45, 1.0], [0.0, 0.4, 0.8, 1.0], [0.0, 0.25, 0.55, 0.84, 1.0]][rings - 1]
+		if kind == FAR_LEAF and rings == 3:
+			hs = [0.26, 0.42, 0.66, 0.88, 1.0]
+			for k in 3:
+				st.set_color(Color(0.5, 0.42, 0.7))         # (times its green: bark)
+				for v: Vector3 in [Vector3(0.05, 0, 0), Vector3(0.03, 0.4, 0), Vector3(0.05, 0, 0).rotated(Vector3.UP, -TAU / 3), Vector3(0.05, 0, 0).rotated(Vector3.UP, -TAU / 3), Vector3(0.03, 0.4, 0), Vector3(0.03, 0.4, 0).rotated(Vector3.UP, -TAU / 3)]:
+					st.set_normal(Vector3(v.x, 0.02, v.z).rotated(Vector3.UP, -TAU / 3 * k).normalized())
+					st.add_vertex(v.rotated(Vector3.UP, -TAU / 3 * k))
+		var rs: Array = [[0.38, 0.5, 0.0], [0.38, 0.5, 0.33, 0.0], [0.34, 0.47, 0.5, 0.31, 0.0]][rings - 1]
+		var at := func(c: int, k: int) -> Vector3:
+			k = k % sides
+			var uneven := 0.82 + 0.36 * absf(fposmod(sin(k * 12.9 + c * 78.2) * 43758.5, 1.0))
+			var v: Vector3 = ring.call(float(rs[c]) * uneven, float(hs[c]), k, 0.5 * c)
+			return v if rs[c] > 0.0 and c > 0 else Vector3(v.x, hs[c], v.z)
+		for c in hs.size() - 1:
+			for k in sides:
+				var a0: Vector3 = at.call(c, k)
+				var a1: Vector3 = at.call(c, k + 1)
+				var b0: Vector3 = at.call(c + 1, k)
+				var b1: Vector3 = at.call(c + 1, k + 1)
+				tri.call([a0, b0, a1], 0.92 + 0.16 * (k % 2))
+				if rs[c + 1] > 0.0:
+					tri.call([a1, b0, b1], 0.92 + 0.16 * ((k + 1) % 2))
+	return st.commit()
 
 
 ## The backdrop's ground: the whole ring grid, the map's square included (so a direction across
 ## the map still has far ground behind the fog).
-func _backdrop_mesh(hs: PackedFloat32Array, n: int) -> ArrayMesh:
+func _backdrop_mesh(fine: PackedFloat32Array, fine_n: int, every: int) -> ArrayMesh:
+	var step := RING_STEP * every
+	var n := (fine_n - 1) / every + 1
+	var hs := PackedFloat32Array()
+	hs.resize(n * n)
+	var lake := terrain.style == Terrain.Style.FOREST
+	var grassy := terrain.style in [Terrain.Style.RIDGELANDS, Terrain.Style.GREEN_HILLS]
+	for j in n:
+		for i in n:
+			hs[j * n + i] = fine[j * every * fine_n + i * every]
+			if lake:
+				hs[j * n + i] = maxf(hs[j * n + i], terrain.water_level)       # (its water, seen from afar)
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
 	var cols := PackedColorArray()
@@ -717,14 +1018,16 @@ func _backdrop_mesh(hs: PackedFloat32Array, n: int) -> ArrayMesh:
 	for j in n:
 		for i in n:
 			var k := j * n + i
-			var x := -RING_R + i * RING_STEP
-			var z := -RING_R + j * RING_STEP
+			var x := -RING_R + i * step
+			var z := -RING_R + j * step
 			var hx := hs[j * n + mini(i + 1, n - 1)] - hs[j * n + maxi(i - 1, 0)]
 			var hz := hs[mini(j + 1, n - 1) * n + i] - hs[maxi(j - 1, 0) * n + i]
-			var nrm := Vector3(-hx, 2.0 * RING_STEP, -hz).normalized()
+			var nrm := Vector3(-hx, 2.0 * step, -hz).normalized()
 			verts[k] = Vector3(x, hs[k], z)
 			norms[k] = nrm
-			cols[k] = _ring_color(x, z, hs[k], nrm)
+			cols[k] = _ring_color(x, z, hs[k], nrm, _shaded(fine, fine_n, i * every, j * every) if grassy else 0.0)
+			if lake:
+				cols[k] = cols[k].srgb_to_linear() if hs[k] > terrain.water_level + 0.01 else Color(0.03, 0.075, 0.10, 0.0)
 	var idx := PackedInt32Array()
 	idx.resize((n - 1) * (n - 1) * 6)
 	var o := 0
@@ -761,16 +1064,40 @@ func _update_backdrop() -> void:
 	var cam := get_viewport().get_camera_3d()
 	if cam == null:
 		return
-	var view := maxf(cam.far - 60.0, 50.0)          # (Graphics: far = view + 60)
+	# (at the house, the street spot or on a test pad: another place altogether)
+	var at := cam.global_position
+	var here := maxf(absf(at.x), absf(at.z)) < RING_R and at.y > -45.0
+	var env := get_world_3d().environment
+	var clay := terrain.style == Terrain.Style.BADLANDS
+	var there := 0.4 if clay else FOG_THERE
+	if here != _backdrop.visible:
+		for g in _far_nodes:
+			g.visible = here
+		if env and not here:
+			env.fog_density = 1.0
+	if not here:
+		return
+	# (Graphics: far = view + 60. The Workshop's and the replay's cameras see further than the haze does)
+	var view := maxf(minf(cam.far - 60.0, Graphics.view_now), 50.0)
 	_backdrop_mat.set_shader_parameter("view", view)
 	_backdrop_mat.set_shader_parameter("far_plane", cam.far)
-	var env := get_world_3d().environment
 	if env == null:
 		return
 	_backdrop_mat.set_shader_parameter("haze", env.fog_light_color)
-	var thick := 1.0 - clampf(env.fog_depth_end / view, 0.0, 1.0)      # weather fog pulls the fog's end in
-	_backdrop_mat.set_shader_parameter("haze_near", lerpf(0.3, 1.0, smoothstep(0.05, 0.5, thick)))
-	_backdrop_mat.set_shader_parameter("haze_far", lerpf(0.62, 1.0, smoothstep(0.05, 0.5, thick)))
+	# weather fog pulls the fog's end in (it's 620 m at most on the Ridgelands: Weather)
+	var clear := minf(view, 620.0) if terrain.style == Terrain.Style.RIDGELANDS else view
+	var pulled := 1.0 - clampf(env.fog_depth_end / clear, 0.0, 1.0)
+	var thick := smoothstep(0.05, 0.5, pulled)
+	_backdrop_mat.set_shader_parameter("gone", smoothstep(0.32, 0.55, pulled))
+	if env.fog_enabled:
+		# the ground needn't be all fog where it stops: the horizon carries on from there, as hazy as
+		# the last of it, so there's no white bank between them
+		env.fog_density = lerpf(there, 1.0, thick)
+	_backdrop_mat.set_shader_parameter("haze_near", lerpf(there, 1.0, thick))
+	_backdrop_mat.set_shader_parameter("haze_far", lerpf(0.62 if clay else 0.67, 1.0, thick))
+
+
+const FOG_THERE := 0.5           # how hazy it is at the view distance, on the maps with grass or forest hills
 
 
 # ---------------------------------------------------------------- edits

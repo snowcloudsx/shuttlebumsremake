@@ -64,6 +64,7 @@ var _profile_loaded := false     # the starting profile still has to load (its r
 var _rec: AudioStreamPlayer3D     # sample profiles: the recording plays here instead of the synth
 var _rec_rate := 0.0              # clicks per second in the recording as it is
 var _gen: AudioStreamGeneratorPlayback
+var _quiet := 0.0                 # s there's been nothing to hear
 var _rate := 0.0                 # clicks per second wanted
 var _gain := 0.0                 # target loudness 0..1
 var _level := 0.0                # smoothed loudness
@@ -208,17 +209,29 @@ static func clicks_for(wheel_omega: float) -> float:
 	return POE * absf(wheel_omega) / TAU
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if _rec:                          # follow RideAudio's on-board / chase-cam distance law
 		_rec.unit_size = unit_size
 		_rec.panning_strength = panning_strength
 		_rec.max_db = max_db
+	# Silence costs as much to make as sound (up to 4 ms a frame on a laptop): once the last tick has
+	# rung out it stops, till there's something to hear. Pedalling, in the air, standing still, a
+	# recorded hub, and always on the electric bike, which has no freehub.
+	var silent := _gain < 0.0005 or _rate <= 0.0
+	_quiet = _quiet + delta if silent else 0.0
+	if _quiet > 0.6:
+		if playing:
+			stop()
+		_gen = null
+		return
 	if _gen == null:
-		return
-	var n := _gen.get_frames_available()
-	if n <= 0:
-		return
-	_gen.push_buffer(render(n))
+		if silent or not is_inside_tree():
+			return
+		play()
+		_gen = get_stream_playback()
+	var n := _gen.get_frames_available() if _gen else 0
+	if n > 0:
+		_gen.push_buffer(render(n))
 
 
 ## Generates n stereo frames at the current state (also used offline to audition the sound).

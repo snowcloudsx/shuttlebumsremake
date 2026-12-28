@@ -29,7 +29,12 @@ func _go() -> void:
 	current_scene = main
 	for k in 6000:
 		await process_frame
+		if main.hud:
+			main.hud.settings["start_house"] = false
 		if main.get("career_world") and main.career_world.foot and not LoadingScreen.up and main.bike and not main.bike.freeze:
+			break
+		if not Career.ENABLED and main.hud and main.hud._main and main.hud._main.visible and not LoadingScreen.up:
+			main.hud._main.ride_pressed.emit()       # (career mode's off: from the main menu, on the saved map)
 			break
 	bike = main.bike
 	main._make_test_pad()
@@ -47,8 +52,9 @@ func _go() -> void:
 	bike.set_model(BikeCatalog.index_of("varg"))
 	main.set_physics_process(false)      # (it reads the keys into the bike)
 	main.set_process(false)
-	main.career_world.process_mode = Node.PROCESS_MODE_DISABLED
-	bike.motor_slide = _arg("--time", 1.0)
+	if main.career_world:
+		main.career_world.process_mode = Node.PROCESS_MODE_DISABLED
+	bike.motor_slide = _arg("--time", 0.4)
 	bike.crashed.connect(func(w: String) -> void: why = w)
 	bike.motor_hp = _arg("--hp", bike.motor_hp)
 	if a.has("--wet"):
@@ -116,8 +122,8 @@ func _turn(v: float, steer: float, gas: float) -> void:
 	var want := bike.motor_slide
 	if gas == 0.0 or absf(steer) < 0.3 or want == 0.0:
 		good = good and most < 14.0              # no gas, a gentle bend, or switched off: it stays on its line
-	elif bike.motor_hp > 40.0 and want < 1.6:
-		good = good and most > 9.0 and late < 8.0 and loose < want + 0.35
+	elif bike.motor_hp > 40.0 and want < 1.6:         # (a short slide doesn't get as far out)
+		good = good and most > 9.0 * minf(want, 1.0) and late < 8.0 and loose < want + 0.35
 	if not good:
 		print("SLIDE BAD  ^")
 	bad += int(not good)

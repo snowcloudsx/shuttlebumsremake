@@ -41,6 +41,15 @@ var body_basis := Basis()
 var knee_out := Vector2(8.0, 8.0)     # left, right
 var elbow_out := Vector2(20.0, 20.0)
 var head_turn := 0.0
+# your own tweaks on top (Movesets.BODY, the tweak menu; take_tweaks): all zero as the game comes
+var shrug := Vector2.ZERO             # m: shoulders up, forward
+var wrists := Vector2.ZERO            # rad: left, right (+ dropped under the grip)
+var hands_out := 0.0                  # m along the bar
+var feet_fwd := Vector2.ZERO          # m: left, right, forward on the pedal
+var back_curve := 0.0                 # rad
+var head_add := Vector3.ZERO          # rad: down / up, turned, tilted
+var heels := Vector2.ZERO             # rad: left, right (+ dropped)
+var toes_out := Vector2.ZERO          # rad
 # where the head looks (rider-local direction; ZERO = straight along the torso, as posed) and
 # which way is world up (rider-local): the bike sets them each frame
 var gaze := Vector3.ZERO
@@ -86,8 +95,27 @@ func _process(_dt: float) -> void:
 		_pose_pending = true      # the head is still turning to its aim
 	if _pose_pending and is_visible_in_tree():
 		skin.head_turn = head_turn
+		skin.head_add = head_add
+		skin.back_curve = back_curve
+		skin.heels = heels
+		skin.toes_out = toes_out
 		skin.pose_rider(seg)
 		_pose_pending = false
+
+
+func take_tweaks() -> void:
+	var v := func(k: String) -> float: return Movesets.body_value(k)
+	var two := func(k: String) -> Vector2: return Vector2(v.call(k + "_l"), v.call(k + "_r"))
+	var rad := func(k: String) -> Vector2: return (two.call(k) as Vector2) * (PI / 180.0)
+	shrug = Vector2(v.call("shoulder_up"), v.call("shoulder_fwd"))
+	wrists = rad.call("wrist")
+	hands_out = v.call("hands")
+	feet_fwd = two.call("foot")
+	back_curve = deg_to_rad(v.call("back"))
+	head_add = Vector3(deg_to_rad(v.call("head_nod")), -deg_to_rad(v.call("head_turn")), -deg_to_rad(v.call("head_tilt")))
+	heels = rad.call("heel")
+	toes_out = rad.call("toe")
+	_pose_hips = Vector3(INF, INF, INF)      # (posed again, moving or not)
 
 
 ## A skinned copy of the character that follows the ragdoll's bodies (called by Ragdoll).
@@ -109,7 +137,7 @@ var droop := 0.0                   # one end of the bars turned down (rad, + the
 ## the body keeps its distance from).
 func _grip(side: float, turned := false) -> Vector3:
 	var pivot: Vector3 = rig["steer_pivot"]
-	var g: Vector3 = rig["grip"] + Vector3(float(rig["grip_half"]) * side, 0, 0)
+	var g: Vector3 = rig["grip"] + Vector3((float(rig["grip_half"]) + hands_out) * side, 0, 0)
 	if droop != 0.0 and signf(droop) == side:          # (career: that end of the bars is bent, or gone)
 		var c := Vector3(Bike.DROOP_X * side, g.y, g.z)
 		g = c + (Basis(Vector3.BACK, -droop) * (g - c) if absf(droop) < 0.6 else Vector3(0.05 * side, 0, 0))
@@ -147,9 +175,18 @@ func _hand(side: float) -> Vector3:
 
 
 func _foot(side: float) -> Vector3:
-	var on := _pedal(side) + Vector3(0, 0.05, 0)
+	var on := _pedal(side) + Vector3(0, 0.05, 0) + _foot_fwd(side)
 	var off := _off("foot_off", side)
 	return on if off <= 0.0 else on.lerp(trick["foot_at"][0 if side < 0.0 else 1], off)
+
+
+func _foot_fwd(side: float) -> Vector3:
+	return Vector3(0.0, 0.0, -(feet_fwd.x if side < 0.0 else feet_fwd.y))
+
+
+## The shoulders off where the torso puts them (up it, and out of the chest).
+func _shrug(tdir: Vector3, side_v: Vector3) -> Vector3:
+	return Vector3.ZERO if shrug == Vector2.ZERO else tdir * shrug.x - side_v.cross(tdir) * shrug.y
 
 
 func _trick_w() -> float:
@@ -219,7 +256,7 @@ func clear_bike(pel: Vector3, cb: Basis) -> Vector3:
 	var tdir := _torso_dir(cb)
 	var side_v := cb * Vector3.RIGHT
 	for side: float in [-1.0, 1.0]:
-		var shoulder := pel + tdir * (L_TORSO - 0.06) + side_v * 0.19 * side
+		var shoulder := pel + tdir * (L_TORSO - 0.06) + side_v * 0.19 * side + _shrug(tdir, side_v)
 		var to := shoulder - _grip(side)
 		if to.length() < SHOULDER_TO_GRIP:
 			pel += to.normalized() * (SHOULDER_TO_GRIP - to.length()) if to.length() > 0.001 else Vector3(0, 0.02, 0.02)
@@ -246,12 +283,12 @@ func reach_pelvis(pel: Vector3, cb: Basis) -> Vector3:
 	var side_v := cb * Vector3.RIGHT
 	for _pass_index in 2:
 		for side: float in [-1.0, 1.0]:
-			var shoulder := pel + tdir * (L_TORSO - 0.06) + side_v * 0.19 * side
+			var shoulder := pel + tdir * (L_TORSO - 0.06) + side_v * 0.19 * side + _shrug(tdir, side_v)
 			var reach := _grip(side) - shoulder
 			pel += reach - reach.limit_length(L_UA + L_FA + GRIP_PALM - 0.02 - limb_soft + 3.0 * _off("hand_off", side))
 		for side: float in [-1.0, 1.0]:
 			var hip := pel + Vector3(0.1 * side, 0, 0)
-			var reach := _pedal(side) + Vector3.UP * 0.05 - hip
+			var reach := _pedal(side) + Vector3.UP * 0.05 + _foot_fwd(side) - hip
 			pel += reach - reach.limit_length(L_TH + L_SH - 0.012 + 3.0 * _off("foot_off", side))
 	return pel
 
@@ -296,9 +333,13 @@ func update_pose() -> void:
 	parts["head"].position = head
 	for side: float in [-1.0, 1.0]:
 		var sn := "l" if side < 0.0 else "r"
-		var sh := neck - tdir * 0.06 + side_v * 0.19 * side
+		var sh := neck - tdir * 0.06 + side_v * 0.19 * side + _shrug(tdir, side_v)
 		var grip := _hand(side)
-		var wrist := grip - (grip - sh).normalized() * GRIP_PALM
+		var palm := (grip - sh).normalized()
+		var w_turn: float = wrists.x if side < 0.0 else wrists.y
+		if w_turn != 0.0:                 # (round the bar: the palm stays on it)
+			palm = Basis((_bar_turn(true) * Vector3.RIGHT).normalized(), w_turn) * palm
+		var wrist := grip - palm * GRIP_PALM
 		var arm_pole := cb * Vector3(0.6 * side, -0.5, 0.5)
 		var e_out: float = elbow_out.x if side < 0.0 else elbow_out.y
 		# (-side: the elbow's pole points back, so turning it the knees' way swung "elbow out" IN;

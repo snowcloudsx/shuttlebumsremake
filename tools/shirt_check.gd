@@ -4,6 +4,7 @@ func _initialize() -> void:
 	run.call_deferred()
 
 func run() -> void:
+	RiderSkin.cloth_lab = true      # (a setting, off by default)
 	var rider := RiderSkin.new()
 	root.add_child(rider)
 	rider.set_process(false)
