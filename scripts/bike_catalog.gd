@@ -61,6 +61,7 @@ class_name BikeCatalog
 ##                                  "rear" only gives anti_squat / anti_rise
 ##   bike_com, bike_inertia, capacity   the bike alone (once the rider's off); x how hard it can land
 ##   seat_line                      the top of a long seat, back to the mudguard's tip ((z, y) points): the hips stay on it
+##   leg_stance                     optional passive suspension offset in rider space (m)
 ##   stand, stand_lean              where the hips are standing up (bike space) and how much further (deg) the back leans
 ##   paint {"frame": {material: hue}, "accents": {material: hue}}
 ##                                  frame materials take frame paint + dark accents + decals,
@@ -132,6 +133,8 @@ const BIKES := [
 	# leverage (31 % progression, 170 mm from a 70 mm stroke), anti-squat and anti-rise are the
 	# published ones, not worked out from it. The shock you see moves further than the real one.
 	{"id": "fr29", "tag": "fr29", "name": "Freeride 29", "desc": "170 mm freeride bike: less travel, livelier, coil shock that stays even all the way",
+		# The standard lower stance leaves the hips resting on this saddle over rock steps.
+		"leg_stance": Vector3(0, 0.035, -0.155),
 		"scene": "res://assets/torque/torque.scn", "credit": "Freeride 29 model (CC0; see CREDITS.md)",
 		"r": 0.372, "hub_rear": Vector3(0, 0, 0.6357), "hub_front": Vector3(0, 0, -0.6357),
 		"up": [0.093, 0.093], "down": 0.077, "hardtail": false, "model_space": true,

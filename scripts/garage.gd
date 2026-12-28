@@ -40,6 +40,7 @@ var _dragging := false
 var _kit_buttons: Array[Button] = []
 var _design := ""          # "shirt" / "pants" / "helmet" while the outfit designer is open
 var _designer: GarageDesigner
+var _cloth_studio: Control
 var _focus := Vector3.ZERO     # smoothed camera target
 var _want_dist := 4.4
 var _want_yaw := NAN           # NAN = free (auto-turn / drag)
@@ -81,6 +82,9 @@ func _ready() -> void:
 
 ## Esc / (B): leave the designer first, then the Garage.
 func back() -> void:
+	if is_instance_valid(_cloth_studio):
+		_cloth_studio.close(false)
+		return
 	if _design != "":
 		_design = ""
 		_show_tab(_tab)
@@ -434,6 +438,7 @@ func _reset_tab() -> void:
 # ------------------------------------------------------------------ rider tab
 
 func _build_rider() -> void:
+	_link("Cloth Lab — cut & sew", _open_cloth_studio)
 	_kits("Stock kit", GarageLook.KITS, "kit", func(i: int) -> void: GarageLook.use_kit(_look, i))
 	_fold("TOP")
 	_choice("Style", "top_style", GarageLook.TOP_STYLES, true)
@@ -459,6 +464,8 @@ func _build_rider() -> void:
 	_fold("GLOVES & SHOES")
 	_colors("Gloves", "gloves", GarageLook.SWATCHES, true)
 	_choice("Shoe style", "shoe_style", GarageLook.SHOE_STYLES, true)
+	if int(_look["shoe_style"]) == RiderSkin.Garments.BOOTS and int(_look["bottom_style"]) not in RiderSkin.SHORTS:
+		_choice("Trouser legs", "boot_fit", GarageLook.BOOT_FITS, true)
 	_colors("Shoes", "shoes", GarageLook.SWATCHES, true)
 	if int(_look["shoe_style"]) != 0:
 		_colors("Shoe trim", "shoe_trim", GarageLook.SWATCHES, true)
@@ -819,6 +826,7 @@ func _use_moveset(it: Dictionary) -> void:
 # ------------------------------------------------------------------ design tab
 
 func _build_design() -> void:
+	_link("Cloth Lab — cut & sew", _open_cloth_studio)
 	_section("DRAW YOUR OWN GEAR")
 	_list.add_child(_wrap("Paint, fill, add stickers and text straight onto your gear. It goes over the colours from the Rider tab."))
 	_name_row()
@@ -837,6 +845,22 @@ func _build_design() -> void:
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		_list.add_child(b)
 
+
+func _open_cloth_studio() -> void:
+	if is_instance_valid(_cloth_studio):
+		return
+	var lab: Control = (load("res://scripts/sewn_studio.gd") as GDScript).new(int(_look.top_style), int(_look.top_fit), _rider())
+	_cloth_studio = lab
+	# Keep the real bike and original Garage state in their showroom.
+	# The separate SubViewport never touches riding physics.
+	lab.finished.connect(func(applied: bool, top: int):
+		_cloth_studio = null
+		if applied:
+			_look.top_style = top
+			_changed()
+			GarageLook.save()
+			_show_tab(_tab))
+	add_child(lab)
 
 func _name_row() -> void:
 	var name_row := HBoxContainer.new()

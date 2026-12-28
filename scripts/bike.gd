@@ -639,6 +639,7 @@ const REAL_OPEN_SLOW := 0.75       # spin speed with the body fully opened up (x
 ## let up (PUMP_RECOVER) before the next. A short lean only presses; held past PUMP_LIFT_DELAY it
 ## lifts into a manual / nose manual as always. Tuck doesn't pump while this is on.
 var lean_pump := false
+var leg_suspension := false
 var body_beta := false        # Body movement beta (setting): see _body_beta_offset
 
 ## ---- Body drive (the Body movement setting): the rider's body drives the bike.
@@ -743,6 +744,15 @@ var _flip_tg := 3.0               # s until touchdown
 var _flip_check := 0
 var _air_turn := 0.0              # rad pitched since takeoff (+ = back)
 var _lean_wait := false           # lean forward held since a wheelie / flip: ignored until it's let go
+# A manual can briefly touch the front tyre on the uphill face.
+var _manual_recent := 0.0
+var _manual_skip := false
+var _roller_time := 0.0
+var _coast_hop := false
+var _crest_fold := 0.0
+var _crest_reach := 0.0
+var _jump_recent := 0.0
+var _manual_pitch := 0.0
 var _wheelie_t := 0.0             # s on the back wheel
 var _td_k := 0.0                 # how much of it (0 = no turndown this step)
 ## Settings > Riding (each off / 100% = the handling as it was before them):
@@ -1234,6 +1244,43 @@ static func flight_speed(d: float, dh: float, angle: float) -> float:
 	return hi if hi < 59.9 else INF
 
 
+# Fold over a low crown only when the ground ahead rolls away gently.
+# A sustained climb, steep lip, or open drop keeps its normal takeoff.
+func _roller_unload(space: PhysicsDirectSpaceState3D, origin: Vector3, lv: Vector3, normal: Vector3) -> float:
+	var along := Vector3(lv.x, 0.0, lv.z)
+	var rise := -along.dot(normal)
+	if rise <= 0.2 or normal.y <= 0.92:
+		return 0.0
+	var ahead := origin + along.normalized() * 2.4
+	_reach_ray.exclude = [get_rid()]
+	_reach_ray.from = ahead + Vector3.UP
+	_reach_ray.to = ahead - Vector3.UP * 1.15
+	var crown := space.intersect_ray(_reach_ray)
+	if crown.is_empty():
+		return 0.0
+	var drop := origin.y - (crown.position as Vector3).y
+	var amount := smoothstep(0.5, 2.4, lv.y) * smoothstep(0.4, 2.0, along.dot(crown.normal) + rise)
+	return amount * smoothstep(0.92, 0.975, normal.y) * (1.0 - smoothstep(0.85, 1.15, drop))
+
+
+# Compare the exit slope with the current wheel plane. A constant grade
+# needs no absorption, even if the rider is already descending quickly.
+func _crest_weight(space: PhysicsDirectSpaceState3D, origin: Vector3, lv: Vector3, normal: Vector3) -> float:
+	var along := Vector3(lv.x, 0.0, lv.z)
+	var ahead := origin + along.normalized() * clampf(along.length() * 0.19, 1.4, 3.2)
+	_reach_ray.exclude = [get_rid()]
+	_reach_ray.from = ahead + Vector3.UP
+	_reach_ray.to = ahead - Vector3.UP * 2.2
+	var hit := space.intersect_ray(_reach_ray)
+	if hit.is_empty():
+		return 0.0
+	var exit_normal: Vector3 = hit.normal
+	var bend := along.dot(exit_normal - normal)
+	var drop := (origin - (hit.position as Vector3)).dot(normal) - wheel_r
+	return smoothstep(0.35, 1.8, bend) * smoothstep(0.03, 0.19, drop) \
+			* (1.0 - smoothstep(0.55, 1.0, drop)) * smoothstep(0.82, 0.94, exit_normal.y)
+
+
 func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 	var dt := st.step
 	var xf := st.transform
@@ -1375,7 +1422,26 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		# the steering eases off); steering leans it a little either side of that
 		# (the raw contact normal: a wallride's planks are flat, and the smoothed one lags coming on)
 		var hold := asin(clampf(avg_normal.dot(flat_right.normalized()), -1.0, 1.0))
-		var steep := smoothstep(deg_to_rad(25.0), deg_to_rad(45.0), absf(hold)) * _on_wall
+		var angle := absf(hold)
+		# Follow the transition as soon as the deck banks. Blend back to
+		# normal steering on level boards and the old hold on steep walls.
+		var assist := smoothstep(0.0, deg_to_rad(4.0), angle) * (1.0 - smoothstep(deg_to_rad(36.0), deg_to_rad(45.0), angle))
+		assist *= smoothstep(3.0, 7.0, spd)
+		var wall_hold := smoothstep(deg_to_rad(25.0), deg_to_rad(45.0), angle)
+		var entry_hold := smoothstep(deg_to_rad(3.0), deg_to_rad(18.0), angle)
+		var steep := lerpf(wall_hold, entry_hold, assist) * _on_wall
+		# The bank already turns the bike. Keep fine corrections on top of
+		# that lean, leaving countersteering and deliberate hard turns free.
+		if steer_cmd * hold > 0.0:
+			steer_cmd *= 1.0 - 0.94 * assist * _on_wall * (1.0 - smoothstep(0.60, 1.0, absf(steer_cmd)))
+			lean_want = steer_cmd * max_lean
+		# For a given turn radius tan(lean) scales with speed squared.
+		# Limit the correction and lead the transition a little at speed.
+		# Reference speed on the deck is about 39 km/h.
+		var ratio := clampf(spd / 10.75, 0.86, 1.22)
+		var lead := smoothstep(10.6, 12.5, spd) * deg_to_rad(6.0)
+		hold += signf(hold) * lead * assist * (1.0 - smoothstep(deg_to_rad(18.0), deg_to_rad(35.0), angle))
+		hold = lerpf(hold, atan(tan(hold) * ratio * ratio), assist)
 		if steep > 0.0:
 			var on_wall := clampf(hold + steer_cmd * deg_to_rad(15.0), -deg_to_rad(LEAN_MAX), deg_to_rad(LEAN_MAX))
 			lean_want = lerpf(lean_want, on_wall, steep)
@@ -1495,6 +1561,31 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 	var gn := avg_normal if since_ground < 0.25 else Vector3.UP
 	var down_w := -(gn - right * gn.dot(right))
 	down_w = down_w.normalized() if down_w.length_squared() > 0.01 else -up
+	var unload := 0.0
+	if ctrl and moto.is_empty() and not grinding and not landing_contact and not in_pop and not in_tuck \
+			and load_t <= 0.0 and _on_wall == 0.0 and since_ground == 0.0 and lv.y > 0.5 and fwd_speed > 4.0:
+		unload = _roller_unload(space, xf.origin, lv, gn)
+	# Let the bike rise under the rider first, then extend over the back.
+	# Reduce only positive suspension support, never pull a wheel to dirt.
+	var fold := 0.0
+	if leg_suspension and ctrl and moto.is_empty() and not grinding and not landing_contact \
+			and not in_pop and not in_tuck and _jump_recent <= 0.0 and absf(in_pitch) < 0.1 \
+			and _on_wall == 0.0 and since_ground == 0.0 and fwd_speed > 5.0 and gn.y > 0.90 and lv.y < 2.0:
+		fold = _crest_weight(space, xf.origin, lv, gn)
+		unload = maxf(unload, fold * 0.55)
+	if in_pop or in_tuck or not ctrl or grinding or not leg_suspension or absf(in_pitch) >= 0.1:
+		_crest_fold = 0.0
+		_crest_reach = 0.0
+	_crest_fold = lerpf(_crest_fold, fold, 1.0 - exp(-dt / 0.065))
+	_crest_reach = lerpf(_crest_reach, _crest_fold, 1.0 - exp(-dt / 0.13))
+	# Remember the crest across a short hop so the beta rider doesn't
+	# stand up for a jump and feed a second impulse back into the bike.
+	if unload > 0.1:
+		_roller_time = 0.20
+	elif in_pop or in_tuck or not ctrl or grinding:
+		_roller_time = 0.0
+	elif since_ground == 0.0 or since_ground > 0.7:
+		_roller_time = maxf(0.0, _roller_time - dt)
 	for wi in 2:
 		var dust := _dust_contacts[wi]
 		var previous_dust := dust.strength
@@ -1683,6 +1774,9 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			harsh_bottom_out = harsh_bottom_out or (peak_normal > lerpf(15.0, 18.0, matched_landing) * fall_speed() * sqrt(maxf(gravity, 1.0)) * susp_capacity[wi]
 				and (matched_landing < 0.35 or absf(fwd.dot(n)) > 0.45))
 		_bottomed[wi] = bo
+		# Never pull the wheel down or weaken bottom-out protection.
+		if unload > 0.0 and n_wall == 0:
+			fs -= minf(maxf(fs, 0.0) * 0.75, mass * 12.0) * unload * (1.0 - smoothstep(0.76, 1.0, x / stroke))
 		fs = maxf(fs, 0.0)
 		# tyre frame
 		var wdir := fwd.rotated(up.normalized(), -steer) if front else fwd
@@ -1917,6 +2011,44 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		since_ground = minf(since_ground, 0.1)
 		air_time = 0.0
 	var airborne := since_ground > 0.08
+	# Begin at half pressure as the first tyre lifts, then reach into the gap.
+	# The stored reach decays as the arms and legs straighten.
+	# A ramp can leave stored reach even without a pop. Only press
+	# while descending, with the frame already following the downslope.
+	if lv.y < 0.0 and fwd.y <= 0.0 and _crest_reach > 0.05 and n_ground < 2 and since_ground < 0.12 and ctrl \
+			and leg_suspension and not in_pop and not in_tuck and absf(in_pitch) < 0.1 \
+			and not grinding and _on_wall == 0.0 and trick == 0 and not spinning \
+			and maxf(absf(in_whip), absf(in_rear_whip)) < 0.1:
+		var press := _crest_reach * (0.5 if n_ground == 1 else 1.0) * (1.0 - smoothstep(0.06, 0.12, since_ground))
+		press *= smoothstep(0.0, 0.6, -lv.y)
+		st.apply_central_force(Vector3.DOWN * mass * 24.0 * press)
+		# Ease the bars down only when the front is above the travel line.
+		var nose := smoothstep(0.0, 0.12, fwd.y - lv.normalized().y)
+		nose *= 1.0 - smoothstep(0.0, 0.5, -av.dot(right))
+		st.apply_torque(-right * mass * 2.5 * press * nose)
+	# A shallow trail break after a turn can send both wheels clear even
+	# while descending. Keep the rider supple through a short coast.
+	_jump_recent = 0.25 if in_pop or in_tuck else maxf(0.0, _jump_recent - dt)
+	if not airborne or not ctrl or grinding or not moto.is_empty() or _on_wall > 0.0 \
+			or _jump_recent > 0.0 or absf(in_pitch) > 0.1 or trick != 0 or spinning \
+			or maxf(absf(in_whip), absf(in_rear_whip)) > 0.1 or since_ground > 0.55:
+		_coast_hop = false
+	elif not _was_airborne:
+		_coast_hop = fwd_speed > 4.0 and lv.y < 1.2 and lv.y > -6.0 and _time_to_ground(space, lv) < 0.42
+	# A held manual is not a new trick request. Carry it across a short
+	# gap unless the rider pops, tucks or releases the stick to re-arm.
+	_manual_recent = maxf(0.0, _manual_recent - dt)
+	if _wheelie_t >= 0.06 and grounded[0] and not grounded[1] and fwd.y > 0.08 and in_pitch > 0.1:
+		_manual_recent = 0.24
+	if not ctrl or grinding or in_pop or in_tuck or _pop_was or in_pitch <= 0.1 or not moto.is_empty():
+		_manual_recent = 0.0
+	if n_ground > 0:
+		_manual_pitch = clampf(asin(clampf(fwd.y, -1.0, 1.0)), 0.0, deg_to_rad(32.0))
+		_manual_skip = false
+	elif airborne and not _was_airborne and _manual_recent > 0.0 and in_pitch > 0.1:
+		_manual_skip = _time_to_ground(space, lv) < 0.85
+	if in_pitch <= 0.1 or in_pop or in_tuck or grinding or not ctrl or (beta_whip and maxf(in_brake, in_throttle) > 0.1):
+		_manual_skip = false
 	if not airborne or grinding or not ctrl:
 		spinning = false
 		_spin_shape = 0.0
@@ -2536,6 +2668,8 @@ func air_pitch_input() -> float:
 
 
 func _air_pitch_raw() -> float:
+	if _manual_skip:
+		return 0.0
 	if beta_whip:
 		return clampf(in_brake - in_throttle + lean_input() * 0.55, -1.0, 1.0)
 	return lean_input()
@@ -3011,6 +3145,11 @@ func _air_control(st: PhysicsDirectBodyState3D, fwd: Vector3, right: Vector3, up
 		_whip_pitch_lock = INF
 	var pitch_goal := lerpf(hold_pitch, pitch_input * AIR_FLIP_RATE * h_air[0],
 		smoothstep(0.1, 0.35, absf(pitch_command)))
+	if _manual_skip and not spinning and flipping == 0.0:
+		# Carry the existing manual angle across the crest. Ease the nose
+		# down a little as the rear wheel reaches the far side.
+		pitch_goal = clampf((_manual_pitch + minf(path, 0.0) * 0.4 - pitch) * 6.0, -1.6, 0.0)
+		_whip_pitch_lock = INF
 	if _wheel_pitch != 0.0:
 		pitch_goal += _wheel_pitch
 		_whip_pitch_lock = INF
@@ -3163,6 +3302,13 @@ func reset_to(xf: Transform3D, initial_velocity := Vector3.ZERO) -> void:
 	_throw_clear()
 	flip_count = 0
 	_wheelie_t = 0.0
+	_coast_hop = false
+	_jump_recent = 0.0
+	_crest_fold = 0.0
+	_crest_reach = 0.0
+	_roller_time = 0.0
+	_manual_recent = 0.0
+	_manual_skip = false
 	_lean_wait = false
 	_lip_whip = Vector2.ZERO
 	speed = 0.0
@@ -3551,6 +3697,8 @@ func _physics_process(delta: float) -> void:
 	_last_pose_off = pose_off
 	var rest := rider.rest_pelvis() + pose_off
 	_rider_body.beta = body_beta
+	_rider_body.leg_stance = rig.get("leg_stance", RiderBody.LEG_STANCE)
+	_rider_body.leg_suspension = leg_suspension and not grinding and trick == 0 and not spinning and flipping == 0.0
 	rider.saddle_tip = 0.40 if body_beta else 0.45
 	if body_beta:
 		rest += _body_beta_offset(delta, frame, absf(_pose_stick.x))
@@ -3559,6 +3707,9 @@ func _physics_process(delta: float) -> void:
 		_bb_off_v = Vector3.ZERO
 		_bb_seat_ok = false
 	rest += _drive_step(delta, frame, rest)
+	# Passive travel comes after the drive calculation so it cannot pump.
+	var extend := _crest_reach - _crest_fold
+	rest += Vector3(0.0, 0.14 * extend, 0.055 * _crest_reach)
 	var point := frame * rest
 	var point_vel := linear_velocity + angular_velocity.cross(point - next_com)
 	var travel := Vector3(linear_velocity.x, 0.0, linear_velocity.z)
@@ -3583,9 +3734,10 @@ func _physics_process(delta: float) -> void:
 	var prel := _pose_rel(body_pose, signf(lean) if absf(lean) > 0.02 else signf(_pose_stick.x))
 	if body_beta:
 		prel += _bb_sway
+	prel.x += 0.16 * extend
 	var soft := 0.04 if body_beta and since_ground < 0.1 and trick == 0 and not spinning else 0.0
 	rider.limb_soft = move_toward(rider.limb_soft, soft, delta * 0.25)
-	_rider_body.step(delta, frame, rest, point_vel, angular_velocity, travel, since_ground > 0.08,
+	_rider_body.step(delta, frame, rest, point_vel, angular_velocity, travel, since_ground > 0.08 and not _coast_hop,
 		prel, roll_w, lead, lead_w)
 	# the limbs set the limits: hands on the grips, feet on the pedals
 	var cb := _rider_body.local_basis(frame)
@@ -3649,7 +3801,7 @@ func _drive_step(delta: float, frame: Transform3D, rest: Vector3) -> Vector3:
 	_dr_seat = lerpf(_dr_seat, seat_want, 1.0 - exp(-5.0 * delta))
 	# ---- manuals: hips back behind the bike, arms straight (nose manual: over the bars). The bike
 	# lifts as they get there (Bike._integrate_forces reads _dr_arrive), not before: the body leads.
-	var li := lean_input() if grounded_now else 0.0
+	var li := lean_input() if grounded_now or _manual_skip else 0.0
 	var man_want := DRIVE_MANUAL_BACK * maxf(li, 0.0) - DRIVE_NOSE_FWD * maxf(-li, 0.0)
 	_dr_man = lerpf(_dr_man, man_want, 1.0 - exp(-delta / DRIVE_MANUAL_T))
 	_dr_arrive = clampf(_dr_man / man_want, 0.0, 1.0) if absf(man_want) > 0.01 else 1.0
@@ -3665,6 +3817,8 @@ func _drive_step(delta: float, frame: Transform3D, rest: Vector3) -> Vector3:
 	# the soak through a landing's first ~0.4 s: passive there, a whip still held at touchdown
 	# rode away instead of throwing the rider.)
 	var passive := smoothstep(0.3, 0.6, _dr_ground_t) if body_beta else 0.0
+	if _manual_skip or (_roller_time > 0.0 and since_ground > 0.08):
+		passive = 1.0
 	var moves := rest - rider.rest_pelvis() - Vector3(0.0, _bb_lv_f * passive, 0.0)
 	if not _bdrive or not _dr_ok:
 		_dr_stance = moves
@@ -3703,6 +3857,9 @@ func _drive_step(delta: float, frame: Transform3D, rest: Vector3) -> Vector3:
 	# the landing). The rider's own pushes count again as the landing is soaked up.
 	_dr_ground_t = _dr_ground_t + delta if since_ground < 0.08 else 0.0
 	var active := 1.0 if since_ground >= 0.08 else smoothstep(0.15, 0.45, _dr_ground_t)
+	# Automatic stance changes should not kick the bike in midair.
+	if _coast_hop:
+		active = 0.0
 	_dr_imp -= frame.basis * dv * DRIVE_CORE_MASS * active
 	# The arms and legs lift the body against gravity and the curve of the ground (moving the mass
 	# is free here apart from gravity's share): in a dip the curve presses the rider into the bike,
@@ -3786,7 +3943,7 @@ func _body_beta_offset(delta: float, frame: Transform3D, whip: float) -> Vector3
 		_bb_hs = seat                  # first tick, respawn or teleport: start the path here
 		_bb_vs = 0.0
 	_bb_seat_ok = true
-	if since_ground < 0.35:
+	if since_ground < 0.35 or _coast_hop:
 		_bb_vs = lerpf(_bb_vs, clampf(seat_vy, -12.0, 12.0), 1.0 - exp(-delta / BB_PATH_T))
 		_bb_hs += _bb_vs * delta
 		_bb_hs = lerpf(_bb_hs, seat, 1.0 - exp(-delta / 1.2))    # no drift
@@ -3799,7 +3956,7 @@ func _body_beta_offset(delta: float, frame: Transform3D, whip: float) -> Vector3
 		_bb_hs = seat
 		_bb_lv = 0.0
 	# ---- jumps: stand up as the wheels leave, bike up in the air, reach it down to land
-	if airborne and not _bb_was_air and linear_velocity.y > 1.2:
+	if airborne and not _bb_was_air and linear_velocity.y > 1.2 and not _coast_hop and not _manual_skip and _roller_time <= 0.0:
 		_bb_lip = 0.22
 	_bb_was_air = airborne
 	_bb_lip = maxf(_bb_lip - delta, 0.0)
@@ -3810,7 +3967,7 @@ func _body_beta_offset(delta: float, frame: Transform3D, whip: float) -> Vector3
 	var jump := Vector3.ZERO
 	if _bb_lip > 0.0:
 		jump.y = BB_SLACK - 0.02
-	elif airborne and since_ground > 0.25:
+	elif airborne and since_ground > 0.25 and not _coast_hop and not _manual_skip and _roller_time <= 0.0:
 		# (straight airs in the clips: standing fairly tall over the bike, knees only a little bent;
 		# the old -0.09 under the slack had the hips 21 cm down, a crouch. User 2026-12-20.)
 		if _landing_soon():
@@ -3908,7 +4065,7 @@ static func _pose_offset(p: Dictionary, body_rel: Basis) -> Vector3:
 
 ## Which pose context the rider is in: ground, preload, landing, air, air_land, tuck.
 func _body_pose_state() -> String:
-	var airborne := since_ground > 0.08
+	var airborne := since_ground > 0.08 and not _coast_hop
 	if not airborne and _air_preload() and grounded[0] and not grounded[1] and fwd_speed > 4.0 			and absf(in_whip) > 0.2:
 		airborne = true     # Preload: whip positions begin as the front wheel leaves
 	if airborne:

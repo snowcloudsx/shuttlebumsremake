@@ -1167,6 +1167,7 @@ func _apply_settings() -> void:
 	bike.classic_air = bool(s.get("classic_air", false)) and not _auto
 	bike.real_spins = bool(s.get("real_spins", true)) and not _auto
 	bike.lean_pump = bool(s.get("lean_pump", false)) and not _auto
+	bike.leg_suspension = bool(s.get("leg_suspension", false)) and not _auto
 	bike.body_beta = bool(s.get("body_beta", false)) and not _auto or _auto and OS.get_environment("LOAM_DRIVE") == "1"
 	bike.body_throw = bool(s.get("body_throw", false)) and not _auto and not bike.classic_air
 	bike.air_assist = 1.0 if _auto else float(s.get("air_assist", 1.0))
@@ -1846,7 +1847,21 @@ var _st := {}
 
 func _scenarios() -> Array:
 	var pedal := func(t: float, until: float) -> float: return 1.0 if t > 0.2 and t < until else 0.0
-	return _bike_tests(pedal) + [
+	# Freeride 29 over a 10 degree roller. Keep pulling as the rear
+	# leaves the crest, then release. A loop can miss the crash check.
+	var bumps := []
+	for speed in [10.0, 13.0, 16.0, 19.0]:
+		for pull in [1.0, 0.65, 0.0]:
+			bumps.append({"name": "roller_%d_%d" % [speed, roundi(pull * 100)], "spawn": "rollers",
+				"model": BikeCatalog.index_of("fr29"), "speed": speed, "dur": 25.0 / speed + 0.95,
+				"crash": false, "flips": 0, "max_pitch": 45.0, "f": func(_t: float) -> Dictionary:
+					var z := bike.global_position.z
+					var pitch := rad_to_deg(asin(clampf(-bike.global_basis.z.y, -1, 1)))
+					var lift := 1.0 if z < 129.0 and pitch < 24.0 else 0.0
+					if z < 120.5 and z > 111.0:
+						lift = pull
+					return {"pitch": lift if pull > 0.0 else 0.0}})
+	return _bike_tests(pedal) + bumps + [
 		{"name": "standstill", "dur": 5.0, "crash": false, "f": func(_t: float) -> Dictionary: return {}},
 		{"name": "cruise", "dur": 7.0, "crash": false, "f": func(t: float) -> Dictionary: return {"throttle": pedal.call(t, 7.0)}},
 		{"name": "carve_brake", "dur": 10.0, "crash": null, "f": func(t: float) -> Dictionary:
@@ -1928,7 +1943,7 @@ func _scenarios() -> Array:
 		{"name": "descent_brake", "spawn": "descent", "dur": 12.0, "crash": false, "f": func(t: float) -> Dictionary:
 			return {"brake": 1.0 if t > 5.0 and t < 9.0 else 0.0}},
 		# square ledges 10 / 16 / 22 cm at ~21 km/h: the tyre should climb them, not sink into them
-		{"name": "rock_steps", "spawn": "steps", "dur": 22.0, "crash": false, "f": func(t: float) -> Dictionary:
+		{"name": "rock_steps", "measure": 1.0, "spawn": "steps", "dur": 22.0, "crash": false, "f": func(t: float) -> Dictionary:
 			return {"throttle": 1.0 if t > 0.2 and bike.speed < 6.0 else 0.0}},
 		{"name": "rough", "spawn": "rough", "dur": 14.0, "crash": false, "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 14.0)}},
@@ -1948,7 +1963,7 @@ func _scenarios() -> Array:
 			return {"throttle": pedal.call(t, 14.0)}},
 		{"name": "drop_7_flat", "spawn": "drop_7_flat", "dur": 14.0, "crash": null, "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 14.0)}},
-		{"name": "drop_to_slope", "spawn": "drop_to_slope", "dur": 14.0, "crash": false, "f": func(t: float) -> Dictionary:
+		{"name": "drop_to_slope", "measure": 1.0, "spawn": "drop_to_slope", "dur": 14.0, "crash": false, "f": func(t: float) -> Dictionary:
 			return {"throttle": pedal.call(t, 14.0)}},
 		# --- deeper berm / ground (full-frame-rate video pass)
 		{"name": "trees_idle", "dur": 4.0, "crash": false, "shots": [], "f": func(_t: float) -> Dictionary:
@@ -2282,13 +2297,27 @@ func _auto_drive(delta: float) -> void:
 		return
 	if _sc.is_empty():
 		_sc = _scenarios()
+		# --leg-comparison runs identical inputs with passive leg travel off/on.
+		if OS.get_cmdline_user_args().has("--leg-comparison"):
+			var courses := _sc.filter(func(d: Dictionary) -> bool:
+				return d.name in ["rock_steps", "drop_to_slope", "cmp_rollers", "cmp_rollers_pump"])
+			_sc.clear()
+			for m in BikeCatalog.count():
+				var tag: String = BikeCatalog.at(m)["tag"]
+				for course: Dictionary in courses:
+					for enabled in [false, true]:
+						var ride := course.duplicate(true)
+						ride.name = "%s_%s_%s" % [tag, course.name, "on" if enabled else "off"]
+						ride.model = m
+						ride["set"] = {"leg_suspension": enabled}
+						_sc.append(ride)
 		progress.trick_landed.connect(func(i: Dictionary) -> void: _st["trick"] = (String(_st.get("trick", "")) + " " + String(i.name)).strip_edges())
 		var only := OS.get_cmdline_user_args().find("--only")
 		if only >= 0:
 			var nm: String = OS.get_cmdline_user_args()[only + 1]
 			var names := nm.split(",")
 			_sc = _sc.filter(func(d: Dictionary) -> bool: return names.has(d["name"]))
-		elif not OS.get_cmdline_user_args().has("--all"):
+		elif not OS.get_cmdline_user_args().has("--all") and not OS.get_cmdline_user_args().has("--leg-comparison"):
 			# default: a short core set; --all runs every scenario
 			var core := ["cruise", "carve", "whip_return", "whip_held_landing", "wheelie", "manual_hold", "loopout", "descent_carve", "drop_to_slope"]
 			_sc = _sc.filter(func(d: Dictionary) -> bool: return core.has(d["name"]))
@@ -2368,6 +2397,8 @@ func _auto_drive(delta: float) -> void:
 			ok = ok and (spun >= float(sc["spun"]) if float(sc["spun"]) > 0.0 else spun == 0.0)
 		if sc.has("trick"):            # what it was scored as
 			ok = ok and String(_st.get("trick", "")).contains(String(sc["trick"]))
+		if sc.has("max_pitch"):
+			ok = ok and _st["max_pitch"] < sc.max_pitch
 		if sc.has("flips"):
 			ok = ok and int(_st.get("flips", 0)) == int(sc["flips"])
 		print("%-18s %s  crashed=%-5s kmh_max=%5.1f air=%4.2f lean_max=%5.1f pitch_max=%5.1f yaw_max=%5.1f impact=%4.1f bottom_outs=%d%s" % [
@@ -2473,6 +2504,7 @@ func _next_scenario() -> void:
 	var extras := {"weight_shift": false, "preload_tricks": false, "classic_air": false, "body_throw": false, "air_assist": 1.0, "landing_assist": 1.0, "whip_speed": 1.0,
 		"grip_assist": false, "side_weight": false, "steer_turndowns": false, "beta_whip": false, "real_spins": false, "lean_pump": false,
 		"steer_spins": false, "even_pops": false, "analog_whips": false, "brake_split": false, "brake_bias": Bike.BRAKE_BIAS, "brake_power": 1.0, "brake_front_power": 1.0, "brake_rear_power": 1.0}
+	extras["leg_suspension"] = OS.get_cmdline_user_args().has("--leg-suspension")
 	extras["body_beta"] = OS.get_environment("LOAM_DRIVE") == "1"     # (the whole suite with the body driving the bike)
 	extras.merge(_sc[_sc_i].get("set", {}), true)
 	bike.front_sat = 0

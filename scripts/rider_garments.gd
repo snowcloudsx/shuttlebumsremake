@@ -7,14 +7,16 @@ const DIR := "res://assets/garments/"
 ## Garage style number -> model (GarageLook.TOP_STYLES, BOTTOM_STYLES, SHOE_STYLES)
 const TOPS := {2: "tee", 3: "hoodie"}
 const BOTTOMS := {4: "ride_pants", 5: "trail_pants", 6: "shorts"}
-const SHOES := {1: "flat_shoes", 2: "mx_boots"}
+const BOTTOMS_OVER := {4: "ride_pants_over", 5: "trail_pants_over"}      # cut wide, to go over tall boots
+const SHOES := {1: "mtb_shoes", 2: "mx_boots"}
 const BOOTS := 2
 const JEANS := 1
 
-## Inside of the boots' shaft: [y, half width, half depth, middle z] (measured on the model)
-const SHAFT := [[0.10, 0.055, 0.082, 0.0], [0.185, 0.063, 0.077, 0.0], [0.255, 0.067, 0.082, 0.001],
-	[0.343, 0.077, 0.096, 0.006], [0.435, 0.082, 0.107, 0.006]]
-const SHAFT_TOP := 0.435
+## Inside of the boots' shaft: [y, half width, half depth, middle z] (measured on the model, less a
+## centimetre round the shin, where the panels have gaps)
+const SHAFT := [[0.10, 0.036, 0.056, -0.004], [0.14, 0.036, 0.048, 0.001], [0.185, 0.034, 0.042, 0.004],
+	[0.255, 0.036, 0.045, 0.006], [0.30, 0.040, 0.052, 0.009], [0.39, 0.055, 0.071, 0.012], [0.448, 0.052, 0.066, 0.010]]
+const SHAFT_TOP := 0.448
 
 static var _read := {}           # model -> its surfaces' arrays
 
@@ -48,18 +50,19 @@ static func add_top(am: ArrayMesh, i: int, fit: int, plated: bool) -> void:
 	am.surface_set_material(am.get_surface_count() - 1, RiderSkin.mat("shirt"))
 
 
-static func add_bottom(am: ArrayMesh, i: int, fit: int) -> void:
-	_add(am, BOTTOMS[i], fit)
+## over: worn over tall boots.
+static func add_bottom(am: ArrayMesh, i: int, fit: int, over: bool) -> void:
+	_add(am, BOTTOMS_OVER.get(i, BOTTOMS[i]) if over else BOTTOMS[i], fit)
 
 
-## low: only as high as an ankle (boots under jeans: the shaft would come through them).
+## low: only the foot and a hand above it (boots under trousers: the rest of the shaft would come through them).
 static func add_shoes(am: ArrayMesh, i: int, low: bool) -> void:
 	var part := ArrayMesh.new()
 	_add(part, SHOES[i], RiderSkin.FIT_DEFAULT)
 	for s in part.get_surface_count():
 		var arr := part.surface_get_arrays(s)
 		if low:
-			arr[Mesh.ARRAY_INDEX] = without(arr, func(p: Vector3) -> bool: return p.y > 0.2)
+			arr[Mesh.ARRAY_INDEX] = without(arr, func(p: Vector3) -> bool: return p.y > 0.26)
 		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 		am.surface_set_material(am.get_surface_count() - 1, part.surface_get_material(s))
 
@@ -171,9 +174,41 @@ static func under(from: PackedVector3Array) -> PackedVector3Array:
 	return v
 
 
+## Whose leg a point is: -1 left, 1 right. By its bones: a wide leg reaches past the middle.
+static func _leg_of(arr: Array, i: int) -> float:
+	var bones: PackedInt32Array = arr[Mesh.ARRAY_BONES]
+	var w: PackedFloat32Array = arr[Mesh.ARRAY_WEIGHTS]
+	var per := bones.size() / (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+	var side := 0.0
+	for k in per:
+		match bones[i * per + k]:
+			RiderSkin.B.TH_L, RiderSkin.B.SH_L, RiderSkin.B.FOOT_L: side -= w[i * per + k]
+			RiderSkin.B.TH_R, RiderSkin.B.SH_R, RiderSkin.B.FOOT_R: side += w[i * per + k]
+	return signf(side) if side != 0.0 else signf((arr[Mesh.ARRAY_VERTEX] as PackedVector3Array)[i].x)
+
+
+## Trouser legs over the boots: wide enough to clear them, however tight they're worn.
+static func over(arr: Array) -> PackedVector3Array:
+	var v: PackedVector3Array = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
+	for i in v.size():
+		if v[i].y > 0.54:
+			continue
+		v[i].y = maxf(v[i].y, 0.085)          # (the hem rests on the foot)
+		var mid := Vector2(0.1 * _leg_of(arr, i), 0.0)
+		var d := Vector2(v[i].x, v[i].z) - mid
+		var r := d.length()
+		if r < 0.02:
+			continue
+		var least := _reach(Vector2(0.088, 0.114), d / r) * smoothstep(0.54, 0.44, v[i].y)
+		if r < least:
+			d = mid + d * (least / r)
+			v[i] = Vector3(d.x, v[i].y, d.y)
+	return v
+
+
 ## Trouser legs inside the boots, blousing out over the top of them.
-static func tucked(from: PackedVector3Array) -> PackedVector3Array:
-	var v := from.duplicate()
+static func tucked(arr: Array) -> PackedVector3Array:
+	var v: PackedVector3Array = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
 	for i in v.size():
 		if v[i].y > SHAFT_TOP + 0.08:
 			continue
@@ -184,7 +219,7 @@ static func tucked(from: PackedVector3Array) -> PackedVector3Array:
 		var a: Array = SHAFT[k]
 		var c: Array = SHAFT[k + 1]
 		var t: float = (y - a[0]) / (c[0] - a[0])
-		var mid := Vector2(0.1 * signf(v[i].x), lerpf(a[3], c[3], t))
+		var mid := Vector2(0.1 * _leg_of(arr, i), lerpf(a[3], c[3], t))
 		var d := Vector2(v[i].x, v[i].z) - mid
 		var r := d.length()
 		var most := _reach(Vector2(lerpf(a[1], c[1], t), lerpf(a[2], c[2], t)), d / maxf(r, 0.001)) + maxf(v[i].y - SHAFT_TOP, 0.0)

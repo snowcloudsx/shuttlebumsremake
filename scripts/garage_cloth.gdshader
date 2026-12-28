@@ -26,6 +26,9 @@ uniform vec3 art_rect = vec3(0.34, 0.84, 1.56);
 // shoulders and waistband stay put
 uniform vec3 cloth_wind = vec3(0.0);
 uniform vec3 cloth_lag = vec3(0.0);
+uniform bool simulated = false;
+uniform vec3 drape[92];
+uniform float drape_fit = 0.3;
 uniform float cloth_amount = 1.0;
 // modelled clothes (rider_garments.gd): how loose each point is was painted by hand (COLOR.a, 1 pinned),
 // and COLOR.r is the way up from the open end, 0 .. 10 cm; give scales how much they move
@@ -33,6 +36,9 @@ uniform bool anchored = false;
 uniform float give = 1.0;
 uniform bool in_boots = false;       // trouser legs inside tall boots: held still
 varying float end_up;
+varying vec2 sewn_uv;
+uniform bool has_sewn_skin = false;
+uniform sampler2D sewn_skin : source_color, filter_linear_mipmap, repeat_disable;
 
 // Graphics style Real life: a photographed weave (Poly Haven, CC0): cotton jersey for tops and
 // most trousers, denim for jeans, in body space (~6 cm a repeat)
@@ -259,12 +265,26 @@ float looseness(vec3 p, float part, float pin) {
 	return loose * hem * (0.55 + 0.45 * smoothstep(-0.12, 0.12, p.z));
 }
 
+// Posed-space offsets from shirt_cloth.gd. Rest-space UVs keep the
+// sample fixed on the cloth across joint motion and artwork seams.
+vec3 panel(int start, int width, float column, float row) {
+	int j = int(floor(row));
+	int i = int(floor(column)) % width;
+	int a = start + j * width + i;
+	int b = start + j * width + (i + 1) % width;
+	return mix(mix(drape[a], drape[b], fract(column)),
+		mix(drape[a + width], drape[b + width], fract(column)), fract(row));
+}
+
 void vertex() {
 	vec3 p = vec3(UV.x, UV.y, UV2.x);
 	// (user: "the pockets go through" the shirt in crouches and whips) the trousers' seat and the
 	// tops of the legs are always under the shirt: tuck them in, and let the shirt's lower half
 	// hang a little looser, so the bent pose doesn't push the seat out through it
 	end_up = COLOR.r;
+	sewn_uv = COLOR.rg;
+	// UV2.y 10/11 marks the independently simulated sewing mesh.
+	if (UV2.y < 10.0) {
 	if (anchored && !pants) {
 		// (modelled long enough to cover the waistband)
 	} else if (pants) {
@@ -279,7 +299,26 @@ void vertex() {
 	float w = looseness(p, UV2.y, COLOR.a) * cloth_amount;
 	if (in_boots)
 		w *= smoothstep(0.44, 0.6, p.y);
-	if (w > 0.001) {
+	if (simulated && !pants) {
+		bool sleeve = UV2.y > 0.5 && UV2.y < 1.5;
+		float pin = anchored ? COLOR.a : 0.0;
+		float strength = (1.0 - pin) * cloth_amount * mix(0.55, 1.24, sqrt(drape_fit));
+		if (sleeve) {
+			float end_y = (top_long || fabric == 2) ? 0.89 : 1.21;
+			float row = clamp((1.4 - p.y) / (1.4 - end_y), 0.0, 0.99999) * 3.0;
+			float col = fract(atan(p.x - sign(p.x) * 0.19, p.z + 0.00001) / 6.2831853) * 4.0;
+			VERTEX += panel(p.x < 0.0 ? 60 : 76, 4, col, row) * strength;
+		} else if (UV2.y < 0.5 && p.y < 1.4) {
+			float row = clamp((1.4 - p.y) / 0.11, 0.0, 3.9999);
+			float col = fract(atan(p.x * 0.76, p.z + 0.00001) / 6.2831853) * 12.0;
+			vec3 shift = panel(0, 12, col, row);
+			VERTEX += shift * strength;
+			vec3 across = panel(0, 12, mod(col + 0.5, 12.0), row) - panel(0, 12, mod(col + 11.5, 12.0), row);
+			vec3 down = panel(0, 12, col, min(3.9999, row + 0.5)) - panel(0, 12, col, max(0.0, row - 0.5));
+			vec3 tilt = cross(across, down);
+			NORMAL = normalize(NORMAL + tilt * (sign(dot(NORMAL, tilt)) * 14.0 * strength));
+		}
+	} else if (w > 0.001) {
 		float spd = length(cloth_wind);
 		vec3 flow = spd > 0.05 ? cloth_wind / spd : vec3(0.0);
 		// pushed downwind, then a flutter that travels with the flow and quickens with speed
@@ -296,19 +335,25 @@ void vertex() {
 		disp += cloth_lag;
 		VERTEX += disp * w;
 	}
+	}
 }
 
 void fragment() {
 	vec3 p = vec3(UV.x, UV.y, UV2.x);
-	vec3 c = pants ? trousers(p, UV2.y) : shirt(p, UV2.y);
-	if (!pants && UV2.y > 4.5)
+	float part = mod(UV2.y, 10.0);
+	vec3 c = pants ? trousers(p, part) : shirt(p, part);
+	if (!pants && part > 4.5)
 		c = color_b;                                               // a hoodie's cords
 	if (has_art) {
 		vec4 a = art(p);
 		c = mix(c, a.rgb, a.a);
 	}
+	if (UV2.y >= 10.0 && has_sewn_skin) {
+		vec4 custom_skin = texture(sewn_skin, sewn_uv);
+		c = mix(c, custom_skin.rgb, custom_skin.a);
+	}
 	float rough = roughness_value;
-	c = pants ? trouser_detail(c, p, UV2.y, rough) : shirt_detail(c, p, UV2.y, rough);
+	c = pants ? trouser_detail(c, p, part, rough) : shirt_detail(c, p, part, rough);
 	// matte: no fabric is whiter than ~0.85 (pure white blows out in the sun and reads as gloss),
 	// and cloth hardly reflects (the default 0.5 specular is for hard surfaces)
 	ALBEDO = min(c, vec3(0.85));
