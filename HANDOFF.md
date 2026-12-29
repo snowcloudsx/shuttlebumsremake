@@ -3,6 +3,12 @@
 Written for two Claudes who have not been on the project for a while. Older notes are further
 down (and in COLLAB.md); where they disagree with this section, this section wins.
 
+## Deploy 2026-12-29 19:59 UTC: build 202612291959 on production (Windows, Linux, Mac; NOT web)
+- From commit 7a6856a on vps-beta (pushed). Web stays on 202612290115 at the user's request: record the shader list again (tools/web_shaders.py) before the next web deploy.
+- Built from a separate worktree, because the next update (MX race kit, circuit map) was already being edited in the main folder. Do the same when others have open claims.
+- Not confirmed before the release (user: skip them): the pump track and loop bots in tools/home_yard_check.gd (5 bad on a busy computer) and
+  tools/fakie_check.gd (it was run at the wrong frame rate: it needs --fixed-fps 120).
+
 ## Rewind, sit, manual gears (2026-12-29, Linux laptop), in the December 29 release
 
 The user picked these three from the analysis of the Shuttlebums overlay clip, with manual gears as the default (whips: not picked, leave them).
