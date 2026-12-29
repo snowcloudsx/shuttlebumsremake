@@ -7,7 +7,7 @@ class_name Projects
 const INDEX := "user://projects/index.cfg"
 const DIR := "user://projects/%s"
 const TEMPLATES := {"": "Generated", "flat": "Flat", "hillside": "Hillside", "virgin": "Virgin Ridges",
-	"tutorial": "Tutorial course", "grass": "Flat Grass"}
+	"tutorial": "Tutorial course", "grass": "Flat Grass", "stitches": "Ten Stitches"}
 
 
 static func _key(style: int) -> String:
@@ -210,6 +210,32 @@ static func on_flat_grass() -> bool:
 		and str(active(Terrain.Style.GREEN_HILLS).get("template", "")) == Terrain.GRASS_TEMPLATE
 
 
+## Main menu > Maps > Ten Stitches: the Forest world's Ten Stitches project (made the first time; the last one
+## ridden, if there are copies), opened. Reload the scene afterwards.
+static func open_stitches() -> void:
+	leave_tutorial()
+	Terrain.switch_style(Terrain.Style.FOREST)
+	for p: Dictionary in list(Terrain.Style.FOREST):
+		if str(p.get("template", "")) == Terrain.STITCHES_TEMPLATE:
+			open(p.id)
+			return
+	create(TenStitches.TITLE, Terrain.STITCHES_TEMPLATE)
+
+
+## On Ten Stitches: back to the Forest world's own map (its most recent other project).
+static func leave_stitches() -> void:
+	for p: Dictionary in list(Terrain.Style.FOREST):
+		if str(p.get("template", "")) != Terrain.STITCHES_TEMPLATE:
+			open(p.id)
+			return
+	create("My Forest", "")
+
+
+static func on_stitches() -> bool:
+	return Terrain.saved_style() == Terrain.Style.FOREST \
+		and str(active(Terrain.Style.FOREST).get("template", "")) == Terrain.STITCHES_TEMPLATE
+
+
 ## Picked one of the four worlds (menu > Maps, the house's map board): that world's own map, not a
 ## map with its own row that lives on it. Reload the scene afterwards.
 static func open_world(style: int) -> void:
@@ -219,11 +245,13 @@ static func open_world(style: int) -> void:
 		leave_virgin()
 	elif on_flat_grass():
 		leave_flat_grass()
+	elif on_stitches():
+		leave_stitches()
 
 
-## The world you're on, or -1 on a map with its own row (Virgin Ridges, Flat Grass, the tutorial).
+## The world you're on, or -1 on a map with its own row (Virgin Ridges, Flat Grass, Ten Stitches, the tutorial).
 static func world_here() -> int:
-	return -1 if on_virgin() or on_flat_grass() or on_tutorial() else Terrain.saved_style()
+	return -1 if on_virgin() or on_flat_grass() or on_stitches() or on_tutorial() else Terrain.saved_style()
 
 
 ## The tutorial: the Green Hills world's Tutorial course project (made the first time), opened,

@@ -80,7 +80,7 @@ func _process(_delta: float) -> void:
 		_stick = s
 		_select_dir(s)
 	if _hold and _action != "" and not Input.is_action_pressed(_action):
-		if selected < 0 and Time.get_ticks_msec() - _opened_ms < 300:
+		if selected < 0 and _action == "start_wheel" and Time.get_ticks_msec() - _opened_ms < 300:
 			_hold = false            # a quick tap: stay open, pick with a click
 			queue_redraw()
 		else:

@@ -58,7 +58,15 @@ const MANUAL_XP := {"MANUAL": 2.0, "WHEELIE": 1.0, "NOSE MANUAL": 4.0}
 ## Rail slides (bike.gd grinding): named by how crossed up the bike sits on the rail, per metre.
 const GRIND_MIN_T := 0.3
 const GRIND_XP := 6.0
-const SPIN_XP := 150                         # per 360
+const SPIN_XP := 150                         # per 360 (a 180 a quarter of it)
+## Fakie: landing backwards, spinning out of it (a HALF CAB is 180, a FULL CAB 360), tricks done
+## from it, and riding it, per metre once it's lasted FAKIE_MIN_T s.
+const FAKIE_LAND_XP := 30
+const CAB_XP := 45
+const FAKIE_TRICK_XP := 25
+const FAKIE_XP := 2.5
+const FAKIE_MIN_T := 0.8
+const FAKIE_MOST := 80.0                     # metres: rolling down a whole hill pays no more than this
 const FLIP_XP := 250                         # per flip
 const COMBO_STEP := 0.5                      # each extra trick in one air adds ×0.5
 static var CARD: Color:                  # the trick sticker
@@ -270,6 +278,7 @@ var _turned_down := false                     # a Turndown by steering was throw
 var _steered_t := 0.0                        # s steered firmly against the whip this air (a tabletop)
 var _spin := 0.0                             # radians turned about the vertical
 var _flip := 0.0                             # radians turned nose over tail
+var _from_fakie := false                     # it left the ground backwards
 var _land_t := 0.0                           # > 0: checking the landing
 var _landed: Dictionary = {}                 # the jump waiting on a clean landing (_air_score + dist)
 var _takeoff_pos := Vector3.ZERO
@@ -288,6 +297,10 @@ var _man_t := 0.0
 var _man_dist := 0.0
 var _man_gap := 0.0
 var _man_pedal := 0.0
+# riding backwards
+var _fk_t := 0.0
+var _fk_dist := 0.0
+var _fk_gap := 0.0
 # on screen
 var _root: Control
 # the trick card: a tilted sticker right of the rider, with a tag hanging off its corner
@@ -445,6 +458,10 @@ func _process(delta: float) -> void:
 				_card_land(_man_name(), "BAILED", Color("#ff6b5a"), "", 0, -1)
 			_man_kind = ""
 			_man_t = 0.0
+		if _fk_t > 0.0:
+			if bool(bike.get("is_crashed")) and _fk_t >= FAKIE_MIN_T:
+				_card_land(_fakie_name(), "BAILED", Color("#ff6b5a"), "", 0, -1)
+			_fk_t = 0.0
 		return
 	var v: Vector3 = bike.linear_velocity
 	if v.length() > 2.0:
@@ -460,6 +477,7 @@ func _process(delta: float) -> void:
 	_track_manual(bike, delta)
 	_track_grind(bike)
 	_track_air(bike, delta)
+	_track_fakie(bike, delta)
 
 
 # ---------------------------------------------------------------- tricks
@@ -482,6 +500,7 @@ func _track_air(bike: Node3D, delta: float) -> void:
 		_air = false
 		_landed = {}
 		_land_t = 0.0
+		_fk_t = 0.0
 		_card_out()
 		return
 	if not _air:
@@ -495,6 +514,7 @@ func _track_air(bike: Node3D, delta: float) -> void:
 			_peak_yaw = 0.0
 			_spin = 0.0
 			_flip = 0.0
+			_from_fakie = bool(bike.get("fakie"))
 			_turned_down = false
 			_steered_t = 0.0
 			_lip_at = _lip
@@ -577,6 +597,39 @@ func _track_manual(bike: Node3D, delta: float) -> void:
 	trick_landed.emit({"name": "%s %d M" % [word, roundi(dist)], "tricks": 1, "air": 0.0, "xp": gain})
 
 
+## Riding backwards: the card counts the metres; it pays when that's over (you hop out of it, turn
+## round or stop), and a crash in it is BAILED.
+func _track_fakie(bike: Node3D, delta: float) -> void:
+	var v: Vector3 = bike.linear_velocity
+	if bool(bike.get("fakie")) and float(bike.get("since_ground")) < 0.08 and v.length() > 1.5:
+		if _fk_t <= 0.0:
+			_fk_dist = 0.0
+		_fk_gap = 0.0
+		_fk_t += delta
+		_fk_dist += v.length() * delta
+		# (the 180 that got you here keeps its card a while)
+		if _fk_t >= FAKIE_MIN_T and _popups_on() and _land_t <= 0.0 and _man_kind == "" and (not _tag.visible or _fk_t > 2.0):
+			_card_live({"name": _fakie_name(), "tier": 1})
+		return
+	if _fk_t <= 0.0:
+		return
+	_fk_gap += delta
+	if _fk_gap < 0.2 and bool(bike.get("fakie")) and v.length() > 1.5:
+		return                                   # a bump
+	var t := _fk_t
+	_fk_t = 0.0
+	if t < FAKIE_MIN_T:
+		return
+	var gain := roundi(minf(_fk_dist, FAKIE_MOST) * FAKIE_XP)
+	_card_land(_fakie_name(), "CLEAN", GREEN, "%.1f S" % t, gain, 1)
+	add_xp(gain, "fakie")
+	trick_landed.emit({"name": _fakie_name(), "tricks": 1, "air": 0.0, "xp": gain})
+
+
+func _fakie_name() -> String:
+	return "FAKIE %d M" % roundi(_fk_dist)
+
+
 var _gr_name := ""              # the slide going on (named once it's held GRIND_MIN_T)
 var _gr_dist := 0.0
 var _gr_t := 0.0
@@ -651,13 +704,19 @@ func _air_score(landed: bool) -> Dictionary:
 	# the trick buttons (Tricks)
 	var btn := Tricks.score(bt.tricks_done(not landed)) if bt else {"words": [], "xp": 0.0, "n": 0}
 	var scrub := _lip_at >= SCRUB_LIP and (_launch <= _lip_at * SCRUB_LOW or _absorbed) and _early_roll >= SCRUB_LEAN and _air_t >= 0.3
-	var spins := floori((absf(_spin) + deg_to_rad(50.0)) / TAU)
+	var halves := floori((absf(_spin) + deg_to_rad(50.0)) / PI)
+	var backwards := landed and bt != null and bt.fwd_speed < -1.5
 	var flips := floori((absf(_flip) + deg_to_rad(90.0 if landed else 60.0)) / TAU)
 	if bt and flips == 0 and bt.flip_count > 0 and absf(_flip) > PI:
 		flips = 1              # went right round: the take-off and landing slopes took some of the turn
+	if landed and flips == 0 and (halves % 2 == 1) != (backwards != _from_fakie) \
+			and absf(_spin) - halves * PI > deg_to_rad(45.0):
+		halves += 1            # a little short, but pulled round straight on the ground: it's ridden away as one
+	if flips > 0 and halves % 2 == 1 and backwards == _from_fakie:
+		halves -= 1            # (a flip's own twist, not a 180)
 	if whip:
 		words.append("RIGHT" if _roll_peak > 0.0 else "LEFT")
-	elif spins > 0:
+	elif halves > 0:
 		words.append("LEFT" if _spin > 0.0 else "RIGHT")
 	if scrub:
 		words.append("SCRUB")
@@ -669,11 +728,15 @@ func _air_score(landed: bool) -> Dictionary:
 		gain += FLIP_XP * flips * flips
 		tricks += 1
 		tier = 4
-	if spins > 0:
-		words.append(str(spins * 360))
-		gain += SPIN_XP * spins * spins
+	if halves > 0:
+		if _from_fakie:
+			words.append("HALF CAB" if halves == 1 else ("FULL CAB" if halves == 2 else "FAKIE %d" % (halves * 180)))
+			gain += CAB_XP
+		else:
+			words.append(str(halves * 180))
+		gain += SPIN_XP * halves * halves / 4.0
 		tricks += 1
-		tier = maxi(tier, mini(2 + spins, 4))
+		tier = maxi(tier, mini(2 + halves / 2, 4))
 	for w: String in btn.words:
 		words.append(w)
 	if int(btn.n) > 0:
@@ -685,6 +748,15 @@ func _air_score(landed: bool) -> Dictionary:
 		gain += WHIP_XP * pow(minf(deg, WHIP_XP_MOST), 2.0) * style_xp
 		tricks += 1
 		tier = maxi(tier, wt + 1 + (1 if tiers == TABLE_TIERS else 0))
+	if _from_fakie and halves == 0 and tricks > 0:
+		words.push_front("FAKIE")
+		gain += FAKIE_TRICK_XP
+	var to_fakie := backwards and not _from_fakie and _air_t >= 0.3
+	if to_fakie:
+		if tricks == 0:
+			words.append("AIR")              # up a wall and back down it
+			tricks += 1
+		gain += FAKIE_LAND_XP
 	if landed and _air_t >= MIN_AIR:
 		gain += _air_t * AIR_XP
 	if tricks > 0:
@@ -692,6 +764,8 @@ func _air_score(landed: bool) -> Dictionary:
 			words.append("SKY HIGH" if _air_t >= 2.6 else "HIGH")
 	elif landed and _air_t >= 1.2:
 		words.append("HUGE AIR" if _air_t >= 2.2 else "BIG AIR")
+	if to_fakie:
+		words.append("TO FAKIE")
 	return {"name": " ".join(words), "xp": roundi(gain), "tier": tier, "tricks": tricks}
 
 

@@ -169,9 +169,10 @@ func spec(id: String) -> Array:
 		"look":
 			if p[1].begins_with("motor_"):
 				var m: Dictionary = bike.moto
+				var burns: bool = bike.engine != null
 				return {"motor_hp": [m["hp_min"], m["hp_max"], m["hp"], "Power", "Less is easier to hold on to: full power lifts the front and spins the back wheel."],
-					"motor_regen": [0, 100, m["regen"], "Motor braking", "How much it slows when you let go of the throttle."],
-					"motor_slide": [0, 300, m["slide"], "Rear slide", "How long the back steps out when you open the throttle in a turn."]}[p[1]]
+					"motor_regen": [0, 100, m["regen"], "Engine braking" if burns else "Motor braking", "How much it slows when you let go of the throttle."],
+					"motor_slide": [0, 300, m["slide"], "Rear slide", "How long the back steps out when you open the throttle in a turn."]}["motor_hp" if p[1].begins_with("motor_hp") else p[1]]
 			return BRAKES[p[1]] if BRAKES.has(p[1]) else PARTS[p[1].get_slice("_", 1)]
 	return MX_SETTINGS[p[1]] if MX_SETTINGS.has(p[1]) else SETTINGS[p[1]]
 
@@ -182,7 +183,7 @@ func read(id: String) -> float:
 		"body": return Movesets.body_value(p[1])
 		"style": return Movesets.style_value(p[1])
 		"pose": return BodyPoses.get_value(p[1], p[2])
-		"look": return float(GarageLook.get_look().get(p[1], spec(id)[2]))
+		"look": return clampf(float(GarageLook.get_look().get(p[1], spec(id)[2])), spec(id)[0], spec(id)[1])
 	return float(hud.settings[p[1]])
 
 
@@ -226,7 +227,7 @@ func _unit(id: String) -> String:
 	var p := id.split(":")
 	match p[0]:
 		"pose": return BodyPoses.param_info(p[2])[3]
-		"look": return {"motor_hp": "hp", "motor_slide": "s"}.get(p[1], "%")
+		"look": return "hp" if p[1].begins_with("motor_hp") else ("s" if p[1] == "motor_slide" else "%")
 		"body":
 			if p[1] == "soak_speed":
 				return "Hz"
@@ -470,9 +471,15 @@ func _ride_tab() -> void:
 	for k: String in (["brake_front", "brake_rear"] if int(GarageLook.get_look()["brake_mode"]) == 1 else ["brake_bias", "brake_power"]):
 		_slider(["look:" + k])
 	if not bike.moto.is_empty():
-		_head("MOTOR")
+		_head("ENGINE" if bike.engine else "MOTOR")
+		if bike.engine:
+			_drop("Gears", ["Automatic", "Manual"], int(bool(hud.settings["manual_gears"])), func(i: int) -> void:
+				hud.settings["manual_gears"] = i == 1
+				_set_dirty = true
+				_save_in = 0.1
+				hud._build_hints(), Keybinds.fill("Manual: {key:gear_up} / {pad:gear_up} up, {key:gear_down} / {pad:gear_down} down, in the air too. No clutch, no need to let off."))
 		for k: String in GarageLook.MOTOR_KEYS:
-			_slider(["look:" + k])
+			_slider(["look:" + (str(bike.moto.get("hp_key", k)) if k == "motor_hp" else k)])
 		for k: String in MX_SETTINGS:
 			_slider(["set:" + k])
 

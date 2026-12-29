@@ -67,6 +67,44 @@ const BIKES := {
 			"Disc": [Color("#b0b0b0"), 0.9, 0.3], "Grips": [Color("#2a2a2a"), 0.0, 0.85],
 			"Livers": [Color("#2a2c2e"), 0.6, 0.45], "Chain": [Color("#5a5145"), 0.6, 0.45]},
 	},
+	# Three motorbikes that come textured (obj_bike_pieces.py --uv). "tex": the materials that keep a texture
+	# {source material: [the game's material name, albedo, metal / rough texture ("" = none), metallic, roughness]};
+	# "metal": metallic and roughness of the plain ones, by the name before a swatch's ":"
+	"ktm": {
+		"src": "res://assets_src/ktm/ktm.pieces", "out": "res://assets/ktm/ktm.scn", "prefix": "M_Ktm",
+		"frame_mat": "T_Orange_Plastics", "accent_mats": [], "frame_more": {"T_Factory": "_Frame2"},
+		"frame_parts": [P.FRAME, P.SWING, P.FORK_UPPER, P.FORK_LOWER],
+		"detail": 1.5, "tyre_detail": 1.4, "spoke_r": 0.0019,
+		"tex": {"T_Factory": ["Graphics", "res://assets/ktm/graphics.png", "", 0.0, 0.32]},
+		"metal": {"T_Alloy": [0.75, 0.38], "T_Polymer": [0.0, 0.62]},
+		"looks": {"T_Orange_Plastics": [Color("#f55f05"), 0.0, 0.32]},
+	},
+	"crf": {
+		"src": "res://assets_src/crf/crf.pieces", "out": "res://assets/crf/crf.scn", "prefix": "M_Crf",
+		"frame_mat": "FORKGUARD", "accent_mats": [], "frame_parts": [P.FRAME, P.FORK_UPPER, P.FORK_LOWER],
+		"frame_more": {"FENDERS": "_Frame2", "SHROUDS": "_Frame3", "NUMBERPLATES": "_Frame4"},
+		"detail": 1.7, "tyre_detail": 1.4, "spoke_r": 0.0019,
+		"tex": {"FENDERS": ["Fenders", "res://assets/crf/fenders.png", "", 0.0, 0.34],
+			"SHROUDS": ["Shrouds", "res://assets/crf/shrouds.png", "", 0.0, 0.34],
+			"NUMBERPLATES": ["Plates", "res://assets/crf/plates.png", "", 0.0, 0.34]},
+		"looks": {"FORKGUARD": [Color("#e30000"), 0.0, 0.34], "METAL": [Color("#8d8f92"), 0.7, 0.42], "HOSE": [Color("#0f0f10"), 0.0, 0.6],
+			"RIMS": [Color("#141415"), 0.5, 0.32], "brakes": [Color("#8f9194"), 0.85, 0.32], "TIRE": [Color("#131312"), 0.0, 0.95],
+			"FORK": [Color("#a5752a"), 0.8, 0.32], "FORK_LOWERS": [Color("#a5a6a8"), 0.8, 0.35], "BARPAD": [Color("#0f0f10"), 0.0, 0.6],
+			"HANDLEBAR": [Color("#17181a"), 0.1, 0.7], "BLACK_PLASTICS": [Color("#161718"), 0.0, 0.5], "SEAT": [Color("#1a1a1b"), 0.0, 0.85],
+			"EXHAUST_FLAT": [Color("#6f675b"), 0.85, 0.42], "EXHAUST_SHINE": [Color("#7d6a4c"), 0.9, 0.28], "EXHAUST_BLACK": [Color("#1a1a1a"), 0.2, 0.7],
+			"Honda_Red": [Color("#c40808"), 0.2, 0.45]},
+	},
+	"surron": {
+		"src": "res://assets_src/surron/surron.pieces", "out": "res://assets/surron/surron.scn", "prefix": "M_Lbee",
+		"frame_mat": "EDirtBike_Chassis", "accent_mats": [], "detail": 1.7, "tyre_detail": 1.2,
+		"frame_more": {"EDirtBike_Body": "_Frame2", "EDirtBike_Cockpit": "_Frame3"}, "frame_parts": [P.FRAME, P.SWING, P.FORK_UPPER],
+		 "spoke_r": 0.0014, "spokes_as_is": true,
+		"tex": {"EDirtBike_Body": ["Body", "res://assets/surron/body.png", "res://assets/surron/body_mr.png", 1.0, 1.0],
+			"EDirtBike_Wheels": ["Wheels", "res://assets/surron/wheels.png", "res://assets/surron/wheels_mr.png", 1.0, 1.0],
+			"EDirtBike_Cockpit": ["Cockpit", "res://assets/surron/cockpit.png", "res://assets/surron/cockpit_mr.png", 1.0, 1.0],
+			"EDirtBike_Chassis": ["Chassis", "res://assets/surron/chassis.png", "res://assets/surron/chassis_mr.png", 1.0, 1.0]},
+		"looks": {},
+	},
 }
 
 ## Share of each part's triangles kept (the chain and spokes are rebuilt, so not counted).
@@ -95,6 +133,7 @@ var link := {}            # BikeLinkage's meta
 var piece := {}           # id (place in the source file) -> piece
 var stock := {}           # Garage part -> [its colour, triangles in it] (BikeCatalog "part_stock")
 var _mats := {}
+var _images := {}         # texture -> its picture (_seen)
 
 
 func _initialize() -> void:
@@ -130,10 +169,11 @@ func _load() -> void:
 		var ni := int(ph["ni"])
 		var v := f.get_buffer(nv * 12).to_float32_array()
 		var n := f.get_buffer(nv * 12).to_float32_array()
+		var uv := f.get_buffer(nv * 8).to_float32_array() if header.get("uv", false) else PackedFloat32Array()
 		var idx := f.get_buffer(ni * 4).to_int32_array()
 		var lo := Vector3(ph["lo"][0], ph["lo"][1], ph["lo"][2])
 		var hi := Vector3(ph["hi"][0], ph["hi"][1], ph["hi"][2])
-		var pc := {"group": str(ph["group"]), "material": str(ph["material"]), "v": v, "n": n, "i": idx,
+		var pc := {"group": str(ph["group"]), "material": str(ph["material"]), "v": v, "n": n, "i": idx, "uv": uv,
 			"lo": lo, "hi": hi, "c": (lo + hi) * 0.5, "size": hi - lo, "tris": ni / 3, "id": id}
 		var k: int = call("_part_" + bike_id, pc)
 		pc["kind"] = "spokes" if k == P.DROP else call("_kind_" + bike_id, pc, k)
@@ -288,7 +328,163 @@ func _part_varg(pc: Dictionary) -> int:
 	return P.FRAME
 
 
+## The KTM 450 SX-F: its meshes are assemblies, told by name; the linkage's pieces by number.
+const KTM := {
+	P.FRONT_SPIN: ["Object_30", "Object_31"], P.REAR_SPIN: ["Object_49", "Object_50"],
+	P.FORK_LOWER: ["Object_27", "Object_28", "Object_33", "Object_34", "Object_35", "Object_38", "Object_39", "Object_40"],
+	P.FORK_UPPER: ["Object_24", "Object_25", "Object_43", "Object_44", "Object_45", "Object_21"],
+	P.BARS: ["Object_5", "Object_7", "Object_15", "Object_19"],
+	P.SWING: ["Object_68", "Object_69"], P.CHAIN: ["Object_17"], P.SHOCK_BODY: ["Object_65", "Object_66"],
+	P.DROP: ["Object_6", "Object_13", "Object_22", "Object_36", "Object_41", "Object_70", "Object_73"],      # stickers (sponsors' logos)
+}
+
+func _part_ktm(pc: Dictionary) -> int:
+	var id := int(pc["id"])
+	var g: String = pc["group"]
+	var c: Vector3 = pc["c"]
+	var k := P.FRAME
+	for q: int in KTM:
+		if g in KTM[q]:
+			k = q
+	if (g in ["Object_25", "Object_28"] and pc["material"].get_slice(":", 1) in ["4", "5", "6", "7", "10"]) or id in [1542, 1553, 1565, 1569]:
+		return P.DROP                           # (... and on the fork and the shock)
+	if k == P.SWING:
+		if id == 1296: return P.ROCKER
+		if id == 1297: return P.STAY
+		if absf(c.z - 0.340) < 0.008 and absf(c.y - 0.001) < 0.006 and (pc["size"] as Vector3).y < 0.035: return P.ROCKER
+	if k == P.SHOCK_BODY:
+		if id == 1398: return P.COIL
+		if c.y < 0.112 or id == 1418: return P.SHOCK_SHAFT
+	if (k == P.FRONT_SPIN or k == P.REAR_SPIN) and pc["material"] == "T_Polymer:5":
+		return P.DROP                           # (lettering on the tyres)
+	if g in ["Object_9", "Object_10"] and pc["material"] in ["T_Polymer:5", "T_Polymer:8", "T_Polymer:10"]:
+		return P.DROP                           # (... on the engine covers)
+	return k
+
+
+## The Honda CRF450R: every part is its own mesh, named after what it is.
+const CRF := [
+	["FRONT TIRE", P.FRONT_SPIN], ["REAR RIM.001", P.FRONT_SPIN], ["REAR TIRE", P.REAR_SPIN], ["REAR RIM", P.REAR_SPIN],
+	["FORK LOWERS", P.FORK_LOWER], ["Circle.010", P.FORK_LOWER], ["Circle.011", P.FORK_LOWER], ["Cylinder.001", P.FORK_LOWER],
+	["FORK UPPERS", P.FORK_UPPER], ["Circle.012", P.FORK_UPPER], ["FRAME.001", P.FORK_UPPER],
+	["HANDLEBARS", P.BARS], ["BARPAD", P.BARS], ["BezierCurve.005", P.BARS], ["BezierCurve.006", P.BARS], ["BezierCurve.007", P.BARS], ["BezierCurve.008", P.BARS],
+	["SWINGARM", P.SWING], ["Circle.007", P.SWING], ["Circle.008", P.SWING], ["Cylinder.002", P.SWING], ["BezierCurve.010", P.SWING],
+	["Circle.003", P.ROCKER], ["Circle.009", P.ROCKER], ["Circle.004", P.STAY], ["Circle.014", P.SHOCK_SHAFT], ["Circle.002", P.SHOCK_BODY],
+	["Spiral", P.COIL], ["Circle.005", P.CHAIN], ["FRONT SPROCKET", P.CRANKS],
+]
+
+func _part_crf(pc: Dictionary) -> int:
+	var g: String = pc["group"]
+	if pc["material"] in ["FENDERS", "NUMBERPLATES"]:
+		return P.FORK_UPPER if (pc["c"] as Vector3).z < -0.2 else P.FRAME
+	for q: Array in CRF:
+		if g.begins_with(q[0]):
+			return q[1]
+	return P.FRAME
+
+
+## The Surron Light Bee: meshes named after what they are; its fork and rear linkage by place.
+func _part_surron(pc: Dictionary) -> int:
+	var id := int(pc["id"])
+	var c: Vector3 = pc["c"]
+	if id == 80:
+		return P.DROP                           # (the side stand's spring: nothing it hangs on is there to see)
+	match String(pc["group"]):
+		"FrontTire", "FrontWheel": return P.FRONT_SPIN
+		"RearTire", "RearWheel": return P.REAR_SPIN
+		"Handlebar", "Dash": return P.BARS
+		"FrontFairing", "HeadlightLens": return P.FORK_UPPER
+		"Chain": return P.CHAIN
+		"Swingarm": return P.SWING
+		"Fork": return P.FORK_LOWER if c.z < -0.5 else P.FORK_UPPER
+		"Suspension":
+			if id in [200, 1656]: return P.STAY
+			if id in [447, 1430, 217, 185, 1828]: return P.ROCKER
+			if id in [222, 1546, 227, 189, 1777]: return P.SWING
+			if id == 602: return P.COIL
+			return P.SHOCK_SHAFT if id in [635, 679, 1146, 916] else P.SHOCK_BODY
+	return P.FRAME
+
+
 # ------------------------------------------------------------------ Garage parts (BikeParts ids; "" = none)
+
+func _kind_ktm(pc: Dictionary, k: int) -> String:
+	var g: String = pc["group"]
+	var m: String = pc["material"]
+	var size: Vector3 = pc["size"]
+	var c: Vector3 = pc["c"]
+	if m in ["T_Factory", "T_Orange_Plastics"]: return ""
+	if k == P.FRONT_SPIN or k == P.REAR_SPIN:
+		if m.begins_with("T_Polymer"): return "cassette" if c.x < -0.06 else "tread"
+		if m == "T_Alloy:12": return "rim"
+		if m == "T_Alloy:9": return "rotor"
+		return "hub" if Vector2(c.y, c.z - (hub_front if k == P.FRONT_SPIN else hub_rear).z).length() < 0.08 else "spokes"
+	match k:
+		P.CHAIN: return "chain"
+		P.COIL: return "spring"
+		P.SHOCK_BODY, P.SHOCK_SHAFT: return "shock"
+		P.FORK_UPPER: return "crown" if g == "Object_24" and not m == "T_Alloy:9" else ("cables" if m == "T_Alloy:9" or size.y > 0.08 else "")
+		P.FORK_LOWER: return "stanchion" if m == "T_Alloy:2" else ("cables" if m == "T_Alloy:9" else ("caliper" if m == "T_Alloy:15" else ("lowers" if m.begins_with("T_Alloy") else "")))
+		P.BARS:
+			if m == "T_Polymer:12": return "grips"
+			if g in ["Object_15", "Object_19"]: return "levers"
+			if g == "Object_7": return "stem" if absf(c.x - 0.0075) < 0.1 else "levers"
+			if absf(size.x) > 0.7: return "bar"
+			return "cables" if size.y > 0.15 else ("levers" if absf(c.x) > 0.12 else "")
+		P.SWING: return "caliper" if m == "T_Alloy:15" else ""
+	if g == "Object_12" and m == "T_Alloy:1" and absf(c.x) > 0.13: return "pedals"
+	if g == "Object_10" and int(pc["tris"]) > 5000 and c.y > 0.58 and c.z > 0.2: return "saddle"
+	return ""
+
+
+func _kind_crf(pc: Dictionary, k: int) -> String:
+	var g: String = pc["group"]
+	var m: String = pc["material"]
+	if m in ["FENDERS", "SHROUDS", "NUMBERPLATES", "FORKGUARD"]: return ""
+	if m == "SEAT": return "saddle"
+	if m == "HOSE": return "cables"
+	if k == P.FRONT_SPIN or k == P.REAR_SPIN:
+		if m == "TIRE": return "tread"
+		if m == "brakes": return "rotor"
+		if m == "FORK": return "cassette"
+		var size: Vector3 = pc["size"]
+		if size.y > 0.4: return "rim"
+		if (pc["c"] as Vector3).x < -0.065: return "cassette"
+		return "hub" if int(pc["tris"]) > 100 else "spokes"
+	match k:
+		P.CHAIN: return "chain"
+		P.CRANKS: return "chainring"
+		P.COIL: return "spring"
+		P.SHOCK_BODY, P.SHOCK_SHAFT: return "shock"
+		P.FORK_UPPER: return "" if g.begins_with("FRAME") else "crown"
+		P.FORK_LOWER: return "stanchion" if m == "RIMS" else ("caliper" if g.begins_with("Cylinder.001") else "lowers")
+		P.BARS: return "grips" if g.begins_with("HANDLEBARS.002") else ("bar" if g.begins_with("HANDLEBARS_") else ("levers" if g.begins_with("HANDLEBARS") else ""))
+		P.SWING: return "caliper" if g.begins_with("Cylinder.002_METAL") else ""
+	return "pedals" if g.begins_with("Plane.001") else ""
+
+
+func _kind_surron(pc: Dictionary, k: int) -> String:
+	var id := int(pc["id"])
+	var g: String = pc["group"]
+	var size: Vector3 = pc["size"]
+	match g:
+		"FrontTire", "RearTire": return "tread"
+		"Seat": return "saddle"
+		"Handlebar": return "bar" if id == 3 else ("grips" if id in [2, 2023, 0, 2024] else "levers")
+	if k == P.FRONT_SPIN or k == P.REAR_SPIN:
+		if size.y > 0.4: return "rim"
+		if id == 1758: return "cassette"
+		if id in [230, 261]: return "rotor"
+		return "hub"
+	match k:
+		P.CHAIN: return "chain"
+		P.COIL: return "spring"
+		P.SHOCK_BODY, P.SHOCK_SHAFT: return "shock"
+		P.FORK_UPPER: return ("cables" if id in [99, 132] else "crown") if g == "Fork" else ""
+		P.FORK_LOWER: return "stanchion" if id in [72, 1930] else ("caliper" if id in [155, 355, 175, 147, 148] else "lowers")
+		P.SWING: return "caliper" if id in [149, 263] else ""
+	return "pedals" if id in [19, 1990] else ""
+
 
 func _kind_varg(pc: Dictionary, k: int) -> String:
 	var id := int(pc["id"])
@@ -613,6 +809,75 @@ func _fit_varg() -> void:
 	pegs = Vector3(peg.x, (piece[634]["hi"] as Vector3).y, peg.z)
 
 
+## KTM 450 SX-F 2026, at its real size as it is: wheelbase 1493 mm (58.8 in), 26.1 deg rake, 22 mm of
+## triple clamp offset, 310 / 300 mm of travel. Its linkage has all its bolts where they go.
+func _fit_ktm() -> void:
+	_centre_x(0.0075)
+	_fit_mx([2442, 2443], Vector2(-0.3075, 0.782), {"a": Vector2(0.177, 0.129), "f": Vector2(0.198, 0.051), "k": Vector2(0.340, 0.048),
+		"b": Vector2(0.340, 0.001), "d": Vector2(0.273, -0.003), "u": Vector2(0.135, 0.420), "bb": Vector2(0.101, 0.1365)}, 0.300)
+	pegs = Vector3(0.152, 0.089, 0.172)
+	wheel_r = (0.3378 + 0.3445) * 0.5
+
+
+## Honda CRF450R, scaled to its real 1481 mm wheelbase (58.3 in); 27.1 deg rake, 310 / 315 mm of
+## travel. Its Pro-Link has all its bolts where they go too.
+func _fit_crf() -> void:
+	_fit_mx(_ids("FORK UPPERS_FORK_0"), Vector2(-0.3505, 0.683), {"a": Vector2(0.1735, 0.140), "f": Vector2(0.1715, 0.062), "k": Vector2(0.332, 0.0515),
+		"b": Vector2(0.327, 0.006), "d": Vector2(0.2605, 0.0205), "u": Vector2(0.1635, 0.396), "bb": Vector2(0.1135, 0.137)}, 0.315)
+	# the front brake's hose: the bars' end of it stays with them
+	_split(_ids("BezierCurve.008")[0], P.BARS, P.FORK_LOWER, func(p: Vector3) -> bool: return p.y < 0.27)
+	pegs = Vector3(0.145, 0.069, 0.165)
+	wheel_r = (0.3356 + 0.3502) * 0.5
+
+
+## Surron Light Bee, scaled to its real 1260 mm wheelbase; 200 / 210 mm of travel from an 85 mm stroke.
+func _fit_surron() -> void:
+	_fit_mx([45, 1903], Vector2(-0.297, 0.5145), {"a": Vector2(0.1695, 0.1165), "f": Vector2(0.172, 0.2115), "k": Vector2(0.284, 0.174),
+		"b": Vector2(0.294, 0.222), "d": Vector2(0.261, 0.157), "u": Vector2(0.112, 0.338), "bb": Vector2(0.032, 0.077)}, 0.210)
+	for id: int in [99, 132]:
+		_split(id, P.FORK_UPPER, P.FORK_LOWER, func(p: Vector3) -> bool: return p.y < 0.30)
+	pegs = Vector3(0.155, 0.027, 0.186)
+	wheel_r = (0.3025 + 0.3066) * 0.5
+
+
+## A motorbike whose model is right as it is. `tubes`: the fork's outer tubes (they give the rake);
+## `stem`: a point (z, y) on the steering axis; `bolts`: BikeLinkage's "mx" pivots.
+func _fit_mx(tubes: Array, stem: Vector2, bolts: Dictionary, travel: float) -> void:
+	var ps := PackedVector3Array()
+	for id: int in tubes:
+		var side := _verts(piece[id])
+		var mid := _centre(side)
+		for p in side:
+			ps.append(p - Vector3(mid.x, 0, 0))
+	steer_axis = _axis(ps)
+	steer_axis.x = 0.0
+	steer_axis = steer_axis.normalized()
+	steer_pivot = Vector3(0, stem.y, stem.x)
+	steer_known = true
+	print("%s: rake %.2f deg, trail %.0f mm" % [bike_id, rad_to_deg(atan2(steer_axis.z, steer_axis.y)),
+		(steer_pivot.z + (steer_pivot.y + 0.345) * steer_axis.z / steer_axis.y * -1.0 - hub_front.z) * -1000.0])
+	link = {"kind": "mx", "w": Vector2(hub_rear.z, 0.0), "high": travel + 0.015}
+	link.merge(bolts)
+	var u: Vector2 = link["u"]
+	var line := ((link["d"] as Vector2) - u).normalized()
+	var c0 := INF
+	var c1 := -INF
+	for p in _points(P.COIL):
+		var t := (Vector2(p.z, p.y) - u).dot(line)
+		c0 = minf(c0, t)
+		c1 = maxf(c1, t)
+	link["coil"] = [c0, c1]
+
+
+func _ids(group: String) -> Array:
+	return piece.keys().filter(func(i: int) -> bool: return String(piece[i]["group"]).begins_with(group))
+
+
+## The bike's middle is `x` off the model's: put it at 0.
+func _centre_x(x: float) -> void:
+	_warp(P.values().filter(func(k: int) -> bool: return k != P.DROP), func(p: Vector3) -> Vector3: return p - Vector3(x, 0, 0))
+
+
 ## Move whole parts by (z, y).
 func _shift(ks: Array, by: Vector2) -> void:
 	_warp(ks, func(p: Vector3) -> Vector3: return p + Vector3(0, by.y, by.x))
@@ -866,7 +1131,7 @@ func _grip() -> Array:
 	var acc := Vector3.ZERO
 	var n := 0
 	for pc: Dictionary in parts[P.BARS]:
-		if not ("Grips" in str(pc["group"]) or "Grips" in str(pc["material"])) or (pc["size"] as Vector3).x < 0.08:
+		if not ("Grips" in str(pc["group"]) or "Grips" in str(pc["material"]) or pc["kind"] == "grips") or (pc["size"] as Vector3).x < 0.08:
 			continue
 		var c: Vector3 = pc["c"]
 		acc += Vector3(absf(c.x), c.y, c.z)
@@ -881,7 +1146,7 @@ func _grip() -> Array:
 func _saddle() -> Vector3:
 	var best: Dictionary = {}
 	for pc: Dictionary in parts[P.FRAME]:
-		if str(pc["group"]).begins_with("Seat") and (pc["size"] as Vector3).z > 0.15:
+		if (str(pc["group"]).begins_with("Seat") or pc["kind"] == "saddle") and (pc["size"] as Vector3).z > 0.15:
 			if best.is_empty() or (pc["hi"] as Vector3).y > (best["hi"] as Vector3).y:
 				best = pc
 	if best.is_empty():
@@ -1030,23 +1295,35 @@ static func _own(n: Node, owner_n: Node) -> void:
 ## (then ~2, ~3 for a part in several colours): BikeParts reads the part off the name.
 func _material(src_name: String, k: int, kind := "") -> StandardMaterial3D:
 	var painted: Array = cfg.get("frame_parts", FRAME_PARTS)
-	var frame: bool = src_name == str(cfg["frame_mat"]) and k in painted and kind == ""
+	var more: Dictionary = cfg.get("frame_more", {})      # (paint spread over several textures: one material each)
+	var frame: bool = (src_name == str(cfg["frame_mat"]) or more.has(src_name)) and k in painted and kind == ""
 	var key := src_name + ("#frame" if frame else ("#" + kind if kind != "" else ""))
 	if _mats.has(key):
 		return _mats[key]
 	var m := StandardMaterial3D.new()
 	var look: Array = (cfg["looks"] as Dictionary).get(src_name, [])
+	var tex: Array = cfg.get("tex", {}).get(src_name, [])
+	if not tex.is_empty():
+		look = [Color.WHITE, tex[3], tex[4]]
+		m.albedo_texture = load(tex[1])
+		if tex[2] != "":
+			m.metallic_texture = load(tex[2])
+			m.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_BLUE
+			m.roughness_texture = m.metallic_texture
+			m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
 	if look.is_empty():
 		var mt: Dictionary = (header.get("materials", {}) as Dictionary).get(src_name, {})
 		var kd: Array = mt.get("kd", [0.3, 0.3, 0.3])
 		var ns := float(mt.get("ns", 100.0))
 		look = [Color(kd[0], kd[1], kd[2]).linear_to_srgb(), 0.6 if ns > 400.0 else 0.2, clampf(1.0 - sqrt(ns / 1000.0), 0.2, 0.9)]
+		if cfg.get("metal", {}).has(src_name.get_slice(":", 0)):
+			look = [look[0]] + cfg["metal"][src_name.get_slice(":", 0)]
 	m.albedo_color = look[0]
 	m.metallic = look[1]
 	m.roughness = look[2]
 	var prefix := str(cfg["prefix"])
 	if frame:
-		m.resource_name = prefix + "_Frame"
+		m.resource_name = prefix + str(more.get(src_name, "_Frame"))
 	elif kind == "" and k in FRAME_PARTS and src_name == str(cfg.get("frame_dark", "")):
 		m.resource_name = prefix + "_Frame2"
 	elif src_name in cfg["accent_mats"]:
@@ -1054,6 +1331,8 @@ func _material(src_name: String, k: int, kind := "") -> StandardMaterial3D:
 	elif kind != "":
 		var same := _mats.keys().filter(func(o: String) -> bool: return o.ends_with("#" + kind)).size()
 		m.resource_name = "%s_%s%s" % [prefix, kind, "" if same == 0 else "~%d" % (same + 1)]
+	elif not tex.is_empty():
+		m.resource_name = "%s_%s" % [prefix, tex[0]]
 	else:
 		m.resource_name = "%s_%d" % [prefix, _mats.size()]
 	_mats[key] = m
@@ -1073,11 +1352,11 @@ func _merge(k: int) -> ArrayMesh:
 		var key: String = pc["material"] + "|" + kind + ("|both" if pc.get("both", false) else ("|fine" if pc.get("fine", false) else ""))
 		if kind != "":
 			# the Garage's chip shows the part's main colour (its look with the most triangles)
-			var col := _material(pc["material"], k, kind).albedo_color
+			var col := _seen(pc, _material(pc["material"], k, kind))
 			if not stock.has(kind) or int(pc["tris"]) > int(stock[kind][1]):
 				stock[kind] = [col, int(pc["tris"])]
 		if not by_mat.has(key):
-			by_mat[key] = [PackedVector3Array(), PackedVector3Array(), PackedInt32Array()]
+			by_mat[key] = [PackedVector3Array(), PackedVector3Array(), PackedInt32Array(), PackedVector2Array()]
 		var acc: Array = by_mat[key]
 		var base := (acc[0] as PackedVector3Array).size()
 		var v: PackedFloat32Array = pc["v"]
@@ -1105,7 +1384,12 @@ func _merge(k: int) -> ArrayMesh:
 		av.append_array(vs)
 		an.append_array(ns)
 		ai.append_array(shifted)
-		by_mat[key] = [av, an, ai]
+		var auv: PackedVector2Array = acc[3]
+		if cfg.get("tex", {}).has(pc["material"]):
+			var uv: PackedFloat32Array = pc["uv"]
+			for i in vs.size():
+				auv.append(Vector2(uv[i * 2], uv[i * 2 + 1]))
+		by_mat[key] = [av, an, ai, auv]
 	var im := ImporterMesh.new()
 	for key: String in by_mat:
 		var acc: Array = by_mat[key]
@@ -1114,6 +1398,8 @@ func _merge(k: int) -> ArrayMesh:
 		arr[Mesh.ARRAY_VERTEX] = acc[0]
 		arr[Mesh.ARRAY_NORMAL] = acc[1]
 		arr[Mesh.ARRAY_INDEX] = acc[2]
+		if not (acc[3] as PackedVector2Array).is_empty():
+			arr[Mesh.ARRAY_TEX_UV] = acc[3]
 		im.add_surface(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, _material(key.get_slice("|", 0), k, key.get_slice("|", 1)), key)
 	im.generate_lods(25.0, 60.0, [])
 	var out := ArrayMesh.new()
@@ -1150,7 +1436,7 @@ func _merge(k: int) -> ArrayMesh:
 		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 		out.surface_set_material(out.get_surface_count() - 1, im.get_surface_material(i))
 	if spokes.has(k):
-		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _spoke_arrays(spokes[k], Transform3D(Basis(), -off)))
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _spoke_arrays(spokes[k], Transform3D(Basis(), -off), float(cfg.get("spoke_r", 0.0011))))
 		var sm := StandardMaterial3D.new()
 		sm.resource_name = str(cfg["prefix"]) + "_spokes"
 		sm.albedo_color = Color(0.2, 0.2, 0.21)
@@ -1158,6 +1444,25 @@ func _merge(k: int) -> ArrayMesh:
 		sm.roughness = 0.35
 		out.surface_set_material(out.get_surface_count() - 1, sm)
 	return out
+
+
+## A piece's colour as you see it: its material's, or the middle of its texture's.
+func _seen(pc: Dictionary, m: StandardMaterial3D) -> Color:
+	if m.albedo_texture == null:
+		return m.albedo_color
+	if not _images.has(m.albedo_texture):
+		var im := m.albedo_texture.get_image()
+		if im.is_compressed():
+			im.decompress()
+		_images[m.albedo_texture] = im
+	var img: Image = _images[m.albedo_texture]
+	var uv: PackedFloat32Array = pc["uv"]
+	var sum := Color(0, 0, 0)
+	var n := 0
+	for i in range(0, uv.size(), 2 * maxi(1, uv.size() / 1000)):
+		sum += img.get_pixel(int(fposmod(uv[i], 1.0) * (img.get_width() - 1)), int(fposmod(uv[i + 1], 1.0) * (img.get_height() - 1)))
+		n += 1
+	return Color(sum.r / n, sum.g / n, sum.b / n)
 
 
 ## Largest distance from the node's origin (a wheel's hub) in the wheel plane.
@@ -1190,6 +1495,8 @@ static func _compact(arr: Array) -> Array:
 	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
 	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+	var uvs: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV] if arr[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
+	var nu := PackedVector2Array()
 	var remap := PackedInt32Array()
 	remap.resize(vs.size())
 	remap.fill(-1)
@@ -1203,19 +1510,22 @@ static func _compact(arr: Array) -> Array:
 			remap[o] = nv.size()
 			nv.append(vs[o])
 			nn.append(ns[o])
+			if not uvs.is_empty():
+				nu.append(uvs[o])
 		ni[j] = remap[o]
 	var out := []
 	out.resize(Mesh.ARRAY_MAX)
 	out[Mesh.ARRAY_VERTEX] = nv
 	out[Mesh.ARRAY_NORMAL] = nn
 	out[Mesh.ARRAY_INDEX] = ni
+	if not nu.is_empty():
+		out[Mesh.ARRAY_TEX_UV] = nu
 	return out
 
 
-static func _spoke_arrays(list: Array, to_local: Transform3D) -> Array:
+static func _spoke_arrays(list: Array, to_local: Transform3D, r := 0.0011) -> Array:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var r := 0.0011
 	for e: Array in list:
 		var a: Vector3 = to_local * (e[0] as Vector3)
 		var b: Vector3 = to_local * (e[1] as Vector3)

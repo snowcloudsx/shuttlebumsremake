@@ -8,6 +8,7 @@ const LAWN := -0.30                        # the yard, under the floor's 0
 const CEIL := 2.7
 const F := 2.95                            # the upstairs floor
 const TOP := 5.45                          # the upstairs ceiling
+const SHOP := 1 << 11                       # and the workshop's: the living room's lamps and fire don't shine through the wall into it
 const UP := 1 << 10                        # visual layer upstairs: its lamps light only that (and the downstairs ones don't)
 # the stairs, along the workshop wall from the kitchen end up toward the front
 const ST_X0 := 0.55
@@ -17,19 +18,18 @@ const ST_Z1 := -0.74                       # the top: the upstairs floor's edge
 const ST_N := 15                           # risers
 const WELL_Z := -3.40                      # the stairwell opens from here to ST_Z1
 
-const WALL := Color("#d9cdb8")
-const ACCENT := Color("#5f6f5c")
-const BOARDS := Color("#6b4a33")
+const WALL := Color("#e2dacb")
+const ACCENT := Color("#56665a")
 const TRIM := Color("#efe7d8")
-const FLOOR := Color("#a9794c")
+const FLOOR := Color("#ffffff")                 # (times the photo of the boards)
 const DARK := Color("#2b2522")
-const OAK := Color("#b98a57")
-const WALNUT := Color("#6d4a31")
+const OAK := Color("#c79c6a")
+const WALNUT := Color("#7a5236")
 const STEEL := Color("#8d9094")
 const BRASS := Color("#c9a35a")
 const CLAY := Color("#c4673a")
 const CREAM := Color("#e6dac2")
-const CONCRETE := Color("#8f8d88")
+const CONCRETE := Color("#a8a6a1")
 
 var house: House
 var _mats := {}
@@ -45,15 +45,18 @@ func run() -> void:
 	var s := HouseKit.new()             # thin things: you bump into them, the camera doesn't
 	var u := HouseKit.new()             # upstairs (its own light layer)
 	var us := HouseKit.new()
-	_shell(k, u)
+	var w := HouseKit.new()             # the workshop (its own light layer too)
+	_shell(k, u, w)
 	_living(k)
 	_fireplace(k)
 	_kitchen(k)
-	_workshop(k)
+	_workshop(w)
 	_porch(k)
 	_stairs(k, s, u, us)
 	_upstairs(u, us)
+	_creases(k, u, w)
 	_add(k, "Inside", 1)
+	_add(w, "Workshop", 1, SHOP)
 	_thin(s)
 	_add(s, "Small", House.SMALL)
 	_add(u, "Upstairs", 1, UP)
@@ -75,6 +78,7 @@ func _add(k: HouseKit, title: String, layer: int, vis := 1) -> void:
 		return
 	var body := StaticBody3D.new()
 	body.name = title + "Solid"
+	body.set_meta("audio_surface", "concrete" if title == "Yard" else "wood")
 	body.collision_layer = layer
 	body.collision_mask = 0
 	body.set_meta("surface", "rock")           # (no dust off floors and boards)
@@ -183,12 +187,27 @@ func _make_materials() -> void:
 	glass.albedo_color = Color(0.75, 0.85, 0.9, 0.10)
 	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	glass.roughness = 0.05
+	var boards := _laid("floor", 1.9, 0.5, "grain", 0.3)
+	boards.albedo_color = Color(1.36, 1.45, 1.5)                          # (the photo is darker and redder than the room wants)
+	var siding := _laid("siding", 1.7, 0.8, "flat", 0.2)
+	siding.albedo_color = Color(1.45, 1.42, 1.4)
+	var shade := StandardMaterial3D.new()                                 # (HouseKit.shade, crease)
+	shade.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	shade.vertex_color_use_as_albedo = true
+	shade.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	shade.cull_mode = BaseMaterial3D.CULL_DISABLED
+	shade.disable_receive_shadows = true
 	_mats = {
 		"paint": _material(null, 1.0, 0.95),
 		"stone": _material(speck, 0.35, 0.95),
-		"wood": _material(speck, 1.6, 0.6),
+		"wood": _laid("wood", 1.4, 0.55, "grain"),
+		"floor": boards,
+		"concrete": _laid("concrete", 3.0, 0.6, "flat"),
+		"stack": _laid("stack", 1.9, 0.9, "flat"),
+		"siding": siding,
+		"shade": shade,
 		"planks": _material(UrbanSpot._plank_texture(), 0.5, 0.55),
-		"fabric": _material(weave, 5.0, 1.0),
+		"fabric": _laid("linen", 0.42, 1.0, "flat", 0.12),
 		"plain": _material(null, 1.0, 0.75),
 		"metal": _material(null, 1.0, 0.4, 0.7),
 		"grass": _material(weave, 0.35, 1.0),
@@ -198,7 +217,6 @@ func _make_materials() -> void:
 		"glow": glow,
 		"glass": glass,
 	}
-	(_mats["fabric"] as StandardMaterial3D).metallic_specular = 0.12      # (cloth: matte)
 	_mats["meadow"] = _meadow_material()
 	house.mats = _mats
 
@@ -274,12 +292,12 @@ func _wall(k: HouseKit, xf: Transform3D, length: float, openings: Array, a: Arra
 	k.xf = Transform3D()
 
 
-func _shell(k: HouseKit, u: HouseKit) -> void:
+func _shell(k: HouseKit, u: HouseKit, w: HouseKit) -> void:
 	var inn := ["paint", WALL]
-	var out := ["planks", BOARDS]
+	var out := ["siding", Color("#fff4e8")]
 	var shop := ["paint", Color("#d2cec4")]
-	k.box("planks", Vector3(-2.75, -0.15, 0), Vector3(8.5, 0.3, 10), FLOOR)
-	k.box("stone", Vector3(4.25, -0.15, 0), Vector3(5.5, 0.3, 10), CONCRETE.lightened(0.22))
+	k.box("floor", Vector3(-2.75, -0.15, 0), Vector3(8.5, 0.3, 10), FLOOR)
+	w.box("concrete", Vector3(4.25, -0.15, 0), Vector3(5.5, 0.3, 10), CONCRETE)
 	k.solid(Vector3(0, -0.5, 0), Vector3(14.16, 1.0, 10.16))
 	k.solid(Vector3(-2.75, -0.5, 5.8), Vector3(8.66, 1.0, 3.72))         # (the porch, running on from it)
 	# front: living room window, front door, the workshop's big door
@@ -287,23 +305,25 @@ func _shell(k: HouseKit, u: HouseKit) -> void:
 		[9.9, 12.9, 0.0, 2.35, "door"]], inn, out)
 	# (the workshop's side of the long walls has its own grey)
 	for e: Array in [[8.58, 9.83, 0.1, CEIL], [12.97, 13.92, 0.1, CEIL], [9.83, 12.97, 2.45, CEIL]]:
-		k.box("paint", Vector3(-7 + (e[0] + e[1]) * 0.5, (e[2] + e[3]) * 0.5, 4.915), Vector3(e[1] - e[0], e[3] - e[2], 0.012), shop[1])
+		w.box("paint", Vector3(-7 + (e[0] + e[1]) * 0.5, (e[2] + e[3]) * 0.5, 4.915), Vector3(e[1] - e[0], e[3] - e[2], 0.012), shop[1])
 	# back: workshop window, kitchen window
 	_wall(k, at(7, -5, 180), 14, [[1.6, 3.4, 1.35, 2.15, "window"], [9.0, 11.2, 1.15, 2.1, "window"]], inn, out)
 	for e: Array in [[0.08, 1.53, 0.1, CEIL], [3.47, 5.42, 0.1, CEIL], [1.53, 3.47, 0.1, 1.30], [1.53, 3.47, 2.24, CEIL]]:
-		k.box("paint", Vector3(7 - (e[0] + e[1]) * 0.5, (e[2] + e[3]) * 0.5, -4.915), Vector3(e[1] - e[0], e[3] - e[2], 0.012), shop[1])
+		w.box("paint", Vector3(7 - (e[0] + e[1]) * 0.5, (e[2] + e[3]) * 0.5, -4.915), Vector3(e[1] - e[0], e[3] - e[2], 0.012), ACCENT)
 	# west (the TV wall, green), east, and between the living room and the workshop
 	_wall(k, at(-7, -5, -90), 10, [[1.2, 2.8, 1.15, 2.1, "window"]], ["paint", ACCENT], out)
-	_wall(k, at(7, 5, 90), 10, [[3.4, 5.4, 1.1, 2.1, "window"]], shop, out)
+	_wall(w, at(7, 5, 90), 10, [[3.4, 5.4, 1.1, 2.1, "window"]], shop, out)
 	_wall(k, at(1.5, 5, 90), 10, [[2.65, 3.7, 0.0, 2.1, "door"]], inn, shop)
 	# ceilings: the workshop's, and the living room's round the stairwell with the upstairs floor on it
-	k.box("paint", Vector3(4.29, CEIL + 0.05, 0), Vector3(5.58, 0.1, 10.16), CREAM)
+	w.box("paint", Vector3(4.29, CEIL + 0.05, 0), Vector3(5.58, 0.1, 10.16), CREAM)
 	k.solid(Vector3(4.29, CEIL + 0.25, 0), Vector3(5.58, 0.5, 10.16))
 	for r: Rect2 in [Rect2(-7.08, -5.08, 7.63, 10.16), Rect2(ST_X0, -5.08, 1.5 - ST_X0, WELL_Z + 5.08),
 			Rect2(ST_X0, ST_Z1, 1.5 - ST_X0, 5.08 - ST_Z1)]:
 		var c := Vector3(r.get_center().x, 0, r.get_center().y)
 		k.box("paint", c + Vector3(0, CEIL + 0.05, 0), Vector3(r.size.x, 0.1, r.size.y), CREAM)
-		u.box("planks", c + Vector3(0, F - 0.075, 0), Vector3(r.size.x, 0.15, r.size.y), FLOOR)
+		u.grain = Vector3.BACK
+		u.box("floor", c + Vector3(0, F - 0.075, 0), Vector3(r.size.x, 0.15, r.size.y), FLOOR)
+		u.grain = Vector3.ZERO
 		k.solid(c + Vector3(0, (CEIL + F) * 0.5, 0), Vector3(r.size.x, F - CEIL, r.size.y))
 	for x: float in [-5.3, -3.2, -1.1]:
 		k.box("wood", Vector3(x, CEIL - 0.08, 0), Vector3(0.16, 0.16, 9.8), WALNUT)
@@ -320,283 +340,160 @@ func _shell(k: HouseKit, u: HouseKit) -> void:
 	for s: float in [-1.0, 1.0]:
 		u.box("planks", Vector3(-2.75, TOP + 1.28, s * 2.72), Vector3(9.4, 0.14, 6.4), tiles, Basis(Vector3.RIGHT, s * deg_to_rad(24.0)))
 		k.box("planks", Vector3(4.48, CEIL + 0.86, s * 2.62), Vector3(5.8, 0.12, 5.75), tiles, Basis(Vector3.RIGHT, s * deg_to_rad(18.0)))
-	u.tri("planks", Vector3(-7.08, TOP, -5.08), Vector3(-7.08, TOP, 5.08), Vector3(-7.08, TOP + 2.3, 0), n, n, n, BOARDS)
+	u.tri("siding", Vector3(-7.08, TOP, -5.08), Vector3(-7.08, TOP, 5.08), Vector3(-7.08, TOP + 2.3, 0), n, n, n, Color("#fff4e8"))
 	n = Vector3.RIGHT
-	u.tri("planks", Vector3(1.58, TOP, -5.08), Vector3(1.58, TOP, 5.08), Vector3(1.58, TOP + 2.3, 0), n, n, n, BOARDS)
-	k.tri("planks", Vector3(7.08, CEIL, -5.08), Vector3(7.08, CEIL, 5.08), Vector3(7.08, CEIL + 1.66, 0), n, n, n, BOARDS)
+	u.tri("siding", Vector3(1.58, TOP, -5.08), Vector3(1.58, TOP, 5.08), Vector3(1.58, TOP + 2.3, 0), n, n, n, Color("#fff4e8"))
+	k.tri("siding", Vector3(7.08, CEIL, -5.08), Vector3(7.08, CEIL, 5.08), Vector3(7.08, CEIL + 1.66, 0), n, n, n, Color("#fff4e8"))
 	u.box("paint", Vector3(1.05, TOP + 1.9, 0.2), Vector3(0.62, 3.6, 0.8), Color("#7d756b"))
 	u.box("paint", Vector3(1.05, TOP + 3.72, 0.2), Vector3(0.72, 0.08, 0.9), Color("#5d574f"))
 	# the front door stands open against the outside wall; the workshop's is rolled up
 	k.box("wood", Vector3(-1.30, 1.04, 5.16), Vector3(1.05, 2.04, 0.05), Color("#7a3524"))
 	k.ball("metal", Vector3(-1.72, 1.0, 5.22), Vector3.ONE * 0.035, BRASS)
-	k.box("metal", Vector3(4.4, 2.52, 4.45), Vector3(3.1, 0.04, 0.8), Color("#a7a9aa"))
+	w.box("metal", Vector3(4.4, 2.52, 4.45), Vector3(3.1, 0.04, 0.8), Color("#3a3c40"))
 	for x: float in [2.86, 5.94]:
-		k.box("metal", Vector3(x, 2.5, 3.6), Vector3(0.05, 0.05, 2.5), STEEL)
+		w.box("metal", Vector3(x, 2.5, 3.6), Vector3(0.05, 0.05, 2.5), Color("#3a3c40"))
 
 
 # ---------------------------------------------------------------- living room
 
+## The living room: a sofa and a leather chair round a low table, the TV over a long cabinet, a lamp, a plant
+## and the map board. Everything else is floor.
 func _living(k: HouseKit) -> void:
-	# rug
-	for e: Array in [[3.4, 3.2, 0.006, "#8c4a35"], [3.1, 2.9, 0.009, "#d8c6a4"], [2.8, 2.6, 0.012, "#8c4a35"]]:
-		k.box("fabric", Vector3(-4.3, e[2], 1.8), Vector3(e[0], 0.012, e[1]), Color(String(e[3])))
-	# sofa, facing the TV
+	k.xf = Transform3D()
+	for e: Array in [[3.3, 2.9, 0.006, "#6f6a5e"], [3.18, 2.78, 0.010, "#cdc3b0"]]:
+		k.box("fabric", Vector3(-4.35, e[2], 1.8), Vector3(e[0], 0.012, e[1]), Color(String(e[3])))
+	# the sofa, facing the TV
 	k.xf = at(-2.65, 1.8, 90)
-	var sofa := Color("#4f6472")
-	k.rbox("fabric", Vector3(0, 0.22, 0.02), Vector3(2.5, 0.26, 0.92), 0.05, sofa.darkened(0.15))
-	for x: float in [-0.71, 0.0, 0.71]:
-		k.rbox("fabric", Vector3(x, 0.385, -0.08), Vector3(0.70, 0.17, 0.74), 0.06, sofa)
-		k.rbox("fabric", Vector3(x, 0.66, 0.29), Vector3(0.70, 0.48, 0.20), 0.08, sofa.lightened(0.04), Basis(Vector3.RIGHT, 0.20))
-	k.rbox("fabric", Vector3(0, 0.50, 0.42), Vector3(2.5, 0.62, 0.16), 0.06, sofa.darkened(0.1))
+	k.shade(Vector3(0, 0.018, 0), Vector2(2.5, 1.0), 0.28, 0.5)
+	var sofa := Color("#d3c9b8")
+	k.rbox("fabric", Vector3(0, 0.21, 0.02), Vector3(2.46, 0.22, 0.94), 0.05, sofa.darkened(0.12), Basis(), 3)
+	for x: float in [-0.56, 0.56]:
+		k.rbox("fabric", Vector3(x, 0.385, -0.07), Vector3(1.105, 0.18, 0.78), 0.07, sofa, Basis(), 4)
+		k.rbox("fabric", Vector3(x, 0.66, 0.29), Vector3(1.09, 0.46, 0.21), 0.09, sofa.lightened(0.04), Basis(Vector3.RIGHT, 0.20), 4)
+	k.rbox("fabric", Vector3(0, 0.48, 0.44), Vector3(2.46, 0.58, 0.14), 0.06, sofa.darkened(0.06), Basis(), 3)
 	for s: float in [-1.0, 1.0]:
-		k.rbox("fabric", Vector3(s * 1.17, 0.36, 0.0), Vector3(0.18, 0.54, 0.96), 0.07, sofa.darkened(0.06))
-		for z: float in [-0.36, 0.40]:
-			k.cyl("wood", Vector3(s * 1.1, 0, z), Vector3(s * 1.1, 0.1, z), 0.02, 0.03, WALNUT, 8)
-		k.rbox("fabric", Vector3(s * 0.93, 0.60, 0.12), Vector3(0.40, 0.38, 0.13), 0.06,
-			CLAY if s < 0.0 else Color("#d9b36a"), Basis(Vector3.UP, -0.25 * s) * Basis(Vector3.RIGHT, 0.4))
+		k.rbox("fabric", Vector3(s * 1.19, 0.36, 0.0), Vector3(0.17, 0.50, 0.98), 0.07, sofa.darkened(0.05), Basis(), 4)
+		for z: float in [-0.38, 0.42]:
+			k.cyl("wood", Vector3(s * 1.12, 0, z), Vector3(s * 1.09, 0.11, z), 0.014, 0.024, WALNUT, 12)
+		k.rbox("fabric", Vector3(s * 0.88, 0.63, 0.10), Vector3(0.44, 0.42, 0.15), 0.07,
+			Color("#5f7059") if s < 0.0 else Color("#a9673f"), Basis(Vector3.UP, -0.22 * s) * Basis(Vector3.RIGHT, 0.38), 4)
 	k.solid(Vector3(0, 0.23, 0), Vector3(2.52, 0.46, 0.98))
 	k.solid(Vector3(0, 0.42, 0.40), Vector3(2.52, 0.84, 0.20))
 	for z: float in [1.09, 1.8, 2.51]:
 		_seat(-2.62, z, 90, 0.46, "Sit down", {"recline": 17.0})
-	# coffee table: two mugs, a magazine, the remote
-	k.xf = at(-4.55, 1.8, 90)
-	k.rbox("wood", Vector3(0, 0.40, 0), Vector3(1.25, 0.05, 0.62), 0.02, OAK)
-	k.box("wood", Vector3(0, 0.16, 0), Vector3(1.05, 0.025, 0.46), OAK.darkened(0.1))
-	for x: float in [-0.55, 0.55]:
-		for z: float in [-0.25, 0.25]:
-			k.cyl("wood", Vector3(x * 1.02, 0, z * 1.05), Vector3(x, 0.38, z), 0.018, 0.028, WALNUT, 8)
-	_mug(k, Vector3(-0.35, 0.425, 0.12), CREAM)
-	_mug(k, Vector3(0.30, 0.425, -0.14), CLAY)
-	k.box("plain", Vector3(0.02, 0.43, 0.06), Vector3(0.21, 0.008, 0.28), Color("#3c6e71"), Basis(Vector3.UP, 0.3))
-	k.box("plain", Vector3(0.48, 0.433, 0.12), Vector3(0.045, 0.018, 0.17), DARK, Basis(Vector3.UP, -0.4))
-	k.solid(Vector3(0, 0.21, 0), Vector3(1.25, 0.43, 0.62))
-	# TV on its stand
-	k.xf = at(-6.68, 1.8, -90)
-	k.rbox("wood", Vector3(0, 0.30, 0), Vector3(2.0, 0.36, 0.42), 0.015, WALNUT)
-	for x: float in [-0.66, 0.0, 0.66]:
-		k.box("wood", Vector3(x, 0.30, -0.212), Vector3(0.63, 0.30, 0.012), WALNUT.lightened(0.08))
-		k.cyl("metal", Vector3(x - 0.05, 0.36, -0.228), Vector3(x + 0.05, 0.36, -0.228), 0.006, 0.006, BRASS, 6)
-	for x: float in [-0.9, 0.9]:
-		for z: float in [-0.15, 0.15]:
-			k.cyl("wood", Vector3(x, 0, z), Vector3(x, 0.13, z), 0.016, 0.022, DARK, 8)
-	var black := Color("#0d0d0f")
-	k.box("plain", Vector3(0, 1.10, 0.14), Vector3(1.62, 0.93, 0.05), black)
-	k.box("plain", Vector3(0, 0.56, 0.10), Vector3(0.10, 0.18, 0.04), black)
-	k.box("plain", Vector3(0, 0.487, 0.06), Vector3(0.5, 0.012, 0.22), black)
-	k.box("plain", Vector3(0.72, 0.52, 0.0), Vector3(0.26, 0.07, 0.24), Color("#1b1b1f"))
-	k.solid(Vector3(0, 0.24, 0), Vector3(2.0, 0.48, 0.44))
-	k.solid(Vector3(0, 1.1, 0.14), Vector3(1.62, 0.93, 0.07))
-	_thing(Vector3(-6.45, 0.95, 1.8), "TV", house.toggle_tv, 0.7)
-	# armchair by the window
-	k.xf = at(-5.35, 4.28, 0)
-	var chair := Color("#b5763c")
-	k.rbox("fabric", Vector3(0, 0.22, 0), Vector3(0.86, 0.24, 0.84), 0.06, chair.darkened(0.12))
-	k.rbox("fabric", Vector3(0, 0.39, -0.05), Vector3(0.58, 0.16, 0.66), 0.06, chair)
-	k.rbox("fabric", Vector3(0, 0.66, 0.33), Vector3(0.80, 0.66, 0.20), 0.09, chair, Basis(Vector3.RIGHT, 0.14))
-	for s: float in [-1.0, 1.0]:
-		k.rbox("fabric", Vector3(s * 0.38, 0.40, -0.02), Vector3(0.16, 0.44, 0.80), 0.07, chair.darkened(0.05))
-		for z: float in [-0.34, 0.34]:
-			k.cyl("wood", Vector3(s * 0.34, 0, z), Vector3(s * 0.34, 0.11, z), 0.018, 0.028, WALNUT, 8)
-	k.solid(Vector3(0, 0.23, 0), Vector3(0.94, 0.46, 0.88))
-	k.solid(Vector3(0, 0.5, 0.36), Vector3(0.94, 1.0, 0.18))
-	_seat(-5.35, 4.22, 0, 0.46, "Sit down", {"recline": 17.0})
-	# bean bag
-	k.xf = at(-5.1, -0.35, 180)
-	k.ball("fabric", Vector3(0, 0.22, 0), Vector3(0.50, 0.24, 0.50), Color("#7b4b6b"), 9, 18)
-	k.ball("fabric", Vector3(0, 0.44, 0.24), Vector3(0.40, 0.32, 0.25), Color("#84527a"), 9, 18)
-	k.solid_cyl(Vector3(0, 0.25, 0.04), 0.46, 0.5)
-	_seat(-5.1, -0.33, 180, 0.34, "Flop down", {"recline": 32.0, "reach": 0.52})
-	# sideboard with the record player, a speaker either side
-	k.xf = at(-2.4, 4.70, 0)
-	k.rbox("wood", Vector3(0, 0.40, 0), Vector3(1.5, 0.56, 0.42), 0.015, OAK)
-	for s: float in [-1.0, 1.0]:
-		k.box("wood", Vector3(s * 0.37, 0.40, -0.213), Vector3(0.70, 0.48, 0.012), OAK.lightened(0.08))
-		k.ball("metal", Vector3(s * 0.09, 0.42, -0.23), Vector3.ONE * 0.013, DARK, 5, 8)
-		for z: float in [-0.14, 0.14]:
-			k.cyl("wood", Vector3(s * 0.66, 0, z), Vector3(s * 0.66, 0.13, z), 0.015, 0.022, DARK, 8)
-		k.box("wood", Vector3(s * 0.61, 0.86, 0.03), Vector3(0.21, 0.36, 0.24), WALNUT)
-		for e: Array in [[0.79, 0.075], [0.96, 0.035]]:
-			k.cyl("plain", Vector3(s * 0.61, e[0], -0.085), Vector3(s * 0.61, e[0], -0.094), e[1], e[1], Color("#17171a"), 18)
-	k.rbox("wood", Vector3(0, 0.725, 0), Vector3(0.46, 0.09, 0.36), 0.012, WALNUT.darkened(0.1))
-	k.cyl("metal", Vector3(0.18, 0.77, 0.12), Vector3(0.18, 0.80, 0.12), 0.022, 0.022, STEEL, 10)
-	k.cyl("metal", Vector3(0.18, 0.80, 0.12), Vector3(0.10, 0.79, -0.09), 0.005, 0.005, STEEL, 6)
-	k.solid(Vector3(0, 0.53, 0), Vector3(1.5, 1.06, 0.44))
-	_thing(Vector3(-2.4, 0.9, 4.55), "Record player", house.toggle_radio, 0.8)
-	# bookshelf, and the map board next to the workshop door
-	k.xf = at(1.22, 4.35, 90)
-	_shelf(k, 1.1, 2.0, 0.30, OAK, 11)
-	k.solid(Vector3(0, 1.0, 0), Vector3(1.1, 2.0, 0.34))
+	# the low table
+	k.xf = at(-4.45, 1.8, 90)
+	k.shade(Vector3(0, 0.018, 0), Vector2(1.2, 0.6), 0.22, 0.35)
+	k.solid(Vector3(0, 0.20, 0), Vector3(1.22, 0.40, 0.62))
+	_model("modern_coffee_table_01", k.xf)
+	# the TV on the wall over a long cabinet
+	k.xf = at(-6.66, 1.8, -90)
+	k.shade(Vector3(0, 0.004, 0), Vector2(2.44, 0.52), 0.22, 0.5)
+	k.solid(Vector3(0, 0.35, 0), Vector3(2.46, 0.70, 0.54))
+	_model("modern_wooden_cabinet", k.xf)
+	k.rbox("plain", Vector3(0, 1.46, 0.225), Vector3(1.92, 1.10, 0.05), 0.012, Color("#0d0d0f"), Basis(), 1)
+	k.solid(Vector3(0, 1.46, 0.22), Vector3(1.92, 1.10, 0.06))
+	_thing(Vector3(-6.45, 1.1, 1.8), "TV", house.toggle_tv, 0.7)
+	# the leather chair by the window
+	k.xf = at(-5.35, 4.0, -28)
+	k.shade(Vector3(0, 0.004, 0), Vector2(0.7, 0.7), 0.3, 0.42)
+	k.solid_cyl(Vector3(0, 0.22, 0), 0.44, 0.44)
+	k.solid(Vector3(0, 0.55, 0.36), Vector3(0.7, 1.1, 0.22))
+	_model("mid_century_lounge_chair", k.xf)
+	_seat(-5.35, 4.0, -28, 0.42, "Sit down", {"recline": 20.0})
+	# a plant in the corner
+	k.xf = at(-6.5, -0.55)
+	k.shade(Vector3(0, 0.004, 0), Vector2(0.42, 0.42), 0.22, 0.5)
+	k.solid_cyl(Vector3(0, 0.5, 0), 0.27, 1.0)
+	_model("potted_plant_02", k.xf, 1, false, 1.15)
+	# the map board next to the workshop door
 	k.xf = at(1.40, 3.15, 90)
 	k.box("wood", Vector3(0, 1.50, 0), Vector3(1.24, 0.94, 0.03), WALNUT)
-	k.box("paint", Vector3(0, 1.50, -0.012), Vector3(1.14, 0.84, 0.02), Color("#c9a877"))
+	k.box("paint", Vector3(0, 1.50, -0.012), Vector3(1.16, 0.86, 0.02), Color("#26221e"))
 	_thing(Vector3(1.25, 1.45, 3.15), "Pick a map", "maps")
 	k.xf = Transform3D()
 
 
-## Stacked stone with a raised hearth, against the workshop wall.
+## Stacked stone from floor to ceiling against the workshop wall, a thick walnut mantel, a raised hearth.
 func _fireplace(k: HouseKit) -> void:
 	k.xf = at(1.18, 0.2, 90)
-	var stone := Color("#8d857a")
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 4
-	for row in 11:
-		var x := -0.85 if row % 2 == 0 else -0.98
-		var cy := row * 0.245 + 0.122
-		while x < 0.85:
-			var w := rng.randf_range(0.26, 0.42)
-			var x0 := maxf(x, -0.85)
-			var x1 := minf(x + w, 0.85)
-			x += w
-			if cy < 0.85 and x1 > -0.46 and x0 < 0.46:        # the firebox stays open
-				if x0 < -0.46:
-					x1 = -0.46
-				elif x1 > 0.46:
-					x0 = 0.46
-				else:
-					continue
-			if x1 - x0 < 0.04:
-				continue
-			var tone := stone.darkened(rng.randf_range(0.0, 0.25)).lerp(Color("#9a7f66"), rng.randf() * 0.35)
-			k.rbox("paint", Vector3((x0 + x1) * 0.5, cy, rng.randf_range(-0.012, 0.0)), Vector3(x1 - x0 - 0.012, 0.234, 0.46), 0.02, tone, Basis(), 1)
-	k.box("paint", Vector3(0, 1.35, 0.03), Vector3(1.68, 2.68, 0.40), Color("#5d574f"))
-	k.box("plain", Vector3(0, 0.43, -0.172), Vector3(0.92, 0.86, 0.006), Color("#14100e"))
-	k.box("wood", Vector3(0, 1.22, -0.10), Vector3(1.9, 0.10, 0.50), WALNUT)
-	k.rbox("paint", Vector3(0, 0.04, -0.45), Vector3(1.8, 0.08, 0.46), 0.02, stone.darkened(0.2))
-	_logs(k, Vector3(0, 0.08, -0.36), 0.62)
-	for x: float in [-0.46, 0.46]:
-		k.cyl("metal", Vector3(x, 0.08, -0.62), Vector3(x, 0.62, -0.62), 0.008, 0.008, DARK, 6)
-	for i in 4:
-		k.cyl("metal", Vector3(-0.46, 0.14 + i * 0.15, -0.62), Vector3(0.46, 0.14 + i * 0.15, -0.62), 0.005, 0.005, DARK, 5)
-	for e: Array in [[-0.72, -0.2, 0.16], [-0.60, -0.14, 0.10]]:
-		var p := Vector3(e[0], 1.27, e[1])
-		k.cyl("plain", p, p + Vector3(0, e[2], 0), 0.03, 0.03, CREAM, 10)
-		k.ball("glow", p + Vector3(0, e[2] + 0.02, 0), Vector3(0.007, 0.018, 0.007), Color(1.0, 0.75, 0.35), 5, 6)
-	k.ball("plain", Vector3(0.66, 1.36, -0.16), Vector3(0.08, 0.10, 0.08), Color("#3c6e71"), 7, 12)
-	k.solid(Vector3(0, 1.35, 0), Vector3(1.72, 2.7, 0.5))
+	var tone := Color("#e9e4dc")
+	k.shade(Vector3(0, 0.004, -0.30), Vector2(1.9, 0.75), 0.25, 0.45)
+	for s: float in [-1.0, 1.0]:
+		k.box("stack", Vector3(s * 0.66, 0.44, 0), Vector3(0.40, 0.88, 0.48), tone)
+	k.box("stack", Vector3(0, (0.88 + CEIL) * 0.5, 0), Vector3(1.72, CEIL - 0.88, 0.48), tone)
+	var soot := Color("#171311")
+	k.box("plain", Vector3(0, 0.44, 0.21), Vector3(0.94, 0.88, 0.02), soot)
+	for s: float in [-1.0, 1.0]:
+		k.box("plain", Vector3(s * 0.462, 0.44, 0.0), Vector3(0.006, 0.88, 0.42), soot.lightened(0.05))
+	k.box("plain", Vector3(0, 0.872, 0.0), Vector3(0.92, 0.012, 0.42), soot)
+	k.rbox("wood", Vector3(0, 1.22, -0.13), Vector3(1.9, 0.13, 0.50), 0.012, WALNUT, Basis(), 1)
+	k.rbox("concrete", Vector3(0, 0.05, -0.32), Vector3(1.86, 0.10, 0.62), 0.012, Color("#8b8781"), Basis(), 1)
+	_logs(k, Vector3(0, 0.09, -0.04), 0.62)
+	k.solid(Vector3(0, 1.35, 0), Vector3(1.74, 2.7, 0.5))
 	k.solid(Vector3(0, 0.36, -0.42), Vector3(1.8, 0.72, 0.5))
 	k.xf = Transform3D()
-
-
-func _mug(k: HouseKit, p: Vector3, c: Color) -> void:
-	k.cyl("plain", p, p + Vector3(0, 0.09, 0), 0.036, 0.040, c, 14, false)
-	k.cyl("plain", p + Vector3(0, 0.075, 0), p + Vector3(0, 0.076, 0), 0.038, 0.038, Color("#3a2418"), 14)
-	for i in 5:
-		var a0 := -PI * 0.5 + PI * i / 5.0
-		var a1 := a0 + PI / 5.0
-		k.cyl("plain", p + Vector3(0.036 + cos(a0) * 0.026, 0.045 + sin(a0) * 0.026, 0),
-			p + Vector3(0.036 + cos(a1) * 0.026, 0.045 + sin(a1) * 0.026, 0), 0.006, 0.006, c, 6)
 
 
 func _logs(k: HouseKit, p: Vector3, l: float) -> void:
 	for e: Array in [[-0.09, 0.06, 0.1], [0.09, 0.06, -0.12], [0.0, 0.16, 0.3]]:
 		var d := Vector3(cos(e[2]), 0, sin(e[2])) * l * 0.5
 		var c := p + Vector3(0, e[1], e[0])
-		k.cyl("wood", c - d, c + d, 0.055, 0.05, Color("#4a3324"), 9)
-
-
-## Open shelves with books and a few odds and ends.
-func _shelf(k: HouseKit, w: float, h: float, d: float, c: Color, sd: int) -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = sd
-	for s: float in [-1.0, 1.0]:
-		k.box("wood", Vector3(s * (w * 0.5 - 0.015), h * 0.5, 0), Vector3(0.03, h, d), c)
-	k.box("wood", Vector3(0, h * 0.5, d * 0.5 - 0.008), Vector3(w, h, 0.016), c.darkened(0.2))
-	var rows := 5
-	for i in rows + 1:
-		k.box("wood", Vector3(0, 0.06 + (h - 0.075) * i / rows, 0), Vector3(w - 0.04, 0.026, d), c)
-	var covers: Array[Color] = [Color("#7d2f27"), Color("#2f4d5c"), BRASS, Color("#445a43"), Color("#d8cfbd"), Color("#34302e"), Color("#a05a34")]
-	for i in rows:
-		var y := 0.073 + (h - 0.075) * i / rows
-		var x := -w * 0.5 + 0.05
-		var stop := w * 0.5 - (0.06 if i % 2 == 0 else 0.34)
-		while x < stop:
-			var bw := rng.randf_range(0.022, 0.052)
-			var bh := rng.randf_range(0.20, 0.30)
-			var bd := rng.randf_range(0.15, 0.21)
-			k.box("plain", Vector3(x + bw * 0.5, y + bh * 0.5, d * 0.5 - 0.03 - bd * 0.5), Vector3(bw - 0.002, bh, bd),
-				covers[rng.randi() % covers.size()].darkened(rng.randf() * 0.2))
-			x += bw
-		var vx := w * 0.5 - 0.18
-		if i == 1:
-			_plant(k, Vector3(vx, y, 0), 0.07, 0.13, rng)
-		elif i == 3:                    # a trophy cup
-			var gold := Color("#d3a640")
-			k.cyl("metal", Vector3(vx, y, 0), Vector3(vx, y + 0.03, 0), 0.05, 0.04, DARK, 12)
-			k.cyl("metal", Vector3(vx, y + 0.03, 0), Vector3(vx, y + 0.10, 0), 0.012, 0.012, gold, 8)
-			k.cyl("metal", Vector3(vx, y + 0.10, 0), Vector3(vx, y + 0.21, 0), 0.025, 0.065, gold, 14)
-
-
-func _plant(k: HouseKit, p: Vector3, r: float, h: float, rng: RandomNumberGenerator) -> void:
-	k.cyl("paint", p, p + Vector3(0, r * 1.5, 0), r * 0.75, r, CLAY, 14)
-	for i in 16:
-		var a := TAU * i / 16.0 + rng.randf() * 0.4
-		var tall := h * rng.randf_range(0.55, 1.15)
-		var out := r * rng.randf_range(1.0, 2.3)
-		var d := Vector3(cos(a), 0, sin(a))
-		var p0 := p + Vector3(0, r * 1.4, 0)
-		var p1 := p0 + d * out * 0.45 + Vector3(0, tall * 0.75, 0)
-		var p2 := p0 + d * out + Vector3(0, tall * (0.6 if i % 2 == 0 else 0.95), 0)
-		var side := d.cross(Vector3.UP) * h * 0.075
-		var leaf := Color("#4e7443").lerp(Color("#7d9a58"), rng.randf())
-		for n: float in [-1.0, 1.0]:
-			var up := (d * -0.4 + Vector3.UP).normalized() * n
-			k.tri("plain", p0, p1 - side, p1 + side, up, up, up, leaf)
-			k.tri("plain", p1 - side, p2, p1 + side, up, up, up, leaf)
+		k.cyl("timber", c - d, c + d, 0.055, 0.05, Color("#8a7768"), 14)
 
 
 # ---------------------------------------------------------------- kitchen and desk
 
+## One clean run of cupboards under the window, a fridge, and an island to sit at under two lamps.
 func _kitchen(k: HouseKit) -> void:
-	var front := Color("#51685f")
-	# counters along the back wall: sink under the window, stove at the end
+	var front := Color("#46564d")
 	k.xf = at(-4.05, -4.60, 180)
-	k.box("wood", Vector3(0, 0.47, 0.02), Vector3(5.6, 0.78, 0.58), front)
+	k.shade(Vector3(0, 0.004, -0.02), Vector2(5.6, 0.62), 0.2, 0.5)
+	k.box("paint", Vector3(0, 0.47, 0.03), Vector3(5.6, 0.78, 0.56), front.darkened(0.45))
 	k.box("plain", Vector3(0, 0.04, 0.05), Vector3(5.6, 0.08, 0.5), DARK)
-	k.rbox("wood", Vector3(0, 0.885, 0), Vector3(5.64, 0.05, 0.66), 0.01, OAK)
+	k.rbox("wood", Vector3(0, 0.90, 0), Vector3(5.64, 0.045, 0.66), 0.006, OAK, Basis(), 1)
 	for i in 8:
 		var x := -2.45 + i * 0.7
 		if i == 6:
 			continue
-		k.box("wood", Vector3(x, 0.46, -0.275), Vector3(0.66, 0.70, 0.018), front.lightened(0.07))
-		k.cyl("metal", Vector3(x - 0.07, 0.74, -0.30), Vector3(x + 0.07, 0.74, -0.30), 0.006, 0.006, BRASS, 6)
-	k.box("metal", Vector3(1.75, 0.46, -0.28), Vector3(0.66, 0.72, 0.03), Color("#b9babb"))
-	k.box("plain", Vector3(1.75, 0.42, -0.297), Vector3(0.5, 0.36, 0.008), Color("#101012"))
-	k.cyl("metal", Vector3(1.48, 0.68, -0.33), Vector3(2.02, 0.68, -0.33), 0.011, 0.011, STEEL, 8)
-	k.box("plain", Vector3(1.75, 0.915, 0), Vector3(0.62, 0.014, 0.5), Color("#151517"))
-	for x: float in [1.6, 1.9]:
-		for z: float in [-0.12, 0.12]:
-			k.cyl("plain", Vector3(x, 0.922, z), Vector3(x, 0.926, z), 0.085, 0.085, Color("#2b2b2f"), 18)
-	k.cyl("metal", Vector3(1.9, 0.926, 0.12), Vector3(1.9, 1.06, 0.12), 0.09, 0.10, Color("#a33d2a"), 16)
-	k.ball("metal", Vector3(1.9, 1.07, 0.12), Vector3(0.10, 0.03, 0.10), Color("#a33d2a"), 6, 16)
-	k.box("metal", Vector3(1.75, 2.05, 0.08), Vector3(0.66, 0.10, 0.46), STEEL)
-	k.box("metal", Vector3(1.75, 2.4, 0.16), Vector3(0.28, 0.6, 0.28), STEEL)
-	k.box("metal", Vector3(-0.95, 0.905, -0.02), Vector3(0.60, 0.012, 0.42), STEEL)
-	k.box("plain", Vector3(-0.95, 0.912, -0.02), Vector3(0.52, 0.006, 0.34), Color("#4d5052"))
-	k.cyl("metal", Vector3(-0.95, 0.91, 0.22), Vector3(-0.95, 1.18, 0.22), 0.013, 0.013, STEEL, 8)
-	k.cyl("metal", Vector3(-0.95, 1.18, 0.22), Vector3(-0.95, 1.15, 0.03), 0.013, 0.011, STEEL, 8)
-	_mug(k, Vector3(0.1, 0.91, 0.05), Color("#3c6e71"))
-	k.rbox("plain", Vector3(0.75, 1.07, 0.1), Vector3(0.22, 0.32, 0.26), 0.02, Color("#1d1d20"))
-	k.box("wood", Vector3(-2.25, 1.06, 0.25), Vector3(0.28, 0.32, 0.02), OAK.darkened(0.1), Basis(Vector3.RIGHT, 0.15))
-	for e: Array in [[-2.35, 0.9], [0.75, 1.0]]:
-		k.box("wood", Vector3(e[0], 1.95, 0.14), Vector3(e[1], 0.66, 0.34), front)
-		for s: float in [-0.25, 0.25]:
-			k.box("wood", Vector3(e[0] + s * e[1], 1.95, -0.037), Vector3(e[1] * 0.48, 0.62, 0.016), front.lightened(0.07))
-		k.solid(Vector3(e[0], 1.95, 0.14), Vector3(e[1], 0.66, 0.36))
+		k.rbox("paint", Vector3(x, 0.475, -0.262), Vector3(0.69, 0.765, 0.022), 0.004, front, Basis(), 1)
+		k.box("metal", Vector3(x, 0.862, -0.276), Vector3(0.22, 0.008, 0.022), BRASS)
+	# the oven, its hob and the hood
+	k.rbox("metal", Vector3(1.75, 0.475, -0.262), Vector3(0.69, 0.765, 0.022), 0.004, Color("#1c1d20"), Basis(), 1)
+	k.box("plain", Vector3(1.75, 0.42, -0.275), Vector3(0.54, 0.38, 0.004), Color("#08080a"))
+	k.cyl("metal", Vector3(1.49, 0.69, -0.305), Vector3(2.01, 0.69, -0.305), 0.009, 0.009, STEEL, 10)
+	k.box("plain", Vector3(1.75, 0.926, 0), Vector3(0.60, 0.008, 0.50), Color("#0e0e10"))
+	k.box("metal", Vector3(1.75, 1.88, 0.10), Vector3(0.68, 0.06, 0.44), Color("#1f2023"))
+	k.box("metal", Vector3(1.75, 2.31, 0.18), Vector3(0.26, 0.80, 0.26), Color("#1f2023"))
+	# the sink under the window
+	k.box("metal", Vector3(-0.95, 0.924, -0.02), Vector3(0.62, 0.006, 0.42), STEEL)
+	k.box("plain", Vector3(-0.95, 0.928, -0.02), Vector3(0.55, 0.003, 0.35), Color("#3c3f41"))
+	k.cyl("metal", Vector3(-0.95, 0.92, 0.22), Vector3(-0.95, 1.20, 0.22), 0.012, 0.012, BRASS, 10)
+	k.cyl("metal", Vector3(-0.95, 1.20, 0.226), Vector3(-0.95, 1.20, 0.04), 0.012, 0.012, BRASS, 10)
+	k.cyl("metal", Vector3(-0.95, 1.206, 0.045), Vector3(-0.95, 1.15, 0.045), 0.012, 0.012, BRASS, 10)
 	k.solid(Vector3(0, 0.46, 0), Vector3(5.66, 0.92, 0.68))
-	# fridge (HouseProps builds it, its door opens); you bump into its box
+	# the fridge
 	k.xf = at(-0.76, -4.56, 180)
+	var steel := Color("#8b8e90")
+	k.shade(Vector3(0, 0.004, 0), Vector2(0.76, 0.70), 0.2, 0.5)
+	k.box("metal", Vector3(0, 0.96, 0.03), Vector3(0.75, 1.86, 0.62), steel.darkened(0.35))
+	k.rbox("metal", Vector3(0, 0.66, -0.31), Vector3(0.75, 1.24, 0.06), 0.012, steel, Basis(), 2)
+	k.rbox("metal", Vector3(0, 1.595, -0.31), Vector3(0.75, 0.60, 0.06), 0.012, steel, Basis(), 2)
+	for e: Array in [[0.78, 1.20], [1.36, 1.66]]:
+		k.cyl("metal", Vector3(-0.31, e[0], -0.37), Vector3(-0.31, e[1], -0.37), 0.009, 0.009, Color("#2a2b2e"), 10)
 	k.solid(Vector3(0, 0.95, 0), Vector3(0.76, 1.9, 0.70))
-	# island, with a bowl of fruit
+	# the island
 	k.xf = at(-4.2, -2.35, 180)
-	k.box("wood", Vector3(0, 0.45, -0.08), Vector3(2.9, 0.90, 0.56), WALNUT)
-	k.rbox("wood", Vector3(0, 0.925, 0), Vector3(3.1, 0.05, 0.86), 0.012, OAK)
-	k.ball("paint", Vector3(0.3, 0.985, 0), Vector3(0.17, 0.05, 0.17), CREAM, 6, 16)
-	for e: Array in [[0.24, 0.05, "#c8482f"], [0.37, 0.04, "#d9b36a"], [0.31, -0.06, "#7d9a58"]]:
-		k.ball("plain", Vector3(e[0], 1.05, e[1]), Vector3.ONE * 0.048, Color(String(e[2])), 7, 10)
-	k.solid(Vector3(0, 0.475, 0), Vector3(3.1, 0.95, 0.86))
-	for x: float in [-5.2, -4.2, -3.2]:
-		_seat(x, -1.60, 0, 0.66, "Sit at the counter", {"recline": 3.0, "foot": 0.22, "reach": 0.24})
+	k.shade(Vector3(0, 0.004, -0.06), Vector2(2.9, 0.6), 0.24, 0.5)
+	k.box("wood", Vector3(0, 0.45, -0.08), Vector3(2.86, 0.90, 0.56), WALNUT)
+	k.box("plain", Vector3(0, 0.03, -0.08), Vector3(2.88, 0.06, 0.58), DARK)
+	k.rbox("concrete", Vector3(0, 0.93, 0), Vector3(3.1, 0.055, 0.86), 0.008, Color("#d9d4ca"), Basis(), 1)
+	k.solid(Vector3(0, 0.48, 0), Vector3(3.1, 0.96, 0.86))
 	k.xf = Transform3D()
+	for x: float in [-5.0, -4.2, -3.4]:
+		_seat(x, -1.60, 0, 0.66, "Sit at the counter", {"recline": 3.0, "foot": 0.22, "reach": 0.24})
+	for x: float in [-4.9, -3.5]:
+		_model("modern_ceiling_lamp_01", at(x, -2.35, 0, CEIL - 0.995), 1, false, 0.85)      # (it hangs: 1.17 m tall)
 
 
 # ---------------------------------------------------------------- stairs
@@ -682,40 +579,29 @@ func _upstairs(u: HouseKit, us: HouseKit) -> void:
 	_bed(u, us)
 	_bedroom(u, us)
 	_closet(u, us)
-	# the hall: a runner, a bench under the window, a plant in the corner by the stairwell
-	for e: Array in [[1.0, 4.4, 0.004, "#7d2f27"], [0.86, 4.26, 0.007, "#d8c6a4"]]:
-		u.box("fabric", Vector3(0.0, F + e[2], 2.1), Vector3(e[0], 0.008, e[1]), Color(String(e[3])))
-	u.xf = at(1.2, 2.25, 90, F)
-	u.box("wood", Vector3(0, 0.21, 0.02), Vector3(1.3, 0.42, 0.42), WALNUT)
-	u.rbox("fabric", Vector3(0, 0.45, 0.02), Vector3(1.26, 0.08, 0.4), 0.03, Color("#8c4a35"))
-	for x: float in [-0.35, 0.35]:
-		u.rbox("fabric", Vector3(x, 0.62, 0.17), Vector3(0.36, 0.3, 0.12), 0.05, Color("#d9b36a"), Basis(Vector3.RIGHT, 0.25))
-	u.solid(Vector3(0, 0.25, 0.02), Vector3(1.32, 0.5, 0.44))
-	u.xf = Transform3D()
-	_seat(1.2, 2.25, 90, 0.47, "Sit by the window", {"floor": F, "recline": 10.0})
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 31
-	_plant(us, Vector3(1.0, F, -4.45), 0.17, 0.95, rng)
-	us.solid_cyl(Vector3(1.0, F + 0.5, -4.45), 0.21, 1.0)
+	for e: Array in [[1.0, 4.4, 0.004, "#6f6a5e"], [0.88, 4.28, 0.008, "#cdc3b0"]]:      # the hall's runner
+		u.box("fabric", Vector3(0.0, F + e[2], 2.1), Vector3(e[0], 0.010, e[1]), Color(String(e[3])))
 	for e: Array in [[0.45, 1.0], [-3.0, -1.6], [-5.0, 3.0]]:             # ceiling lights
 		us.cyl("metal", Vector3(e[0], TOP - 0.05, e[1]), Vector3(e[0], TOP, e[1]), 0.2, 0.2, Color("#cfc8bb"), 20)
 		us.cyl("glow", Vector3(e[0], TOP - 0.07, e[1]), Vector3(e[0], TOP - 0.05, e[1]), 0.17, 0.17, Color("#ffe8c4"), 20)
 
 
+## The bed between its two tables, a lamp on the left one.
 func _bed(u: HouseKit, us: HouseKit) -> void:
 	u.xf = at(-3.0, -3.87, 180, F)                # head to the back wall, the foot toward the room
-	u.box("wood", Vector3(0, 0.2, 0), Vector3(1.64, 0.28, 2.12), WALNUT)
-	for x: float in [-0.74, 0.74]:
-		for z: float in [-0.98, 0.98]:
-			u.box("wood", Vector3(x, 0.03, z), Vector3(0.08, 0.06, 0.08), DARK)
-	u.rbox("fabric", Vector3(0, 0.44, 0), Vector3(1.56, 0.2, 2.02), 0.05, Color("#efe9dc"))
-	u.rbox("fabric", Vector3(0, 0.56, -0.28), Vector3(1.62, 0.07, 1.46), 0.03, Color("#39536b"))
-	u.rbox("fabric", Vector3(0, 0.605, -0.82), Vector3(1.66, 0.07, 0.38), 0.03, CLAY)
-	for x: float in [-0.37, 0.37]:
-		u.rbox("fabric", Vector3(x, 0.61, 0.72), Vector3(0.64, 0.13, 0.38), 0.06, Color("#f4f1ea"), Basis(Vector3.RIGHT, -0.18))
-	u.box("wood", Vector3(0, 0.62, 1.03), Vector3(1.74, 1.04, 0.08), WALNUT.darkened(0.1))
-	u.box("wood", Vector3(0, 1.15, 1.03), Vector3(1.8, 0.05, 0.12), WALNUT)
-	u.solid(Vector3(0, 0.28, 0), Vector3(1.64, 0.56, 2.12))
+	u.shade(Vector3(0, 0.018, 0), Vector2(1.7, 2.12), 0.3, 0.5)
+	u.rbox("wood", Vector3(0, 0.22, 0), Vector3(1.68, 0.20, 2.12), 0.012, WALNUT, Basis(), 1)
+	for x: float in [-0.70, 0.70]:
+		for z: float in [-0.94, 0.94]:
+			u.cyl("wood", Vector3(x, 0, z), Vector3(x, 0.13, z), 0.02, 0.03, WALNUT, 12)
+	u.rbox("fabric", Vector3(0, 0.42, 0), Vector3(1.58, 0.22, 2.02), 0.06, Color("#efeae0"), Basis(), 4)
+	u.rbox("fabric", Vector3(0, 0.545, -0.27), Vector3(1.68, 0.10, 1.50), 0.045, Color("#7d8a76"), Basis(), 4)
+	u.rbox("fabric", Vector3(0, 0.575, 0.40), Vector3(1.685, 0.08, 0.26), 0.036, Color("#efeae0"), Basis(), 4)
+	u.rbox("fabric", Vector3(0, 0.585, -0.80), Vector3(1.70, 0.055, 0.46), 0.026, Color("#c2ab88"), Basis(), 3)
+	for x: float in [-0.39, 0.39]:
+		u.rbox("fabric", Vector3(x, 0.62, 0.74), Vector3(0.70, 0.17, 0.44), 0.08, Color("#f4f0e8"), Basis(Vector3.RIGHT, -0.22), 4)
+	u.rbox("wood", Vector3(0, 0.62, 1.04), Vector3(1.78, 0.96, 0.06), 0.015, WALNUT, Basis(), 1)
+	u.solid(Vector3(0, 0.28, 0), Vector3(1.68, 0.56, 2.12))
 	u.solid(Vector3(0, 0.6, 1.03), Vector3(1.8, 1.2, 0.12))
 	u.xf = Transform3D()
 	for z: float in [-3.25, -3.95]:
@@ -723,272 +609,119 @@ func _bed(u: HouseKit, us: HouseKit) -> void:
 	_seat(-3.0, -3.8, 180, 0.57, "Lie down", {"floor": F, "recline": 80.0, "foot": 0.47, "reach": 0.95, "lie": true,
 		"exits": [Vector3(-1.15, 0, -0.1), Vector3(1.15, 0, -0.1), Vector3(0, 0, -1.6)], "aim": Vector3(0, 0, -0.75),
 		"from": Vector3(0, 0, -1.5)})
-	# a bedside table either side, a lamp on the left one
-	for x: float in [-4.07, -1.93]:
+	for x: float in [-4.12, -1.88]:
 		u.xf = at(x, -4.7, 180, F)
-		u.rbox("wood", Vector3(0, 0.27, 0), Vector3(0.44, 0.5, 0.4), 0.015, OAK)
-		u.box("wood", Vector3(0, 0.36, -0.203), Vector3(0.38, 0.16, 0.01), OAK.lightened(0.08))
-		u.cyl("metal", Vector3(-0.05, 0.36, -0.212), Vector3(0.05, 0.36, -0.212), 0.006, 0.006, BRASS, 6)
-		u.solid(Vector3(0, 0.27, 0), Vector3(0.46, 0.54, 0.42))
+		u.shade(Vector3(0, 0.004, 0), Vector2(0.46, 0.4), 0.16, 0.4)
+		u.rbox("wood", Vector3(0, 0.34, 0), Vector3(0.48, 0.34, 0.4), 0.01, WALNUT, Basis(), 1)
+		u.rbox("wood", Vector3(0, 0.34, -0.204), Vector3(0.44, 0.29, 0.012), 0.004, WALNUT.lightened(0.07), Basis(), 1)
+		u.ball("metal", Vector3(0, 0.34, -0.222), Vector3.ONE * 0.013, BRASS, 8, 12)
+		for e: Vector2 in [Vector2(-0.2, -0.16), Vector2(0.2, -0.16), Vector2(-0.2, 0.16), Vector2(0.2, 0.16)]:
+			u.cyl("wood", Vector3(e.x, 0, e.y), Vector3(e.x, 0.18, e.y), 0.011, 0.018, WALNUT, 10)
+		u.solid(Vector3(0, 0.27, 0), Vector3(0.5, 0.54, 0.42))
 	u.xf = Transform3D()
-	us.xf = at(-4.07, -4.72, 0, F + 0.52)
-	us.cyl("paint", Vector3.ZERO, Vector3(0, 0.16, 0), 0.07, 0.05, Color("#3c6e71"), 14)
-	us.cyl("glow", Vector3(0, 0.14, 0), Vector3(0, 0.34, 0), 0.13, 0.09, Color("#ffd9a0"), 18, false)
+	us.xf = at(-4.12, -4.72, 0, F + 0.51)
+	us.cyl("metal", Vector3.ZERO, Vector3(0, 0.015, 0), 0.07, 0.07, BRASS, 20)
+	us.cyl("metal", Vector3.ZERO, Vector3(0, 0.2, 0), 0.008, 0.008, BRASS, 10)
+	us.cyl("glow", Vector3(0, 0.17, 0), Vector3(0, 0.38, 0), 0.13, 0.10, Color("#ffe3bd"), 28, false)
 	us.xf = Transform3D()
-	_thing(Vector3(-4.07, F + 0.75, -4.65), "Lamps", house.toggle_lamps)
-	_mug(u, Vector3(-1.85, F + 0.52, -4.75), CREAM)
 
 
 func _bedroom(u: HouseKit, us: HouseKit) -> void:
-	for e: Array in [[2.7, 2.1, 0.005, "#3c6e71"], [2.45, 1.85, 0.008, "#d8cfbd"]]:
-		u.box("fabric", Vector3(-3.0, F + e[2], -2.35), Vector3(e[0], 0.01, e[1]), Color(String(e[3])))
-	# desk and computer, against the hall wall
+	for e: Array in [[2.8, 2.2, 0.006, "#6f6a5e"], [2.68, 2.08, 0.010, "#cdc3b0"]]:
+		u.box("fabric", Vector3(-3.0, F + e[2], -2.35), Vector3(e[0], 0.012, e[1]), Color(String(e[3])))
+	# the desk and computer, against the hall wall
 	u.xf = at(-1.02, -2.1, 90, F)
-	u.rbox("wood", Vector3(0, 0.735, 0), Vector3(1.5, 0.04, 0.68), 0.01, OAK)
-	for x: float in [-0.70, 0.70]:
-		u.box("wood", Vector3(x, 0.36, 0), Vector3(0.04, 0.72, 0.6), OAK.darkened(0.1))
+	u.shade(Vector3(0, 0.004, 0), Vector2(1.5, 0.6), 0.25, 0.25)
+	u.rbox("wood", Vector3(0, 0.735, 0), Vector3(1.6, 0.035, 0.68), 0.006, OAK, Basis(), 1)
+	var black := Color("#1a1b1d")
+	for x: float in [-0.72, 0.72]:
+		for z: float in [-0.29, 0.29]:
+			u.box("metal", Vector3(x, 0.36, z), Vector3(0.035, 0.72, 0.035), black)
+		u.box("metal", Vector3(x, 0.70, 0), Vector3(0.035, 0.035, 0.56), black)
+		u.box("metal", Vector3(x, 0.018, 0), Vector3(0.035, 0.035, 0.56), black)
 	var case := Color("#101013")
-	u.box("plain", Vector3(0, 1.07, 0.16), Vector3(0.74, 0.44, 0.03), case)
-	u.box("glow", Vector3(0, 1.07, 0.143), Vector3(0.70, 0.40, 0.004), Color("#24404a"))
-	u.box("glow", Vector3(0, 1.20, 0.140), Vector3(0.30, 0.05, 0.004), Color("#d4743c"))
+	u.rbox("plain", Vector3(0, 1.08, 0.16), Vector3(0.84, 0.49, 0.03), 0.01, case, Basis(), 1)
+	u.box("glow", Vector3(0, 1.08, 0.143), Vector3(0.80, 0.45, 0.004), Color("#22313a"))
 	for i in 4:
-		u.box("glow", Vector3(-0.24 + i * 0.16, 1.02, 0.140), Vector3(0.14, 0.18, 0.004), Color("#4d7482").lightened(i * 0.06))
-	u.box("plain", Vector3(0, 0.80, 0.20), Vector3(0.06, 0.12, 0.03), case)
-	u.box("plain", Vector3(0, 0.76, 0.18), Vector3(0.24, 0.012, 0.16), case)
-	u.rbox("plain", Vector3(0, 0.767, -0.12), Vector3(0.42, 0.02, 0.14), 0.006, Color("#232327"), Basis(), 1)
-	u.rbox("plain", Vector3(0.30, 0.77, -0.12), Vector3(0.06, 0.03, 0.10), 0.012, Color("#232327"), Basis(), 1)
-	_mug(u, Vector3(-0.5, 0.755, 0.0), Color("#d9b36a"))
-	u.box("plain", Vector3(0.55, 0.88, 0.1), Vector3(0.12, 0.26, 0.24), Color("#1b1b1f"))
-	u.solid(Vector3(0, 0.40, 0), Vector3(1.5, 0.80, 0.70))
-	u.solid(Vector3(0, 1.07, 0.16), Vector3(0.74, 0.44, 0.06))
+		u.box("glow", Vector3(-0.27 + i * 0.18, 1.05, 0.140), Vector3(0.15, 0.20, 0.004), Color("#4d7482").lightened(i * 0.06))
+	u.box("glow", Vector3(-0.18, 1.225, 0.140), Vector3(0.33, 0.035, 0.004), Color("#d9d4c8"))
+	u.box("metal", Vector3(0, 0.80, 0.20), Vector3(0.05, 0.12, 0.02), case)
+	u.box("metal", Vector3(0, 0.757, 0.18), Vector3(0.24, 0.010, 0.16), case)
+	u.rbox("plain", Vector3(0, 0.763, -0.12), Vector3(0.42, 0.018, 0.14), 0.006, Color("#232327"), Basis(), 1)
+	u.rbox("plain", Vector3(0.30, 0.766, -0.12), Vector3(0.06, 0.028, 0.10), 0.012, Color("#232327"), Basis(), 2)
+	u.solid(Vector3(0, 0.40, 0), Vector3(1.6, 0.80, 0.70))
+	u.solid(Vector3(0, 1.07, 0.16), Vector3(0.84, 0.49, 0.06))
 	u.xf = Transform3D()
-	_seat(-1.86, -2.1, -90, 0.48, "Sit at the computer", {"floor": F, "recline": 8.0, "reach": 0.34,
+	_seat(-1.86, -2.1, -90, 0.46, "Sit at the computer", {"floor": F, "recline": 8.0, "reach": 0.34,
 		"use": "computer", "label_use": "Use the computer", "from": Vector3(0, 0, 0.8)})
-	_desk_chair(us, at(-1.86, -2.1, -90, F))
-	# an armchair by the west window
-	_armchair(u, at(-6.3, -1.8, -90, F), Color("#7b4b6b"))
-	_seat(-6.24, -1.8, -90, 0.46, "Sit down", {"floor": F, "recline": 17.0})
-	# a chest of drawers against the closet, a bean bag in the corner
-	u.xf = at(-2.88, 3.6, -90, F)
-	u.rbox("wood", Vector3(0, 0.45, 0), Vector3(1.2, 0.86, 0.48), 0.015, WALNUT)
-	for i in 3:
-		for x: float in [-0.29, 0.29]:
-			u.box("wood", Vector3(x, 0.2 + i * 0.26, -0.243), Vector3(0.54, 0.22, 0.012), WALNUT.lightened(0.1))
-			u.cyl("metal", Vector3(x - 0.06, 0.24 + i * 0.26, -0.255), Vector3(x + 0.06, 0.24 + i * 0.26, -0.255), 0.006, 0.006, BRASS, 6)
-	u.solid(Vector3(0, 0.45, 0), Vector3(1.22, 0.9, 0.5))
-	var gold := Color("#d3a640")
-	u.cyl("metal", Vector3(0.3, 0.88, 0), Vector3(0.3, 0.92, 0), 0.07, 0.06, DARK, 12)
-	u.cyl("metal", Vector3(0.3, 0.92, 0), Vector3(0.3, 1.02, 0), 0.015, 0.015, gold, 8)
-	u.cyl("metal", Vector3(0.3, 1.02, 0), Vector3(0.3, 1.18, 0), 0.03, 0.08, gold, 14)
-	u.xf = Transform3D()
-	u.xf = at(-1.45, 3.75, 25, F)
-	u.ball("fabric", Vector3(0, 0.22, 0), Vector3(0.50, 0.24, 0.50), Color("#c99a3d"), 9, 18)
-	u.ball("fabric", Vector3(0, 0.44, 0.24), Vector3(0.40, 0.32, 0.25), Color("#d2a647"), 9, 18)
-	u.solid_cyl(Vector3(0, 0.25, 0.04), 0.46, 0.5)
-	u.xf = Transform3D()
-	_seat(-1.45, 3.77, 25, 0.34, "Flop down", {"floor": F, "recline": 32.0, "reach": 0.52})
-
-
-## Walk-in closet: clothes on a rail, shelves of folded things, shoes and helmets, a bench and a long mirror.
-func _closet(u: HouseKit, us: HouseKit) -> void:
-	u.box("fabric", Vector3(-5.1, F + 0.005, 3.0), Vector3(3.76, 0.01, 3.84), Color("#b8ab95"))
-	# the rail along the west wall
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 17
-	var cloth: Array[Color] = [Color("#2f4d5c"), Color("#c8482f"), Color("#e6dac2"), Color("#445a43"), Color("#1d1d20"),
-		Color("#d9b36a"), Color("#7b4b6b"), Color("#5a6f8a"), Color("#8c4a35"), Color("#a7a9aa")]
-	u.cyl("metal", Vector3(-6.62, F + 1.82, 1.25), Vector3(-6.62, F + 1.82, 4.75), 0.014, 0.014, STEEL, 8)
-	for z: float in [1.25, 4.75]:
-		u.cyl("metal", Vector3(-6.92, F + 1.82, z), Vector3(-6.62, F + 1.82, z), 0.012, 0.012, STEEL, 6)
-	# real clothes on hangers: tees, jerseys, hoodies, jackets, jeans (HouseKit.garment), facing along the rail
-	var kinds := ["tee", "long", "hoodie", "jacket", "tee", "jeans", "long", "hoodie"]
-	var z := 1.45
-	var gi := 0
-	while z < 4.6:
-		var kind: String = kinds[(gi * 5 + rng.randi_range(0, 2)) % kinds.size()]
-		var c := cloth[rng.randi() % cloth.size()]
-		var trim := cloth[rng.randi() % cloth.size()] if kind == "long" else c.darkened(0.25)
-		if kind == "jeans":
-			c = [Color("#2f4a6b"), Color("#3b5577"), Color("#22252b"), Color("#6b6355")][rng.randi() % 4]
-		var b := Basis(Vector3.UP, rng.randf_range(-0.12, 0.12))      # (width out from the wall, like on a real rail)
-		u.garment(kind, Vector3(-6.62, F + 1.835, z), b, c, trim)
-		z += rng.randf_range(0.10, 0.15) + (0.04 if kind == "hoodie" or kind == "jacket" else 0.0)
-		gi += 1
-	u.solid(Vector3(-6.62, F + 1.0, 3.0), Vector3(0.62, 2.0, 3.7))
-	# shelves along the front wall: folded clothes, shoes below, helmets on top
-	u.xf = at(-4.8, 4.71, 180, F)
-	var sw := 2.8
-	for s: float in [-1.0, 1.0]:
-		u.box("wood", Vector3(s * sw * 0.5, 1.1, 0), Vector3(0.03, 2.2, 0.42), OAK)
-	for i in 5:
-		u.box("wood", Vector3(0, 0.08 + i * 0.5, 0), Vector3(sw, 0.03, 0.42), OAK)
-	u.box("wood", Vector3(0, 1.1, 0.2), Vector3(sw, 2.2, 0.012), OAK.darkened(0.2))
-	for i in 7:                                        # shoes
-		var x := -1.25 + i * 0.36
-		for side: float in [-0.055, 0.055]:
-			u.rbox("plain", Vector3(x + side, 0.14, -0.03), Vector3(0.1, 0.09, 0.27), 0.035, cloth[(i * 3) % cloth.size()].darkened(0.2))
-	for row in [1, 2]:                                 # folded stacks
-		var x := -1.2
-		while x < 1.2:
-			var c := cloth[rng.randi() % cloth.size()]
-			var n := rng.randi_range(2, 5)
-			for j in n:
-				u.rbox("fabric", Vector3(x + 0.15, 0.08 + row * 0.5 + 0.035 + j * 0.06, 0.0), Vector3(0.3, 0.055, 0.3), 0.02, c.lightened(j * 0.03))
-			x += 0.38
-	for i in 4:                                        # helmets and goggles
-		var x := -1.05 + i * 0.7
-		var c := cloth[(i * 7 + 1) % cloth.size()]
-		u.ball("paint", Vector3(x, 1.6, 0), Vector3(0.15, 0.13, 0.17), c, 8, 14)
-		u.box("paint", Vector3(x, 1.6, -0.17), Vector3(0.22, 0.035, 0.05), c.darkened(0.3))
-		u.rbox("plain", Vector3(x + 0.33, 1.66, -0.05), Vector3(0.18, 0.06, 0.05), 0.02, Color("#d4743c"))
-	u.solid(Vector3(0, 1.1, 0), Vector3(sw + 0.04, 2.2, 0.44))
-	u.xf = Transform3D()
-	# a bench to sit and pull your boots on (the camera can pass it)
-	us.xf = at(-4.6, 4.0, 0, F)
-	us.rbox("fabric", Vector3(0, 0.40, 0), Vector3(1.0, 0.1, 0.4), 0.04, Color("#4f6472"))
-	for x: float in [-0.44, 0.44]:
-		for zz: float in [-0.15, 0.15]:
-			us.cyl("wood", Vector3(x, 0, zz), Vector3(x, 0.35, zz), 0.02, 0.02, WALNUT, 8)
-	us.solid(Vector3(0, 0.22, 0), Vector3(1.02, 0.45, 0.42))
+	us.xf = at(-1.86, -2.1, -90, F)
+	us.shade(Vector3(0, 0.018, 0), Vector2(0.7, 0.7), 0.25, 0.35)
+	us.solid_cyl(Vector3(0, 0.25, 0), 0.25, 0.5)
 	us.xf = Transform3D()
-	_seat(-4.6, 4.02, 0, 0.45, "Sit down", {"floor": F, "recline": 4.0})
+	_model("modern_arm_chair_01", at(-1.90, -2.1, -90, F), UP)
+
+
+## A walk-in closet: a wall of wardrobe doors, a long mirror, a bench.
+func _closet(u: HouseKit, us: HouseKit) -> void:
+	u.box("fabric", Vector3(-5.1, F + 0.005, 3.0), Vector3(3.76, 0.012, 3.84), Color("#b9ad99"))
+	u.xf = at(-6.60, 3.0, -90, F)
+	u.shade(Vector3(0, 0.014, 0), Vector2(3.8, 0.62), 0.24, 0.5)
+	u.box("wood", Vector3(0, 1.12, 0.02), Vector3(3.80, 2.24, 0.58), WALNUT.darkened(0.35))
+	for i in 6:
+		var x := -1.5833 + i * 0.6333
+		u.rbox("wood", Vector3(x, 1.14, -0.285), Vector3(0.624, 2.12, 0.022), 0.005, WALNUT, Basis(), 1)
+		u.box("metal", Vector3(x + (0.26 if i % 2 == 0 else -0.26), 1.10, -0.305), Vector3(0.012, 0.34, 0.018), BRASS)
+	u.solid(Vector3(0, 1.12, 0), Vector3(3.80, 2.24, 0.62))
+	u.xf = Transform3D()
+	# a bench to sit and pull your boots on
+	us.xf = at(-4.5, 4.62, 0, F)
+	us.shade(Vector3(0, 0.014, 0), Vector2(1.3, 0.42), 0.2, 0.4)
+	us.rbox("fabric", Vector3(0, 0.42, 0), Vector3(1.3, 0.09, 0.42), 0.035, Color("#8f7a62"), Basis(), 4)
+	us.rbox("wood", Vector3(0, 0.355, 0), Vector3(1.28, 0.04, 0.40), 0.006, WALNUT, Basis(), 1)
+	for x: float in [-0.56, 0.56]:
+		for z: float in [-0.15, 0.15]:
+			us.cyl("wood", Vector3(x, 0, z), Vector3(x, 0.34, z), 0.014, 0.022, WALNUT, 12)
+	us.solid(Vector3(0, 0.23, 0), Vector3(1.32, 0.46, 0.44))
+	us.xf = Transform3D()
+	_seat(-4.5, 4.62, 0, 0.46, "Sit down", {"floor": F, "recline": 4.0})
 	# the long mirror's frame (House puts the glass in it)
-	u.box("wood", Vector3(-5.0, F + 1.12, 1.095), Vector3(0.92, 1.92, 0.03), WALNUT)
+	u.box("wood", Vector3(-5.0, F + 1.12, 1.095), Vector3(0.90, 1.90, 0.03), WALNUT)
 	house.mirror = {"at": Vector3(-5.0, F + 1.12, 1.112), "size": Vector2(0.8, 1.8), "n": Vector3.BACK,
 		"room": AABB(Vector3(-7.0, F - 0.3, 1.0), Vector3(3.8, 3.0, 4.0)), "stand": Vector3(-5.0, F, 2.75)}
 	_thing(Vector3(-5.0, F + 1.1, 1.2), "Change clothes", "closet", 0.6)
 
 
-func _desk_chair(k: HouseKit, xf: Transform3D) -> void:
-	k.xf = xf
-	var seat := Color("#2f3237")
-	k.rbox("fabric", Vector3(0, 0.45, 0), Vector3(0.48, 0.08, 0.46), 0.035, seat)
-	k.rbox("fabric", Vector3(0, 0.80, 0.24), Vector3(0.44, 0.50, 0.07), 0.03, seat, Basis(Vector3.RIGHT, 0.12))
-	k.cyl("metal", Vector3(0, 0.10, 0), Vector3(0, 0.42, 0), 0.025, 0.025, STEEL, 10)
-	k.cyl("metal", Vector3(0, 0.40, 0.18), Vector3(0, 0.62, 0.25), 0.016, 0.016, STEEL, 8)
-	for i in 5:
-		var d := Vector3(cos(TAU * i / 5.0), 0, sin(TAU * i / 5.0))
-		k.cyl("metal", Vector3(0, 0.11, 0), d * 0.26 + Vector3(0, 0.065, 0), 0.016, 0.012, STEEL, 7)
-		k.ball("plain", d * 0.26 + Vector3(0, 0.03, 0), Vector3.ONE * 0.03, DARK, 6, 8)
-	k.solid_cyl(Vector3(0, 0.25, 0), 0.25, 0.5)
-	k.xf = Transform3D()
-
-
-func _armchair(k: HouseKit, xf: Transform3D, chair: Color) -> void:
-	k.xf = xf
-	k.rbox("fabric", Vector3(0, 0.22, 0), Vector3(0.86, 0.24, 0.84), 0.06, chair.darkened(0.12))
-	k.rbox("fabric", Vector3(0, 0.39, -0.05), Vector3(0.58, 0.16, 0.66), 0.06, chair)
-	k.rbox("fabric", Vector3(0, 0.66, 0.33), Vector3(0.80, 0.66, 0.20), 0.09, chair, Basis(Vector3.RIGHT, 0.14))
-	for s: float in [-1.0, 1.0]:
-		k.rbox("fabric", Vector3(s * 0.38, 0.40, -0.02), Vector3(0.16, 0.44, 0.80), 0.07, chair.darkened(0.05))
-		for z: float in [-0.34, 0.34]:
-			k.cyl("wood", Vector3(s * 0.34, 0, z), Vector3(s * 0.34, 0.11, z), 0.018, 0.028, WALNUT, 8)
-	k.solid(Vector3(0, 0.23, 0), Vector3(0.94, 0.46, 0.88))
-	k.solid(Vector3(0, 0.5, 0.36), Vector3(0.94, 1.0, 0.18))
-	k.xf = Transform3D()
-
-
 # ---------------------------------------------------------------- workshop
 
+## The workshop, where you start: your bike on its mat facing out of the big door, the others in the rack along the
+## wall, one bench. Nothing between you and the door.
 func _workshop(k: HouseKit) -> void:
-	# the bike's mat; Main stands your real bike on it
 	var b := House.BIKE_AT
-	k.box("fabric", Vector3(b.x, 0.006, b.z), Vector3(0.95, 0.012, 2.3), Color("#33363a"))
-	k.box("fabric", Vector3(b.x, 0.009, b.z), Vector3(0.85, 0.012, 2.2), Color("#4a4e53"))
-	# (it hangs in a work stand by the seat post: House builds that to fit the bike)
-	k.solid(Vector3(b.x + 0.52, 0.7, b.z - 0.2), Vector3(0.36, 1.4, 0.36))      # the stand's mast (the bike's own solids: House)
-	# workbench with a vice and bottles
-	k.xf = at(4.0, -4.56, 180)
-	k.rbox("wood", Vector3(0, 0.90, 0), Vector3(3.2, 0.07, 0.70), 0.01, OAK.darkened(0.12))
-	for x: float in [-1.5, 1.5]:
-		for z: float in [-0.28, 0.28]:
-			k.box("wood", Vector3(x, 0.43, z), Vector3(0.09, 0.87, 0.09), OAK.darkened(0.25))
-	k.box("wood", Vector3(0, 0.24, 0), Vector3(3.0, 0.03, 0.56), OAK.darkened(0.2))
-	k.box("metal", Vector3(-1.05, 0.60, -0.02), Vector3(0.62, 0.50, 0.52), Color("#8f2f22"))
-	for i in 4:
-		k.cyl("metal", Vector3(-1.25, 0.43 + i * 0.12, -0.29), Vector3(-0.85, 0.43 + i * 0.12, -0.29), 0.007, 0.007, STEEL, 6)
-	k.rbox("metal", Vector3(0.1, 0.41, 0), Vector3(0.50, 0.30, 0.30), 0.02, Color("#39536b"))
-	k.rbox("plain", Vector3(0.85, 0.40, 0.02), Vector3(0.46, 0.28, 0.36), 0.02, Color("#c99a3d"))
-	k.rbox("metal", Vector3(1.25, 1.0, -0.2), Vector3(0.14, 0.14, 0.26), 0.02, Color("#4b6478"))
-	k.cyl("metal", Vector3(1.25, 0.97, -0.34), Vector3(1.25, 0.97, -0.42), 0.012, 0.012, STEEL, 8)
-	for e: Array in [[-0.3, "#c8482f", 0.19], [-0.2, "#dccf9d", 0.15], [-0.1, "#3c6e71", 0.21]]:
-		k.cyl("plain", Vector3(e[0], 0.935, 0.18), Vector3(e[0], 0.935 + e[2], 0.18), 0.033, 0.033, Color(String(e[1])), 12)
-		k.cyl("plain", Vector3(e[0], 0.935 + e[2], 0.18), Vector3(e[0], 0.975 + e[2], 0.18), 0.012, 0.010, DARK, 8)
-	k.solid(Vector3(0, 0.47, 0), Vector3(3.22, 0.94, 0.72))
-	_thing(Vector3(4.0, 1.0, -4.3), "Work on the bike", "garage", 1.0)
-	# tools hang either side of the window
-	for s: float in [-1.0, 1.0]:
-		k.box("wood", Vector3(s * 1.45, 1.65, 0.33), Vector3(0.78, 0.90, 0.02), Color("#b79a6f"))
-		for i in 5:
-			var x := s * 1.45 - 0.28 + i * 0.14
-			k.cyl("metal", Vector3(x, 1.95, 0.31), Vector3(x, 1.81 - 0.03 * i, 0.31), 0.010, 0.008, STEEL, 6)
-			k.cyl("metal", Vector3(x, 1.97, 0.316), Vector3(x, 1.97, 0.302), 0.022, 0.022, STEEL, 10)
-			k.cyl("plain", Vector3(x, 1.60, 0.31), Vector3(x, 1.48, 0.31), 0.015, 0.013, CLAY if i % 2 == 0 else Color("#2f4d5c"), 8)
-			k.cyl("metal", Vector3(x, 1.48, 0.31), Vector3(x, 1.36, 0.31), 0.005, 0.005, STEEL, 6)
-	# steel shelves with boxes, tyres on the wall and in the corner
-	k.xf = at(6.66, -2.5, 90)
-	for x: float in [-0.78, 0.78]:
-		for z: float in [-0.2, 0.2]:
-			k.box("metal", Vector3(x, 0.95, z), Vector3(0.04, 1.9, 0.04), STEEL.darkened(0.3))
-	for i in 4:
-		k.box("metal", Vector3(0, 0.15 + i * 0.56, 0), Vector3(1.62, 0.03, 0.44), STEEL.darkened(0.1))
-	for e: Array in [[-0.5, 0, 0.42, "#a37c4f"], [0.1, 0, 0.5, "#8a6841"], [0.56, 0, 0.30, "#39536b"],
-			[-0.42, 1, 0.52, "#a37c4f"], [0.35, 1, 0.60, "#4f5a4c"], [-0.2, 2, 0.7, "#8a6841"], [0.5, 2, 0.36, "#8f2f22"]]:
-		k.rbox("paint", Vector3(e[0], 0.295 + e[1] * 0.56, 0), Vector3(e[2], 0.26, 0.34), 0.012, Color(String(e[3])), Basis(), 1)
-	k.solid(Vector3(0, 0.96, 0), Vector3(1.64, 1.92, 0.48))
-	k.xf = at(6.86, 3.6, 90)
-	for x: float in [-0.75, 0.0]:
-		_tyre(k, Vector3(x, 1.86, 0), Basis(Vector3.RIGHT, PI * 0.5), 0.36)
-	k.xf = at(2.0, 4.35)
-	for i in 4:
-		_tyre(k, Vector3(0.02 * (i % 2), 0.035 + i * 0.066, 0.02 * ((i + 1) % 2)), Basis(), 0.35)
-	k.solid_cyl(Vector3(0, 0.17, 0), 0.37, 0.34)
-	# an old couch
-	k.xf = at(2.12, -2.1, -90)
-	var old := Color("#6f5a46")
-	k.rbox("fabric", Vector3(0, 0.24, 0), Vector3(1.7, 0.40, 0.84), 0.07, old)
-	for x: float in [-0.36, 0.36]:
-		k.rbox("fabric", Vector3(x, 0.39, -0.06), Vector3(0.70, 0.15, 0.66), 0.06, old.lightened(0.08))
-	k.rbox("fabric", Vector3(0, 0.60, 0.31), Vector3(1.7, 0.60, 0.22), 0.09, old.darkened(0.05))
-	for s: float in [-1.0, 1.0]:
-		k.rbox("fabric", Vector3(s * 0.80, 0.38, 0), Vector3(0.18, 0.46, 0.82), 0.08, old.darkened(0.08))
-	k.solid(Vector3(0, 0.23, 0), Vector3(1.76, 0.46, 0.88))
-	k.solid(Vector3(0, 0.45, 0.33), Vector3(1.76, 0.90, 0.22))
-	for z: float in [-2.46, -1.74]:
-		_seat(2.16, z, -90, 0.46, "Sit down", {"recline": 17.0})
-	# a red tool chest in the corner, a compressor in the other
-	k.xf = at(6.35, -4.55, 180)
-	var red := Color("#b3262c")
-	k.rbox("metal", Vector3(0, 0.55, 0), Vector3(0.86, 0.86, 0.52), 0.02, red, Basis(), 1)
-	for i in 5:
-		k.box("metal", Vector3(0, 0.25 + i * 0.15, -0.265), Vector3(0.78, 0.13, 0.012), red.lightened(0.08))
-		k.cyl("metal", Vector3(-0.28, 0.29 + i * 0.15, -0.283), Vector3(0.28, 0.29 + i * 0.15, -0.283), 0.007, 0.007, STEEL, 6)
-	for x: float in [-0.36, 0.36]:
-		for z: float in [-0.18, 0.18]:
-			k.cyl("plain", Vector3(x - 0.02, 0.06, z), Vector3(x + 0.02, 0.06, z), 0.06, 0.06, DARK, 12)
-	k.rbox("plain", Vector3(-0.18, 1.02, 0.02), Vector3(0.34, 0.06, 0.24), 0.02, DARK, Basis(Vector3.UP, 0.3), 1)
-	k.solid(Vector3(0, 0.5, 0), Vector3(0.9, 1.0, 0.56))
-	k.xf = at(2.05, -4.45, 180)
-	k.cyl("metal", Vector3(-0.38, 0.34, 0), Vector3(0.38, 0.34, 0), 0.19, 0.19, red, 18)
-	k.ball("metal", Vector3(-0.38, 0.34, 0), Vector3(0.07, 0.19, 0.19), red, 6, 14)
-	k.ball("metal", Vector3(0.38, 0.34, 0), Vector3(0.07, 0.19, 0.19), red, 6, 14)
-	k.rbox("metal", Vector3(-0.08, 0.63, 0), Vector3(0.36, 0.22, 0.24), 0.03, DARK, Basis(), 1)
-	k.cyl("metal", Vector3(0.22, 0.52, 0), Vector3(0.22, 0.72, 0), 0.055, 0.055, STEEL, 12)
-	for x: float in [-0.3, 0.3]:
-		k.cyl("plain", Vector3(x, 0.08, -0.17), Vector3(x, 0.08, -0.12), 0.08, 0.08, DARK, 14)
-		k.box("metal", Vector3(x, 0.1, 0.1), Vector3(0.03, 0.2, 0.03), DARK)
-	k.solid(Vector3(0, 0.38, 0), Vector3(0.96, 0.76, 0.42))
-	# the name over the couch's end of the wall
+	k.box("fabric", Vector3(b.x, 0.004, b.z), Vector3(1.05, 0.010, 2.5), Color("#26282b"))
+	k.box("fabric", Vector3(b.x, 0.007, b.z), Vector3(0.99, 0.010, 2.44), Color("#34373b"))
+	# the bench under the window, a tool chest on it
+	k.xf = at(4.3, -4.56, 180)
+	k.shade(Vector3(0, 0.004, 0), Vector2(3.4, 0.68), 0.3, 0.4)
+	k.rbox("wood", Vector3(0, 0.90, 0), Vector3(3.5, 0.07, 0.72), 0.008, OAK, Basis(), 1)
+	var black := Color("#1d1e21")
+	for x: float in [-1.62, 0.0, 1.62]:
+		for z: float in [-0.29, 0.29]:
+			k.box("metal", Vector3(x, 0.432, z), Vector3(0.05, 0.865, 0.05), black)
+		k.box("metal", Vector3(x, 0.17, 0), Vector3(0.05, 0.05, 0.56), black)
+	k.box("wood", Vector3(0, 0.21, 0), Vector3(3.34, 0.03, 0.60), OAK.darkened(0.12))
+	k.solid(Vector3(0, 0.47, 0), Vector3(3.52, 0.94, 0.74))
+	k.shade(Vector3(-1.2, 0.938, 0.02), Vector2(0.66, 0.38), 0.08, 0.5)
+	_model("metal_tool_chest", k.xf * Transform3D(Basis(Vector3.UP, 0.12), Vector3(-1.2, 0.935, 0.02)), SHOP)
+	_thing(Vector3(4.3, 1.0, -4.3), "Work on the bike", "garage", 1.0)
+	# the name on the wall
 	k.xf = at(1.60, 0.05, -90)
-	k.box("planks", Vector3(0, 1.72, 0), Vector3(1.75, 0.52, 0.035), Color("#6b4a30"))
-	for y: float in [1.45, 1.99]:
-		k.box("wood", Vector3(0, y, -0.004), Vector3(1.81, 0.035, 0.05), DARK)
+	k.rbox("wood", Vector3(0, 1.72, 0), Vector3(1.95, 0.60, 0.035), 0.006, WALNUT.darkened(0.25), Basis(), 1)
 	var sign := Label3D.new()
 	sign.text = "LOAM"
 	sign.font = UiStyle.wordmark_font()
 	sign.font_size = 120
 	sign.outline_size = 0
-	sign.pixel_size = 0.0031
+	sign.pixel_size = 0.0034
 	sign.modulate = Color("#f3ead6")
 	sign.shaded = true
 	sign.transform = k.xf * Transform3D(Basis(Vector3.UP, PI), Vector3(0, 1.72, -0.021))
@@ -996,29 +729,13 @@ func _workshop(k: HouseKit) -> void:
 	# the rack: a tray for each wheel line and a hoop to hold it (the bikes in it: House._fill_rack)
 	for i in House.RACK:
 		k.xf = House.rack_xf(i)
-		k.box("metal", Vector3(0, 0.012, 0), Vector3(0.13, 0.024, 1.86), DARK.lightened(0.06))
+		k.shade(Vector3(0, 0.004, 0), Vector2(0.4, 1.9), 0.22, 0.4)
+		k.box("metal", Vector3(0, 0.012, 0), Vector3(0.13, 0.024, 1.86), black)
 		for s: float in [-1.0, 1.0]:
-			k.box("metal", Vector3(s * 0.062, 0.035, 0), Vector3(0.008, 0.045, 1.86), red)
-			k.cyl("metal", Vector3(s * 0.05, 0.02, -0.92), Vector3(s * 0.05, 0.46, -0.98), 0.010, 0.010, STEEL, 7)
-		k.cyl("metal", Vector3(-0.05, 0.46, -0.98), Vector3(0.05, 0.46, -0.98), 0.010, 0.010, STEEL, 7)
+			k.box("metal", Vector3(s * 0.062, 0.03, 0), Vector3(0.006, 0.035, 1.86), black.lightened(0.12))
+			k.cyl("metal", Vector3(s * 0.05, 0.02, -0.92), Vector3(s * 0.05, 0.46, -0.98), 0.010, 0.010, black.lightened(0.12), 10)
+		k.cyl("metal", Vector3(-0.05, 0.46, -0.98), Vector3(0.05, 0.46, -0.98), 0.010, 0.010, black.lightened(0.12), 10)
 	k.xf = Transform3D()
-
-
-func _tyre(k: HouseKit, p: Vector3, b: Basis, r: float) -> void:
-	const N := 28
-	const M := 8
-	var c := Color("#1b1b1d")
-	for i in N:
-		for j in M:
-			var q := []
-			for e: Array in [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]]:
-				var a: float = TAU * e[0] / N
-				var t: float = TAU * e[1] / M
-				var d := Vector3(cos(a), 0, sin(a))
-				var n := d * cos(t) + Vector3.UP * sin(t)
-				q.append([p + b * (d * (r - 0.032) + n * 0.032), b * n])
-			k.tri("plain", q[0][0], q[1][0], q[2][0], q[0][1], q[1][1], q[2][1], c)
-			k.tri("plain", q[0][0], q[2][0], q[3][0], q[0][1], q[2][1], q[3][1], c)
 
 
 # ---------------------------------------------------------------- porch
@@ -1052,26 +769,15 @@ func _porch(k: HouseKit) -> void:
 		CONCRETE.darkened(0.05), Basis(Vector3.RIGHT, atan2(-LAWN, out)))
 	_ramp(k, Vector3(4.4, 0, 5.08), 3.3, out)
 	k.box("gravel", Vector3(4.4, LAWN - 0.035, 12.8), Vector3(3.3, 0.1, 12.2), Color(0.85, 0.82, 0.78))
-	# two porch chairs, a small table between
-	var c := Color("#4f7a74")
-	for x: float in [-5.4, -3.6]:
-		k.xf = at(x, 5.75, 180)
-		for i in 5:
-			k.box("wood", Vector3(-0.24 + i * 0.12, 0.68, 0.30), Vector3(0.10, 0.80, 0.022), c, Basis(Vector3.RIGHT, 0.34))
-			k.box("wood", Vector3(0, 0.39 - i * 0.012, 0.16 - i * 0.11), Vector3(0.58, 0.022, 0.10), c)
-		for s: float in [-1.0, 1.0]:
-			k.box("wood", Vector3(s * 0.35, 0.58, -0.05), Vector3(0.13, 0.025, 0.72), c)
-			for z: float in [-0.34, 0.24]:
-				k.box("wood", Vector3(s * 0.33, 0.285, z), Vector3(0.035, 0.57, 0.08), c.darkened(0.08))
-		k.solid(Vector3(0, 0.20, 0), Vector3(0.84, 0.40, 0.80))
-		k.solid(Vector3(0, 0.50, 0.40), Vector3(0.84, 1.0, 0.16))
-		_seat(x, 5.72, 180, 0.40, "Sit on the porch", {"recline": 22.0, "reach": 0.48})
-	k.xf = at(-4.5, 5.7)
-	k.cyl("wood", Vector3(0, 0.46, 0), Vector3(0, 0.49, 0), 0.24, 0.24, OAK, 20)
-	k.cyl("wood", Vector3.ZERO, Vector3(0, 0.46, 0), 0.05, 0.03, WALNUT, 10)
-	k.cyl("wood", Vector3.ZERO, Vector3(0, 0.02, 0), 0.16, 0.16, WALNUT, 16)
-	_mug(k, Vector3(0.06, 0.49, 0.04), CREAM)
-	k.solid(Vector3(0, 0.25, 0), Vector3(0.98, 0.5, 0.40))
+	# a folding table and two chairs
+	k.xf = at(-4.6, 6.3, 90)
+	k.shade(Vector3(0, 0.004, 0), Vector2(0.7, 1.7), 0.25, 0.35)
+	k.solid(Vector3(0, 0.37, 0), Vector3(0.78, 0.74, 0.70))
+	_model("outdoor_table_chair_set_01", k.xf, 1, true)
+	k.xf = Transform3D()
+	for e: Array in [[-5.28, -90.0], [-3.92, 90.0]]:
+		k.solid(Vector3(e[0], 0.22, 6.3), Vector3(0.40, 0.44, 0.42))
+		_seat(e[0], 6.3, e[1], 0.44, "Sit on the porch", {"recline": 8.0, "exits": [Vector3(0.8, 0, 0), Vector3(-0.8, 0, 0)], "from": Vector3(0.75, 0, 0)})
 	k.xf = Transform3D()
 
 
@@ -1084,38 +790,35 @@ func _ramp(k: HouseKit, p: Vector3, w: float, out: float) -> void:
 
 # ---------------------------------------------------------------- lamps, stools, plants
 
+## Lamps, stools and other thin things.
 func _thin(k: HouseKit) -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 9
-	for e: Array in [[-2.55, 3.35], [-6.5, 0.2]]:               # floor lamps
-		k.xf = at(e[0], e[1])
-		k.cyl("metal", Vector3.ZERO, Vector3(0, 0.025, 0), 0.15, 0.15, DARK, 18)
-		k.cyl("metal", Vector3.ZERO, Vector3(0, 1.55, 0), 0.012, 0.012, DARK, 8)
-		k.cyl("glow", Vector3(0, 1.38, 0), Vector3(0, 1.66, 0), 0.20, 0.13, Color("#ffd9a0"), 20, false)
-		k.solid_cyl(Vector3(0, 0.85, 0), 0.13, 1.7)
-		_thing(Vector3(e[0], 1.15, e[1]), "Lamps", house.toggle_lamps)
+	k.xf = at(-2.62, 3.62)                                       # the floor lamp by the sofa
+	k.shade(Vector3(0, 0.004, 0), Vector2(0.2, 0.2), 0.14, 0.35)
+	k.cyl("metal", Vector3.ZERO, Vector3(0, 0.022, 0), 0.15, 0.15, Color("#1d1e21"), 28)
+	k.cyl("metal", Vector3.ZERO, Vector3(0, 1.55, 0), 0.014, 0.014, BRASS, 14)
+	k.cyl("glow", Vector3(0, 1.36, 0), Vector3(0, 1.66, 0), 0.21, 0.16, Color("#ffe3bd"), 32, false)
+	k.solid_cyl(Vector3(0, 0.85, 0), 0.13, 1.7)
 	k.xf = Transform3D()
-	for e: Array in [[-6.55, 3.6, 0.17, 0.95], [-6.55, -0.85, 0.13, 0.6], [-6.45, 6.95, 0.16, 0.7]]:
-		_plant(k, Vector3(e[0], 0, e[1]), e[2], e[3], rng)
-		k.solid_cyl(Vector3(e[0], 0.5, e[1]), float(e[2]) + 0.04, 1.0)
-	for x: float in [-5.2, -4.2, -3.2]:                          # stools at the island
+	for x: float in [-5.0, -4.2, -3.4]:                          # stools at the island
 		k.xf = at(x, -1.60)
-		k.cyl("wood", Vector3(0, 0.62, 0), Vector3(0, 0.66, 0), 0.17, 0.18, OAK, 20)
-		for i in 4:
-			var d := Vector3(cos(TAU * (i + 0.5) / 4.0), 0, sin(TAU * (i + 0.5) / 4.0))
-			var n := Vector3(cos(TAU * (i + 1.5) / 4.0), 0, sin(TAU * (i + 1.5) / 4.0))
-			k.cyl("metal", d * 0.19, d * 0.12 + Vector3(0, 0.62, 0), 0.011, 0.011, DARK, 7)
-			k.cyl("metal", d * 0.168 + Vector3(0, 0.22, 0), n * 0.168 + Vector3(0, 0.22, 0), 0.008, 0.008, DARK, 6)
+		k.shade(Vector3(0, 0.004, 0), Vector2(0.3, 0.3), 0.16, 0.35)
 		k.solid_cyl(Vector3(0, 0.33, 0), 0.19, 0.66)
-	for x: float in [-5.1, -4.2, -3.3]:                          # hanging lamps over the island
-		k.cyl("plain", Vector3(x, 1.95, -2.35), Vector3(x, CEIL, -2.35), 0.004, 0.004, DARK, 5)
-		k.cyl("metal", Vector3(x, 1.78, -2.35), Vector3(x, 1.95, -2.35), 0.13, 0.03, Color("#26302c"), 18, false)
-		k.ball("glow", Vector3(x, 1.82, -2.35), Vector3.ONE * 0.042, Color("#ffe2b0"), 7, 10)
-	for z: float in [-2.4, 2.2]:                                 # strip lights in the workshop
-		k.box("metal", Vector3(4.3, CEIL - 0.03, z), Vector3(0.14, 0.05, 1.5), Color("#cfd2d4"))
-		k.box("glow", Vector3(4.3, CEIL - 0.065, z), Vector3(0.07, 0.03, 1.44), Color("#fff4e0"))
-	k.cyl("glow", Vector3(-0.1, CEIL - 0.07, 2.6), Vector3(-0.1, CEIL, 2.6), 0.13, 0.15, Color("#ffe2b0"), 20)
-	k.cyl("glow", Vector3(-2.75, 2.38, 5.2), Vector3(-2.75, 2.5, 5.2), 0.05, 0.06, Color("#ffd9a0"), 12)
+		k.cyl("wood", Vector3(0, 0.615, 0), Vector3(0, 0.655, 0), 0.165, 0.175, OAK, 32)
+		k.cyl("wood", Vector3(0, 0.655, 0), Vector3(0, 0.662, 0), 0.175, 0.165, OAK, 32)
+		for i in 4:
+			var a := TAU * (i + 0.5) / 4.0
+			var d := Vector3(cos(a), 0, sin(a))
+			k.cyl("metal", d * 0.20, d * 0.11 + Vector3(0, 0.62, 0), 0.010, 0.012, Color("#1d1e21"), 10)
+		for i in 20:                                             # (the foot ring)
+			var d0 := Vector3(cos(TAU * i / 20.0), 0, sin(TAU * i / 20.0)) * 0.170
+			var d1 := Vector3(cos(TAU * (i + 1) / 20.0), 0, sin(TAU * (i + 1) / 20.0)) * 0.170
+			k.cyl("metal", d0 + Vector3(0, 0.21, 0), d1 + Vector3(0, 0.21, 0), 0.008, 0.008, Color("#1d1e21"), 7, false)
+	k.xf = Transform3D()
+	for x: float in [3.0, 5.4]:                                  # strip lights in the workshop
+		k.box("metal", Vector3(x, CEIL - 0.03, -0.3), Vector3(0.12, 0.05, 6.4), Color("#1d1e21"))
+		k.box("glow", Vector3(x, CEIL - 0.06, -0.3), Vector3(0.07, 0.014, 6.3), Color("#fff6e8"))
+	k.cyl("glow", Vector3(-0.1, CEIL - 0.06, 2.6), Vector3(-0.1, CEIL, 2.6), 0.15, 0.16, Color("#ffe8c8"), 28)
+	k.cyl("glow", Vector3(-2.75, 2.38, 5.2), Vector3(-2.75, 2.5, 5.2), 0.05, 0.06, Color("#ffd9a0"), 16)
 
 
 # ---------------------------------------------------------------- yard
@@ -1137,30 +840,20 @@ func _yard(k: HouseKit) -> void:
 		for y: float in [0.45, 0.9]:
 			k.box("timber", Vector3(l * 0.5, y, 0), Vector3(l, 0.11, 0.045), Color.WHITE if Graphics.has_photos() else rail)
 		k.solid(Vector3(l * 0.5, 0.5, 0), Vector3(l + 0.2, 1.2, 0.2))
-	# fire pit, four camp chairs round it
+	# the fire pit, a log to sit on either side
 	var pit := Vector3(-5.0, LAWN, 12.6)
 	k.xf = Transform3D(Basis(), pit)
-	for i in 14:
-		var a := TAU * i / 14.0
-		k.rbox("rock", Vector3(cos(a) * 0.62, 0.11, sin(a) * 0.62), Vector3(0.22, 0.24, 0.26), 0.05,
-			Color.WHITE.darkened(0.08 * (i % 4)), Basis(Vector3.UP, -a), 1)
-	k.cyl("plain", Vector3.ZERO, Vector3(0, 0.03, 0), 0.55, 0.55, Color("#2a2320"), 18)
-	_logs(k, Vector3(0, 0.02, 0), 0.7)
+	_model("stone_fire_pit", k.xf.translated_local(Vector3(0, 0.15, 0)), 1, true)
+	_logs(k, Vector3(0, 0.10, 0), 0.7)
 	k.solid_cyl(Vector3(0, 0.4, 0), 0.76, 0.8)
-	var cloths: Array[Color] = [Color("#9c4431"), Color("#39536b"), Color("#c99a3d"), Color("#4f6b4a")]
-	for i in 4:
-		var a := PI * 0.25 + PI * 0.5 * i
-		var p := pit + Vector3(sin(a), 0, cos(a)) * 1.95
+	for a: float in [-PI * 0.5, 0.0]:
+		var p := pit + Vector3(sin(a), 0, cos(a)) * 1.85
 		k.xf = at(p.x, p.z, rad_to_deg(a), LAWN)
-		k.rbox("fabric", Vector3(0, 0.42, 0), Vector3(0.54, 0.05, 0.50), 0.02, cloths[i])
-		k.rbox("fabric", Vector3(0, 0.72, 0.27), Vector3(0.54, 0.56, 0.05), 0.02, cloths[i], Basis(Vector3.RIGHT, 0.22))
-		for s: float in [-1.0, 1.0]:
-			k.cyl("metal", Vector3(s * 0.29, 0, 0.24), Vector3(s * 0.29, 0.64, -0.24), 0.012, 0.012, DARK, 7)
-			k.cyl("metal", Vector3(s * 0.29, 0, -0.24), Vector3(s * 0.29, 1.0, 0.33), 0.012, 0.012, DARK, 7)
-			k.box("wood", Vector3(s * 0.30, 0.645, -0.06), Vector3(0.07, 0.025, 0.42), OAK)
-		k.solid(Vector3(0, 0.22, 0), Vector3(0.68, 0.45, 0.56))
-		k.solid(Vector3(0, 0.50, 0.30), Vector3(0.68, 1.0, 0.12))
-		_seat(p.x, p.z, rad_to_deg(a), 0.44, "Sit by the fire", {"recline": 15.0, "floor": LAWN})
+		k.cyl("timber", Vector3(-0.85, 0.20, 0.04), Vector3(0.85, 0.20, 0.04), 0.22, 0.21, Color.WHITE.darkened(0.1), 18)
+		k.solid(Vector3(0, 0.2, 0.04), Vector3(1.7, 0.42, 0.42))
+		for x: float in [-0.42, 0.42]:
+			var q := k.xf * Vector3(x, 0, 0)
+			_seat(q.x, q.z, rad_to_deg(a), 0.42, "Sit by the fire", {"recline": 4.0, "floor": LAWN})
 	k.xf = Transform3D()
 	_swiss(k)
 
@@ -1169,7 +862,7 @@ func _yard(k: HouseKit) -> void:
 
 ## Out past the fence: an alpine meadow running to the photo's mountains (only a low swell of
 ## ground at 110 m, so the real peaks show), wildflowers, cows with bells, two chalets and a hay
-## barn, a wooden water trough and a flag in the yard, geraniums under the front windows.
+## barn.
 func _swiss(k: HouseKit) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 41
@@ -1222,47 +915,7 @@ func _swiss(k: HouseKit) -> void:
 		fm.mesh = bed.mesh(_mats)
 		fm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		house.add_child(fm)
-	# geraniums in boxes under the front windows (living room, bedroom, hall)
-	for e: Array in [[-4.6, 0.85, 2.4], [-2.0, F + 0.9, 1.2], [0.62, F + 1.0, 0.75]]:
-		var y: float = e[1]
-		var x: float = e[0]
-		var w: float = e[2]
-		k.box("wood", Vector3(x, y - 0.12, 5.24), Vector3(w + 0.1, 0.2, 0.26), WALNUT)
-		for i in int(w / 0.12):
-			var fx := x - w * 0.5 + 0.06 + i * 0.12
-			k.ball("fabric", Vector3(fx, y + 0.02, 5.25), Vector3(0.09, 0.07, 0.1), Color("#3f6b2a"), 4, 7)
-			k.ball("plain", Vector3(fx + rng.randf_range(-0.03, 0.03), y + 0.09, 5.26 + rng.randf_range(-0.04, 0.04)), Vector3.ONE * 0.045,
-				Color("#d42a2a") if i % 3 != 2 else Color("#f07aa8"), 4, 7)
-	# a wooden water trough with a spout, in the yard
-	_woodpile(k, at(-7.55, 2.3, 90, LAWN))
-	# a bench by the west fence, looking out at the mountains
-	k.xf = at(-12.2, 3.0, 90, LAWN)
-	var bw := Color("#8a6643")
-	for s: float in [-0.75, 0.75]:
-		k.box("wood", Vector3(s, 0.22, 0.0), Vector3(0.09, 0.44, 0.42), bw.darkened(0.15))
-		k.box("wood", Vector3(s, 0.68, 0.24), Vector3(0.08, 0.5, 0.07), bw.darkened(0.15), Basis(Vector3.RIGHT, -0.18))
-	for i in 3:
-		k.box("wood", Vector3(0, 0.46, -0.14 + i * 0.14), Vector3(1.8, 0.04, 0.12), bw)
-	for i in 2:
-		k.box("wood", Vector3(0, 0.66 + i * 0.2, 0.27 + i * 0.035), Vector3(1.8, 0.12, 0.035), bw, Basis(Vector3.RIGHT, -0.18))
-	k.solid(Vector3(0, 0.25, 0.0), Vector3(1.8, 0.5, 0.45))
-	k.solid(Vector3(0, 0.75, 0.28), Vector3(1.8, 0.6, 0.1))
-	_seat(-12.2, 3.0, 90, 0.48, "Sit on the bench", {"recline": 10.0, "floor": LAWN})
-	# a mailbox at the gate
-	k.xf = at(1.7, 17.6, 180, LAWN)
-	k.box("wood", Vector3(0, 0.55, 0), Vector3(0.09, 1.1, 0.09), bw.darkened(0.2))
-	k.rbox("paint", Vector3(0, 1.22, 0), Vector3(0.34, 0.3, 0.42), 0.05, Color("#c8322a"))
-	k.box("plain", Vector3(0, 1.28, -0.215), Vector3(0.2, 0.03, 0.01), Color("#1e1a16"))
-	k.box("paint", Vector3(0, 1.08, -0.215), Vector3(0.16, 0.06, 0.01), Color("#f2ede2"))
-	k.solid(Vector3(0, 0.7, 0), Vector3(0.36, 1.4, 0.44))
-	k.xf = Transform3D()
-	# round hay bales on a mown patch, and boulders out on the meadow
-	for i in 7:
-		var p := Vector3(-54.0 + rng.randf_range(-9.0, 9.0), 0, 20.0 + rng.randf_range(-7.0, 7.0))
-		p.y = LAWN + ground(p.x, p.z) + 0.62
-		k.solid(p, Vector3(1.25, 1.25, 1.25))
-		var ax := Basis(Vector3.UP, rng.randf() * PI) * Vector3.RIGHT * 0.6
-		k.cyl("fabric", p - ax, p + ax, 0.66, 0.66, Color("#c7b16a").darkened(rng.randf() * 0.12), 16)
+	# boulders out on the meadow
 	for i in 26:
 		var a := rng.randf() * TAU
 		var rr := rng.randf_range(32.0, 110.0)
@@ -1273,15 +926,6 @@ func _swiss(k: HouseKit) -> void:
 		p.y = LAWN + ground(p.x, p.z) - s * 0.25
 		k.solid_cyl(p, s * 1.05, s * 0.95)
 		k.ball("rock", p, Vector3(s * rng.randf_range(1.0, 1.5), s * 0.6, s), Color.WHITE.darkened(rng.randf() * 0.3), 5, 9)
-	# the flag on a pole by the gate
-	k.xf = at(-1.6, 18.2, 0, LAWN)
-	k.cyl("metal", Vector3.ZERO, Vector3(0, 7.0, 0), 0.05, 0.035, Color("#e8e8e6"), 10)
-	k.ball("metal", Vector3(0, 7.04, 0), Vector3.ONE * 0.07, BRASS, 5, 8)
-	k.box("plain", Vector3(0.62, 6.35, 0), Vector3(1.2, 1.2, 0.02), Color("#d52b1e"))
-	k.box("plain", Vector3(0.62, 6.35, 0), Vector3(0.75, 0.23, 0.03), Color.WHITE)
-	k.box("plain", Vector3(0.62, 6.35, 0), Vector3(0.23, 0.75, 0.03), Color.WHITE)
-	k.solid_cyl(Vector3(0, 1.5, 0), 0.08, 3.0)
-	k.xf = Transform3D()
 	# neighbours: two chalets and a hay barn out on the meadow, a gravel track to them
 	_chalet(k, at(-46.0, 52.0, 160, LAWN + ground(-46.0, 52.0)), 1.0, rng)
 	_chalet(k, at(58.0, -38.0, -60, LAWN + ground(58.0, -38.0)), 0.85, rng)
@@ -1313,29 +957,6 @@ static func _blade(k: HouseKit, a: Vector3, b: Vector3, w: float, col: Color) ->
 		var c: int = (d["n"] as PackedVector3Array).size()
 		for i in 3:
 			d["n"][c - 1 - i] = lit
-
-
-## Split firewood stacked against a wall under a small shed roof: the ends face -Z, the wall is behind (+Z).
-func _woodpile(k: HouseKit, xf: Transform3D) -> void:
-	k.xf = xf
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 5
-	const L := 3.2
-	k.box("wood", Vector3(0, 0.06, 0), Vector3(L, 0.12, 0.6), Color("#4f3a28"))
-	for row in 7:
-		for i in 13:
-			var x := -L * 0.5 + 0.13 + i * 0.24 + (0.12 if row % 2 else 0.0)
-			if x > L * 0.5 - 0.1:
-				continue
-			var y := 0.24 + row * 0.2
-			var c := Color("#a27b52").darkened(rng.randf() * 0.25)
-			k.cyl("timber", Vector3(x, y, -0.3), Vector3(x, y, 0.3), 0.11, 0.11, Color.WHITE.darkened(rng.randf() * 0.25) if Graphics.has_photos() else c, 8)
-			k.cyl("plain", Vector3(x, y, -0.302), Vector3(x, y, -0.3), 0.095, 0.095, Color("#d8b98a").darkened(rng.randf() * 0.15), 8)
-	for s: float in [-1.0, 1.0]:
-		k.box("wood", Vector3(s * (L * 0.5 + 0.05), 0.95, -0.15), Vector3(0.1, 1.9, 0.1), Color("#5d4430"))
-	k.box("planks", Vector3(0, 1.95, 0.0), Vector3(L + 0.4, 0.06, 1.0), Color("#4a4440"), Basis(Vector3.RIGHT, -0.25))
-	k.solid(Vector3(0, 0.8, 0), Vector3(L + 0.2, 1.6, 0.7))
-	k.xf = Transform3D()
 
 
 ## The gravel track's middle line, drive to chalet (61 points, on the ground).
@@ -1533,27 +1154,26 @@ func _pictures() -> void:
 	for i in mini(4, pics.size()):              # the maps on the board
 		_picture(pics[i], at(1.372, 3.15, 90) * Transform3D(Basis(), Vector3(-0.28 + 0.56 * (i % 2), 1.70 - 0.40 * (i / 2), 0)), Vector2(0.52, 0.33))
 	var k := HouseKit.new()                     # framed prints
-	for e: Array in [[at(-2.4, 4.90), 1.65, 0, 0.9], [at(0.75, -4.90, 180), 1.7, 2, 0.6], [at(1.60, -2.1, -90), 1.65, 3, 1.0]]:
+	for e: Array in [[at(-2.05, 4.90), 1.55, 0, 1.5]]:
 		var w: float = e[3]
 		k.xf = (e[0] as Transform3D) * Transform3D(Basis(), Vector3(0, e[1], 0))
 		k.box("wood", Vector3.ZERO, Vector3(w + 0.07, w * 0.6 + 0.07, 0.03), DARK)
 		_picture(pics[mini(e[2], pics.size() - 1)], k.xf * Transform3D(Basis(), Vector3(0, 0, -0.018)), Vector2(w, w * 0.6))
 	_add(k, "Frames", House.SMALL)
 	k = HouseKit.new()                          # ... and upstairs
-	for e: Array in [[at(-3.0, -4.90, 180, F), 1.6, 1, 1.0], [at(-0.69, -2.1, 90, F), 1.65, 2, 0.8], [at(-5.1, 0.91, 0, F), 1.5, 0, 1.1],
-			[at(-0.25, 4.91, 0, F), 1.6, 3, 0.55]]:     # (left of the hall window: x 0.25 - 1.0)
+	for e: Array in [[at(-3.0, -4.90, 180, F), 1.72, 1, 1.15]]:
 		var w: float = e[3]
 		k.xf = (e[0] as Transform3D) * Transform3D(Basis(), Vector3(0, e[1], 0))
 		k.box("wood", Vector3.ZERO, Vector3(w + 0.07, w * 0.6 + 0.07, 0.03), DARK)
 		_picture(pics[mini(e[2], pics.size() - 1)], k.xf * Transform3D(Basis(), Vector3(0, 0, -0.018)), Vector2(w, w * 0.6), false, UP)
 	_add(k, "FramesUp", House.SMALL, UP)
-	house.tv_mat = _picture(pics[0], at(-6.788, 1.8, -90, 1.10), Vector2(1.56, 0.87), true)
+	house.tv_mat = _picture(pics[0], at(-6.848, 1.8, -90, 1.46), Vector2(1.86, 1.046), true)
 
 
 ## up: an upstairs lamp, lighting only what's up there (floors don't stop light).
 func _lamp(p: Vector3, c: Color, energy: float, reach: float, switched := true, up := false) -> OmniLight3D:
 	var l := OmniLight3D.new()
-	l.light_cull_mask = (UP | House.MIRROR_LAYER | RiderSkin.POV_HIDDEN_LAYER) if up else (0xFFFFF & ~UP)
+	l.light_cull_mask = (UP | House.MIRROR_LAYER | RiderSkin.POV_HIDDEN_LAYER) if up else (0xFFFFF & ~UP & ~(SHOP if p.x < 1.5 else 0))
 	l.position = p
 	l.light_color = c
 	l.light_energy = energy
@@ -1569,37 +1189,43 @@ func _lamp(p: Vector3, c: Color, energy: float, reach: float, switched := true, 
 
 ## (8 lights at most reach any one mesh on the web: keep it to that.)
 func _lights() -> void:
-	var warm := Color("#ffcf94")
-	_lamp(Vector3(-2.6, 1.75, 3.2), warm, 1.1, 5.5)
-	_lamp(Vector3(-6.3, 1.75, 0.3), warm, 1.0, 5.0)
-	_lamp(Vector3(-4.2, 1.75, -2.35), Color("#ffdcae"), 1.4, 6.0)
-	_lamp(Vector3(-0.2, 2.35, -1.6), warm, 1.0, 6.0)
-	_lamp(Vector3(4.3, 2.2, 0.4), Color("#fff4e4"), 2.6, 8.5)
+	var warm := Color("#ffdcb4")
+	_lamp(Vector3(-2.62, 1.75, 3.5), warm, 1.1, 5.5)
+	_lamp(Vector3(-4.9, 2.25, 0.9), warm, 0.9, 6.0)
+	_lamp(Vector3(-4.2, 1.75, -2.35), Color("#ffe4c0"), 1.4, 6.0)
+	_lamp(Vector3(-0.2, 2.35, -1.6), warm, 0.9, 6.0)
+	_lamp(Vector3(4.2, 1.95, 1.9), Color("#fff4e6"), 1.25, 6.0)
+	_lamp(Vector3(4.2, 1.95, -2.2), Color("#fff4e6"), 1.15, 6.0)
 	house.tv_light = _lamp(Vector3(-6.2, 1.1, 1.8), Color("#a9c4e0"), 0.5, 3.2, false)
-	_fire(Vector3(0.82, 0.16, 0.2), 0.28, 1.0, 3.6, true)
+	_fire(Vector3(1.12, 0.18, 0.2), 0.28, 1.0, 3.6, true)
 	_lamp(Vector3(-3.0, TOP - 0.35, -1.6), warm, 1.0, 6.0, true, true)
-	_lamp(Vector3(-4.07, F + 0.85, -4.65), warm, 0.45, 2.6, true, true)
+	_lamp(Vector3(-4.12, F + 0.85, -4.6), warm, 0.45, 2.6, true, true)
 	_lamp(Vector3(-5.0, TOP - 0.35, 3.0), Color("#fff0d8"), 0.9, 4.5, true, true)
 	_lamp(Vector3(0.45, TOP - 0.35, 1.0), warm, 0.85, 5.0, true, true)
 	_fire(Vector3(-5.0, LAWN + 0.1, 12.6), 0.5, 1.8, 7.0, false)
-	# the record on the player
-	var rec := MeshInstance3D.new()
-	var disc := CylinderMesh.new()
-	disc.top_radius = 0.145
-	disc.bottom_radius = 0.145
-	disc.height = 0.006
-	disc.radial_segments = 32
-	rec.mesh = disc
-	rec.material_override = U.mat(Color("#141416"), 0.35)
-	rec.position = Vector3(-2.46, 0.776, 4.70)
-	var label := MeshInstance3D.new()
-	var inner := BoxMesh.new()
-	inner.size = Vector3(0.07, 0.008, 0.045)
-	label.mesh = inner
-	label.material_override = U.mat(CLAY)
-	rec.add_child(label)
-	house.add_child(rec)
-	house.record = rec
+	_air(AABB(Vector3(-7.0, -0.05, -5.0), Vector3(8.5, CEIL + 0.1, 10.0)), Color("#e8d8c2"), 0.42)
+	_air(AABB(Vector3(1.5, -0.05, -5.0), Vector3(5.5, CEIL + 0.1, 10.0)), Color("#e6e2da"), 0.5)
+	_air(AABB(Vector3(-7.0, F - 0.05, -5.0), Vector3(8.5, TOP - F + 0.1, 10.0)), Color("#e8dcc9"), 0.42)
+
+
+## A room's own light: what shines in it and what fills its shadows is the room (one picture of it, taken when the
+## house is built), not the sky outside, which turned every table top and the floor blue.
+func _air(room: AABB, fill: Color, energy: float) -> void:
+	var p := ReflectionProbe.new()
+	p.position = room.get_center()
+	p.size = room.size
+	p.box_projection = true
+	p.interior = true
+	p.blend_distance = 0.08
+	p.update_mode = ReflectionProbe.UPDATE_ONCE
+	p.enable_shadows = false
+	p.max_distance = 14.0
+	p.cull_mask = 1 | UP | SHOP
+	p.ambient_mode = ReflectionProbe.AMBIENT_COLOR
+	p.ambient_color = fill
+	p.ambient_color_energy = energy
+	p.intensity = 0.7
+	house.add_child(p)
 
 
 ## Flames: a few soft cards that House makes lick and sway, and a light that flickers with them.
@@ -1640,3 +1266,67 @@ static func _flame_texture() -> ImageTexture:
 			var hot := clampf((1.0 - d) * 1.3 * (1.0 - v), 0.0, 1.0)
 			img.set_pixel(x, y, Color(1.0, 0.32 + 0.55 * hot, 0.06 + 0.45 * hot * hot, a * 0.75))
 	return ImageTexture.create_from_image(img)
+
+
+## A photo texture laid flat on the faces in metres (HouseKit._lay), `size` m to a repeat, times the vertex colour.
+## along: "grain" (it runs the long way of every piece) or "flat" (the right way up on walls).
+func _laid(tex: String, size: float, rough: float, along: String, spec := 0.35) -> StandardMaterial3D:
+	var m := _material(null, 1.0, rough)
+	m.albedo_texture = load("res://assets/house/tex/%s.jpg" % tex)
+	var nor := "res://assets/house/tex/%s_n.jpg" % tex
+	if ResourceLoader.exists(nor):
+		m.normal_enabled = true
+		m.normal_texture = load(nor)
+	m.uv1_scale = Vector3.ONE / size
+	m.metallic_specular = spec
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	m.set_meta("uv", along)
+	return m
+
+
+## A real model (Poly Haven, CC0) at `xf`, its front toward -Z like the rest of the furniture.
+func _model(title: String, xf: Transform3D, vis := 1, outside := false, scale := 1.0) -> Node3D:
+	var n := (load("res://assets/house/models/%s/%s.gltf" % [title, title]) as PackedScene).instantiate() as Node3D
+	n.transform = xf * Transform3D(Basis(Vector3.UP, PI).scaled(Vector3.ONE * scale), Vector3.ZERO)
+	for mi: MeshInstance3D in n.find_children("*", "MeshInstance3D", true, false):
+		mi.layers = vis
+		mi.visibility_range_end = 60.0 if outside else 24.0
+		mi.lod_bias = 0.35                   # (70,000 triangles of leaves is a lot for a pot plant)
+		if not outside:
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	house.add_child(n)
+	return n
+
+
+## Soft dark lines where floor, walls and ceiling meet: what makes a room look like a room without baked light.
+func _creases(k: HouseKit, u: HouseKit, w: HouseKit) -> void:
+	# [the kit, x0, x1, z0, z1, floor, ceiling]
+	for e: Array in [[k, -6.92, 1.42, -4.92, 4.92, 0.0, CEIL], [w, 1.58, 6.92, -4.92, 4.92, 0.0, CEIL],
+			[u, -6.92, -3.28, 1.08, 4.92, F, TOP], [u, -0.52, 1.42, -4.92, 4.92, F, TOP], [u]]:
+		var q: HouseKit = e[0]
+		if e.size() == 1:                                        # (the bedroom goes round the closet: an L)
+			var l: Array[Vector2] = [Vector2(-6.92, -4.92), Vector2(-0.68, -4.92), Vector2(-0.68, 4.92), Vector2(-3.12, 4.92),
+				Vector2(-3.12, 0.92), Vector2(-6.92, 0.92)]
+			for i in l.size():
+				var a := Vector3(l[i].x, 0, l[i].y)
+				var b := Vector3(l[(i + 1) % l.size()].x, 0, l[(i + 1) % l.size()].y)
+				_crease(q, a, b, Vector3.UP.cross(b - a).normalized() * -1.0, F, TOP)
+			continue
+		var c: Array[Vector3] = [Vector3(e[1], 0, e[3]), Vector3(e[2], 0, e[3]), Vector3(e[2], 0, e[4]), Vector3(e[1], 0, e[4])]
+		var mid := (c[0] + c[2]) * 0.5
+		for i in 4:
+			var a := c[i]
+			var b := c[(i + 1) % 4]
+			var inn := (b - a).normalized().cross(Vector3.UP)
+			# (no floor to darken over the stairwell)
+			_crease(q, a, b, inn if inn.dot(mid - a) > 0.0 else -inn, float(e[5]) if e[1] != -0.52 else NAN, float(e[6]))
+
+
+## One wall's: along its foot (floor NAN: none), along the ceiling, and down the wall from there.
+func _crease(q: HouseKit, a: Vector3, b: Vector3, inn: Vector3, floor_y: float, top_y: float) -> void:
+	var lo := Vector3(0, floor_y + 0.003, 0)
+	var hi := Vector3(0, top_y - 0.003, 0)
+	if not is_nan(floor_y):
+		q.crease(a + lo, b + lo, inn * 0.6, Vector3.UP, 0.5)
+	q.crease(a + hi, b + hi, inn * 0.6, Vector3.DOWN, 0.28)
+	q.crease(a + hi + inn * 0.004, b + hi + inn * 0.004, Vector3(0, -0.45, 0), inn, 0.26)

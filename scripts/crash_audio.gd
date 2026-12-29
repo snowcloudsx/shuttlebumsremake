@@ -35,6 +35,7 @@ var _bike_slide: AudioStreamPlayer3D
 var _next := 0
 var _t := 0.0
 var _rng := RandomNumberGenerator.new()
+var _surface_pitch := 1.0
 var _ray := PhysicsRayQueryParameters3D.new()
 
 
@@ -81,6 +82,7 @@ func _physics_process(delta: float) -> void:
 	var space := get_world_3d().direct_space_state
 	var slide_speed := 0.0
 	var slide_at := Vector3.ZERO
+	var slide_pitch := 1.0
 	for i in _bodies.size():
 		var b := _bodies[i]
 		if not is_instance_valid(b):
@@ -93,12 +95,13 @@ func _physics_process(delta: float) -> void:
 			continue
 		if dv > HIT_DV and _t - _last_hit[i] > GAP:
 			_last_hit[i] = _t
-			_thud(b.global_position, dv, _pitch[i])
+			_thud(b.global_position, dv, _pitch[i] * _surface_pitch)
 		var along := Vector3(v.x, 0.0, v.z).length()
 		if along > slide_speed:
 			slide_speed = along
 			slide_at = b.global_position
-	_loop(_slide, slide_speed, slide_at, 0.85, 1.0, delta)
+			slide_pitch = _surface_pitch
+	_loop(_slide, slide_speed, slide_at, 0.85, slide_pitch, delta)
 	# the bike, tumbling or sliding on its own
 	if is_instance_valid(_bike):
 		var bv := _bike.linear_velocity
@@ -112,7 +115,7 @@ func _physics_process(delta: float) -> void:
 			_clank.volume_db = linear_to_db(_strength(bdv, BIKE_HIT_DV) * volume * 0.8)
 			_clank.play()
 		# (metal and plastic on dirt: higher than a body)
-		_loop(_bike_slide, Vector3(bv.x, 0.0, bv.z).length() if on else 0.0, _bike.global_position, 0.6, 1.45, delta)
+		_loop(_bike_slide, Vector3(bv.x, 0.0, bv.z).length() if on else 0.0, _bike.global_position, 0.6, 1.45 * _surface_pitch, delta)
 
 
 ## How far below a body's surface the ground is (INF: no ground within a metre).
@@ -120,7 +123,16 @@ func _ground_gap(space: PhysicsDirectSpaceState3D, at: Vector3, radius: float) -
 	_ray.from = at
 	_ray.to = at + Vector3.DOWN * (radius + 1.0)
 	var hit := space.intersect_ray(_ray)
-	return INF if hit.is_empty() else at.y - (hit.position as Vector3).y - radius
+	if hit.is_empty():
+		return INF
+	var body := hit.collider as Node
+	_surface_pitch = 1.0
+	if body:
+		match body.get_meta("audio_surface", body.get_meta("surface", "")):
+			"grass": _surface_pitch = 0.73
+			"wood": _surface_pitch = 1.12
+			"concrete", "rock": _surface_pitch = 1.26
+	return at.y - (hit.position as Vector3).y - radius
 
 
 func _strength(dv: float, from: float) -> float:

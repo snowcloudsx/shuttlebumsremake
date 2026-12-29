@@ -20,6 +20,7 @@ const NEAR := 4.5                # boulders / logs / ferns: within this far of t
 var terrain: Terrain
 var _built := {}                 # Vector2i -> {node, sig}
 var _serial := -1
+var _laptop := false
 var _settle := 0.0
 var _check: Array = []
 var _patch := FastNoiseLite.new()
@@ -46,9 +47,37 @@ func _on() -> bool:
 	return terrain != null and terrain.style == Terrain.Style.FOREST
 
 
+func _draw_range(node: Node) -> void:
+	for child in node.get_children():
+		if child is GeometryInstance3D:
+			if not child.has_meta("full_range"):
+				child.set_meta("full_range", child.visibility_range_end)
+			child.visibility_range_end = 38.0 if _laptop else child.get_meta("full_range")
+
+
+# Resume the same seeded scatter loop next frame instead of creating an
+# entire 24 m square in one tick. Never publish half a square or mix edits.
+signal _resume_square(cancel: bool)
+var _streaming := false
+const SLICE_US := 1600
+
+
+func _exit_tree() -> void:
+	if _streaming:
+		_resume_square.emit(true)
+
+
 func _process(delta: float) -> void:
+	if _laptop != Graphics.laptop:
+		_laptop = Graphics.laptop
+		for item: Dictionary in _built.values():
+			if item.node:
+				_draw_range(item.node)
 	var cam := get_viewport().get_camera_3d()
 	if cam == null:
+		return
+	if _streaming:
+		_resume_square.emit(not _on() or terrain.edit_serial != _serial)
 		return
 	if not _on():
 		if not _built.is_empty():
@@ -82,7 +111,7 @@ func _process(delta: float) -> void:
 				best = key
 	# (every other frame: ForestCover builds its squares on the same frames otherwise)
 	if best != Vector2i.MAX and Engine.get_process_frames() % 2 == 0:
-		_build(best)
+		_build(best, true)
 	if _built.size() > 120:
 		for key: Vector2i in _built.keys():
 			if ((Vector2(key) + Vector2(0.5, 0.5)) * SQUARE).distance_to(Vector2(p.x, p.z)) > RANGE * 1.8:
@@ -188,7 +217,8 @@ func _field(f: PackedFloat32Array, x: float, z: float) -> float:
 	return maxf(lerpf(a, b, tz) - 0.5, 0.0)
 
 
-func _build(key: Vector2i) -> void:
+func _build(key: Vector2i, stream := false) -> void:
+	var deadline := Time.get_ticks_usec() + SLICE_US
 	var sig := _signature(key)
 	if _built.has(key):
 		_drop(key)
@@ -208,9 +238,20 @@ func _build(key: Vector2i) -> void:
 	var roots := TrailRocks.Geo.new()
 	roots.collide = false
 	var lush := ForestPlants.on()
+	# Ten Stitches brings its own gravel, boulders and logs, laid by hand: only edge stones, roots and ferns here (and
+	# nothing solid, which could land on one of its narrow lines)
+	var own := terrain.is_stitches()
 	var n := int(SQUARE / STEP)
 	var water := terrain.water_level
 	for j in n:
+		if stream and Time.get_ticks_usec() >= deadline:
+			_streaming = true
+			var cancelled: bool = await _resume_square
+			_streaming = false
+			if cancelled:
+				body.free()
+				return
+			deadline = Time.get_ticks_usec() + SLICE_US
 		for i in n:
 			var x := key.x * SQUARE + (i + rng.randf()) * STEP
 			var z := key.y * SQUARE + (j + rng.randf()) * STEP
@@ -233,7 +274,7 @@ func _build(key: Vector2i) -> void:
 			var pn := _patch.get_noise_2d(x, z) * 0.5 + 0.5      # stony patches
 			# (stone sizes are the stone's width; each shows about its top half or less)
 			if d >= TREAD:
-				if edge and r1 < 0.45 + 0.4 * pn:
+				if edge and r1 < (0.45 + 0.4 * pn) * (0.4 if own else 1.0):
 					# the inside of the worn edge: small stones the tyres pushed aside (on the trail:
 					# kept small, the big ones are off it)
 					var s := lerpf(0.04, 0.11, r2 * r2)
@@ -242,14 +283,14 @@ func _build(key: Vector2i) -> void:
 					# bedded stones in the tread: small, flat, flush (more in stony patches)
 					var s := lerpf(0.03, 0.07, r2 * r2)
 					_stone(stones, rng, x, y, z, Vector3(s * 1.3, s * 0.45, s), 0.6, r3)
-				if edge:
+				if edge and not own:
 					_gravel(stones, rng, x, y, z, 1 + int(pn * 2.5))
 				if edge and r4 > 0.988:
 					_root(roots, rng, x, z)
 			else:
-				if near <= EDGE:
+				if near <= EDGE and not own:
 					_gravel(stones, rng, x, y, z, 1 + int(pn * 3.0))
-				if near <= EDGE and r1 < 0.5 + 0.4 * pn:
+				if near <= EDGE and r1 < (0.5 + 0.4 * pn) * (0.5 if own else 1.0):
 					# the outside of the worn edge: stones and gravel crowding it, the odd bigger one
 					var s := lerpf(0.06, 0.2, r2 * r2) * (1.6 if r4 < 0.1 and near > 0.4 else 1.0)
 					_stone(stones, rng, x, y, z, Vector3(s, s * lerpf(0.55, 0.8, r3), s * lerpf(0.8, 1.2, r4)), 0.2, r3)
@@ -257,7 +298,7 @@ func _build(key: Vector2i) -> void:
 					# loose rocks spilled just off the edge
 					var s := lerpf(0.18, 0.5, r2 * r2)
 					_stone(stones, rng, x, y, z, Vector3(s, s * 0.7, s * 1.1), 0.2, r3)
-				elif near >= 3.0 and r1 < 0.006 + 0.01 * pn:
+				elif near >= 3.0 and r1 < 0.006 + 0.01 * pn and not own:
 					# boulders a few metres out, solid
 					var s := lerpf(0.7, 1.8, r2 * r2)
 					_stone(stones, rng, x, y, z, Vector3(s * 1.2, s * 0.8, s), 0.25, r3)
@@ -267,7 +308,7 @@ func _build(key: Vector2i) -> void:
 					cs.shape = sh
 					cs.position = Vector3(x, y + s * 0.4 * 0.75 - sh.radius * 0.6, z)
 					body.add_child(cs)
-				elif near >= 2.0 and r1 > 0.9995:
+				elif near >= 2.0 and r1 > 0.9995 and not own:
 					_log(roots, body, rng, x, z)
 				# ferns and grass up to the edge, never on the tread: only on wild ground, and no
 				# wider than their gap to the tread (a card is ~0.75 x size either side)
@@ -318,6 +359,8 @@ func _build(key: Vector2i) -> void:
 		node.add_child(body)
 	else:
 		body.free()
+	if _laptop:
+		_draw_range(node)
 	add_child(node)
 	_built[key] = {"node": node, "sig": sig}
 

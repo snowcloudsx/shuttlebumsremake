@@ -3,7 +3,7 @@ extends CanvasLayer
 ## Settings > Riding > HUD > Combos & run score: chain tricks into one line for a multiplier.
 ##
 ## Every trick that's ridden away clean (Progress.trick_landed: airs, whips, spins, flips, scrubs,
-## manuals) joins the combo: its points are its XP × POINTS, and the combo pays its points × the
+## manuals, fakies) joins the combo: its points are its XP × POINTS, and the combo pays its points × the
 ## number of tricks in it. Keep moving: the combo stays open COMBO_WINDOW s after each trick (the
 ## clock stops in the air, on one wheel and while a landing is still being checked), then it's
 ## banked into the run score. The same trick again in one combo pays less each time (1/2, 1/3, …).
@@ -119,7 +119,8 @@ func on_trick(info: Dictionary) -> void:
 static func _trick_key(name: String) -> String:
 	var words: Array[String] = []
 	for w in name.split(" ", false):
-		if w in ["LEFT", "RIGHT", "HIGH", "SKY", "M", "TO"] or w.is_valid_int():
+		# (a 180 and a 360 are not the same trick; metres are)
+		if w in ["LEFT", "RIGHT", "HIGH", "SKY", "M", "TO"] or w.is_valid_int() and not (int(w) >= 180 and int(w) % 180 == 0):
 			continue
 		words.append(w)
 	return " ".join(words)
@@ -187,7 +188,8 @@ func _process(delta: float) -> void:
 		_show()
 	if combo_n == 0:
 		return
-	var busy: bool = float(bike.get("since_ground")) > 0.08 or String(progress._man_kind) != "" or float(progress._land_t) > 0.0
+	var busy: bool = float(bike.get("since_ground")) > 0.08 or String(progress._man_kind) != "" or float(progress._land_t) > 0.0 \
+			or float(progress._fk_t) > 0.0
 	if not busy:
 		_left -= delta
 		if _left <= 0.0 or bike.linear_velocity.length() < STOP_SPEED:
@@ -218,6 +220,13 @@ func _end_run(crashed: bool) -> void:
 			_flash("NEW BEST RUN  %s" % _num(run_score), Color("#e6b84a"))
 	_running = false
 	_show()
+
+
+## Rewound: the combo that wasn't banked yet is gone, and the run is over (it can't be ridden twice).
+func on_rewind() -> void:
+	_reset_combo()
+	if _running:
+		_end_run(false)
 
 
 func _reset_combo() -> void:

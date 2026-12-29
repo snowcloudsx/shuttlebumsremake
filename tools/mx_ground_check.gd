@@ -24,7 +24,9 @@ func _go() -> void:
 			break
 	bike = main.bike
 	if main.hud._input_ask:                   # (the first launch's question)
-		main.hud._input_ask.hide()
+		main.hud._input_ask.queue_free()      # (still there, even hidden, it holds the brakes)
+		main.hud._input_ask = null
+	Bike.TireDust.roost_enabled = true        # (the clods are part of "Dust roosts", which a player may have off)
 	var a := OS.get_cmdline_user_args()
 	if a.has("--shots"):
 		shots = a[a.find("--shots") + 1]

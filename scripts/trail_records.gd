@@ -62,8 +62,9 @@ static func default_name(t: Terrain) -> String:
 	return "Trail %d" % n
 
 
-## Every timed trail's gates, for Race: [{id, name, diff, start, finish}] (start/finish gates are
-## {point, heading, width}, at the two ends of the built line).
+## Every timed trail's gates, for Race: [{id, name, diff, start, finish, checkpoints}] (start/finish
+## gates are {point, heading, width}, at the two ends of the built line; checkpoints only on a trail
+## that comes with some; own_gates: it has a real gate, finish and stakes, so Race draws no arches).
 static func timed(t: Terrain) -> Array:
 	var out: Array = []
 	var d := all(t)
@@ -76,7 +77,8 @@ static func timed(t: Terrain) -> Array:
 			continue
 		var w := float(r.get("settings", {}).get("width", 4.0)) + 8.0
 		out.append({"id": id, "name": str(r.get("name", "Trail")), "diff": int(r.get("diff", 0)),
-			"start": _gate(line, 0, w), "finish": _gate(line, line.size() - 1, w)})
+			"start": _gate(line, 0, w), "finish": _gate(line, line.size() - 1, w),
+			"checkpoints": r.get("checkpoints", []), "own_gates": bool(r.get("built_in", false))})
 	return out
 
 
@@ -338,6 +340,8 @@ static func pick(t: Terrain, at: Vector3) -> String:
 	var d := all(t)
 	for id: String in d:
 		var r: Dictionary = d[id]
+		if bool(r.get("built_in", false)):       # (Ten Stitches: baked ground and rocks, not a drawn trail to drag)
+			continue
 		var reach := float(r.get("settings", {}).get("width", 4.0)) * 0.5 + 1.0
 		var dd := _dist_to_line(Vector2(at.x, at.z), r.get("line", PackedVector3Array()))
 		if dd < reach and dd < best_d:
@@ -449,6 +453,8 @@ static func forget_inside(sel, area: Dictionary) -> void:
 	var d := all(t)
 	for id: String in d.keys():
 		var r: Dictionary = d[id]
+		if bool(r.get("built_in", false)):
+			continue
 		var line: PackedVector3Array = r.get("line", PackedVector3Array())
 		var hs: Vector2 = area.size * 0.5
 		var inside := func(p: Vector2) -> bool:

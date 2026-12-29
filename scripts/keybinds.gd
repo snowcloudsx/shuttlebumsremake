@@ -15,7 +15,7 @@ const PATH := "user://keybinds.cfg"
 
 ## [id, label, keyboard action, controller action, hint]; "" = no slot of that kind.
 const ROWS := [
-	["throttle", "Pedal / throttle", "throttle", "throttle", "Hold to pedal. On the electric MX it's the throttle."],
+	["throttle", "Pedal / throttle", "throttle", "throttle", "Hold to pedal. On the Varg it's the throttle."],
 	["brake", "Brake", "brake", "brake", "Hold to brake. With Brakes on Separate in the tweak menu (Ride), this is the rear brake."],
 	["brake_front", "Front brake", "brake_front", "brake_front", "The front brake's own control, with Brakes on Separate in the tweak menu (Ride)."],
 	["steer_left", "Steer left", "steer_left", "steer_left", ""],
@@ -32,9 +32,13 @@ const ROWS := [
 	["whip_e", "Whip right", "whip_e", "whip_e", "Lays the bike over to the right in the air."],
 	["whip_left", "Rear whip left", "whip_left", "whip_stick_left", "Swings the back end out. On a controller: only with Settings > Controls > Button whips on."],
 	["whip_right", "Rear whip right", "whip_right", "whip_stick_right", "Swings the back end out. On a controller: only with Settings > Controls > Button whips on."],
+	["sit", "Sit down", "sit", "sit", "Motorbikes, hold on the ground: sat down in a turn it leans further and holds its line. Stand up for rough ground and jumps. On a controller the same button is a trick in the air."],
+	["gear_up", "Gear up", "gear_up", "gear_up", "Motorbikes with gears, Manual gears on. Works in the air too. On a controller the camera moves to a tap of the rewind button on those bikes."],
+	["gear_down", "Gear down", "gear_down", "gear_down", "Motorbikes with gears, Manual gears on. Works in the air too. It won't go into a gear that's too low for your speed."],
+	["rewind", "Rewind", "rewind", "rewind", "Hold to go back in time, let go to ride from there. Works after a crash too. On a controller, a tap changes the camera."],
 	["pop", "Pop / jump", "pop", "pop", ""],
 	["tuck", "Tuck", "tuck", "tuck", "Hold to crouch and tuck, like holding pop, but letting go doesn't jump: soak up a lip, pump, tuck in the air."],
-	["reset", "Reset", "reset", "reset", "Back to the start (or the start flag you picked)."],
+	["reset", "Reset", "reset", "reset", "Back to the start (or the start flag you picked). Keep holding for the start-flag wheel."],
 	["camera_cycle", "Camera", "camera_cycle", "camera_cycle", "Next camera view."],
 	["start_wheel", "Start flags", "start_wheel", "start_wheel", "Hold for the start-flag wheel."],
 	["keep_line", "Keep line", "keep_line", "keep_line", "Traced test rides: keep this line."],
@@ -85,7 +89,7 @@ static func capture_defaults() -> void:
 	_load()
 	# a newer control whose default the player already gave to something else starts unbound
 	for pad in [false, true]:
-		for action: String in ["brake_front", "trick_1", "trick_2", "trick_3", "trick_4"]:
+		for action: String in ["brake_front", "trick_1", "trick_2", "trick_3", "trick_4", "sit", "gear_up", "gear_down", "rewind"]:
 			var fresh := _k(action, pad)
 			var d: InputEvent = _defaults.get(fresh)
 			if d == null or _custom.has(fresh):
@@ -112,7 +116,7 @@ static func current(id: String, pad: bool) -> InputEvent:
 		return null
 	if _custom.has(_k(action, pad)):
 		return _custom[_k(action, pad)]
-	if pad and _may_share(action, "trick_1") or action.begins_with("trick_"):
+	if pad and (_may_share(action, "trick_1") and action != "sit") or action.begins_with("trick_"):
 		return _defaults.get(_k(action, pad))        # (may be waiting: see live())
 	# what's live (Lean on left stick moves the lean), else the default
 	return _slot_event(action, pad) if InputMap.has_action(action) else _defaults.get(_k(action, pad))
@@ -123,11 +127,25 @@ static func is_custom(id: String, pad: bool) -> bool:
 	return not r.is_empty() and _custom.has(_k(r[3] if pad else r[2], pad))
 
 
-## A trick button and a whip button / the front brake may sit on the same controller input: only one
-## of them is in use at a time (yield_tricks).
+## Controls that may sit on the same input: only one of them is in use at a time (yield_tricks), or
+## what it does goes by where you are (Sit on the ground, a trick in the air) or what you ride (gears).
+const TOGETHER := [
+	[["trick_1", "trick_2", "trick_3", "trick_4"], ["whip_left", "whip_right", "whip_stick_left", "whip_stick_right", "brake_front", "sit"]],
+	[["sit"], ["whip_left", "whip_right", "whip_stick_left", "whip_stick_right", "brake_front"]],
+	[["gear_up", "gear_down"], ["camera_cycle", "start_wheel"]],
+	[["rewind"], ["keep_line", "camera_cycle"]],
+]
 static func _may_share(a: String, b: String) -> bool:
-	var other := ["whip_left", "whip_right", "whip_stick_left", "whip_stick_right", "brake_front"]
-	return (a.begins_with("trick_") and b in other) or (b.begins_with("trick_") and a in other)
+	for t: Array in TOGETHER:
+		if (a in t[0] and b in t[1]) or (b in t[0] and a in t[1]):
+			return true
+	return false
+
+
+static func one_input(a: String, b: String, pad: bool) -> bool:
+	var ea := live(a, pad)
+	var eb := live(b, pad)
+	return ea != null and eb != null and same(ea, eb)
 
 
 ## After apply(): takes the controller's whip buttons away when Button whips are off, and any trick
@@ -147,6 +165,14 @@ static func yield_tricks(button_whips: bool, front_brake: bool) -> void:
 		var e := _slot_event(a, true)
 		if e != null and busy.any(func(b: InputEvent) -> bool: return same(b, e)):
 			InputMap.action_erase_event(a, e)
+	# the front brake's own key is Sit's: Sit moves over one
+	if front_brake and one_input("sit", "brake_front", false):
+		InputMap.action_erase_event("sit", _slot_event("sit", false))
+		var f := InputEventKey.new()
+		f.physical_keycode = KEY_F
+		InputMap.action_add_event("sit", f)
+	if front_brake and one_input("sit", "brake_front", true):
+		InputMap.action_erase_event("sit", _slot_event("sit", true))
 
 
 ## The binding that's live now: null while something else has the input (yield_tricks).

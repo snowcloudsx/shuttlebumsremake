@@ -1,7 +1,7 @@
 extends RefCounted
 ## Dev check of the motorbike's riding: `-- --autotest <dir> --tour --moto-tour [--ride a,b] [--on N]
 ## [--shots]` (with --realtime and a window: pictures of each ride, from the side and behind).
-## Rides the last bike with a motor (--on: that one of the Garage's bikes instead) on the flat test ground and prints what it measured, to hold
+## Rides the Varg (--on: that one of the Garage's bikes instead) on the flat test ground and prints what it measured, to hold
 ## against the real bike's numbers: sag, launch, braking, top speed, wheelies, flicks, landings.
 
 const RIDES := {
@@ -28,9 +28,7 @@ static func step(m: Node, _tt: float, dt: float) -> void:
 		var a := OS.get_cmdline_user_args()
 		var at := a.find("--ride")
 		_names = Array(a[at + 1].split(",")) if at >= 0 else RIDES.keys()
-		for k in BikeCatalog.count():
-			if BikeCatalog.at(k).has("moto"):
-				_pick = k
+		_pick = BikeCatalog.index_of("varg")
 		if a.has("--on"):
 			_pick = int(a[a.find("--on") + 1])
 		m._use_pad = true

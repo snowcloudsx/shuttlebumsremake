@@ -54,6 +54,7 @@ var _pass_left := 0
 var _rich := false
 const RICH_NEAR := [0.0, 50.0, 75.0, 105.0]      # detailed pines out to here, by Graphics.forest_detail
 var _rich_detail := 0
+var _laptop := false
 const COVER := ["fern", "heather", "bush"]
 var _watch := SceneryPick.Watch.new()         # pieces deleted in the Workshop
 
@@ -136,6 +137,11 @@ func _spot(p: Vector2, clear: float, dirt: PackedFloat32Array, hs: PackedFloat32
 	for o: Vector2i in [Vector2i(0, 0), Vector2i(r, 0), Vector2i(-r, 0), Vector2i(0, r), Vector2i(0, -r)]:
 		if dirt[idx + o.y * Terrain.N + o.x] > 0.05:
 			return -1
+	if terrain.is_stitches():            # its singletrack is narrow enough to slip between those five
+		for dj in range(-r, r + 1):
+			for di in range(-r, r + 1):
+				if di * di + dj * dj <= r * r and dirt[idx + dj * Terrain.N + di] > 0.05:
+					return -1
 	return idx
 
 
@@ -187,6 +193,8 @@ func _scatter_forest() -> void:
 			var kind := "spruce" if tall < 0.35 else "pine"
 			_add(p, idx, hs, {"kind": kind, "h": lerpf(9.0, 19.0, tall * tall) * lerpf(0.6, 1.0, shore), "seed": seed})
 		y += step
+	if terrain.is_stitches():
+		_plant_stitches(hs, rng)
 	_scatter_more(dirt, hs, clearing)
 	# ground cover between the trees: shrubs, ferns, heather
 	var sstep := SHRUB_STEP * (1.6 if _web else 1.0)
@@ -208,6 +216,14 @@ func _scatter_forest() -> void:
 			var kind := "fern" if pick < 0.45 else ("heather" if pick < 0.75 else "bush")
 			_add(p, idx, hs, {"kind": kind, "size": size, "seed": seed})
 		y += sstep
+
+
+## Ten Stitches: the trees that stand right beside the line, where its builder left them.
+func _plant_stitches(hs: PackedFloat32Array, rng: RandomNumberGenerator) -> void:
+	for t: Vector3 in TenStitches.data().get("trees", PackedVector3Array()):
+		var p := Vector2(t.x, t.y)
+		var idx := roundi(p.y + Terrain.HALF) * Terrain.N + roundi(p.x + Terrain.HALF)
+		_add(p, idx, hs, {"kind": "spruce" if fposmod(t.z, 3.0) < 1.0 else "pine", "h": t.z, "seed": hash(Vector2(t.x, t.y))})
 
 
 ## Slimmer pines between the others, so it's a wood you look through rather than a few big trees.
@@ -391,6 +407,8 @@ func _show_rich(c: Dictionary, trees: Dictionary) -> void:
 		nodes.append(proxy)
 		nodes.append(_rich_node(ForestPlants.multimesh(ForestPlants.far_pine(), all, tints, PackedColorArray()), RICH_NEAR[_rich_detail], FAR, true))
 	c["rich"] = nodes
+	if _laptop:
+		_tree_ranges(nodes)
 
 
 func _rich_node(mm: MultiMesh, begin: float, end: float, shadows: bool) -> MultiMeshInstance3D:
@@ -902,7 +920,10 @@ func _plant_far(hs: PackedFloat32Array, n: int) -> void:
 		_far_nodes.append(m)
 	if _backdrop:
 		for key: int in all:
-			_on_horizon(_instances(_far_shape(key % 3, 5, 1 if key >= 3 else 2), all[key][0], all[key][1]))
+			var group := _instances(_far_shape(key % 3, 5, 1 if key >= 3 else 2), all[key][0], all[key][1])
+			group.set_meta("full_mesh", group.multimesh.mesh)
+			group.set_meta("light_mesh", _far_shape(key % 3, 3, 1))
+			_on_horizon(group)
 
 
 static func _far_put(into: Dictionary, key: Variant, t: Transform3D, c: Color) -> void:
@@ -1102,7 +1123,27 @@ const FOG_THERE := 0.5           # how hazy it is at the view distance, on the m
 
 # ---------------------------------------------------------------- edits
 
+# Change only what is drawn. Keep the same tree placement and trunk colliders.
+func _tree_ranges(nodes: Array) -> void:
+	for tree: MultiMeshInstance3D in nodes:
+		if tree.visibility_range_begin > 0.0:
+			tree.visibility_range_begin = 38.0 if _laptop else RICH_NEAR[_rich_detail]
+		if tree.visibility_range_end >= 190.0:
+			tree.visibility_range_end = 195.0 if _laptop else FAR
+		else:
+			tree.visibility_range_end = 38.0 if _laptop else RICH_NEAR[_rich_detail]
+
+
 func _process(delta: float) -> void:
+	if _laptop != Graphics.laptop:
+		_laptop = Graphics.laptop
+		for g in _far_nodes:
+			if g.has_meta("full_mesh"):
+				(g as MultiMeshInstance3D).multimesh.mesh = g.get_meta("light_mesh" if _laptop else "full_mesh")
+			elif g is MultiMeshInstance3D:
+				g.visibility_range_end = 240.0 if _laptop else 0.0
+		for key: Vector2i in _keys:
+			_tree_ranges(_chunks[key].get("rich", []))
 	if _backdrop:
 		_update_backdrop()
 	if _keys.is_empty():

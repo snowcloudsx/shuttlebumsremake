@@ -58,21 +58,36 @@ func _wild() -> bool:
 	return terrain.style == Terrain.Style.FOREST and ForestPlants.on()
 
 
+# Resume the same seeded scatter loop next frame instead of creating an
+# entire 24 m square in one tick. Never publish half a square or mix edits.
+signal _resume_square(cancel: bool)
+var _streaming := false
+const SLICE_US := 1600
+
+
+func _exit_tree() -> void:
+	if _streaming:
+		_resume_square.emit(true)
+
+
 func _process(delta: float) -> void:
 	var cam := get_viewport().get_camera_3d()
 	if cam == null:
 		return
 	var painted: Dictionary = terrain.editor_data.get(KEY, {})
 	var wild := _wild()
+	var want: float = 32.0 if Graphics.laptop else RANGES[Graphics.forest_detail]
+	var psig := hash([painted.hash(), wild])
+	if _streaming:
+		_resume_square.emit(want != _range or terrain.edit_serial != _serial or psig != _painted_sig)
+		return
 	if not wild and painted.is_empty():
 		if not _built.is_empty():
 			_drop_all()
 		return
-	var want: float = RANGES[Graphics.forest_detail]
 	if want != _range:
 		_range = want
 		_drop_all()
-	var psig := hash([painted.hash(), wild])
 	if terrain.edit_serial != _serial or psig != _painted_sig:
 		_serial = terrain.edit_serial
 		_painted_sig = psig
@@ -87,6 +102,8 @@ func _process(delta: float) -> void:
 			_build(key)
 	# nearest missing square, one a frame
 	var p := cam.global_position
+	if Engine.get_process_frames() % 8 == 3:
+		_thin_far(p)
 	var here := Vector2i(floori(p.x / SQUARE), floori(p.z / SQUARE))
 	var reach := ceili(_range / SQUARE)
 	var best := Vector2i.MAX
@@ -101,11 +118,53 @@ func _process(delta: float) -> void:
 				best_d = d
 				best = key
 	if best != Vector2i.MAX and (Engine.get_process_frames() % 2 == 1 or terrain.style != Terrain.Style.FOREST):
-		_build(best)
+		_build(best, true)
 	if _built.size() > 140:
 		for key: Vector2i in _built.keys():
 			if ((Vector2(key) + Vector2(0.5, 0.5)) * SQUARE).distance_to(Vector2(p.x, p.z)) > _range * 1.8:
 				_drop(key)
+
+
+## Ten Stitches on the Laptop preset: a steep hillside shows several times the plants flat ground does, so the squares
+## further off draw only part of theirs (they're in no order, _build shuffles them). All of them within THIN_FROM.
+const THIN_FROM := 16.0
+const THIN_TO := 40.0
+const THIN_LEFT := 0.35
+
+func _thins() -> bool:
+	return Graphics.laptop and terrain.is_stitches()
+
+
+func _thin_far(p: Vector3) -> void:
+	var thin := _thins()
+	for key: Vector2i in _built:
+		var mi: MultiMeshInstance3D = _built[key].mi
+		if mi == null:
+			continue
+		var n := mi.multimesh.instance_count
+		var want := n
+		if thin:
+			# to the square's nearest corner or side
+			var x := clampf(p.x, key.x * SQUARE, (key.x + 1) * SQUARE) - p.x
+			var z := clampf(p.z, key.y * SQUARE, (key.y + 1) * SQUARE) - p.z
+			want = ceili(n * lerpf(1.0, THIN_LEFT, smoothstep(THIN_FROM, THIN_TO, sqrt(x * x + z * z) + SQUARE * 0.35)))
+		if mi.multimesh.visible_instance_count != want and (mi.multimesh.visible_instance_count >= 0 or want != n):
+			mi.multimesh.visible_instance_count = want
+
+
+## The same plants in no order, so that any first part of them is spread over the whole square.
+func _shuffle(xf: Array[Transform3D], tint: PackedColorArray, cells: PackedColorArray, rng: RandomNumberGenerator) -> void:
+	for k in range(xf.size() - 1, 0, -1):
+		var q := rng.randi_range(0, k)
+		var a := xf[k]
+		xf[k] = xf[q]
+		xf[q] = a
+		var b := tint[k]
+		tint[k] = tint[q]
+		tint[q] = b
+		b = cells[k]
+		cells[k] = cells[q]
+		cells[q] = b
 
 
 func _drop(key: Vector2i) -> void:
@@ -138,7 +197,8 @@ func _signature(key: Vector2i) -> int:
 
 ## Ridden dirt within ~0.9 m (a plant here would spread over the tread).
 func _by_tread(x: float, z: float) -> bool:
-	for o: Vector2 in [Vector2(0.9, 0), Vector2(-0.9, 0), Vector2(0, 0.9), Vector2(0, -0.9), Vector2(0.6, 0.6), Vector2(-0.6, 0.6), Vector2(0.6, -0.6), Vector2(-0.6, -0.6)]:
+	const OFFSETS := [Vector2(0.9, 0), Vector2(-0.9, 0), Vector2(0, 0.9), Vector2(0, -0.9), Vector2(0.6, 0.6), Vector2(-0.6, 0.6), Vector2(0.6, -0.6), Vector2(-0.6, -0.6)]
+	for o: Vector2 in OFFSETS:
 		var i := clampi(roundi(x + o.x + Terrain.HALF), 0, Terrain.N - 1)
 		var j := clampi(roundi(z + o.y + Terrain.HALF), 0, Terrain.N - 1)
 		if terrain.dirt[j * Terrain.N + i] > 0.5:
@@ -146,7 +206,8 @@ func _by_tread(x: float, z: float) -> bool:
 	return false
 
 
-func _build(key: Vector2i) -> void:
+func _build(key: Vector2i, stream := false) -> void:
+	var deadline := Time.get_ticks_usec() + SLICE_US
 	var sig := _signature(key)
 	if _built.has(key):
 		_drop(key)
@@ -160,6 +221,13 @@ func _build(key: Vector2i) -> void:
 	var n := int(SQUARE / STEP)
 	var orig := terrain._original_heights
 	for j in n:
+		if stream and Time.get_ticks_usec() >= deadline:
+			_streaming = true
+			var cancelled: bool = await _resume_square
+			_streaming = false
+			if cancelled:
+				return
+			deadline = Time.get_ticks_usec() + SLICE_US
 		for i in n:
 			var x := key.x * SQUARE + (i + rng.randf()) * STEP
 			var z := key.y * SQUARE + (j + rng.randf()) * STEP
@@ -266,6 +334,8 @@ func _build(key: Vector2i) -> void:
 	var mi: MultiMeshInstance3D = null
 	if not xf.is_empty():
 		mi = MultiMeshInstance3D.new()
+		if _thins():
+			_shuffle(xf, tint, cells, rng)
 		mi.multimesh = ForestPlants.multimesh(ForestPlants.cards(), xf, tint, cells)
 		mi.visibility_range_end = _range
 		mi.visibility_range_end_margin = 10.0

@@ -62,6 +62,8 @@ var _online_req := 0
 var _house_row: Button
 var _tut_row: Button                  # MAPS > TUTORIAL
 var _flat_row: Button
+var _stitches_row: Button
+var _gap: Control
 const EGG := "jivjibb the goat"         # hidden: click the title five times
 const EGG_BIG := "\"#ILOVEBIGFATSTINKYSWEATYMEN\"\n- WSA_IVY 2026"   # shown with it, big, in the middle
 const EGG_CORNER := "\"I <3 tel aviv\" - rkbcreeper 2026"   # shown with it, bottom left, the same size
@@ -96,12 +98,13 @@ func _ready() -> void:
 	var virgin := Projects.on_virgin()
 	var on_tut := Projects.on_tutorial()
 	var flat := Projects.on_flat_grass()
-	_map_text = "Virgin Ridges" if virgin else ("Tutorial course" if on_tut else ("Flat Grass" if flat else String(Terrain.STYLE_NAMES[cur])))
+	var stitches := Projects.on_stitches()
+	_map_text = TenStitches.TITLE if stitches else "Virgin Ridges" if virgin else ("Tutorial course" if on_tut else ("Flat Grass" if flat else String(Terrain.STYLE_NAMES[cur])))
 	_sub = _text(_map_text, 18, UiStyle.DIM)
 	col.add_child(_sub)
-	var gap := Control.new()
-	gap.custom_minimum_size = Vector2(0, 40)
-	col.add_child(gap)
+	_gap = Control.new()
+	_gap.custom_minimum_size = Vector2(0, 40)
+	col.add_child(_gap)
 	_list = VBoxContainer.new()
 	_list.add_theme_constant_override("separation", 2)
 	col.add_child(_list)
@@ -138,7 +141,7 @@ func _ready() -> void:
 	_maps_row = _row("MAPS", _show_maps.bind(true))
 	_maps_row.tooltip_text = "Pick a map, the tutorial, street riding or a custom map. Your trails on each one are kept"
 	for st in Terrain.STYLE_NAMES.size():
-		var here := st == cur and not virgin and not on_tut and not flat
+		var here := st == cur and not virgin and not on_tut and not flat and not stitches
 		var name_up := String(Terrain.STYLE_NAMES[st]).to_upper()
 		_row(name_up + ("   ·   YOU'RE HERE" if here else ""), func() -> void:
 			if here:
@@ -157,6 +160,15 @@ func _ready() -> void:
 			Projects.open_virgin()
 			get_tree().reload_current_scene(), _maps_list)
 		vr.tooltip_text = "Real desert ridges near Virgin, Utah, from USGS elevation data: knife-edge spines, chutes and drops"
+	# the long technical descent: a project on the Forest world, opened from here
+	if TenStitches.available():
+		_stitches_row = _row(TenStitches.TITLE.to_upper() + ("   ·   YOU'RE HERE" if stitches else ""), func() -> void:
+			if stitches:
+				_show_maps(false)
+				return
+			Projects.open_stitches()
+			get_tree().reload_current_scene(), _maps_list)
+		_stitches_row.tooltip_text = "Double black downhill, top to bottom: rock gardens, root webs, stairs, a slab and a creek"
 	# level grass with nothing on it, to build on: a project on the Green Hills world, opened from here
 	_flat_row = _row("FLAT GRASS" + ("   ·   YOU'RE HERE" if flat else ""), func() -> void:
 		if flat:
@@ -248,6 +260,7 @@ func _show_urban(open: bool) -> void:
 func _show_maps(open: bool) -> void:
 	_maps_list.visible = open
 	_list.visible = not open
+	_gap.custom_minimum_size.y = 0.0 if open else 40.0       # (the longest list: BACK has to fit on a 768 screen)
 	_sub.text = "Maps" if open else _map_text
 	if open:
 		# (Virgin Ridges' row comes right after the worlds')
@@ -256,6 +269,8 @@ func _show_maps(open: bool) -> void:
 			_tut_row.grab_focus()
 		elif Projects.on_flat_grass():
 			_flat_row.grab_focus()
+		elif Projects.on_stitches() and _stitches_row:
+			_stitches_row.grab_focus()
 		else:
 			(_maps_list.get_child(row) as Button).grab_focus()
 	else:

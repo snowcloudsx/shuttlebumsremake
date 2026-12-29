@@ -35,6 +35,11 @@ var _shadows := true
 var _model := -1                  # Bike.MODELS index of the bike they ride
 static var ride_volume := 0.8       # Settings > Sound, the ride (main.gd)
 var _motor: MotorSynth
+var _engine: PetrolEngine         # ... and its engine and gearbox, if it's a petrol one
+static var tyre_stream: AudioStreamWAV
+static var _passing: Array[RemoteRider] = []
+var _tyre_voice: AudioStreamPlayer3D
+var _distance := INF
 var _was_at := Vector3.INF
 var _was_t := 0
 var _going := 0.0                 # m/s along the bike, smoothed
@@ -173,13 +178,10 @@ func pose(fr: Array, eye: Vector3) -> void:
 		sk.set_bone_pose(k, fr[3][k])
 
 
-## Their motor, if it's an electric motocross bike. Nothing about it is sent: its pitch is how fast
-## they go, its load how they speed up or slow down (and climb).
+## Their motor, if it's a motorbike. Nothing about it is sent: its pitch is how fast they go (a petrol
+## one's through the gears its own rider would pick), its load how they speed up or slow down (and climb).
 func _run_motor(at: Transform3D, far: float) -> void:
 	var moto: Dictionary = BikeCatalog.at(_model).get("moto", {})
-	if moto.is_empty():
-		_stop_motor()
-		return
 	var now := Time.get_ticks_usec()
 	var dt := (now - _was_t) / 1e6
 	if _was_at == Vector3.INF or dt > 0.25 or at.origin.distance_to(_was_at) > 5.0:
@@ -195,6 +197,18 @@ func _run_motor(at: Transform3D, far: float) -> void:
 		_push = lerpf(_push, load, 1.0 - exp(-dt / 0.12))
 	_was_at = at.origin
 	_was_t = now
+	if moto.has("gears") != (_engine != null):
+		_stop_motor()
+		if _motor:
+			_motor.queue_free()
+			_motor = null
+		_engine = PetrolEngine.new(moto, float(BikeCatalog.at(_model)["r"])) if moto.has("gears") else null
+	if moto.is_empty():
+		if _motor:
+			_stop_motor()
+		_pass_by(at.origin, far)
+		return
+	_stop_pass()
 	_heard = _heard.filter(func(r: Variant) -> bool: return is_instance_valid(r))
 	if far > MOTOR_NEAR or ride_volume <= 0.0 or not is_visible_in_tree():
 		_stop_motor()
@@ -204,17 +218,60 @@ func _run_motor(at: Transform3D, far: float) -> void:
 			return
 		_heard.append(self)
 	if _motor == null:
-		_motor = MotorSynth.new()
+		_motor = EngineSynth.new() if _engine else MotorSynth.new()
 		_motor.unit_size = 5.0
 		_motor.max_distance = MOTOR_NEAR
 		add_child(_motor)
 	_motor.global_position = at.origin
 	var gain := ride_volume * (1.0 - smoothstep(MOTOR_NEAR * 0.7, MOTOR_NEAR, far))
-	_motor.set_state(absf(_going) / float(BikeCatalog.at(_model)["r"]) * float(moto["reduction"]), _push, gain)
+	var turning := absf(_going) / float(BikeCatalog.at(_model)["r"])
+	if _engine:
+		_engine.turn(clampf(dt, 0.0, 0.1), turning, turning, maxf(_push, 0.0))
+		_motor.set_state(_engine.rpm / PetrolEngine.RPM, _push if _engine.cut <= 0.0 else 0.0, gain)
+	else:
+		_motor.set_state(turning * float(moto["reduction"]), _push, gain)
+
+
+## A quiet pass-by from replicated motion. Reserve the motor slots for electric bikes.
+func _pass_by(pos: Vector3, far: float) -> void:
+	_distance = far
+	if far > 22.0 or absf(_going) < 1.0 or not is_visible_in_tree() or ride_volume <= 0.0 or tyre_stream == null:
+		_stop_pass()
+		return
+	if self not in _passing:
+		if _passing.size() >= (1 if OS.has_feature("web") else 3):
+			var last := _passing[0]
+			for other in _passing:
+				if other._distance > last._distance:
+					last = other
+			if far + 1.0 >= last._distance:
+				return
+			last._stop_pass()
+		_passing.append(self)
+	if _tyre_voice == null:
+		_tyre_voice = AudioStreamPlayer3D.new()
+		_tyre_voice.stream = tyre_stream
+		_tyre_voice.unit_size = 4.0
+		_tyre_voice.max_distance = 22.0
+		add_child(_tyre_voice)
+	var speed := smoothstep(1.0, 16.0, absf(_going))
+	_tyre_voice.global_position = pos
+	_tyre_voice.volume_db = linear_to_db(maxf(0.0001, speed * ride_volume * 0.28))
+	_tyre_voice.pitch_scale = 0.66 + 0.78 * speed
+	if not _tyre_voice.playing:
+		_tyre_voice.play()
+
+
+func _stop_pass() -> void:
+	if _tyre_voice and _tyre_voice.playing:
+		_tyre_voice.stop()
+	_passing.erase(self)
 
 
 ## Nobody has posed them for a moment (hidden, gone quiet, a paused replay): no motor either.
 func _process(_delta: float) -> void:
+	if self in _passing and Time.get_ticks_usec() - _was_t > 250000:
+		_stop_pass()
 	if _motor and self in _heard and Time.get_ticks_usec() - _was_t > 250000:
 		_stop_motor()
 
@@ -226,6 +283,7 @@ func _stop_motor() -> void:
 
 
 func _exit_tree() -> void:
+	_passing.erase(self)
 	_heard.erase(self)
 
 

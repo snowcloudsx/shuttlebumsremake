@@ -7,27 +7,70 @@ extends RefCounted
 ## shape, never the detailed mesh.
 
 var xf := Transform3D()
-var surf := {}                       # material key -> {v, n, c}
+var surf := {}                       # material key -> {v, n, c, g}
+var grain := Vector3.ZERO            # which way the wood runs in what's being added (ZERO: a box's and a bar's long way)
 var solids: Array = []               # [Shape3D, Transform3D]
 
 
 func _s(key: String) -> Dictionary:
 	if not surf.has(key):
-		surf[key] = {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray()}
+		surf[key] = {"v": PackedVector3Array(), "n": PackedVector3Array(), "c": PackedColorArray(), "g": PackedVector3Array()}
 	return surf[key]
 
 
 ## Clockwise seen from outside (Godot's front face), whichever way it was given.
 func tri(key: String, a: Vector3, b: Vector3, c: Vector3, na: Vector3, nb: Vector3, nc: Vector3, col: Color) -> void:
+	fade(key, a, b, c, na, nb, nc, col, col, col)
+
+
+## A triangle with a colour at each corner.
+func fade(key: String, a: Vector3, b: Vector3, c: Vector3, na: Vector3, nb: Vector3, nc: Vector3, ca: Color, cb: Color, cc: Color) -> void:
 	if (b - a).cross(c - a).length_squared() < 1e-12:
 		return
 	if (b - a).cross(c - a).dot(na + nb + nc) > 0.0:
 		var t := b; b = c; c = t
 		t = nb; nb = nc; nc = t
+		var tc := cb; cb = cc; cc = tc
 	var d: Dictionary = _s(key)          # (appended through the dictionary: a typed local would be a copy)
 	d["v"].append_array([xf * a, xf * b, xf * c])
 	d["n"].append_array([xf.basis * na, xf.basis * nb, xf.basis * nc])
-	d["c"].append_array([col, col, col])
+	d["c"].append_array([ca, cb, cc])
+	var g := xf.basis * grain
+	d["g"].append_array([g, g, g])
+
+
+## The soft shadow under a thing standing at `at`, `size` big on the floor (x, z): dark under it, gone `soft` m out.
+func shade(at: Vector3, size: Vector2, soft := 0.22, dark := 0.5) -> void:
+	var c := Color(0, 0, 0, dark)
+	var o := Color(0, 0, 0, 0)
+	var up := Vector3.UP
+	var h := Vector2(maxf(size.x * 0.5 - 0.02, 0.01), maxf(size.y * 0.5 - 0.02, 0.01))
+	var q: Array[Vector3] = [Vector3(-h.x, 0, -h.y), Vector3(h.x, 0, -h.y), Vector3(h.x, 0, h.y), Vector3(-h.x, 0, h.y)]
+	fade("shade", at + q[0], at + q[1], at + q[2], up, up, up, c, c, c)
+	fade("shade", at + q[0], at + q[2], at + q[3], up, up, up, c, c, c)
+	for i in 4:
+		var a := q[i]
+		var b := q[(i + 1) % 4]
+		var out := (b - a).normalized().cross(Vector3.UP) * soft
+		if out.dot(a + b) < 0.0:
+			out = -out
+		fade("shade", at + a, at + b, at + b + out, up, up, up, c, c, o)
+		fade("shade", at + a, at + b + out, at + a + out, up, up, up, c, o, o)
+		var d0 := out
+		var next := q[(i + 2) % 4] - b
+		var d1 := next.normalized().cross(Vector3.UP) * soft
+		if d1.dot(b + q[(i + 2) % 4]) < 0.0:
+			d1 = -d1
+		for j in 4:                       # (round the corner)
+			fade("shade", at + b, at + b + d0.slerp(d1, j / 4.0), at + b + d0.slerp(d1, (j + 1) / 4.0), up, up, up, c, o, o)
+
+
+## Where two surfaces meet: a strip along a - b, dark at the line and gone at `out` from it (its face: n).
+func crease(a: Vector3, b: Vector3, out: Vector3, n: Vector3, dark := 0.3) -> void:
+	var c := Color(0, 0, 0, dark)
+	var o := Color(0, 0, 0, 0)
+	fade("shade", a, b, b + out, n, n, n, c, c, o)
+	fade("shade", a, b + out, a + out, n, n, n, c, o, o)
 
 
 func quad(key: String, a: Vector3, b: Vector3, c: Vector3, d: Vector3, out: Vector3, col: Color) -> void:
@@ -42,6 +85,9 @@ const FACES := [[4, 5, 6, 7, Vector3.UP], [0, 1, 2, 3, Vector3.DOWN], [0, 1, 5, 
 ## cols: {face normal: [material, colour]} for sides that differ (a wall: paint inside, boards outside).
 func box(key: String, at: Vector3, size: Vector3, col: Color, b := Basis(), cols := {}) -> void:
 	var h := size * 0.5
+	var was := grain
+	if grain == Vector3.ZERO:
+		grain = b * _long(size)
 	var p := []
 	for c: Vector3 in [Vector3(-1, -1, -1), Vector3(1, -1, -1), Vector3(1, -1, 1), Vector3(-1, -1, 1),
 			Vector3(-1, 1, -1), Vector3(1, 1, -1), Vector3(1, 1, 1), Vector3(-1, 1, 1)]:
@@ -53,11 +99,21 @@ func box(key: String, at: Vector3, size: Vector3, col: Color, b := Basis(), cols
 			k = cols[f[4]][0]
 			cc = cols[f[4]][1]
 		quad(k, p[f[0]], p[f[1]], p[f[2]], p[f[3]], b * (f[4] as Vector3), cc)
+	grain = was
+
+
+static func _long(size: Vector3) -> Vector3:
+	if size.y > size.x and size.y > size.z:
+		return Vector3.UP
+	return Vector3.RIGHT if size.x >= size.z else Vector3.BACK
 
 
 ## A box with rounded edges and corners (cushions, mattresses, sofa arms).
 func rbox(key: String, at: Vector3, size: Vector3, r: float, col: Color, b := Basis(), seg := 2) -> void:
 	r = minf(r, minf(size.x, minf(size.y, size.z)) * 0.499)
+	var was := grain
+	if grain == Vector3.ZERO:
+		grain = b * _long(size)
 	var inner := size * 0.5 - Vector3.ONE * r
 	var steps: Array[float] = []          # along an edge: round, flat, round
 	for i in seg + 1:
@@ -84,12 +140,16 @@ func rbox(key: String, at: Vector3, size: Vector3, r: float, col: Color, b := Ba
 				var q := [i * m + j, (i + 1) * m + j, (i + 1) * m + j + 1, i * m + j + 1]
 				tri(key, pts[q[0]], pts[q[1]], pts[q[2]], nor[q[0]], nor[q[1]], nor[q[2]], col)
 				tri(key, pts[q[0]], pts[q[2]], pts[q[3]], nor[q[0]], nor[q[2]], nor[q[3]], col)
+	grain = was
 
 
 ## Round bar, leg, lampshade, cone: a -> b, radius r0 -> r1.
 func cyl(key: String, a: Vector3, b: Vector3, r0: float, r1: float, col: Color, sides := 14, caps := true) -> void:
 	var bs := U.basis_from_y(b - a)
 	var slope := (r0 - r1) / maxf(a.distance_to(b), 0.001)
+	var was := grain
+	if grain == Vector3.ZERO:
+		grain = bs.y
 	for i in sides:
 		var d0 := bs * Vector3(cos(TAU * i / sides), 0, sin(TAU * i / sides))
 		var d1 := bs * Vector3(cos(TAU * (i + 1) / sides), 0, sin(TAU * (i + 1) / sides))
@@ -100,6 +160,7 @@ func cyl(key: String, a: Vector3, b: Vector3, r0: float, r1: float, col: Color, 
 		if caps:
 			tri(key, a, a + d0 * r0, a + d1 * r0, -bs.y, -bs.y, -bs.y, col)
 			tri(key, b, b + d0 * r1, b + d1 * r1, bs.y, bs.y, bs.y, col)
+	grain = was
 
 
 func ball(key: String, at: Vector3, r: Vector3, col: Color, rings := 7, sides := 12) -> void:
@@ -130,6 +191,34 @@ func solid_cyl(at: Vector3, r: float, h: float) -> void:
 	solids.append([s, xf * Transform3D(Basis(), at)])
 
 
+## Texture coordinates in metres (a material with the meta "uv"), laid flat on every face: down the wall, or along
+## the grain where there is one. Cheaper to draw than the triplanar materials: one look-up instead of three.
+static func _lay(arr: Array, along: PackedVector3Array) -> void:
+	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var n: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+	var uv := PackedVector2Array()
+	var tan := PackedFloat32Array()
+	uv.resize(v.size())
+	tan.resize(v.size() * 4)
+	for i in range(0, v.size(), 3):
+		var f := (v[i + 1] - v[i]).cross(v[i + 2] - v[i]).normalized()
+		if f.dot(n[i]) < 0.0:
+			f = -f
+		var down := Vector3.BACK if absf(f.y) > 0.7 else Vector3.DOWN
+		if not along.is_empty() and along[i] != Vector3.ZERO and absf(along[i].normalized().dot(f)) < 0.8:
+			down = along[i]
+		down = (down - f * down.dot(f)).normalized()
+		var u := f.cross(down)
+		for j in range(i, i + 3):
+			uv[j] = Vector2(v[j].dot(u), v[j].dot(down))
+			tan[j * 4] = u.x
+			tan[j * 4 + 1] = u.y
+			tan[j * 4 + 2] = u.z
+			tan[j * 4 + 3] = 1.0
+	arr[Mesh.ARRAY_TEX_UV] = uv
+	arr[Mesh.ARRAY_TANGENT] = tan
+
+
 func mesh(mats: Dictionary) -> ArrayMesh:
 	var m := ArrayMesh.new()
 	for key: String in surf:
@@ -139,6 +228,8 @@ func mesh(mats: Dictionary) -> ArrayMesh:
 		arr[Mesh.ARRAY_VERTEX] = d["v"]
 		arr[Mesh.ARRAY_NORMAL] = d["n"]
 		arr[Mesh.ARRAY_COLOR] = d["c"]
+		if (mats[key] as Material).has_meta("uv"):
+			_lay(arr, d["g"] if (mats[key] as Material).get_meta("uv") == "grain" else PackedVector3Array())
 		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 		m.surface_set_material(m.get_surface_count() - 1, mats[key])
 	return m

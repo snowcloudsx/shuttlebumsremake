@@ -3,6 +3,42 @@
 Written for two Claudes who have not been on the project for a while. Older notes are further
 down (and in COLLAB.md); where they disagree with this section, this section wins.
 
+## Rewind, sit, manual gears (2026-12-29, Linux laptop), in the December 29 release
+
+The user picked these three from the analysis of the Shuttlebums overlay clip, with manual gears as the default (whips: not picked, leave them).
+
+- **scripts/rewind.gd** keeps 30 s of `Mark`s, one per replay frame (30 Hz, ~0.2 ms each): the replay's `Frame` for the looks, `Bike.keep_ride()`
+  for the physics, the camera. It pauses the tree and moves the real bike, rider and camera (no copies). `Bike.ride_from()` puts the ride back.
+  `keep_ride` takes every plain variable of Bike / RiderBody / PetrolEngine / Rider except `Bike.NOT_RIDE` (settings and set-up): **a new
+  setting on Bike has to go in NOT_RIDE**, or a rewind puts its old value back; new riding state is picked up by itself.
+  Rewinding voids a timed run (`Race.on_rewind`), drops an unbanked combo and starts a new replay clip. Not at home, in the tutorial, train runs or tests.
+- **Gears**: `PetrolEngine.manual` / `change()`, `Bike.manual_gears`, setting `manual_gears` (true). Never in tests or for remote riders. Downshifts that would
+  over-rev are refused; pulling away in a high gear bogs (`BOG`). Touch controls have no gear buttons, so they stay automatic.
+- **Sit**: `Bike.in_sit` / `sit`, consts `SIT_*`; the pose is in `_rider_motion`. On a controller it shares RB with trick 2: on the ground it sits, and
+  a press during a short hop (< 0.6 s to the ground) or held over a lip starts no trick (`sit_button`, `_trick_step`).
+- **Buttons**: shifting is on the press, so D-pad up / down can't also be holds. Tap D-pad left = camera, hold = rewind (`main._hold_buttons`); hold Reset = start flags.
+- Rewind's drawing: `_show()` places the bike by the model's and rider's own places as they were at `open()` (`_model_at`, `_rider_at`) and `_end()` puts
+  them back. Reading `_v10.transform` back every frame added up and left the rider up to 99 m behind for good (fixed 2026-12-29). Marks from before a view
+  change are shown in the present view (`_one_view`). Check: `tools/rewind_look_check.gd` and the same with `-- --views`.
+- Checks: `tools/gears_check.gd`, `tools/rewind_check.gd` (they press real pad buttons, `tools/ride_check_base.gd`), `tools/mx_corner_check.gd -- --sit`.
+
+## Ten Stitches (2026-12-29, Linux laptop), in the December 29 release
+The built-in double black trail, a project on the Forest world (template "stitches"; nobody's Forest map is touched).
+- scripts/ten_stitches.gd loads assets/maps/ten_stitches.bin (ground, 25 cm detail, rocks, trees, timed trail);
+  scripts/ten_stitches_signs.gd builds the gate, posts, arrows and finish. Built by tools/ten_stitches (README there).
+- Its trail record is `built_in`: always read from the file, the Select tool can't pick it, Race draws no arches on it.
+- Why its own map: Virgin Ridges has the height but is bare desert, Forest has the woods and lake but only 61 m of drop.
+- Laptop preset, HD 620, 1366x768: 57-58 FPS down the whole trail, stock Forest 58 with the same tool. What made the
+  difference was the scatter on the hillside, not the trail's rocks: TrailEdges lays no gravel, boulders or logs of its
+  own on this map, ForestCover draws part of the plants past 16 m on the Laptop preset (this map only).
+- Times are local only: the server's boards know shared maps ("map-<id>"), not this one.
+- Rebuilt the same day after the user rode it ("more curvy and uphill instead of steep and downhill techy", "the bike just
+  loses all handling" in the rocks). Was 1435 m / 183 m / a fifth of it climbing; now 1318 m / 326 m, always down, less than
+  half the turning. What went wrong, so it isn't repeated: the test rider had speed limits in the rocks and saw every step
+  coming. `ride.gd --human` has neither; it fell about 20 times a run on the first version and under once a run on this one.
+  Rules that came out of it: no crest right before a bend; nothing over 2-3 cm proud on the ridden line (check.py lists every
+  curb over 5 cm within 45 cm of it), the big stuff beside it and on the harder lines.
+
 ## The project in one paragraph
 "Loam" (repo name shuttlebumsremake): a downhill / freeride mountain-bike game in Godot 4.7.2
 (GDScript, Jolt physics). Desktop (Windows, Forward+) and web (Compatibility renderer) builds, an

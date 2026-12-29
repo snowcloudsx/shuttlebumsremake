@@ -10,6 +10,7 @@ signal built_in_map(folder: String)  # a map that comes with the game (CustomMap
 signal closed
 
 const BLURB := ["Rolling grass and fast flow", "Long ridges, big views", "Clay spines and drops", "Roots, ferns and granite slabs"]
+const STITCHES_PIC := "res://assets/loading/ten_stitches.jpg"
 const ZOOM_TIME := 9.0
 
 var _cards: Array[Button] = []
@@ -30,6 +31,8 @@ func _init() -> void:
 	for key: String in Terrain.STYLE_KEYS:
 		var path := "res://assets/loading/%s.jpg" % key
 		_pics.append(load(path) if ResourceLoader.exists(path) else null)
+	if TenStitches.available():
+		_pics.append(load(STITCHES_PIC) if ResourceLoader.exists(STITCHES_PIC) else null)
 	for b: Array in CustomMap.built_in():
 		var path := String(b[0]) + "/card.jpg"
 		_pics.append(load(path) if ResourceLoader.exists(path) else null)
@@ -151,7 +154,7 @@ func open() -> void:
 	_hi = -1
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_fit_cards()
-	_cards[Terrain.saved_style()].grab_focus.call_deferred()
+	_cards[Terrain.STYLE_NAMES.size() if Projects.on_stitches() and not _extra().is_empty() else Terrain.saved_style()].grab_focus.call_deferred()
 
 
 ## Six cards don't fit 300 px wide on a 1280 screen: share the width out (the picked one grows 14%).
@@ -164,9 +167,18 @@ func _fit_cards() -> void:
 		(b.get_node("Name") as Label).add_theme_font_size_override("font_size", 22 if w >= 260.0 else 17)
 
 
-## Card titles: the four worlds, then the maps that come with the game.
+## Card titles: the four worlds, Ten Stitches, then the maps that come with the game.
 func _names() -> Array:
-	return Terrain.STYLE_NAMES + CustomMap.built_in().map(func(b: Array) -> String: return b[1])
+	return Terrain.STYLE_NAMES + _extra() + CustomMap.built_in().map(func(b: Array) -> String: return b[1])
+
+
+func _extra() -> Array:
+	return [TenStitches.TITLE] if TenStitches.available() else []
+
+
+## The Ten Stitches card (the one after the worlds).
+func _is_stitches(i: int) -> bool:
+	return i == Terrain.STYLE_NAMES.size() and not _extra().is_empty()
 
 
 func close() -> void:
@@ -186,8 +198,10 @@ func _highlight(i: int) -> void:
 		_sub.text = "Flat grass to build on, custom maps and the street spot"
 	elif world:
 		_sub.text = BLURB[i] + ("   ·   YOU'RE HERE" if here else "   ·   your trails here are kept")
+	elif _is_stitches(i):
+		_sub.text = "Double black downhill: rock gardens, root webs and a slab" + ("   ·   YOU'RE HERE" if Projects.on_stitches() else "")
 	else:
-		_sub.text = String(CustomMap.built_in()[i - Terrain.STYLE_NAMES.size()][2])
+		_sub.text = String(CustomMap.built_in()[i - Terrain.STYLE_NAMES.size() - _extra().size()][2])
 	# the old picture goes underneath; the new one fades in over it and starts pushing in
 	_bg[0].texture = _bg[1].texture
 	_bg[0].scale = _bg[1].scale
@@ -228,7 +242,10 @@ func _process(dt: float) -> void:
 		_bg[1].scale *= 1.0 + dt * 0.6          # dive in
 		if _black.color.a >= 1.0:
 			_going = false
-			Projects.open_world(_hi)
+			if _is_stitches(_hi):
+				Projects.open_stitches()
+			else:
+				Projects.open_world(_hi)
 			get_tree().reload_current_scene()
 
 
@@ -238,9 +255,15 @@ func _pick(i: int) -> void:
 	if i >= _names().size():
 		visible = false
 		more_maps.emit()
+	elif _is_stitches(i):
+		if Projects.on_stitches():
+			visible = false
+			ride_here.emit()
+		else:
+			_going = true
 	elif i >= Terrain.STYLE_NAMES.size():
 		visible = false
-		built_in_map.emit(String(CustomMap.built_in()[i - Terrain.STYLE_NAMES.size()][0]))
+		built_in_map.emit(String(CustomMap.built_in()[i - Terrain.STYLE_NAMES.size() - _extra().size()][0]))
 	elif i == Projects.world_here():
 		visible = false
 		ride_here.emit()

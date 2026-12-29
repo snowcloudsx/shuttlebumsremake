@@ -12,8 +12,12 @@ with Wheel / Tire), or given with --hubs.
 Each OBJ group / object is split into its connected pieces (faces sharing vertices); every piece
 keeps its group and material names, so prep_bike.gd can sort them into the rig's parts.
 
-A .glb (no textures or skins: positions, normals, node transforms, material colours) works the same:
-its "groups" are its mesh nodes' names, its up / forward usually +y / -z.
+A .glb (positions, normals, node transforms, material colours; skinned meshes as their bones stand) works the
+same: its "groups" are its mesh nodes' names, its up / forward usually +y / -z.
+  --uv               keep the texture coordinates (the base colour texture's own set): each piece's nv*2
+                     float32 follow its normals, and the header has "uv": true
+  --palette A,B:4    these materials' textures are only colour swatches, 4 x 4 of them: each triangle's
+                     material becomes "A:<swatch>" with that swatch's colour, and needs no texture (ffmpeg)
 
 Output: <out.pieces> = a JSON header line, then the raw little-endian arrays it lists:
     {"pieces": [{"group", "material", "nv", "ni", "lo": [x,y,z], "hi": [x,y,z]}, ...], "hubs": ...}
@@ -25,6 +29,7 @@ import json
 import math
 import os
 import struct
+import subprocess
 import sys
 
 import numpy as np
@@ -98,7 +103,7 @@ def parse_glb(path):
     by position here, or every flat face would be a piece of its own."""
     doc, blob = _glb(path)
     kinds = {5121: "u1", 5123: "<u2", 5125: "<u4", 5126: "<f4"}
-    wide = {"SCALAR": 1, "VEC3": 3}
+    wide = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
 
     def read(i):
         a = doc["accessors"][i]
@@ -124,24 +129,47 @@ def parse_glb(path):
         m[:3, 3] = o.get("translation", [0, 0, 0])
         return m
 
-    P, N, T, tg, tm = [], [], [], [], []
+    P, N, T, tg, tm, UV = [], [], [], [], [], []
     gnames, mnames = {}, {i: m.get("name", "m%d" % i) for i, m in enumerate(doc["materials"])}
     base = 0
+    world = {}
+
+    def place(i, m):
+        world[i] = m @ local(doc["nodes"][i])
+        for c in doc["nodes"][i].get("children", []):
+            place(c, world[i])
+
+    for r in doc["scenes"][doc.get("scene", 0)]["nodes"]:
+        place(r, np.eye(4))
 
     def walk(i, m):
         nonlocal base
         o = doc["nodes"][i]
-        m = m @ local(o)
+        m = world[i]
         if "mesh" in o:
             gi = len(gnames)
             gnames[gi] = o.get("name", "mesh%d" % gi)
             for p in doc["meshes"][o["mesh"]]["primitives"]:
-                pos = read(p["attributes"]["POSITION"]).astype(float) @ m[:3, :3].T + m[:3, 3]
-                nor = read(p["attributes"]["NORMAL"]).astype(float) @ np.linalg.inv(m[:3, :3])
+                at = p["attributes"]
+                pos = read(at["POSITION"]).astype(float)
+                nor = read(at["NORMAL"]).astype(float)
+                if "skin" in o:
+                    skin = doc["skins"][o["skin"]]
+                    rest = read(skin["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1).astype(float)
+                    bones = np.array([world[j] @ rest[k] for k, j in enumerate(skin["joints"])])
+                    per = (bones[read(at["JOINTS_0"]).astype(int)] * read(at["WEIGHTS_0"]).astype(float)[:, :, None, None]).sum(1)
+                    pos = np.einsum("nij,nj->ni", per[:, :3, :3], pos) + per[:, :3, 3]
+                    nor = np.einsum("nij,nj->ni", np.linalg.inv(per[:, :3, :3]).transpose(0, 2, 1), nor)
+                else:
+                    pos = pos @ m[:3, :3].T + m[:3, 3]
+                    nor = nor @ np.linalg.inv(m[:3, :3])
                 nor /= np.maximum(np.linalg.norm(nor, axis=1, keepdims=True), 1e-12)
                 t = read(p["indices"]).reshape(-1, 3).astype(np.int64) + base
-                if np.linalg.det(m[:3, :3]) < 0:
+                if "skin" not in o and np.linalg.det(m[:3, :3]) < 0:
                     t = t[:, [0, 2, 1]]
+                tex = doc["materials"][p["material"]].get("pbrMetallicRoughness", {}).get("baseColorTexture", {})
+                uv = p["attributes"].get("TEXCOORD_%d" % tex.get("texCoord", 0))
+                UV.append(read(uv) if uv is not None else np.zeros((len(pos), 2)))
                 P.append(pos); N.append(nor); T.append(t)
                 tg.append(np.full(len(t), gi)); tm.append(np.full(len(t), p["material"]))
                 base += len(pos)
@@ -150,10 +178,23 @@ def parse_glb(path):
 
     for r in doc["scenes"][doc.get("scene", 0)]["nodes"]:
         walk(r, np.eye(4))
-    P, N, T = np.concatenate(P), np.concatenate(N), np.concatenate(T)
+    P, N, T, UV = np.concatenate(P), np.concatenate(N), np.concatenate(T), np.concatenate(UV)
     grid = np.ptp(P, axis=0).max() * 2e-6
     _, first, inv = np.unique(np.round(P / grid).astype(np.int64), axis=0, return_index=True, return_inverse=True)
-    return P[first], N, inv.reshape(-1)[T], T, np.concatenate(tg), np.concatenate(tm), gnames, mnames
+    return P[first], N, inv.reshape(-1)[T], T, np.concatenate(tg), np.concatenate(tm), gnames, mnames, UV
+
+
+def swatches(path, name, n):
+    """A swatch texture's n x n colours (sRGB 0..1, row by row)."""
+    doc, blob = _glb(path)
+    m = next(m for m in doc["materials"] if m.get("name") == name)
+    im = doc["images"][doc["textures"][m["pbrMetallicRoughness"]["baseColorTexture"]["index"]]["source"]]
+    view = doc["bufferViews"][im["bufferView"]]
+    at = view.get("byteOffset", 0)
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", "-", "-vf", "scale=%d:%d:flags=area,format=rgb24" % (n * 8, n * 8), "-f", "rawvideo", "-"],
+                         input=blob[at:at + view["byteLength"]], stdout=subprocess.PIPE, check=True).stdout
+    px = np.frombuffer(raw, np.uint8).reshape(n * 8, n * 8, 3) / 255.0
+    return np.array([[px[y * 8 + 2:y * 8 + 6, x * 8 + 2:x * 8 + 6].mean((0, 1)) for x in range(n)] for y in range(n)])
 
 
 def read_mtl(obj_path):
@@ -232,10 +273,27 @@ def main():
     ap.add_argument("--scale", type=float, default=1.0)
     ap.add_argument("--wheels", default="auto")
     ap.add_argument("--min-tris", type=int, default=1)
+    ap.add_argument("--uv", action="store_true")
+    ap.add_argument("--palette", default="")
     a = ap.parse_args()
 
     print("reading", a.obj, flush=True)
-    V, N, cv, cn, tg, tm, gnames, mnames = parse_glb(a.obj) if a.obj.lower().endswith(".glb") else parse(a.obj)
+    glb = a.obj.lower().endswith(".glb")
+    V, N, cv, cn, tg, tm, gnames, mnames, *UV = parse_glb(a.obj) if glb else parse(a.obj)
+    looks = read_mtl(a.obj)
+    if a.palette:
+        which, n = a.palette.rsplit(":", 1)
+        n = int(n)
+        mid = np.clip((np.mod(UV[0][cn].mean(1), 1.0) * n).astype(int), 0, n - 1)       # (each triangle's swatch: x, y)
+        for name in which.split(","):
+            old = next(i for i, m in mnames.items() if m == name)
+            cols = swatches(a.obj, name, n)
+            for q in np.unique(mid[tm == old] @ [1, n]):
+                new = len(mnames)
+                mnames[new] = "%s:%d" % (name, q)
+                tm = np.where((tm == old) & (mid @ [1, n] == q), new, tm)
+                c = cols[q // n][q % n]
+                looks[mnames[new]] = {"kd": np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4).round(4).tolist()}
     print("verts %d tris %d groups %d" % (len(V), len(cv), len(gnames)), flush=True)
 
     # axes: source up -> +Y, source forward -> -Z, right = forward x up ... (game: +X right)
@@ -289,6 +347,13 @@ def main():
     ends = list(starts[1:]) + [len(order)]
     header = []
     blobs = []
+    if a.uv:
+        # a source vertex is split wherever its texture coordinates change: only a textured surface needs that
+        _, first, inv = np.unique(np.round(N * 32).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+        plain = first[inv.reshape(-1)]
+        skin = {m.get("name") for m in _glb(a.obj)[0]["materials"] if "baseColorTexture" in m.get("pbrMetallicRoughness", {})}
+        bare = np.isin(tm, [i for i, m in mnames.items() if m not in skin])
+        cn = np.where(bare[:, None], plain[cn], cn)
     for s, e in zip(starts, ends):
         t = order[s:e]
         if len(t) < a.min_tris:
@@ -305,11 +370,13 @@ def main():
         header.append({"group": gnames[int(tg[t[0]])], "material": mnames[int(tm[t[0]])],
                        "nv": int(len(P)), "ni": int(len(I)),
                        "lo": P.min(0).round(4).tolist(), "hi": P.max(0).round(4).tolist()})
+        if a.uv:
+            NN = np.concatenate([NN.reshape(-1), UV[0][np.maximum(ni, 0)].astype(np.float32).reshape(-1)])
         blobs.append((P, NN, I))
     print("pieces", len(header), flush=True)
     with open(a.out, "wb") as f:
-        f.write((json.dumps({"pieces": header, "hubs": hub_info, "scale": a.scale,
-                             "materials": read_mtl(a.obj)}) + "\n").encode())
+        f.write((json.dumps({"pieces": header, "hubs": hub_info, "scale": a.scale, "uv": a.uv,
+                             "materials": looks}) + "\n").encode())
         for P, NN, I in blobs:
             f.write(P.tobytes())
             f.write(NN.tobytes())

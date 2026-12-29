@@ -14,7 +14,7 @@ uniform sampler2D normal_tex : hint_roughness_normal, filter_linear_mipmap, repe
 uniform bool has_normal = false;
 uniform float normal_depth = 1.0;
 
-uniform float ref_hue = 0.0;          // hue of the stock paint (0 = red)
+uniform float ref_hue = 0.0;          // hue of the stock paint (0 = red; below 0: it's white)
 uniform bool swap_paint = false;
 uniform vec3 paint : source_color = vec3(0.8, 0.1, 0.1);
 uniform bool swap_dark = false;
@@ -108,6 +108,12 @@ void fragment() {
 	float grey = 1.0 - smoothstep(0.18, 0.35, hsv.y);
 	float m_dark = grey * (1.0 - smoothstep(0.06, 0.16, hsv.z));
 	float m_light = grey * smoothstep(0.45, 0.7, hsv.z);
+	float full = 0.55;
+	if (ref_hue < 0.0) {
+		m_paint = m_light;
+		m_light = 0.0;
+		full = 0.88;
+	}
 	vec3 o = c;
 	float solid = 0.0;
 	float plated = 0.0;
@@ -123,7 +129,7 @@ void fragment() {
 	}
 	if (swap_paint) {
 		// keep the paint's own light/dark variation relative to its average value
-		o = mix(o, paint * clamp(hsv.z / 0.55, 0.5, 1.4), m_paint);
+		o = mix(o, paint * clamp(hsv.z / full, 0.5, 1.4), m_paint);
 	}
 	if (swap_dark) {
 		o = mix(o, dark * clamp(hsv.z / 0.06, 0.6, 1.6), m_dark);

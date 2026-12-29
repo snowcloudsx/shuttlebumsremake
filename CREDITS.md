@@ -22,9 +22,25 @@
 
 - **"Stark Varg Mx1"** by [Hari Yojuta](https://sketchfab.com/hariroosi30), from
   [Sketchfab](https://sketchfab.com/3d-models/stark-varg-mx1-50bddf268cc74f198e36068cc2e3d71c),
-  licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The game's "Electric MX".
+  licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The game's "Varg".
   Changes: rigged (split into moving parts, with a working rear linkage), thinned to fewer triangles,
   linkage and proportions fitted to the real bike's geometry and travel.
+
+- **"KTM 450 SX-F 2026 (fan model)"** by [Dorik](https://sketchfab.com/Dorik153), from
+  [Sketchfab](https://sketchfab.com/3d-models/ktm-450-sx-f-2026-fan-model-eed38ea57cef4f96835ca13397823417),
+  licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The game's "MX 450 Orange".
+  Changes: rigged (split into moving parts, with a working rear linkage), thinned to fewer triangles,
+  stickers, lettering and slogans taken off (`assets/ktm/ktm.scn`).
+
+- **"(FREE) Honda CRF 450"** by [Jacobdesigns](https://sketchfab.com/3d-models/free-honda-crf-450-c80f0e732e844580af412958c9d67315),
+  from Sketchfab, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The game's
+  "MX 450 Red". Changes: rigged (split into moving parts, with a working rear linkage), scaled to the
+  real wheelbase, thinned to fewer triangles, lettering painted over (`assets/crf/crf.scn`).
+
+- **Light Bee 2 model** (`assets/surron/surron.scn`): the game's "Light Electric",
+  [CC0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain; no credit required, listed
+  for the record). Changes: rigged (split into moving parts, with a working rear linkage), scaled to
+  the real wheelbase, textures downsized.
 
 - **"Bunny Furry (Commission)"** by [Colin.Greenall](https://sketchfab.com/Colin.Greenall), from
   [Sketchfab](https://sketchfab.com/3d-models/bunny-furry-commission-88eb3d8f75c44246981edb5eee940362),
@@ -48,7 +64,8 @@
 
 ## Audio
 
-- **Background music** (`assets/audio/loam bg music.mp3`) by **cobbomusic**, made for Loam
+- **Last Lift** and **Blue Hour** (`assets/audio/last_lift.mp3` and `assets/audio/blue_hour.mp3`) are original instrumentals generated with OpenAI Sound, edited and level matched for Loam.
+- **Loam Theme** (`assets/audio/loam bg music.mp3`) by **cobbomusic**, made for Loam
   and used with his permission.
 
 - **"BMX bike pedaling and wheel hub spinning or fishing reel"** by
@@ -112,6 +129,12 @@
   by [Quaternius](https://quaternius.com/), [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
 - **The house sky**: [Alps Field](https://polyhaven.com/a/alps_field) from [Poly Haven](https://polyhaven.com/),
   [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain).
+- **The house's furniture and surfaces**, all CC0 from [Poly Haven](https://polyhaven.com/): modern_wooden_cabinet
+  (Patrik Pangerl), modern_coffee_table_01 (Amin), mid_century_lounge_chair (Kuutti Siitonen), modern_arm_chair_01
+  (Vibrant Nordic), potted_plant_02 (Rico Cilliers), metal_tool_chest (Yann Kervran, John Hutcheson),
+  modern_ceiling_lamp_01 and outdoor_table_chair_set_01 (James Ray Cock), stone_fire_pit (Sebastian Platen);
+  wood_floor, stacked_stone_wall and weathered_plank_siding (Dimitrios Savva), the concrete (Dimitrios Savva, Rico
+  Cilliers), oak_veneer_01 (Jenelle van Heerden), rough_linen (colormass, Rico Cilliers).
 - **Skies** for the Real life graphics style: HDRI panoramas from [Poly Haven](https://polyhaven.com/),
   [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain):
   [Kloofendal 43d Clear (Pure Sky)](https://polyhaven.com/a/kloofendal_43d_clear_puresky),

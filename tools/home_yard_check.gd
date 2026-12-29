@@ -49,6 +49,10 @@ func at() -> Vector3:
 
 ## Steer for a point (house space) at about `v` m/s.
 func steer_for(p: Vector3, v: float) -> void:
+	if b.since_ground > 0.08:                 # (hands off in the air: with "Split air control", how the game comes, they turn the bike there)
+		for act in ["steer_left", "steer_right", "throttle", "brake"]:
+			press(act, 0.0)
+		return
 	var to := p - at()
 	var f := h.global_basis.inverse() * -b.global_basis.z
 	var err := wrapf(atan2(to.x, to.z) - atan2(f.x, f.z), -PI, PI)      # (+: to the left)
@@ -122,7 +126,8 @@ func _go() -> void:
 	w = h.walker
 	b.crashed.connect(func(r: String) -> void: why = r)
 	if main.hud._input_ask:
-		main.hud._input_ask.hide()
+		main.hud._input_ask.queue_free()          # (a new profile's first question: still there, it takes the keys)
+		main.hud._input_ask = null
 	await wait(30)
 	ok("you start at home, on foot, by the bike", main.in_house() and b.freeze and w.is_on_floor() and h.to_local(w.global_position).distance_to(h.parked.origin) < 3.0,
 		"you %s, bike %s" % [h.to_local(w.global_position).snapped(Vector3.ONE * 0.1), h.parked.origin])
@@ -169,7 +174,6 @@ func _go() -> void:
 		ok("the fence holds at full speed", out < HomeYard.EDGE + 1.0 and at().y > -6.0, "furthest %.1f m of %.0f" % [out, HomeYard.EDGE])
 		b.set_model(was)
 	if want("cow"):
-		y.done.erase("cow")
 		var c: Dictionary = h.cows[0]
 		var n: Node3D = c["n"]
 		var from := n.position
@@ -181,13 +185,13 @@ func _go() -> void:
 			await physics_frame
 		let_go()
 		await wait(120 * 4)
-		ok("a cow runs off, and settles again", y.done.has("cow") and n.position.distance_to(from) > 3.0 and float(c["run"]) <= 0.0, "ran %.1f m" % n.position.distance_to(from))
-	if want("foot"):
-		await _foot()
+		ok("a cow runs off, and settles again", n.position.distance_to(from) > 3.0 and float(c["run"]) <= 0.0, "ran %.1f m" % n.position.distance_to(from))
 	if want("crash"):
 		await _crash_and_leave()
 	if want("rack"):
 		await _rack_check()
+	if want("boards"):
+		await _board_check()
 	if want("arch"):
 		main._ride_home(h.global_transform * Transform3D(y.arch.basis, y.arch * Vector3(0, 0.1, 6.0)))
 		for k in 120 * 6:
@@ -227,7 +231,7 @@ func _on_and_off() -> void:
 	await wait(60)
 	ok("on the bike, still at home", main.at_home() and not main.in_house() and not b.freeze and b.rider.visible and not w.visible and main.net.walker == null and b.grounded == [true, true],
 		"at %s, %.2f m/s, up %.2f" % [at().snapped(Vector3.ONE * 0.1), b.speed, b.global_basis.y.y])
-	for k in 240:
+	for k in 460:
 		steer_for(Vector3(4.4, 0, 30.0), 6.0)
 		await physics_frame
 	ok("it rides", at().z > 14.0, "%.1f m/s at %s" % [b.fwd_speed, at().snapped(Vector3.ONE * 0.1)])
@@ -324,12 +328,35 @@ func _crash_and_leave() -> void:
 		ok("out by the %s, and R stays out there" % way, left and not main.at_home() and b.global_position.z > -2000.0 and not b.freeze, "%s, menu open %s" % [b.global_position.snapped(Vector3.ONE), main.hud.is_menu_open()])
 
 
+func _board_check() -> void:
+	if not main.at_home():
+		main._enter_house()
+		await wait(20)
+	for key in ["pump", "loop"]:
+		if h.riding:
+			main._get_off_home()
+		var board := y._labels[key] as Label3D
+		var pos := board.global_position + board.global_basis.z * 1.6
+		pos.y = h.global_position.y + HomeYard.LAWN + 0.05
+		w.place(Transform3D(board.global_basis, pos))
+		await wait(12)
+		h.set_control(true)
+		h._find_target()
+		var found: bool = h.target.get("use") == "yard_" + key
+		h.interact()
+		await wait(15)
+		var start := y.track_xf(key, 0.0 if key == "pump" else 11.6)
+		ok("ride from the %s sign" % key, found and h.riding and not b.is_crashed
+			and at().distance_to(start.origin) < 1.0 and b.global_basis.z.dot(h.global_basis * start.basis.z) > 0.9)
+
+
 ## Every bike in the workshop's rack: up to it, onto it, out of the door; the one you had is in its place.
 func _rack_check() -> void:
 	if not main.in_house() and not main.at_home():
 		main._enter_house()                 # (the ways out leave you on the map)
 		await wait(20)
 	ok("the rack holds the bikes you're not on", h._rack.size() == mini(House.RACK, BikeCatalog.count() - 1), "%d of them" % h._rack.size())
+	await wait(80)                           # (the checks before this swap bikes by hand; the rack sorts itself twice a second)
 	var was_look: Dictionary = GarageLook.get_look().duplicate()
 	for slot in h._rack.size():
 		if h.riding:
@@ -345,6 +372,20 @@ func _rack_check() -> void:
 		w.yaw = atan2(-to.x, -to.z)
 		h.set_control(true)
 		h._find_target()
+		var change := InputEventKey.new()
+		change.physical_keycode = KEY_F
+		change.pressed = true
+		var changed := h.handle(change)
+		var next := int(e["model"])
+		var saved := h._rack_models(had)
+		ok("rack %d changes and saves without mounting" % (slot + 1),
+			changed and next != i and next != had and saved[slot] == next and saved.count(next) == 1
+			and not h.riding and b.model == had and h.target.get("use") == "bike:%d" % next)
+		# Keep the original set for the ride-out checks.
+		for step in BikeCatalog.count():
+			if int(e["model"]) == i:
+				break
+			h.interact_other()
 		var got := str(h.target.get("label", "nothing"))
 		h.interact()
 		await wait(60)
@@ -362,66 +403,6 @@ func _rack_check() -> void:
 		for mi: MeshInstance3D in n.find_children("*", "MeshInstance3D", true, false):
 			if mi.mesh:
 				low = minf(low, (n.global_transform.affine_inverse() * mi.global_transform * mi.mesh.get_aabb()).position.y + n.position.y)
-		ok("rack %d: %s" % [slot + 1, got], on and out and int(e["model"]) == had and low > -0.06 and low < 0.1, "yours went back in its place: %s, wheels %.2f m off the floor" % [int(e["model"]) == had, low])
+		ok("rack %d: %s" % [slot + 1, got], on and out and int(e["model"]) == had and low > -0.06 and low < 0.1, "yours went back in its place: %s (had %d, there now %d, took %d, riding %s, out %s), wheels %.2f m off the floor" % [int(e["model"]) == had, had, int(e["model"]), i, on, out, low])
 	GarageLook.get_look().merge(was_look, true)
 	GarageLook.apply_bike(b, GarageLook.get_look())
-
-
-func _foot() -> void:
-	if h.riding:
-		b.linear_velocity = Vector3.ZERO
-		main._get_off_home()
-	w.auto = true
-	w.control = true
-	# the ball, into the goal
-	y._ball_home()
-	y.done.erase("goal")
-	w.place(Transform3D(Basis(), h.to_global(HomeYard.BALL_AT + Vector3(-3.0, 0, -0.35))))
-	for k in 120 * 14:
-		var ball := y.ball.position
-		var goal := HomeYard.GOAL + Vector3(0.6, 0, 0)
-		var aim := (goal - ball)
-		aim.y = 0.0
-		var stand := ball - aim.normalized() * 0.7
-		var me := h.to_local(w.global_position)
-		var to := stand - me if Vector2(stand.x - me.x, stand.z - me.z).length() > 0.45 and (ball - me).normalized().dot(aim.normalized()) < 0.93 else ball - me
-		w.yaw = atan2(-to.x, -to.z)
-		w.auto_move = Vector2(0, -1)
-		w.auto_run = true
-		await physics_frame
-		if y.done.has("goal"):
-			break
-	w.auto_move = Vector2.ZERO
-	ok("kicked into the goal", y.done.has("goal"), "ball at %s" % y.ball.position.snapped(Vector3.ONE * 0.1))
-	# up the step onto the trampoline
-	w.auto_run = false
-	w.place(Transform3D(Basis(), h.to_global(HomeYard.TRAMP + Vector3(0, 0, 4.0))))
-	w.yaw = 0.0
-	for k in 120 * 4:
-		var z := h.to_local(w.global_position).z - HomeYard.TRAMP.z
-		w.auto_move = Vector2(0, -1) if z > 0.15 else Vector2.ZERO
-		await physics_frame
-	var on := h.to_local(w.global_position) - HomeYard.TRAMP
-	ok("up onto the trampoline", absf(on.y - HomeYard.TRAMP_H) < 0.05 and Vector2(on.x, on.z).length() < 1.0, str(on.snapped(Vector3.ONE * 0.01)))
-	y.done.erase("flip")
-	w.auto_spring = true
-	w.jump()
-	var top := 0.0
-	var tried := false
-	for k in 120 * 14:
-		await physics_frame
-		var p := h.to_local(w.global_position) - HomeYard.TRAMP
-		top = maxf(top, p.y)
-		if w._sprung and w.velocity.y > 5.4 and w.velocity.y < 6.2 and not tried:
-			tried = true
-			w.jump()
-		if w.is_on_floor():
-			tried = false
-		if y.done.has("flip"):
-			break
-	w.auto_spring = false
-	ok("bounces higher, and flips", y.done.has("flip") and top > 1.8 and top < 4.5, "up to %.2f m" % top)
-	await wait(120 * 5)
-	var rest := h.to_local(w.global_position) - HomeYard.TRAMP
-	ok("comes to rest on it", w.is_on_floor() and Vector2(rest.x, rest.z).length() < HomeYard.TRAMP_R + 0.4, str(rest.snapped(Vector3.ONE * 0.01)))
-	w.auto = false

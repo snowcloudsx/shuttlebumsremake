@@ -2,9 +2,9 @@ class_name HomeYard
 extends Node3D
 ## The yard you ride in at home (house.gd owns it, the same space: the house's floor is y = 0, the front
 ## faces +Z, the lawn is HouseBuild.LAWN): a pump track by the workshop, the loop (a start hill, three
-## jumps, a berm, whoops and one big table for the motocross bike), a barn with ramps in it, a trampoline, a
-## ball and a goal, a fence round it all, and the road out to the trails. It times laps and measures jumps,
-## and keeps the home list (things to do here) on the chalkboard by the drive.
+## jumps, a berm, whoops and one big table for the motocross bike), a barn with ramps in it,
+## a fence round it all, and the road out to the trails. It times laps and measures jumps, and keeps the
+## home list (LIST: things to do here, called out as you do them).
 ##
 ## A track is a strip of dirt: a middle line with a height at every step, banked where it bends. What you
 ## see is exactly what the wheels roll on (one mesh for both).
@@ -21,12 +21,8 @@ const EDGE_GRASS := Color("#7b9c4c")
 const RED := Color("#8f332a")
 const CREAM := HouseBuild.CREAM
 const BARN := Rect2(52, 6, 24, 14)        # x, z
-const TRAMP := Vector3(10.6, LAWN, 1.2)
-const TRAMP_R := 1.75
-const TRAMP_H := 0.55
-const BALL_AT := Vector3(9.5, LAWN + 0.2, 25.0)
-const GOAL := Vector3(17.5, LAWN, 26.0)   # its mouth faces -X
-const BOARD := Vector3(8.7, LAWN, 13.2)
+const TRACK_BASE := 0.045   # keep the riding surface clear of the meadow mesh
+const START_HEIGHT := 2.35
 const GATE_X := 2.5                       # the loop's start line, on top of the hill
 
 ## What the wheels are on (bike.gd's dust): grass kicks up little, dirt a lot, the floors none.
@@ -35,8 +31,7 @@ const GRASS := "grass"
 ## The home list: [key, what it says].
 const LIST := [
 	["pump", "Pump track under %d s"], ["loop", "The loop under %d s"], ["jumps", "Clear all 3 jumps in a row"],
-	["air", "Jump 8 metres"], ["barn", "Drop into the barn's quarter"], ["goal", "Score a goal"],
-	["flip", "Flip on the trampoline"], ["cow", "Make a cow run"]]
+	["air", "Jump 8 metres"], ["barn", "Drop into the barn's quarter"]]
 const PUMP_PAR := 14
 const LOOP_PAR := 32
 
@@ -50,7 +45,6 @@ var arch := Transform3D()
 var done := {}
 var best_air := 0.0
 var lap := {}                             # {track, t, prog, at, off}: the lap you're on
-var ball: RigidBody3D
 
 var _mats := {}
 var _urban_mats: Array = []
@@ -60,7 +54,6 @@ var _air_s := -1.0
 var _air_t := 0.0
 var _land := {}                           # the last jump, until it's clear you rode it away
 var _clean := 0                           # of the three jumps, cleared since the start hill
-var _goal_t := 0.0
 var _lights: Array[OmniLight3D] = []
 var _bulbs: StandardMaterial3D
 var _bell: AudioStreamPlayer3D
@@ -78,7 +71,9 @@ var _note_t := 0.0
 
 ## 1 where the ground is kept level for the tracks, 0 out on the rolling meadow.
 static func level(x: float, z: float) -> float:
-	var dx := maxf(absf(x - 33.0) - 51.0, 0.0)
+	# Leave room for the meadow triangles beyond both outer berms.
+	var margin := 51.0 + 15.0 * smoothstep(20.0, 33.0, z)
+	var dx := maxf(absf(x - 33.0) - margin, 0.0)
 	var dz := maxf(absf(z - 30.0) - 34.0, 0.0)
 	return 1.0 - smoothstep(0.0, 18.0, Vector2(dx, dz).length())
 
@@ -95,7 +90,7 @@ static func clear_at(x: float, z: float, m := 0.0) -> bool:
 	if absf(x - 4.4) < 2.2 + m and z > 5.0 and z < 27.0:
 		return false
 	if x > 7.0 - m and x < 20.0 + m and z > -2.0 - m and z < 30.0 + m:
-		return false                                      # (the trampoline, the board, the ball)
+		return false                                      # (open grass between the drive and the tracks)
 	for i in range(0, 61, 4):
 		var p := HouseBuild.track_at(i / 60.0)
 		if Vector2(p.x - x, p.z - z).length() < 3.4 + m:
@@ -119,7 +114,6 @@ func build(h: House, mats: Dictionary) -> void:
 	_fence(k)
 	_add(k)
 	_ramps()
-	_ball()
 	_sounds()
 	_ui_build()
 	_write_boards()
@@ -158,7 +152,8 @@ func _add(k: HouseKit) -> void:
 	body.name = "YardSolid"
 	body.collision_layer = 1
 	body.collision_mask = 0
-	body.set_meta("surface", "rock")                     # (boards and concrete: no dust off them)
+	body.set_meta("surface", "rock")
+	body.set_meta("audio_surface", "concrete")
 	for e: Array in k.solids:
 		var cs := CollisionShape3D.new()
 		cs.shape = e[0]
@@ -201,7 +196,7 @@ func _make_loop() -> void:
 	var bend := PI * R
 	var total := (straight + bend) * 2.0
 	var n := roundi(total / STEP)
-	var three := [[17.0, 0.9, 26.0, 3.0, 22.0], [34.0, 1.0, 27.0, 3.5, 23.0], [52.0, 1.1, 28.0, 4.0, 23.0]]
+	var three := [[16.0, 0.72, 23.0, 2.2, 16.0], [34.0, 0.82, 24.0, 2.65, 17.0], [53.0, 0.95, 25.0, 3.0, 18.0]]
 	for j: Array in three:
 		var lip: float = float(j[0]) + _lip_run(j[1], j[2]) - X0
 		jumps.append({"lip": lip, "land": lip + float(j[3])})
@@ -214,57 +209,52 @@ func _make_loop() -> void:
 			var x := X0 + s
 			p = Vector3(x, 0, 36.0)
 			# (downhill all the way along the jumps, so a bicycle keeps its speed)
-			var base := 1.9 * (1.0 - clampf((x - 13.5) / 62.0, 0.0, 1.0)) * smoothstep(X0, 1.0, x)
-			h = base + 1.9 * (smoothstep(X0, 1.0, x) - smoothstep(4.0, 13.5, x))
+			var base := 1.40 * (1.0 - smoothstep(12.0, 76.0, x))
+			h = START_HEIGHT * smoothstep(X0, -0.75, x) - (START_HEIGHT - base) * smoothstep(4.0, 14.0, x)
 			for j: Array in three:
-				h = maxf(h, base + _jump_h(x - float(j[0]), j[1], j[2], j[3], j[4]))
+				h += _jump_h(x - float(j[0]), j[1], j[2], j[3], j[4])
 		elif s < straight + bend:
 			var a := (s - straight) / R - PI * 0.5
 			p = Vector3(X1 + cos(a) * R, 0, 46.0 + sin(a) * R)
 		elif s < straight * 2.0 + bend:
 			var d := s - straight - bend
 			p = Vector3(X1 - d, 0, 56.0)
-			h = _jump_h(d - 34.0, 2.4, 31.0, 13.0, 26.0)
-			if d > 5.0 and d < 26.0:
-				h = 0.34 * (0.5 - 0.5 * cos(TAU * (d - 5.0) / 4.2))
+			h = _jump_h(d - 36.0, 1.45, 22.0, 6.0, 16.0)
+			if d > 10.0 and d < 28.0:
+				h = 0.22 * (0.5 - 0.5 * cos(TAU * (d - 10.0) / 6.0))
 		else:
 			var a := (s - straight * 2.0 - bend) / R + PI * 0.5
 			p = Vector3(X0 + cos(a) * R, 0, 46.0 + sin(a) * R)
-		p.y = h
+		p.y = TRACK_BASE + h
 		pts.append(p)
-	_strip("loop", "The loop", pts, 1.7, 1.15, GATE_X - X0)
+	_strip("loop", "The loop", pts, 2.85, 1.65, GATE_X - X0)
 
 
-## The pump track: rollers on the straights, berms at the ends and a bend back in the middle.
+## Two constant-radius berms with clear entries. A pair of longer rollers
+## on the way out and three shorter ones on the return. Both end level.
 func _make_pump() -> void:
-	var c := [Vector2(20, 3.4), Vector2(26, 3.0), Vector2(32, 3.0), Vector2(38, 3.6), Vector2(42.4, 8.2), Vector2(39.6, 14.2),
-		Vector2(34, 15.0), Vector2(29, 13.3), Vector2(24, 15.0), Vector2(18.4, 14.2), Vector2(15.6, 8.2)]
-	var fine: Array[Vector2] = []
-	for i in c.size():
-		for j in 40:
-			fine.append((c[i] as Vector2).cubic_interpolate(c[(i + 1) % c.size()], c[posmod(i - 1, c.size())], c[(i + 2) % c.size()], j / 40.0))
-	var total := 0.0
-	for i in fine.size():
-		total += fine[i].distance_to(fine[(i + 1) % fine.size()])
-	var n := roundi(total / STEP)
-	var flat: Array[Vector2] = []
-	var i := 0
-	var gone := 0.0
-	for j in n:                                           # evenly spaced along it
-		var want := total * j / n
-		while gone + fine[i % fine.size()].distance_to(fine[(i + 1) % fine.size()]) < want:
-			gone += fine[i % fine.size()].distance_to(fine[(i + 1) % fine.size()])
-			i += 1
-		var a := fine[i % fine.size()]
-		var b := fine[(i + 1) % fine.size()]
-		flat.append(a.lerp(b, (want - gone) / maxf(a.distance_to(b), 1e-4)))
-	var bends := _bends(flat, 6)
-	var waves := roundi(total / 3.5)
+	const R := 7.4
+	const STRAIGHT := 16.0
+	const LEG := STRAIGHT + PI * R
+	var n := roundi(LEG / STEP) * 2
 	var pts := PackedVector3Array()
-	for j in n:
-		var roll := 1.0 - smoothstep(0.05, 0.13, absf(bends[j]))
-		pts.append(Vector3(flat[j].x, 0.06 + 0.44 * roll * (0.5 - 0.5 * cos(TAU * waves * j / n)), flat[j].y))
-	_strip("pump", "Pump track", pts, 1.1, 1.0, 1.75)
+	for i in n:
+		var back := i >= n / 2
+		var d := LEG * (i % (n / 2)) / (n / 2)
+		var p := Vector3.ZERO
+		if d < STRAIGHT:
+			var t := clampf((d - 2.5) / 12.0, 0.0, 1.0)
+			var wave := TAU * t * (3.0 if back else 2.0)
+			var h := (0.18 if back else 0.27) * (0.5 - 0.5 * cos(wave))
+			p = Vector3(d - STRAIGHT * 0.5, h, -R)
+		else:
+			var a := (d - STRAIGHT) / R
+			p = Vector3(STRAIGHT * 0.5 + R * sin(a), 0, -R * cos(a))
+		if back:
+			p.x = -p.x
+			p.z = -p.z
+		pts.append(Vector3(29, TRACK_BASE, 9.5) + p)
+	_strip("pump", "Pump track", pts, 1.95, 1.10, 1.75)
 
 
 ## How sharply a closed line bends at each station (1 / m, + to the right), smoothed over `w` either way.
@@ -294,7 +284,7 @@ func _strip(key: String, title: String, pts: PackedVector3Array, half: float, ba
 	var flat: Array[Vector2] = []
 	for p in pts:
 		flat.append(Vector2(p.x, p.z))
-	var bends := _bends(flat, 10)
+	var bends := _bends(flat, 16 if key == "pump" else 24)
 	var m := ACROSS.size() + 6
 	var v := PackedVector3Array()
 	var col := PackedColorArray()
@@ -306,13 +296,13 @@ func _strip(key: String, title: String, pts: PackedVector3Array, half: float, ba
 		var p := pts[i]
 		var t := (pts[(i + 1) % n] - pts[posmod(i - 1, n)])
 		var side := Vector3(t.x, 0, t.z).normalized().cross(Vector3.UP)
-		var up := bank * smoothstep(0.045, 0.10, absf(bends[i]))
+		var up := bank * smoothstep(0.0, 0.135 if key == "pump" else 0.10, absf(bends[i]))
 		var out := -signf(bends[i])                       # the outside of the bend
 		var row: Array[Vector3] = []
 		var tone: Array[Color] = []
 		var spot := 0.05 * sin(i * 0.11) + rng.randf_range(-0.02, 0.02)
 		for u: float in ACROSS:
-			var lift := up * pow(clampf((u * out + 0.25) / 1.25, 0.0, 1.0), 1.8) if out != 0.0 else 0.0
+			var lift := up * pow(clampf((u * out + 0.60) / 1.60, 0.0, 1.0), 1.8) if out != 0.0 else 0.0
 			row.append(p + side * u * half + Vector3.UP * lift)
 			# worn smooth and pale down the middle
 			tone.append(DIRT.lerp(DIRT_DARK, clampf(absf(u) * 0.75 - 0.1, 0.0, 1.0)).lightened(maxf(spot, 0.0)).darkened(maxf(-spot, 0.0)))
@@ -368,6 +358,7 @@ func _strip(key: String, title: String, pts: PackedVector3Array, half: float, ba
 	add_child(mi)
 	var body := StaticBody3D.new()
 	body.name = "TrackSolid_" + key
+	body.set_meta("audio_surface", "dirt")
 	body.collision_layer = 1
 	body.collision_mask = 0
 	var cs := CollisionShape3D.new()
@@ -522,6 +513,7 @@ func _ramps() -> void:
 		body.collision_layer = 1
 		body.collision_mask = 0
 		body.set_meta("surface", "rock")
+		body.set_meta("audio_surface", "wood")
 		if e[0]["t"] == "wallride":
 			body.set_meta("wallride", true)
 		var mi := MeshInstance3D.new()
@@ -544,44 +536,6 @@ func _ramps() -> void:
 # ---------------------------------------------------------------- the rest of the yard
 
 func _props(k: HouseKit) -> void:
-	# the trampoline, and a step up to it
-	k.xf = Transform3D(Basis(), TRAMP)
-	var pad := Color("#2f5f8a")
-	const SIDES := 28
-	for i in SIDES:
-		var a := TAU * i / SIDES
-		var b := TAU * (i + 1) / SIDES
-		var p := Vector3(cos(a), 0, sin(a))
-		var q := Vector3(cos(b), 0, sin(b))
-		var up := Vector3(0, TRAMP_H, 0)
-		k.quad("fabric", p * TRAMP_R + up, q * TRAMP_R + up, q * (TRAMP_R + 0.34) + up, p * (TRAMP_R + 0.34) + up, Vector3.UP, pad)
-		k.quad("fabric", p * (TRAMP_R + 0.34) + up, q * (TRAMP_R + 0.34) + up, q * (TRAMP_R + 0.34) + up * 0.86, p * (TRAMP_R + 0.34) + up * 0.86, p, pad.darkened(0.2))
-		k.tri("plain", up * 0.98, p * TRAMP_R + up * 0.98, q * TRAMP_R + up * 0.98, Vector3.UP, Vector3.UP, Vector3.UP, Color("#17181b"))
-		if i % 4 == 0:
-			k.cyl("metal", p * (TRAMP_R + 0.2), p * (TRAMP_R + 0.2) + up * 0.94, 0.028, 0.028, HouseBuild.STEEL, 7)
-	k.solid_cyl(Vector3(0, TRAMP_H * 0.5, 0), TRAMP_R + 0.34, TRAMP_H)
-	k.box("wood", Vector3(0, TRAMP_H * 0.25, TRAMP_R + 0.62), Vector3(0.9, TRAMP_H * 0.5, 0.5), HouseBuild.OAK)
-	var up_b := Basis(Vector3.RIGHT, atan2(TRAMP_H, 1.5))
-	k.solid(Vector3(0, TRAMP_H * 0.5 - 0.1, TRAMP_R + 0.34 + 0.72) , Vector3(0.95, 0.2, 1.62), up_b)
-	# the goal: posts, a bar, a net you can see through
-	k.xf = Transform3D(Basis(), GOAL)
-	const W := 3.4
-	const H := 2.0
-	const D := 1.1
-	for s: float in [-1.0, 1.0]:
-		k.cyl("paint", Vector3(0, 0, s * W * 0.5), Vector3(0, H, s * W * 0.5), 0.05, 0.05, Color.WHITE, 10)
-		k.cyl("paint", Vector3(0, H, s * W * 0.5), Vector3(D, 0, s * W * 0.5), 0.03, 0.03, Color.WHITE, 8)
-		k.solid(Vector3(0.05, H * 0.5, s * W * 0.5), Vector3(0.12, H, 0.12))
-	k.cyl("paint", Vector3(0, H, -W * 0.5), Vector3(0, H, W * 0.5), 0.05, 0.05, Color.WHITE, 10)
-	k.cyl("paint", Vector3(D, 0.03, -W * 0.5), Vector3(D, 0.03, W * 0.5), 0.03, 0.03, Color.WHITE, 8)
-	for i in 14:
-		var z := -W * 0.5 + W * (i + 0.5) / 14.0
-		k.cyl("plain", Vector3(0, H, z), Vector3(D, 0, z), 0.006, 0.006, Color("#e8e8e4"), 4, false)
-	for i in 8:
-		var t := (i + 0.5) / 8.0
-		k.cyl("plain", Vector3(D * t, H * (1.0 - t), -W * 0.5), Vector3(D * t, H * (1.0 - t), W * 0.5), 0.006, 0.006, Color("#e8e8e4"), 4, false)
-	k.solid(Vector3(D * 0.5 + 0.05, H * 0.5, 0), Vector3(0.05, Vector2(H, D).length(), W), Basis(Vector3.BACK, atan2(D, H)))
-	k.xf = Transform3D()
 	# straw bales on the outside of the loop's far berm and by the pump track
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 15
@@ -596,28 +550,33 @@ func _props(k: HouseKit) -> void:
 ## Posts and boards; the words are Label3Ds (they change).
 func _signs(k: HouseKit) -> void:
 	# over the loop's start line, on the hill
-	var gate := Vector3(GATE_X, LAWN + 3.1, 36.0)
+	var gate := Vector3(GATE_X, LAWN + TRACK_BASE + START_HEIGHT, 36.0)
+	var post_height := TRACK_BASE + START_HEIGHT + 2.75
 	for s: float in [-1.0, 1.0]:
-		k.box("timber", Vector3(gate.x, LAWN + 3.1, gate.z + s * 2.35), Vector3(0.2, 6.2, 0.2), Color("#b08a62"))
-		k.solid(Vector3(gate.x, LAWN + 3.1, gate.z + s * 2.35), Vector3(0.2, 6.2, 0.2))
-	k.box("paint", gate + Vector3(0, 2.75, 0), Vector3(0.1, 0.72, 4.9), Color("#1d1a17"))
+		var at := Vector3(gate.x, LAWN + post_height * 0.5, gate.z + s * 3.35)
+		var size := Vector3(0.2, post_height, 0.2)
+		k.box("timber", at, size, Color("#b08a62"))
+		k.solid(at, size)
+	k.box("paint", gate + Vector3(0, 2.75, 0), Vector3(0.1, 0.72, 6.9), Color("#1d1a17"))
 	for i in 12:                                          # a checkered strip under it, and across the ground
 		for r in 2:
 			var c := Color.WHITE if (i + r) % 2 == 0 else Color("#141414")
-			k.box("paint", gate + Vector3(-0.06, 2.30 - r * 0.12, -2.2 + i * 0.4), Vector3(0.02, 0.12, 0.4), c)
-			k.box("paint", gate + Vector3(-0.15 + r * 0.3, 0.008, -1.6 + (i + 0.5) * 3.2 / 12.0), Vector3(0.3, 0.012, 3.2 / 12.0), c)
+			k.box("paint", gate + Vector3(-0.06, 2.30 - r * 0.12, -3.025 + i * 0.55), Vector3(0.02, 0.12, 0.55), c)
+			k.box("paint", gate + Vector3(-0.15 + r * 0.3, 0.008, -2.8 + (i + 0.5) * 5.6 / 12.0), Vector3(0.3, 0.012, 5.6 / 12.0), c)
 	_text("gate", gate + Vector3(-0.07, 2.75, 0), Basis(Vector3.UP, -PI * 0.5), 150, CREAM)
-	# the pump track's line
-	var pl := track_xf("pump", 1.75)
-	for i in 8:
-		for r in 2:
+	# Follow the bank under the pump track's start stripe.
+	var pump := tracks[1]
+	var row := roundi(float(pump["gate"]) * int(pump["n"]) / float(pump["len"]))
+	var pts: PackedVector3Array = pump["pts"]
+	var stride: int = pump["m"]
+	var lift := Vector3.UP * 0.012
+	for r in 2:
+		for i in 8:
+			var a := (row + r - 1) * stride + int(pump["mid"]) - 4 + i
 			var c := Color.WHITE if (i + r) % 2 == 0 else Color("#141414")
-			k.xf = pl
-			k.box("paint", Vector3(-0.96 + i * 0.274, 0.012, -0.12 + r * 0.24), Vector3(0.274, 0.014, 0.24), c)
-	k.xf = Transform3D()
-	_board(k, "pump", Vector3(10.6, LAWN, 20.8), deg_to_rad(215.0), 2.3, 1.15)
+			k.quad("paint", pts[a] + lift, pts[a + 1] + lift, pts[a + stride + 1] + lift, pts[a + stride] + lift, Vector3.UP, c)
+	_board(k, "pump", Vector3(14.5, LAWN, 21.6), deg_to_rad(215.0), 2.3, 1.15)
 	_board(k, "loop", Vector3(-13.6, LAWN, 31.6), deg_to_rad(155.0), 2.3, 1.15)
-	_board(k, "list", BOARD, deg_to_rad(228.0), 1.62, 1.62, 0.32)
 	# the arch over the road
 	road.assign(HouseBuild.track())
 	var at := road[47]
@@ -634,30 +593,14 @@ func _signs(k: HouseKit) -> void:
 	_text("arch", arch * Vector3(0, 3.79, 0.06), arch.basis, 104, CREAM)
 	_text("arch_map", arch * Vector3(0, 3.40, 0.06), arch.basis, 70, Color("#f08a80"))
 	_text("arch_back", arch * Vector3(0, 3.62, -0.06), arch.basis * Basis(Vector3.UP, PI), 130, CREAM)
-	# finger posts where the road leaves the drive
-	var post := Vector3(1.6, LAWN, 21.6)
-	k.box("timber", post + Vector3(0, 1.15, 0), Vector3(0.13, 2.3, 0.13), Color("#b08a62"))
-	k.solid(post + Vector3(0, 1.15, 0), Vector3(0.13, 2.3, 0.13))
-	for e: Array in [["f_loop", 2.05, Vector3(-9.0, 0, 34.0)], ["f_trails", 1.72, road[30]], ["f_barn", 1.39, Vector3(52, 0, 13)]]:
-		var to := (e[2] as Vector3) - post
-		var yaw := atan2(-to.x, -to.z) + PI * 0.5         # (the board's long way, +X or -X, points there)
-		var right := (Basis(Vector3.UP, yaw) * Vector3.RIGHT).dot(Vector3(to.x, 0, to.z)) > 0.0
-		var b := Basis(Vector3.UP, yaw)
-		var s := 1.0 if right else -1.0
-		# read from the house side
-		if (b * Vector3.BACK).z > 0.0:
-			b = b * Basis(Vector3.UP, PI)
-			s = -s
-		var c := post + Vector3(0, e[1], 0) + b * Vector3(s * 0.55, 0, 0.09)
-		k.box("wood", c, Vector3(1.25, 0.25, 0.035), CREAM, b)
-		k.tri("wood", c + b * Vector3(s * 0.625, 0.125, 0.017), c + b * Vector3(s * 0.625, -0.125, 0.017), c + b * Vector3(s * 0.80, 0, 0.017), b.z, b.z, b.z, CREAM)
-		k.tri("wood", c + b * Vector3(s * 0.625, 0.125, -0.017), c + b * Vector3(s * 0.625, -0.125, -0.017), c + b * Vector3(s * 0.80, 0, -0.017), -b.z, -b.z, -b.z, CREAM)
-		_text(e[0], c + b * Vector3(0, 0, 0.022), b, 46, Color("#2b2522"))
 
 
 ## A board on two posts, read from the side its +Z faces; `lean`: how far it leans back (a chalkboard).
 func _board(k: HouseKit, key: String, at: Vector3, yaw: float, w: float, h: float, lean := 0.0) -> void:
 	k.xf = Transform3D(Basis(Vector3.UP, yaw), at)
+	if key in ["pump", "loop"]:
+		house.things.append({"at": at + Vector3.UP * 1.4, "label": "Ride the pump track" if key == "pump" else "Ride the loop",
+			"use": "yard_" + key, "near": 0.4, "reach": 2.5})
 	if lean > 0.0:                                        # an A-frame on the ground
 		for s: float in [-1.0, 1.0]:
 			k.box("wood", Vector3(0, h * 0.5 + 0.06, s * 0.27), Vector3(w + 0.12, h + 0.12, 0.05), HouseBuild.OAK, Basis(Vector3.RIGHT, -s * 0.24))
@@ -710,37 +653,6 @@ func _fence(k: HouseKit) -> void:
 		last = p
 
 
-func _ball() -> void:
-	ball = RigidBody3D.new()
-	ball.name = "Ball"
-	ball.collision_layer = 0
-	ball.collision_mask = 1
-	ball.mass = 0.5
-	ball.linear_damp = 0.35
-	ball.angular_damp = 0.8
-	ball.continuous_cd = true
-	ball.physics_material_override = PhysicsMaterial.new()
-	ball.physics_material_override.bounce = 0.62
-	ball.physics_material_override.friction = 0.6
-	var cs := CollisionShape3D.new()
-	var sp := SphereShape3D.new()
-	sp.radius = 0.17
-	cs.shape = sp
-	ball.add_child(cs)
-	var k := HouseKit.new()
-	k.ball("paint", Vector3.ZERO, Vector3.ONE * 0.17, Color("#f4f1ea"), 10, 16)
-	for i in 12:                                          # its dark patches
-		var y := 1.0 - 2.0 * (i + 0.5) / 12.0
-		var a := i * 2.39996
-		var d := Vector3(cos(a) * sqrt(1.0 - y * y), y, sin(a) * sqrt(1.0 - y * y))
-		k.cyl("plain", d * 0.155, d * 0.1735, 0.052, 0.045, Color("#1c1c1f"), 5)
-	var mi := MeshInstance3D.new()
-	mi.mesh = k.mesh(_mats)
-	ball.add_child(mi)
-	ball.position = BALL_AT
-	add_child(ball)
-
-
 # ---------------------------------------------------------------- what's written up
 
 func _load() -> void:
@@ -784,22 +696,6 @@ func _write_boards() -> void:
 	(_labels["arch"] as Label3D).text = "TO THE TRAILS"
 	(_labels["arch_map"] as Label3D).text = map_name
 	(_labels["arch_back"] as Label3D).text = "HOME"
-	(_labels["f_loop"] as Label3D).text = "THE LOOP"
-	(_labels["f_trails"] as Label3D).text = "TRAILS"
-	(_labels["f_barn"] as Label3D).text = "BARN RAMPS"
-	var lines := ["HOME LIST   %d / %d" % [done.size(), LIST.size()], ""]
-	for e: Array in LIST:
-		var what: String = e[1]
-		if what.contains("%d"):
-			what = what % (PUMP_PAR if e[0] == "pump" else LOOP_PAR)
-		lines.append("%s  %s" % ["[x]" if done.has(e[0]) else "[  ]", what])
-	for key: String in ["list", "list_back"]:
-		var l: Label3D = _labels[key]
-		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		l.font = UiStyle.caps_font()
-		l.font_size = 54
-		l.line_spacing = 14.0
-		l.text = "\n".join(lines)
 
 
 func set_map(title: String) -> void:
@@ -809,7 +705,7 @@ func set_map(title: String) -> void:
 
 ## Something on the home list, done (once).
 func tick_off(key: String) -> void:
-	if done.has(key):
+	if done.has(key) or not LIST.any(func(e: Array) -> bool: return e[0] == key):
 		return
 	done[key] = true
 	_keep("done", key, true)
@@ -972,7 +868,7 @@ func _near(t: Dictionary, p: Vector3) -> Array:
 	return [at, sqrt(best)]
 
 
-## Every physics step while you ride here: laps, jumps, the ball.
+## Every physics step while you ride here: laps and jumps.
 func ride_step(dt: float) -> void:
 	var p := house.to_local(bike.global_position)
 	if bike.is_crashed:
@@ -995,7 +891,6 @@ func ride_step(dt: float) -> void:
 		if float(lap["off"]) > 2.0 or float(lap["t"]) > 240.0:
 			lap = {}
 	_jump_step(dt, p)
-	_kick(bike.global_position + bike.linear_velocity * 0.03, bike.linear_velocity, 1.05, 1.25)
 	if BARN.has_point(Vector2(p.x, p.z)) and p.x > BARN.end.x - 3.4 and p.y > LAWN + 1.75 and bike.since_ground < 0.1:
 		tick_off("barn")
 
@@ -1068,46 +963,6 @@ func _jump_step(dt: float, p: Vector3) -> void:
 		tick_off("air")
 
 
-## The ball: kicked by whoever runs or rides into it, a goal when it's in.
-func _kick(at: Vector3, v: Vector3, reach: float, power: float) -> void:
-	var to := ball.global_position - at
-	var flat := Vector3(to.x, 0, to.z)
-	if to.y > 0.9 or to.y < -1.6 or flat.length() > reach:
-		return
-	var d := flat.normalized()
-	var push := Vector3(v.x, 0, v.z).dot(d) * power - ball.linear_velocity.dot(d)
-	if push > 0.3:
-		ball.apply_central_impulse((d * push + Vector3.UP * minf(push * 0.32, 3.0)) * ball.mass)
-
-
-func walk_step(_dt: float) -> void:
-	var w := house.walker
-	_kick(w.global_position, w.velocity, 0.52, 1.7)
-	var l := house.to_local(w.global_position) - TRAMP
-	w.spring = Vector2(l.x, l.z).length() < TRAMP_R + 0.1 and l.y < TRAMP_H + 0.25
-
-
-func ball_step(dt: float) -> void:
-	var g := ball.position - GOAL
-	if _goal_t > 0.0:
-		_goal_t -= dt
-		if _goal_t <= 0.0:
-			_ball_home()
-	elif g.x > 0.1 and g.x < 1.2 and absf(g.z) < 1.65 and g.y < 1.9:
-		_goal_t = 2.0
-		say("Goal!", true)
-		tick_off("goal")
-	elif ball.position.y < LAWN - 3.0 or Vector2(ball.position.x, ball.position.z - 4.0).length() > EDGE - 2.0:
-		_ball_home()
-
-
-func _ball_home() -> void:
-	ball.linear_velocity = Vector3.ZERO
-	ball.angular_velocity = Vector3.ZERO
-	ball.position = BALL_AT
-	ball.reset_physics_interpolation()
-
-
 ## The cows trot off when you come close on the bike (or run at one), bells and all.
 func _cows(dt: float, me: Vector3, riding: bool) -> void:
 	_bell_t -= dt
@@ -1120,8 +975,6 @@ func _cows(dt: float, me: Vector3, riding: bool) -> void:
 		if close > 0.0 and to.length() < close and absf(n.position.y - me.y) < 3.0:
 			if left <= 0.0:
 				house.cow_play(c, "Armature|Run")
-				if riding:
-					tick_off("cow")
 			left = 2.4
 			c["dir"] = to.normalized().rotated(Vector3.UP, 0.35 * float(c["turn"]))
 		if left <= 0.0:

@@ -1,6 +1,6 @@
 extends SceneTree
 ## The electric motocross bike's power slide, on the flat test pad: into a turn, then the gas.
-##   Godot --headless --audio-driver Dummy --path . -s tools/mx_slide_check.gd -- --pit [--flick] [--wet] [--hp n] [--time s] [--pump] [--only m/s --steer s --gas g --trace] [--shots dir]
+##   Godot --headless --audio-driver Dummy --path . -s tools/mx_slide_check.gd -- --pit [--flick] [--wet] [--hp n] [--time s] [--pump] [--at 7,11] [--only m/s --steer s --gas g --trace] [--shots dir]
 var main: Node
 var bike: Bike
 var bad := 0
@@ -76,7 +76,7 @@ func _go() -> void:
 		await _turn(_arg("--only", 16.0), _arg("--steer", 1.0), _arg("--gas", 1.0))
 		quit()
 		return
-	for v: float in [7.0, 11.0, 16.0]:
+	for v: float in (Array(a[a.find("--at") + 1].split_floats(",")) if a.has("--at") else [7.0, 11.0, 16.0]):
 		for steer: float in [0.25, 0.5, 1.0]:
 			for gas: float in [0.0, 0.5, 1.0] :
 				await _turn(v, steer, gas)

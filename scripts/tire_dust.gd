@@ -142,7 +142,7 @@ static func motor_dig(bike: Node) -> float:
 	if not moto is Dictionary or (moto as Dictionary).is_empty() or not bike.grounded[0] or bike.is_crashed:
 		return 0.0
 	# (motor_load is the push against the most it has; a motor turned down in the Garage has less)
-	return clampf(float(bike.motor_load), 0.0, 1.0) * lerpf(0.35, 1.0, float(bike.motor_hp) / float(moto["hp_max"])) \
+	return clampf(float(bike.motor_load), 0.0, 1.0) * float((moto as Dictionary).get("dig", 1.0)) * lerpf(0.35, 1.0, float(bike.motor_hp) / float(moto["hp_max"])) \
 		* smoothstep(0.3, 2.5, absf(bike.contact_speed[0]))
 
 

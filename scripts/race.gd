@@ -126,7 +126,7 @@ func _apart() -> bool:
 	return _moto() or Bike.gravity_tag() != ""
 
 
-## What sets it apart: "Electric MX", "50% gravity", or both.
+## What sets it apart: "Varg", "50% gravity", or both.
 func _apart_name() -> String:
 	var l := PackedStringArray()
 	if _moto():
@@ -184,8 +184,13 @@ func enter() -> void:
 
 
 func _track_line() -> String:
-	return String(track.name).to_upper() + ("" if _ranked() else "  ·  TEST RUN") \
+	return String(track.name).to_upper() + ("" if _ranked() or _built_in() else "  ·  TEST RUN") \
 		+ ("  ·  %s" % _apart_name().to_upper() if _apart() else "")
+
+
+## A trail that comes with the game (Ten Stitches), on a bicycle in normal gravity: its times are real ones, kept here.
+func _built_in() -> bool:
+	return bool(track.get("own_gates", false)) and not _moto() and not _apart()
 
 
 ## The track's record (#1 on the board), for the medal times.
@@ -254,6 +259,16 @@ func on_reset() -> void:
 		enter()
 
 
+## Rewound (rewind.gd): the time doesn't count any more. You can ride on, or start again.
+func on_rewind() -> void:
+	if not active:
+		_prev = Vector3.INF
+		return
+	_reset_run()
+	_clock.text = fmt(0)
+	_fail("Rewound · not timed · R to retry", "Rewound · run over")
+
+
 func _reset_run() -> void:
 	_run = {}
 	_prev = Vector3.INF
@@ -312,6 +327,9 @@ func _read_track() -> Dictionary:
 			return {}
 		t["start"] = _gate(trail.start)
 		t["finish"] = _gate(trail.finish)
+		for c: Dictionary in trail.get("checkpoints", []):
+			t.checkpoints.append(_gate(c))
+		t["own_gates"] = bool(trail.get("own_gates", false))
 	else:
 		if not race.has("start") or not race.has("finish"):
 			return {}
@@ -423,7 +441,8 @@ static func map_identity(t: Terrain) -> Dictionary:
 			var n := str(cf.get_value("map", "name", ""))
 			return {"key": "map-%d@v%d" % [id, int(cf.get_value("map", "version", 1))],
 				"name": n if n != "" else "Community map", "id": id}
-	var green := t.stock or (t._modified.is_empty() and not t._loaded_dense and t.editor_data.is_empty())
+	var green := t.stock or (t.is_stitches() and t._modified.is_empty() and (t.editor_data.get("objects", []) as Array).is_empty()) \
+		or (t._modified.is_empty() and not t._loaded_dense and t.editor_data.is_empty())
 	return {"key": "sig-" + now.left(16), "name": t.map_title() if green else "Custom map", "id": 0}
 
 
@@ -436,7 +455,7 @@ static func forget_map() -> void:
 func _build_gates() -> void:
 	for c in _gates_root.get_children():
 		c.queue_free()
-	if track.is_empty():
+	if track.is_empty() or bool(track.get("own_gates", false)):
 		return
 	_arch(track.start, Color("#f08a3c"), "START")
 	for c: Dictionary in track.checkpoints:
@@ -671,6 +690,9 @@ func _finish_run() -> void:
 		return
 	if _apart():
 		_finish_post.text = "Test run%s: no leaderboard and no medal.\nYour normal times are kept apart." % on
+		return
+	if _built_in():
+		_finish_post.text = "Your best run and its ghost are kept on this computer"
 		return
 	if not track.ranked:
 		_finish_post.text = "Test run · share this map in Community to give it a leaderboard"

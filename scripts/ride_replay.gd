@@ -1126,19 +1126,29 @@ func _apply_frame(delta: float) -> void:
 	var a: Frame = frames[at.y]
 	var b: Frame = frames[mini(at.y + 1, frames.size() - 1)]
 	var weight := clampf((_playhead - _starts[at.x]) / STEP - at.y, 0.0, 1.0)
-	_visual_bike.global_transform = a.bike_pose.interpolate_with(b.bike_pose, weight)
-	var rider_weight := weight if a.crashed == b.crashed else 0.0
-	_visual_rider.global_transform = a.rider_pose.interpolate_with(b.rider_pose, rider_weight)
-	for i in mini(_visual_parts.size(), a.parts.size()):
-		_visual_parts[i].transform = a.parts[i].interpolate_with(b.parts[i], weight)
-	BikeLinkage.follow(_visual_bike)
-	var skeleton := _visual_rider.skeleton
-	for i in mini(skeleton.get_bone_count(), mini(a.bones.size(), b.bones.size())):
-		skeleton.set_bone_pose(i, a.bones[i].interpolate_with(b.bones[i], rider_weight))
+	pose(_visual_bike, _visual_parts, _visual_rider, a, b, weight)
 	_place_camera(_camera_at(_playhead), a.crashed, delta)
 	_gauges.show_state(lerpf(a.speed, b.speed, weight) * 3.6, a.steer, a.body, a.susp.x, a.susp.y,
 		a.crashed, a.steer_y, a.body_y)
 	_apply_others(_view_runs[at.x], a, b, weight)
+
+
+## Puts a bike and a rider where they were between two frames (rewind.gd uses it too).
+static func pose(frame: Node3D, parts: Array[Node3D], skin: RiderSkin, a: Frame, b: Frame, weight: float) -> void:
+	frame.global_transform = a.bike_pose.interpolate_with(b.bike_pose, weight)
+	var rider_weight := weight if a.crashed == b.crashed else 0.0
+	skin.global_transform = a.rider_pose.interpolate_with(b.rider_pose, rider_weight)
+	for i in mini(parts.size(), a.parts.size()):
+		parts[i].transform = a.parts[i].interpolate_with(b.parts[i], weight)
+	BikeLinkage.follow(frame)
+	var skeleton := skin.skeleton
+	for i in mini(skeleton.get_bone_count(), mini(a.bones.size(), b.bones.size())):
+		skeleton.set_bone_pose(i, a.bones[i].interpolate_with(b.bones[i], rider_weight))
+
+
+## The last frame recorded of this run (null: none yet).
+func newest() -> Frame:
+	return _runs[-1].frames[-1] if not _runs.is_empty() and not _runs[-1].frames.is_empty() else null
 
 
 # ================================================================== cameras
@@ -1171,8 +1181,9 @@ func _place_camera(mode: int, crashed: bool, delta: float) -> void:
 		if mode == 3:
 			pos += look * Vector3(0, 0.06, -0.05)
 		else:
-			pos += look * Vector3(0, -0.09, -0.16)
-			look = look * Basis(Vector3.RIGHT, deg_to_rad(-14.0))
+			var b := _head.looking_back()
+			pos += look * Vector3(0, -0.09, -0.16).lerp(Vector3(0, 0.10, -0.05), b)
+			look = look * Basis(Vector3.RIGHT, deg_to_rad(-14.0) * (1.0 - b))
 		_camera.fov = _lens_fov(HeadCam.vfov(_camera))
 		_camera.global_transform = Transform3D(look, pos)
 		_camera.near = 0.05 if mode == 3 else 0.12

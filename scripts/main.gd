@@ -13,12 +13,15 @@ var cam: ChaseCam
 var hud: Hud
 var ragdoll: Ragdoll
 var ambience: Ambience
-## Background music: loops through the menus and while riding (Settings > Sound > Music).
+## Keep one decoder active. The original master is about 2 dB louder.
+const MUSIC_TRACKS := [
+	{"path": "res://assets/audio/last_lift.mp3", "title": "Last Lift", "artist": "Loam", "gain": 0.0},
+	{"path": "res://assets/audio/blue_hour.mp3", "title": "Blue Hour", "artist": "Loam", "gain": 0.0},
+	{"path": "res://assets/audio/loam bg music.mp3", "title": "Loam Theme", "artist": "cobbomusic", "gain": -2.0},
+]
 var music: AudioStreamPlayer
-const MUSIC_PATH := "res://assets/audio/loam bg music.mp3"
-## The music plays only while a menu is open (pause menu, settings, main menu, Garage,
-## Community): it fades in over MUSIC_FADE_IN seconds when one opens and out over
-## MUSIC_FADE_OUT when you close it, then pauses (and carries on from there next time).
+var music_index := 0
+var _music_riding := false
 const MUSIC_FADE_IN := 1.5
 const MUSIC_FADE_OUT := 1.0
 var _music_volume := 0.5     # the Music slider (Settings > Sound)
@@ -126,6 +129,8 @@ func _ready() -> void:
 	_mark("features")
 	await _load_step("Placing rocks", 0.34)
 	add_child(TrailRocks.create(terrain))
+	if terrain.is_stitches():
+		add_child(TenStitches.create(terrain))       # its rock gardens, slabs, roots, logs and signs
 	_mark("rocks")
 	await _load_step("Dressing the trails", 0.40)
 	add_child(TrailProps.create(terrain))
@@ -154,6 +159,7 @@ func _ready() -> void:
 	add_child(bike)
 	_mark("bike")
 	WeatherGround.terrain = terrain
+	ambience.terrain = terrain
 	WeatherFx.wash()                          # a new map: a clean bike
 	add_child(WeatherFx.new(bike))
 	add_child(WeatherField.new(bike))
@@ -183,6 +189,7 @@ func _ready() -> void:
 	ride_audio = RideAudio.new()
 	ride_audio.bike = bike
 	ride_audio.terrain = terrain
+	ride_audio.weather = weather
 	add_child(ride_audio)
 	_mark("audio")
 	await _load_step("Setting up menus", 0.90)
@@ -245,6 +252,17 @@ func _ready() -> void:
 	add_child(replay)
 	_mark("replay")
 	replay.closed.connect(_return_from_replay)
+	rewind = Rewind.new()
+	rewind.main = self
+	rewind.bike = bike
+	rewind.cam = cam
+	rewind.replay = replay
+	rewind.audio = ride_audio
+	rewind.on = not _auto
+	add_child(rewind)
+	rewind.began.connect(_rewind_began)
+	rewind.rode.connect(_rewound)
+	rewind.gave_up.connect(_rewind_gave_up)
 	replay.edit_requested.connect(_edit_replay_location)
 	touch = TouchControls.new()
 	add_child(touch)
@@ -659,7 +677,7 @@ func _render_replay(job: String) -> void:
 	var s: Dictionary = hud.settings.duplicate()
 	var ultra := bool(cfg.get_value("render", "ultra", true))
 	if ultra:
-		Graphics.use_preset(s, Graphics.PRESETS.size() - 1)
+		Graphics.use_preset(s, 3)  # Ultra
 	s["gfx_vsync"] = false
 	s["gfx_fps"] = 0
 	s["gfx_dynres"] = false         # a video renders offline: always the full picture
@@ -722,15 +740,14 @@ func _setup_env() -> void:
 	ambience = Ambience.new()
 	ambience.weather = weather
 	add_child(ambience)
-	if ResourceLoader.exists(MUSIC_PATH) and not _auto:
+	if not _auto:
 		music = AudioStreamPlayer.new()
 		music.name = "Music"
-		music.stream = load(MUSIC_PATH)
+		music.finished.connect(change_track.bind(1))
 		music.process_mode = Node.PROCESS_MODE_ALWAYS     # keeps playing in paused menus
 		music.volume_db = _music_db(0.0)
 		add_child(music)
-		music.play()
-		music.stream_paused = true     # _update_music fades it in when a menu opens
+		change_track(0)
 	progress = Progress.new()
 	progress.name = "Progress"
 	progress.main = self
@@ -937,6 +954,13 @@ func _setup_input() -> void:
 	_add_action("trick_2", [_key(KEY_2), _joy_btn(JOY_BUTTON_RIGHT_SHOULDER)])
 	_add_action("trick_3", [_key(KEY_3), _joy_btn(JOY_BUTTON_B)])
 	_add_action("trick_4", [_key(KEY_4), _joy_btn(JOY_BUTTON_X)])
+	# motorbikes: RB sits you down on the ground (in the air it's still Trick 2). Gears by hand: they go
+	# in on the press, so on those bikes the D-pad's up and down are only theirs; the camera is a tap of
+	# the rewind button and the start flags are Reset held down (on every bike)
+	_add_action("sit", [_key(KEY_C), _joy_btn(JOY_BUTTON_RIGHT_SHOULDER)])
+	_add_action("gear_up", [_key(KEY_X), _joy_btn(JOY_BUTTON_DPAD_UP)])
+	_add_action("gear_down", [_key(KEY_Z), _joy_btn(JOY_BUTTON_DPAD_DOWN)])
+	_add_action("rewind", [_key(KEY_BACKSPACE), _joy_btn(JOY_BUTTON_DPAD_LEFT)])
 	_add_action("reset", [_key(KEY_R), _joy_btn(JOY_BUTTON_Y)])
 	_add_action("camera_cycle", [_key(KEY_V), _joy_btn(JOY_BUTTON_DPAD_UP)])
 	_add_action("start_wheel", [_key(KEY_G), _joy_btn(JOY_BUTTON_DPAD_DOWN)])   # hold: start-flag wheel
@@ -992,6 +1016,17 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if community.visible:
 		return
+	if not build.active and (music or (media and media.live())):
+		var hit := true
+		if event.is_action_pressed("music_play_pause"):
+			hud._music_play_pause()
+		elif event.is_action_pressed("music_next") or event.is_action_pressed("music_prev"):
+			hud._music_skip(1 if event.is_action_pressed("music_next") else -1)
+		else:
+			hit = false
+		if hit:
+			get_viewport().set_input_as_handled()
+			return
 	if hud.is_main_menu_open():
 		if event.is_action_pressed("menu") or event.is_action_pressed("menu_back"):
 			hud.main_menu_back()
@@ -1024,27 +1059,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			return                         # on foot: none of the riding keys
 		if Pad.using_pad and career_world.panel_open() and event is InputEventJoypadButton and not event.is_action_pressed("menu"):
 			return                         # the phone / a choice is up: the pad's buttons are for it
-	if event.is_action_pressed("camera_cycle") and not build.active and not hud.is_menu_open():
-		var next := (cam.mode + 1) % ChaseCam.Mode.size()
-		hud.settings["cam_mode"] = next
-		cam.set_mode(next)
-		cam.show_mode_name()
-		hud.sync_camera_view()
+	if not build.active and not hud.is_menu_open() and _ride_keys(event):
 		get_viewport().set_input_as_handled()
 		return
-	if media and media.live() and not build.active:
-		var hit := true
-		if event.is_action_pressed("music_play_pause"):
-			media.play_pause()
-		elif event.is_action_pressed("music_next"):
-			media.next()
-		elif event.is_action_pressed("music_prev"):
-			media.previous()
-		else:
-			hit = false
-		if hit:
-			get_viewport().set_input_as_handled()
-			return
+	if event.is_action_pressed("camera_cycle") and not build.active and not hud.is_menu_open():
+		_next_camera()
+		get_viewport().set_input_as_handled()
+		return
 	if event.is_action_pressed("build_toggle") and not hud.is_menu_open():
 		if urban != null and urban.rider_here() and not build.active:
 			urban.editor.open()        # the urban spot has its own editor (no dirt to move)
@@ -1072,6 +1093,106 @@ func _unhandled_input(event: InputEvent) -> void:
 			_ride_home(house.restart_xf())
 		elif not (train and train.handle_reset()):
 			reset_bike()
+			if not race.active and not tutorial.active():
+				_reset_held = 0.0
+
+
+func _next_camera() -> void:
+	var next := (cam.mode + 1) % ChaseCam.Mode.size()
+	hud.settings["cam_mode"] = next
+	cam.set_mode(next)
+	cam.show_mode_name()
+	hud.sync_camera_view()
+
+
+# ------------------------------------------------------------------ gears, rewind (rewind.gd)
+
+const HOLD := 0.2                 # s: the rewind button on a controller, a tap below this
+const RESET_HOLD := 0.45          # s: Reset kept down brings up the start flags
+var rewind: Rewind
+var _rewind_held := -1.0          # s it's been down, -1: not
+var _reset_held := -1.0
+var _crash_why := ""
+
+
+## Changing gear yourself: on a bike that has them.
+func by_hand() -> bool:
+	return bike.engine != null and bike.manual_gears
+
+
+func can_rewind() -> bool:
+	return rewind != null and rewind.ready_to() and not (get_tree().paused or _auto or build.active or at_home() or replay.active
+		or hud.is_menu_open() or tutorial.active() or career_world != null or (train != null and train.in_run()))
+
+
+func _ride_keys(event: InputEvent) -> bool:
+	if by_hand():
+		for g: Array in [["gear_up", 1], ["gear_down", -1]]:
+			if event.is_action_pressed(g[0]):
+				if not bike.is_crashed:
+					bike.engine.change(g[1])
+				return true
+	if event.is_action_pressed("rewind"):
+		if event is InputEventJoypadButton:
+			_rewind_held = 0.0            # (a tap or a hold: _hold_buttons)
+		elif can_rewind():
+			rewind.open(ragdoll)
+		return true
+	return false
+
+
+## Buttons that do one thing tapped and another held down.
+func _hold_buttons(delta: float) -> void:
+	if _rewind_held >= 0.0:
+		_rewind_held += delta
+		if get_tree().paused:
+			_rewind_held = -1.0
+		elif not Input.is_action_pressed("rewind"):
+			_rewind_held = -1.0
+			if _tracing() and Keybinds.one_input("rewind", "keep_line", true):
+				_keep_trace()
+			else:
+				_next_camera()
+		elif _rewind_held > HOLD and can_rewind():
+			_rewind_held = -1.0
+			rewind.open(ragdoll)
+	if _reset_held >= 0.0:
+		_reset_held += delta
+		if get_tree().paused or not Input.is_action_pressed("reset"):
+			_reset_held = -1.0
+		elif _reset_held > RESET_HOLD:
+			_reset_held = -1.0
+			_open_start_wheel(true, "reset")
+
+
+func _rewind_began() -> void:
+	_touch_was_visible = touch.visible
+	touch.hide()
+	hud.show_crash("")
+	hud.tape = rewind
+
+
+## Riding again (rewind.gd puts the bike and the camera there right after this).
+func _rewound(_there: Rewind.Mark) -> void:
+	touch.visible = _touch_was_visible
+	hud.tape = null
+	if ragdoll:
+		ragdoll.queue_free()
+		ragdoll = null
+	cam.crash_focus = null
+	race.on_rewind()
+	if combo:
+		combo.on_rewind()
+	if _tracing():
+		build.tracer.begin_attempt()
+	ride_audio.reset()
+	replay.clear()                       # (the clip so far is kept: this is a new one)
+
+
+func _rewind_gave_up() -> void:
+	touch.visible = _touch_was_visible
+	hud.tape = null
+	hud.show_crash(_crash_why, not (train and train.in_run()))
 
 
 # ------------------------------------------------------------------ start flags
@@ -1100,10 +1221,10 @@ func _start_entries() -> Array:
 	return out
 
 
-func _open_start_wheel(hold: bool) -> void:
+func _open_start_wheel(hold: bool, action := "start_wheel") -> void:
 	if start_wheel.is_open():
 		return
-	start_wheel.open(_start_entries(), hold)
+	start_wheel.open(_start_entries(), hold, action)
 
 
 func _on_start_picked(e: Dictionary) -> void:
@@ -1142,18 +1263,39 @@ func _ride_route(rollers: bool) -> void:
 	reset_bike()
 
 
-## Fades the music in while a menu is open and out when it closes (see MUSIC_FADE_IN).
+## Also called on natural completion. Skip missing tracks in partial builds.
+func change_track(step: int) -> void:
+	if not music:
+		return
+	var index := posmod(music_index + step, MUSIC_TRACKS.size())
+	for i in MUSIC_TRACKS.size():
+		var path: String = MUSIC_TRACKS[index].path
+		if ResourceLoader.exists(path):
+			var stream := load(path) as AudioStreamMP3
+			if stream:
+				stream.loop = false
+				music_index = index
+				music.stream = stream
+				music.volume_db = _music_db(_music_volume * _music_fade) + MUSIC_TRACKS[index].gain
+				music.play()
+				music.stream_paused = music_hold or _music_fade <= 0.0
+				return
+		index = posmod(index + (-1 if step < 0 else 1), MUSIC_TRACKS.size())
+
+
+## Pause after fading so the next menu resumes at the same position.
 func _update_music(delta: float) -> void:
 	if not music:
 		return
-	var in_menu := hud.is_menu_open() or community.visible or (in_house() and house.radio)     # (the record player)
+	var in_menu := hud.is_menu_open() or community.visible or (in_house() and house.radio)     # (the computer's music)
 	# your own music app instead: the game's music stays quiet
 	var own_app := media != null and media.live()
-	var target := 1.0 if in_menu and _music_volume > 0.0 and not music_hold and not own_app else 0.0
+	var riding := _music_riding and not in_house() and not build.active
+	var target := 1.0 if (in_menu or riding) and _music_volume > 0.0 and not music_hold and not own_app else 0.0
 	var fade_time := MUSIC_FADE_IN if target > _music_fade else MUSIC_FADE_OUT
 	_music_fade = move_toward(_music_fade, target, delta / fade_time)
 	music.stream_paused = _music_fade <= 0.0
-	music.volume_db = _music_db(_music_volume * _music_fade)
+	music.volume_db = _music_db(_music_volume * _music_fade) + MUSIC_TRACKS[music_index].gain
 
 
 ## Music slider 0..1 -> dB, a little under the ride sounds at the default 0.5.
@@ -1163,12 +1305,29 @@ static func _music_db(v: float) -> float:
 
 func _apply_settings() -> void:
 	var s := hud.settings
+	if canopy:
+		canopy.air.configure(s)
 	if _web:
 		_apply_web_resolution()
 	cam.distance = s["cam_distance"]
 	cam.height = s["cam_height"]
 	cam.base_fov = s["fov"]
 	cam.ride_motion = s["ride_motion"]
+	cam.trail_look = clampf(float(s.get("trail_look", 0.0)), 0.0, 1.0)
+	cam.accel_motion = clampf(float(s.get("accel_motion", 0.0)), 0.0, 1.0)
+	cam.speed_fov = clampf(float(s.get("speed_fov", 0.0)), 0.0, 1.0)
+	cam.helmet_stability = clampf(float(s.get("helmet_stability", 0.0)), 0.0, 1.0)
+	bike.head_stability = clampf(float(s.get("head_stability", 0.0)), 0.0, 1.0)
+	bike.whip_animation = bool(s.get("whip_animation", false))
+	bike.mtb_motion = clampf(float(s.get("mtb_motion", 1.0)), 0.0, 1.0)
+	bike.mx_motion = clampf(float(s.get("mx_motion", 1.0)), 0.0, 1.0)
+	bike.limb_soak = clampf(float(s.get("limb_soak", 0.0)), 0.0, 1.0)
+	bike.brake_shift = clampf(float(s.get("brake_shift", 0.0)), 0.0, 1.0)
+	bike.trick_ease = clampf(float(s.get("trick_ease", 0.0)), 0.0, 1.0)
+	ruts.trail_wear = clampf(float(s.get("trail_wear", 1.0)), 0.0, 2.0)
+	ruts.loose_soil = clampf(float(s.get("loose_soil", 1.0)), 0.0, 2.0)
+	ruts.berm_build = clampf(float(s.get("berm_build", 0.0)), 0.0, 1.0)
+	ruts.brake_bumps = clampf(float(s.get("brake_bumps", 0.0)), 0.0, 1.0)
 	HeadCam.fisheye = float(s.get("fisheye", HeadCam.FISHEYE))
 	HeadCam.gopro_up = float(s.get("gopro_angle", HeadCam.GOPRO_UP))
 	HeadCam.look_mode = int(s.get("head_look", 1))
@@ -1194,6 +1353,7 @@ func _apply_settings() -> void:
 		house.walker.mouse_speed = 0.0022 * float(s.get("walk_look", 1.0))
 		house.walker.invert_y = bool(s.get("walk_invert", false))
 	if music:
+		_music_riding = bool(s.get("music_riding", false))
 		_music_volume = float(s.get("music_volume", 0.5))   # _update_music applies it
 	Bike.real_fall = bool(s.get("gravity_real", false)) and not _auto
 	Bike.gravity = 1.0 if _auto or Bike.real_fall else snappedf(clampf(float(s.get("gravity", 1.0)), 0.1, 3.0), 0.01)
@@ -1229,6 +1389,10 @@ func _apply_settings() -> void:
 		Keybinds.yield_tricks(hud.button_whips_on(), bike.brake_split)
 		for i in Tricks.BUTTONS:
 			bike.trick_slots[i] = int(s.get("trick_%d" % (i + 1), Tricks.DEFAULT_BUTTONS[i]))
+		_sit_button = 0
+		for i in Tricks.BUTTONS:
+			if Keybinds.one_input("sit", "trick_%d" % (i + 1), true):
+				_sit_button = i + 1
 	_lean_stick(bool(s.get("left_stick_lean", false)) and not _auto)
 	bike.set_suspension_preset(Bike.SUSP_DEFAULT if _auto else int(s.get("susp_preset", Bike.SUSP_DEFAULT)))
 	if net:
@@ -1263,6 +1427,7 @@ func _apply_web_resolution() -> void:
 		viewport.scaling_3d_scale = scale
 
 
+var _sit_button := 0              # the trick button that's also Sit, on a controller (0: none)
 var _trick_split := false         # brakes were separate when the trick buttons were set up
 var _trick_held := 0
 
@@ -1286,6 +1451,8 @@ func _physics_process(delta: float) -> void:
 	else:
 		hud.update_run(delta)
 		replay.record(delta, ragdoll)
+		rewind.on = not at_home()
+		rewind.record()
 		var tracing := _tracing()
 		if tracing:
 			build.tracer.record(bike, delta)
@@ -1351,6 +1518,9 @@ func _physics_process(delta: float) -> void:
 			_intent.clear()
 			bike.stick_spin = 0
 		bike.in_trick = _trick_button()
+		bike.manual_gears = bool(hud.settings.get("manual_gears", true)) and not touch.visible
+		bike.in_sit = Input.is_action_pressed("sit")
+		bike.sit_button = _sit_button if Pad.using_pad and not bike.moto.is_empty() else 0
 		var flick := _flick_hop(delta) if split and bool(hud.settings.get("flick_hop", false)) else false
 		bike.in_pop = Input.is_action_pressed("pop") or flick
 		bike.in_tuck = Input.is_action_pressed("tuck")
@@ -1368,6 +1538,7 @@ func _physics_process(delta: float) -> void:
 			bike.in_whip = 0.0
 			bike.in_pop = false
 			bike.in_tuck = false
+			bike.in_sit = false
 			bike.in_trick = 0
 	if bike.global_position.y < (-460.0 if _use_pad else (House.ORIGIN.y - 8.0 if at_home() else -120.0)):
 		if at_home():
@@ -1390,6 +1561,8 @@ var _dyn_ok := -1            # dynamic resolution: not in tests or a replay vide
 
 func _process(delta: float) -> void:
 	_update_music(delta)
+	if rewind:
+		_hold_buttons(delta)
 	if _dyn_ok < 0:
 		_dyn_ok = 1 if not _web and not _auto and _arg_after("--render-replay") == "" else 0
 	if _dyn_ok == 1:
@@ -1408,6 +1581,7 @@ func _process(delta: float) -> void:
 # ------------------------------------------------------------------ crash / reset
 
 func _on_crash(reason: String) -> void:
+	_crash_why = reason
 	hud.show_crash(reason, not (train and train.in_run()))
 	ragdoll = Ragdoll.new()
 	ragdoll.process_mode = Node.PROCESS_MODE_PAUSABLE
@@ -1505,6 +1679,8 @@ func _place_bike(xf: Transform3D, velocity: Vector3) -> void:
 		race.on_reset()
 	ride_audio.reset()
 	replay.clear()
+	if rewind:
+		rewind.clear()
 	hud.start_name = start_label()
 	hud.reset_run()
 	hud.show_crash("")
@@ -1528,7 +1704,7 @@ func at_home() -> bool:
 	return house != null and house.active
 
 
-## Walk around the house (house.gd): the bike stands on the drive, frozen, until you ride.
+## Walk around the house (house.gd): you start in the workshop, the bike beside you, frozen until you ride.
 func _enter_house() -> void:
 	if house == null or build.active or replay.active:
 		return
@@ -1543,10 +1719,10 @@ func _enter_house() -> void:
 	race.leave()
 	_sync_race_menu()
 	_editor_start.clear()
-	var drive := Transform3D(Basis(Vector3.UP, PI + 0.22), House.DRIVE)
-	_place_bike(house.global_transform * drive, Vector3.ZERO)          # (out of the yard too, if you were riding in it)
+	var spot := House.home_spot()
+	_place_bike(house.global_transform * spot, Vector3.ZERO)           # (out of the yard too, if you were riding in it)
 	bike.freeze = true
-	bike.global_transform = house.park(bike, drive)
+	bike.global_transform = house.park(bike, spot)
 	bike.reset_physics_interpolation()
 	house.map_name = map_name
 	house.yard.set_map(map_name)
@@ -1664,6 +1840,9 @@ func _use_in_house(what: String) -> void:
 		_ride_home(house.rack_start())
 		return
 	match what:
+		"yard_pump", "yard_loop":
+			var start := house.yard.track_xf("pump", 0.0) if what == "yard_pump" else house.yard.track_xf("loop", 11.6)
+			_ride_home(house.global_transform * start)
 		"home":
 			_ride_home()
 		"off":
@@ -2955,19 +3134,23 @@ func _throw_up(t: float, up: float) -> void:
 
 var _bench_rows: Array = []
 var _bench_last_us := 0
+var _bench_paced := OS.get_cmdline_user_args().has("--bench-paced")
 
 
 ## -- --autotest <dir> --bench --terrain [--preset N] [--style N]: rides the course for 20 s
 ## with VSync and the FPS cap off and prints frame / CPU / GPU / physics times and draw counts.
+## Add --bench-paced to keep the saved VSync and frame cap while measuring.
 func _bench(delta: float) -> void:
 	_auto_t += delta
 	var t := _auto_t
 	var vp := get_viewport().get_viewport_rid()
-	# (every frame: Graphics.apply puts the saved VSync / FPS cap back whenever settings change)
-	if DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED:
-		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
-	Engine.max_fps = 0
+	# Graphics.apply restores the saved cap and VSync when settings change.
+	if not _bench_paced:
+		if DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED:
+			DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+		Engine.max_fps = 0
 	if _bench_last_us == 0:
+		print("PACING vsync=%d cap=%d scale=%.2f" % [DisplayServer.window_get_vsync_mode(), Engine.max_fps, get_viewport().scaling_3d_scale])
 		RenderingServer.viewport_set_measure_render_time(vp, true)
 		print("STARTUP first ride tick at %d ms after launch" % Time.get_ticks_msec())
 		for what in _arg_after("--bench-off").split(",", false):
@@ -3192,6 +3375,10 @@ func _bench_report() -> void:
 			var col: Array = _bench_rows.map(func(r: Array) -> float: return float(r[k]))
 			col.sort()
 			var avg: float = col.reduce(func(a: float, b: float) -> float: return a + b, 0.0) / maxf(col.size(), 1)
+			if k == 0:
+				var p99 := float(col[int(col.size() * 0.99)])
+				print("  %.1f FPS, p99 %.2f ms, %.1f%% of frames over 25 ms" % [
+					1000.0 / maxf(avg, 0.001), p99, 100.0 * hitches.size() / col.size()])
 			print("  %-14s avg %10.2f   p95 %10.2f   max %10.2f" % [names[k], avg, col[int(col.size() * 0.95)], col[-1]])
 		get_tree().quit()
 

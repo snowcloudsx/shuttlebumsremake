@@ -1,5 +1,42 @@
 # Changelog
 
+## December 29: Ten Stitches, three motorbikes, rewind (Windows, Linux and Mac; the browser gets it later)
+
+- **Rewind while you ride.** Hold Backspace (controller: D-pad left) and the ride runs backwards; let go and you're riding from
+  there, with the speed, lean and gear you had. It plays the second before it first, so you can find the throttle. It works after a
+  crash too, on every bike. A timed run you rewind doesn't count.
+- **Motorbikes with gears are changed by hand now.** X up and Z down (controller: D-pad up and down), in the air too. No
+  clutch and no need to let off. The gear and the revs are over your speed: when the revs meet in the middle, change up. Automatic is
+  still there: Settings > Riding > Manual gears, or the tweak menu (F3).
+- **Sit down on a motorbike:** hold C (controller: RB). Sat down in a smooth turn the bike leans further, turns in tighter and keeps its
+  back end in. Stand up for rough ground and jumps: sat down you lose grip over bumps and barely pop.
+- **Two controller buttons moved.** A tap of D-pad left changes the camera, on every bike. Keep Y (keyboard: R) held down after a reset
+  to pick a start flag. On bikes without gears D-pad up and down still do what they did.
+- **A new trail: Ten Stitches** (MAPS on the main menu, or the map board in the house). A double black downhill trail on its
+  own steep side of the Forest: 1.3 km and 326 m down, about three minutes if you keep it moving. Ten sections:
+  a gap through a split boulder, a washed-out chute, rock gardens, a stone staircase, switchbacks, root webs, a bare slab you
+  roll straight down, a fast rough straight, a boulder field and a storm-felled forest with a creek, then one last chute to the lake.
+- **Every rock, root and log on it is real to the bike.** Small arrow signs with two black diamonds mark ten harder lines.
+- **It's timed:** ride under the gate and the clock starts, with checkpoints on the way down and your best run's ghost to
+  chase. There's a start flag at every section to practise it on its own.
+- **Three new motorbikes** (Garage > Bike, or the rack in the workshop): MX 450 Orange and MX 450 Red, petrol four-strokes with five gears,
+  a clutch, a limiter and engine braking, and the Light Electric, a 56 kg trail bike. Real weight, wheelbase, travel, gearing and power.
+  The Electric MX is called the Varg now.
+- **Motorbikes corner better:** they lean further, the rear hooks up after a short slide, and the gas drives you out of the turn with
+  the front light. In a turn on the gas the rear slides by how much grip the ground has.
+- **Riding backwards (fakie)** works like the real thing: the cranks turn backwards, you pedal backwards to keep rolling, and the rider and
+  every camera look where you're going. Fakie, half cabs and full cabs score.
+- **Sound:** every surface sounds different under each wheel, and you hear slides, brakes, the chain and the suspension. Wind, rain and
+  places have their own sound.
+- **Music:** two new tracks, Last Lift and Blue Hour. F7, F8 and F9 control the player. Settings > Sound > Music while riding
+  keeps it on while you ride.
+- **Smoother rider:** no more snap of the body in the air on mountain bikes, more body movement on every bike, and a steadier helmet and
+  chin view with your arms on the bars on motorbikes. Settings > Riding > Ride feel has sliders for all of it.
+- **The house is calmer:** you start inside by your bike, with fewer and better things around you. Rebuilt pump track and jump loop, and
+  F (controller: Y) at the rack changes which bike hangs there.
+- **Runs better on laptops:** a Laptop graphics quality, and fewer hitches while you ride through the forest.
+- Settings > Visuals > Atmosphere: valley mist, windblown dust and sunbeams.
+
 ## December 28: ride at home, the tweak menu, a new HUD, far hills (every platform)
 
 - **Ride at home.** The bike waits outside the house: get on and ride a pump track and a jump loop with lap times, a

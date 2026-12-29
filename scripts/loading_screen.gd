@@ -24,6 +24,7 @@ const TAGLINES := {
 	"forest": "Pine forest, a lake and a jump line",
 	"arden_falls": "Vermont, mud season",
 	"virgin": "Steep desert ridges from real terrain data",
+	"ten_stitches": "Double black, top to bottom: rocks, roots and a slab",
 	"flat_grass": "Level grass, nothing on it: build your own trails",
 }
 
@@ -32,9 +33,12 @@ const TIPS := [
 	"{lean_forward|Up} and {lean_back|Down} shift your weight forward and back, in the air too.",
 	"{whip_left|Left} and {whip_right|Right} (or {whip_q|Q} and {whip_e|E}) whip the bike sideways in the air.",
 	"Press {reset|R} to get back on the trail.",
-	"{camera_cycle|V} changes the camera.",
+	"{key:camera_cycle|V} changes the camera. On a controller, tap {pad:rewind|D-pad left}.",
+	"Crashed, or missed the line? Hold {rewind|Backspace} to go back, and let go to ride from there.",
+	"Motorbikes: hold {sit|C} to sit down in a smooth turn. Stand up again for rough ground and jumps.",
+	"Motorbikes: {gear_up|X} is a gear up and {gear_down|Z} a gear down, in the air too. When the revs meet in the middle, change up.",
 	"{build_toggle|B} opens the Trail Workshop: dig, build jumps and shape your own lines.",
-	"Hold {start_wheel|G} to pick where your run starts.",
+	"Keep {reset|R} held down to pick where your run starts.",
 	"Lean the bike into a berm and keep your speed through the turn.",
 	"Land with both wheels together and the bike pointing down the slope.",
 	"After a run, open the replay to cut a video with transitions and titles.",
@@ -63,9 +67,10 @@ func _init(community_name: String, style: int) -> void:
 	var virgin := community_name == "" and Projects.on_virgin()
 	var tut := community_name == "" and Projects.on_tutorial()
 	var flat := community_name == "" and Projects.on_flat_grass()
-	var map_name := community_name if community_name != "" else \
+	var stitches := community_name == "" and Projects.on_stitches()
+	var map_name := community_name if community_name != "" else TenStitches.TITLE if stitches else \
 		("Virgin Ridges" if virgin else ("Tutorial course" if tut else ("Flat Grass" if flat else str(Terrain.STYLE_NAMES[style]))))
-	var key: String = "virgin" if virgin else ("flat_grass" if flat else Terrain.STYLE_KEYS[style])
+	var key: String = "ten_stitches" if stitches else "virgin" if virgin else ("flat_grass" if flat else Terrain.STYLE_KEYS[style])
 	if Terrain.career_map != "":
 		map_name = "Arden Falls"
 		key = "arden_falls"

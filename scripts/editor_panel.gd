@@ -1696,6 +1696,8 @@ func _show_projects(fresh_thumb := true) -> void:
 	var tpls: Array[String] = ["", "flat", "hillside"]
 	if Terrain.saved_style() == Terrain.Style.BADLANDS and not Terrain.virgin_heights().is_empty():
 		tpls.append(Terrain.VIRGIN_TEMPLATE)      # (real desert ridges: on the Badlands world, with its clay)
+	if Terrain.saved_style() == Terrain.Style.FOREST and TenStitches.available():
+		tpls.append(Terrain.STITCHES_TEMPLATE)    # (a copy of the downhill trail to dig on: the menu's one stays as it is)
 	for tpl: String in tpls:
 		var b := _small(new_row, (Projects.TEMPLATES[tpl] as String).to_upper(), func() -> void:
 			dialog.hide()
@@ -1703,7 +1705,8 @@ func _show_projects(fresh_thumb := true) -> void:
 		b.disabled = shared
 		b.tooltip_text = {"": "This world's generated ground and trail", "flat": "Level ground, nothing on it",
 			"hillside": "A long smooth slope with a gully: room for a line top to bottom",
-			"virgin": "Real desert ridges near Virgin, Utah (USGS elevation data): knife-edge spines and chutes, no trail cut"}[tpl]
+			"virgin": "Real desert ridges near Virgin, Utah (USGS elevation data): knife-edge spines and chutes, no trail cut",
+			"stitches": "A copy of the double black downhill trail, to change as you like"}[tpl]
 	var hint := _label("Your open map is saved and kept when you open or start another.", 12, DIM)
 	col.add_child(hint)
 	dialog.add_child(col)

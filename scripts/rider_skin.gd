@@ -498,7 +498,13 @@ func _attach_goggles(head_rest: Transform3D) -> void:
 	var at := Vector3(0, hc.y + 0.004, hc.z - 0.096 - 0.034)           # rider space
 	var fit_b := GOGGLE_FIT * Basis.from_scale(Vector3(k, k * GOGGLE_SQUASH, k))
 	var model_to_rider := Transform3D(fit_b, at - fit_b * front)
-	if band:
+	# Reuse the fit on the same head geometry for crashes and replays. A
+	# Garage shape change builds a new body mesh, so it gets a fresh fit.
+	# Materials stay on each MeshInstance3D for multiplayer colours.
+	var body := mesh_instance.mesh
+	if band and body.has_meta("fitted_strap"):
+		band.mesh = body.get_meta("fitted_strap")
+	elif band:
 		# stretch the strap (model x back from the temples, z across) round the helmet
 		var fit: Vector2 = GOGGLE_STRAP.get(int(style.get("helmet", 0)) if has_helmet_model() else 1, GOGGLE_STRAP[1])
 		var bb := _xf_to(band, model) * band.mesh.get_aabb()
@@ -509,6 +515,7 @@ func _attach_goggles(head_rest: Transform3D) -> void:
 		band.mesh = _bend_strap(band.mesh, _xf_to(band, model), x0, bb.position.x, sx, sz)
 		# then pull it tight onto the helmet (or the head where the helmet doesn't reach)
 		band.mesh = _snap_strap(band.mesh, model_to_rider * _xf_to(band, model), head_rest)
+		body.set_meta("fitted_strap", band.mesh)
 	var holder := Node3D.new()
 	holder.transform = head_rest.affine_inverse() * model_to_rider
 	holder.add_child(model)
@@ -657,7 +664,10 @@ static func _hull_radius(hull: PackedVector2Array, dir: Vector2) -> float:
 ## hair and half shell would show in front of it. set_pov(true) swaps this rider's body for a
 ## copy with every head triangle left out (same surfaces and materials, so nothing else
 ## notices); set_pov(false) puts the whole body back. Cheap to call every frame.
-func set_pov(on: bool) -> void:
+var _mx_pov := false
+
+func set_pov(on: bool, arms_only := false) -> void:
+	_mx_pov = on and arms_only
 	if bunny and own_style.is_empty():          # (its head is left out by its layer, like a helmet)
 		return
 	var m := _stock_body if _stock_body != null else mesh_instance.mesh
@@ -668,16 +678,18 @@ func set_pov(on: bool) -> void:
 		full = (m.get_meta("full") as WeakRef).get_ref()
 		if full == null:
 			return
-	var want: Mesh = _headless(full) if on else full
+	var want: Mesh = _headless(full, arms_only) if on else full
 	if m != want:
 		_clear_sewn()
 		mesh_instance.mesh = want
 
 
-## The body mesh without the triangles that hang on the head bone (cached on the mesh).
-static func _headless(full: Mesh) -> Mesh:
-	if full.has_meta("headless"):
-		return full.get_meta("headless")
+## The MX lens sits farther back. Keep only the arms there so the neck
+## and torso cannot pass in front of the lens under compression.
+static func _headless(full: Mesh, arms_only := false) -> Mesh:
+	var key := "pov_arms" if arms_only else "headless"
+	if full.has_meta(key):
+		return full.get_meta(key)
 	var out := ArrayMesh.new()
 	for si in full.get_surface_count():
 		var arr := full.surface_get_arrays(si)
@@ -685,18 +697,30 @@ static func _headless(full: Mesh) -> Mesh:
 		var bones: PackedInt32Array = arr[Mesh.ARRAY_BONES] if arr[Mesh.ARRAY_BONES] != null else PackedInt32Array()
 		var wts: PackedFloat32Array = arr[Mesh.ARRAY_WEIGHTS] if arr[Mesh.ARRAY_WEIGHTS] != null else PackedFloat32Array()
 		var per := wts.size() / maxi(verts.size(), 1)          # 4 or 8 weights a vertex
-		var on_head := PackedByteArray()
-		on_head.resize(verts.size())
+		var hidden_vertex := PackedByteArray()
+		hidden_vertex.resize(verts.size())
 		for v in verts.size():
 			var w := 0.0
 			for k in per:
-				if bones[v * per + k] == B.HEAD:
+				var bone := bones[v * per + k]
+				var upper := bone == B.UA_L or bone == B.UA_R
+				var hide := (upper or bone < B.UA_L or bone > B.HAND_R) if arms_only else bone == B.HEAD
+				if arms_only and upper:
+					bones[v * per + k] = bone + 1  # elbow seam follows the forearm
+				if hide:
 					w += wts[v * per + k]
-			on_head[v] = 1 if w >= 0.5 else 0
+			hidden_vertex[v] = 1 if w >= 0.5 else 0
+			# Extend the cropped edge beyond the lens, leaving the wrist intact.
+			if arms_only and w < 0.5:
+				verts[v].y += maxf(verts[v].y - WR_Y - 0.10, 0.0) * 1.6
+		if arms_only and per > 0:
+			arr[Mesh.ARRAY_VERTEX] = verts
+			arr[Mesh.ARRAY_BONES] = bones
 		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array(range(verts.size()))
 		var keep := PackedInt32Array()
 		for t in range(0, idx.size() - 2, 3):
-			if on_head[idx[t]] == 1 and on_head[idx[t + 1]] == 1 and on_head[idx[t + 2]] == 1:
+			var hidden := hidden_vertex[idx[t]] + hidden_vertex[idx[t + 1]] + hidden_vertex[idx[t + 2]]
+			if hidden >= (1 if arms_only else 3):
 				continue
 			keep.append_array([idx[t], idx[t + 1], idx[t + 2]])
 		if keep.is_empty():
@@ -706,7 +730,7 @@ static func _headless(full: Mesh) -> Mesh:
 			full.surface_get_format(si) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS)
 		out.surface_set_material(si, full.surface_get_material(si))
 	out.set_meta("full", weakref(full))
-	full.set_meta("headless", out)
+	full.set_meta(key, out)
 	return out
 
 
@@ -1092,7 +1116,7 @@ func _cloth(dt: float) -> void:
 	var long_top := int(outfit.get("top_style", 0)) in [1, 3]
 	var view := get_viewport().get_camera_3d()
 	var nearby := not view or view.global_position.distance_squared_to(pos) < 225.0
-	var live := nearby and not dummy and not bunny and own_style.is_empty()
+	var live := nearby and not Graphics.laptop and not dummy and not bunny and own_style.is_empty()
 	if live and _panels == null:
 		_panels = PanelFabric.new()
 	if not live:
@@ -1123,7 +1147,7 @@ func _cloth(dt: float) -> void:
 				continue
 			# Distant riders use the cheap wind path. Keep springs per rider.
 			var camera := get_viewport().get_camera_3d()
-			if camera and camera.global_position.distance_squared_to(pos) > 144.0:
+			if Graphics.laptop or (camera and camera.global_position.distance_squared_to(pos) > 144.0):
 				m.set_shader_parameter("simulated", false)
 				_shirt = null
 				continue
@@ -1235,6 +1259,17 @@ func _pose(ends: Callable, level_feet: bool) -> void:
 		var o := 0 if s == "l" else 3
 		var ua: Array = ends.call("ua_" + s)
 		var fa: Array = ends.call("fa_" + s)
+		if _mx_pov and level_feet and _grips.has(s):
+			var side := 1.0 if o else -1.0
+			var wrist: Vector3 = fa[1]
+			var root: Vector3 = ua[0]
+			root.z = maxf(root.z, wrist.z + 0.45)
+			root.y = minf(root.y, wrist.y + 0.16)
+			var reach := (root - wrist).limit_length(0.60)
+			root = wrist + reach
+			var elbow := U.ik(root, wrist, Rider.L_UA, Rider.L_FA, Vector3(side, -0.85, 0.6))[0] as Vector3
+			ua = [root, elbow]
+			fa = [elbow, wrist]
 		var arm_x := _bend_axis("arm_" + s, ua[0], ua[1], fa[1], spine.x)
 		var shoulder: Vector3 = ua[0]
 		if active:

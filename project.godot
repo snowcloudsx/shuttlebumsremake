@@ -48,6 +48,8 @@ common/physics_interpolation=true
 
 [rendering]
 
+reflections/reflection_atlas/reflection_size=128
+reflections/reflection_atlas/reflection_count=4
 renderer/rendering_method.mobile="gl_compatibility"
 textures/vram_compression/import_etc2_astc=true
 textures/default_filters/anisotropic_filtering_level=4

@@ -81,6 +81,27 @@ static func synth(kind: String, duration: float, loop := false, cadence := 0) ->
 				value += (treble - mid) * pebble * 1.2 + pebble * 0.26
 			"grass":
 				value = bass * 0.43 + (treble - mid) * (0.28 + stroke * 1.14) + bass * pebble * 0.7
+			"boards":
+				# Each joint excites two short deck resonances.
+				var joint := fposmod(t, 0.123)
+				var knock := sin(TAU * 118.0 * joint) + 0.45 * sin(TAU * 271.0 * joint)
+				value = bass * 0.9 + (mid - bass) * 0.23 + knock * exp(-56.0 * joint) * (0.13 + stroke * 0.18)
+			"rubber":
+				var tread := sin(TAU * 176.0 * t + gust * 4.0)
+				value = bass * 1.1 + (mid - bass) * 0.26 + tread * (0.021 + bass * 0.28)
+			"sand":
+				value = bass * 0.52 + (mid - bass) * 0.46 + (raw - mid) * (0.08 + 0.24 * absf(pebble))
+			"spray":
+				value = (treble - mid) * (0.4 + 0.6 * stroke) + (raw - treble) * absf(pebble) * 0.72
+			"fork":
+				var puff := (mid - bass) * 0.78 + treble * 0.21
+				value = puff * exp(-16.0 * t) + (mid - bass) * 0.28 * exp(-23.0 * absf(t - 0.105))
+			"slap":
+				for delay in [0.0, 0.028, 0.069]:
+					var age := t - float(delay)
+					if age > 0.0:
+						var ring := sin(TAU * 893.0 * age) + 0.42 * sin(TAU * 2340.0 * age)
+						value += (0.31 * ring + raw * 0.52) * exp(-age * 125.0 - t * 15.0)
 			"scrub":
 				var ripple := 0.65 + 0.35 * sin(TAU * (11.0 * t + gust * 0.44))
 				value = (bass * 0.72 + (treble - bass) * 0.88 + pebble * 0.42) * ripple

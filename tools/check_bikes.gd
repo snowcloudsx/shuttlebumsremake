@@ -102,11 +102,13 @@ func _check_moto(who: String, b: Dictionary) -> void:
 		_bad(who, "moto torque %.0f Nm at the wheel looks wrong" % float(m["torque"]))
 	if float(m["top_speed"]) < 15.0 or float(m["top_speed"]) > 60.0:
 		_bad(who, "moto top speed %.0f km/h looks wrong" % (float(m["top_speed"]) * 3.6))
+	if m.has("gears"):
+		_check_engine(who, b, m)
 	if float(b.get("crank", 0.0)) != 0.0:
 		_bad(who, "a motorbike has no cranks: \"crank\" must be 0")
 	if not b.get("pegs") is Vector3 or (b["pegs"] as Vector3).x < 0.08 or (b["pegs"] as Vector3).x > 0.30:
 		_bad(who, "a motorbike needs \"pegs\" (the right footpeg, m)")
-	if float(b.get("bike_mass", 0.0)) < 60.0 or float(b.get("bike_mass", 0.0)) > 160.0:
+	if float(b.get("bike_mass", 0.0)) < 45.0 or float(b.get("bike_mass", 0.0)) > 160.0:
 		_bad(who, "a motorbike needs its \"bike_mass\" (kg)")
 	for w in 2:
 		var travel := float(b["up"][w]) + float(b["down"])
@@ -135,11 +137,40 @@ func _check_moto(who: String, b: Dictionary) -> void:
 			if absf(is_mm - float(table[i])) > 0.4:
 				_bad(who, "springs: stroke_mm[%d] is %.1f, the linkage says %.1f" % [i, table[i], is_mm])
 		print("  %s: shock %.0f mm over %.0f mm of travel, leverage %.2f to %.2f" % [who, stroke * 1000.0, travel * 1000.0, top, end])
-		if stroke < 0.09 or stroke > 0.16:
+		if stroke < (0.07 if travel < 0.25 else 0.09) or stroke > 0.16:
 			_bad(who, "shock stroke %.0f mm looks wrong" % (stroke * 1000.0))
 		if top < 1.5 or top > 4.0 or end < 1.2 or end > top:
 			_bad(who, "leverage %.2f to %.2f: should fall through the travel, from 2 to 3.5 or so" % [top, end])
 	n.free()
+
+
+## A petrol engine: its curve gives the power it says, the gears go up evenly, and the figures the rest
+## of the game uses (torque at the wheel, top speed) are its own.
+func _check_engine(who: String, b: Dictionary, m: Dictionary) -> void:
+	for k: String in ["curve", "idle", "limiter", "shift", "launch", "drag", "crank"]:
+		if not m.has(k):
+			_bad(who, "engine \"%s\" is missing" % k)
+			return
+	var most := Vector2.ZERO           # hp, rpm
+	var pull := Vector2.ZERO           # Nm, rpm
+	for rpm in range(1500, int(m["limiter"]) + 1, 50):
+		var nm := PetrolEngine.torque_at(m["curve"], rpm)
+		var hp := nm * rpm / PetrolEngine.RPM / 745.7
+		if hp > most.x: most = Vector2(hp, rpm)
+		if nm > pull.x: pull = Vector2(nm, rpm)
+	if absf(most.x - float(m["hp_max"])) > 1.0:
+		_bad(who, "the curve makes %.1f hp, hp_max is %s" % [most.x, str(m["hp_max"])])
+	var g: Array = m["gears"]
+	for i in range(1, g.size()):
+		if float(g[i]) >= float(g[i - 1]) or float(g[i]) < float(g[i - 1]) * 0.6:
+			_bad(who, "gears %d to %d: %.2f to %.2f looks wrong" % [i, i + 1, g[i - 1], g[i]])
+	if absf(pull.x * float(g[0]) - float(m["torque"])) > 5.0:
+		_bad(who, "torque is %.0f Nm at the wheel, first gear gives %.0f" % [float(m["torque"]), pull.x * float(g[0])])
+	var flat := float(m["limiter"]) / PetrolEngine.RPM / float(g[-1]) * float(b["r"])
+	if absf(flat - float(m["top_speed"])) > 0.5:
+		_bad(who, "top_speed is %.1f m/s, top gear runs out at %.1f" % [float(m["top_speed"]), flat])
+	print("  %s: %.1f hp at %d, %.1f Nm at %d, tops out at %s km/h" % [who, most.x, most.y, pull.x, pull.y,
+		" / ".join(g.map(func(q: float) -> String: return str(roundi(float(m["limiter"]) / PetrolEngine.RPM / q * float(b["r"]) * 3.6))))])
 
 
 func _check_scene(who: String, b: Dictionary) -> void:

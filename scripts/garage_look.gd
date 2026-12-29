@@ -96,6 +96,7 @@ const DEFAULT := {
 	# motor (tweak menu > Ride; only bikes with BikeCatalog "moto"): hp, motor braking in %, and how
 	# long the gas in a turn breaks the rear loose, in hundredths of a second (0: never)
 	"motor_hp": 80, "motor_regen": 30, "motor_slide": 40,
+	"motor_hp_ktm": 57, "motor_hp_crf": 53, "motor_hp_surron": 8,      # (each motorbike's own: BikeCatalog "hp_key")
 	"motor_stock": 1,           # which stock values this was saved with (get_look)
 }
 const MOTOR_KEYS := ["motor_hp", "motor_regen", "motor_slide"]

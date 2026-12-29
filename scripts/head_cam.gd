@@ -20,6 +20,7 @@ const FLAT_GAZE := -6.0          # deg: where the eyes look on flat trail (the f
 const LIFT_MAX := 26.0           # how far the head lifts / dips from rest after the eyes
 const DIP_MAX := 22.0
 const NECK_YAW := deg_to_rad(75.0)
+const BACK_YAW := deg_to_rad(155.0)     # looking back in a fakie: neck, shoulders and eyes
 const PITCH_MIN := deg_to_rad(-70.0)
 const PITCH_MAX := deg_to_rad(10.0)
 ## Settings > Helmet cam head: 0 Steady (the head locked to the classic framing: bars at the
@@ -30,6 +31,12 @@ const LOOK_AMOUNT := [0.0, 0.5, 1.0]
 static var look_mode := 1
 const FISHEYE_SHADER := preload("res://scripts/pov_fisheye.gdshader")
 
+var stability := 0.0
+## Fakie, riding backwards: the shoulder to look back over (+ left, 0 none). NAN: worked out here (replays).
+var back_side := NAN
+var _back := 0.0                 # 0..1, eased
+var _back_t := 0.0
+var _back_way := -1.0
 var _yaw := 0.0
 var _pitch := deg_to_rad(-20.0)
 var _roll := 0.0
@@ -48,7 +55,16 @@ var _bp_last := 0.0
 
 func reset() -> void:
 	_ready = false
+	_back = 0.0
+	_back_t = 0.0
 	_last_eye = Vector3.INF
+	_vel = Vector3.ZERO
+	_flip = 0.0
+
+
+## 0..1: how far round it is to looking back (fakie).
+func looking_back() -> float:
+	return smoothstep(0.0, 1.0, _back)
 
 
 ## World basis for the head. eye: world position; bike_basis: the bike's world basis;
@@ -57,7 +73,7 @@ func reset() -> void:
 func update(delta: float, eye: Vector3, bike_basis: Basis, vel: Vector3, terrain: Node, target: Variant = null) -> Basis:
 	delta = maxf(delta, 1e-4)
 	if _last_eye != Vector3.INF and eye.distance_to(_last_eye) > 4.0:
-		_ready = false               # respawn, replay scrub or cut: settle instantly
+		reset()                      # respawn, replay scrub or cut: settle instantly
 	var b := bike_basis.orthonormalized()
 	var bike_fwd := -b.z
 	# heading that survives flips: past vertical the nose points backwards and the bike's up
@@ -91,28 +107,45 @@ func update(delta: float, eye: Vector3, bike_basis: Basis, vel: Vector3, terrain
 	var along := vh.normalized().dot(fwd_h) if speed > 1.5 else 0.0
 	if along > 0.3:                  # (further round than that is a 360: the head goes with the bike)
 		travel = fwd_h.slerp(vh.normalized(), smoothstep(1.5, 4.0, speed) * smoothstep(0.3, 0.7, along))
+	var behind := false
+	if is_nan(back_side):
+		# (a 360 is only backwards for a moment)
+		_back_t = _back_t + delta if along < -0.75 and speed > 1.5 and b.y.y > 0.5 else 0.0
+		behind = _back_t > 0.3
+	else:
+		behind = back_side != 0.0 and speed > 0.5
+		if behind:
+			_back_way = back_side
+	_back = lerpf(_back, 1.0 if behind else 0.0, 1.0 - exp(-7.0 * delta))
 	var h := atan2(-travel.x, -travel.z)
 	if not _ready:
 		_heading = h
 		_yaw = h
 		_turn_rate = 0.0
 	var dh := wrapf(h - _heading, -PI, PI)
-	_heading = wrapf(_heading + dh * (1.0 - exp(-12.0 * delta)), -PI, PI)
-	_turn_rate = lerpf(_turn_rate, clampf(dh / delta, -3.0, 3.0), 1.0 - exp(-5.0 * delta))
+	# Differentiate the actual heading step, not the entire outstanding
+	# angle. The latter made the eyes swing farther ahead at higher FPS.
+	var step_yaw := dh * (1.0 - exp(-12.0 * delta))
+	_heading = wrapf(_heading + step_yaw, -PI, PI)
+	_turn_rate = lerpf(_turn_rate, clampf(step_yaw / delta, -3.0, 3.0), 1.0 - exp(-7.0 * delta))
 
+	# Use the path through a slide. A quick swing of the rear wheel can
+	# point the fork well inside the actual exit.
+	var slip := smoothstep(0.03, 0.18, 1.0 - along) * smoothstep(0.35, 0.7, along)
+	var preview := lerpf(0.30, 0.48, smoothstep(3.0, 16.0, speed))
+	var lead := clampf(_turn_rate * preview, -deg_to_rad(35.0), deg_to_rad(35.0))
+	var path_yaw := _heading + lead
 	var look_yaw: float
 	var look_pitch: float
 	var amount: float = LOOK_AMOUNT[clampi(look_mode, 0, LOOK_AMOUNT.size() - 1)]
 	if target is Vector3:
 		var d: Vector3 = (target as Vector3) - eye
 		# the target already follows the turn (Bike.look_target); Steady keeps the classic lead
-		var classic := _heading + clampf(_turn_rate * 0.55, -deg_to_rad(50.0), deg_to_rad(50.0))
-		look_yaw = classic + wrapf(atan2(-d.x, -d.z) - classic, -PI, PI) * amount
+		var target_yaw := atan2(-d.x, -d.z)
+		look_yaw = lerp_angle(path_yaw, target_yaw, amount * (1.0 - 0.7 * slip))
 		look_pitch = atan2(d.y, maxf(Vector2(d.x, d.z).length(), 0.5))
 	else:
-		# lead into the turn: look where the line goes, ~0.55 s of turning ahead
-		var lead := clampf(_turn_rate * 0.55, -deg_to_rad(50.0), deg_to_rad(50.0))
-		look_yaw = _heading + lead
+		look_yaw = path_yaw
 		var dir := Vector3(-sin(look_yaw), 0, -cos(look_yaw))
 		var t := clampf(LOOK_DIST / maxf(speed, 0.1), 0.35, 1.1)
 		var ahead := eye + dir * maxf(speed * t, LOOK_DIST * 0.6)
@@ -125,15 +158,20 @@ func update(delta: float, eye: Vector3, bike_basis: Basis, vel: Vector3, terrain
 			gy = minf(gy, fall) if fall > gy else gy
 		look_pitch = atan2(gy - eye.y, maxf(Vector2(ahead.x - eye.x, ahead.z - eye.z).length(), 0.5))
 	# Pitch: look_pitch is where the eyes look (the lip on a jump face, the landing in the air).
+	var eyes_pitch := look_pitch
 	var bike_pitch := clampf(asin(clampf(bike_fwd.y, -1.0, 1.0)), deg_to_rad(-35.0), deg_to_rad(35.0))
 	# laid on its side, the nose pointing down is the lay-over, not the bike pitching: the head
 	# keeps looking at the landing (user: turndowns made first person look straight down)
 	bike_pitch *= 1.0 - sideways
 	if not _ready:
 		_bike_pitch = bike_pitch
-	_bike_pitch = lerpf(_bike_pitch, bike_pitch, 1.0 - exp(-12.0 * delta))
+	_bike_pitch = lerpf(_bike_pitch, bike_pitch, 1.0 - exp(-lerpf(12.0, 5.0, stability) * delta))
 	var raw_pitch := bike_pitch
-	bike_pitch = lerpf(raw_pitch, _bike_pitch, amount)
+	# Keep terrain slope, but let the fork pitch underneath the gaze.
+	bike_pitch = lerpf(raw_pitch, _bike_pitch, maxf(amount, stability))
+	var path_pitch := atan2(vel.y, maxf(speed, 0.5))
+	var tracking := smoothstep(2.0, 9.0, speed) * amount * (1.0 - _back)
+	bike_pitch += clampf(path_pitch - bike_pitch, -0.32, 0.32) * tracking * 0.48
 	# Steady (classic): ~42° under the bike's pitch, only ever dipping further (a drop)
 	var drop := clampf(look_pitch - (raw_pitch - deg_to_rad(14.0)), deg_to_rad(-30.0), 0.0)
 	var classic_pitch := raw_pitch - deg_to_rad(42.0) + drop * 0.5
@@ -145,6 +183,13 @@ func update(delta: float, eye: Vector3, bike_basis: Basis, vel: Vector3, terrain
 	look_pitch = lerpf(classic_pitch, bike_pitch - deg_to_rad(FRAME_DOWN) + lift, amount) + deg_to_rad(gopro_up)
 	# neck: the head can only turn so far from the bike
 	var rel := clampf(wrapf(look_yaw - atan2(-fwd_h.x, -fwd_h.z), -PI, PI), -NECK_YAW, NECK_YAW)
+	if behind:
+		# no bars to frame back there: just where it's going, over the same shoulder all the way
+		rel = wrapf(atan2(-vh.x, -vh.z) - atan2(-fwd_h.x, -fwd_h.z), -PI, PI)
+		if rel * _back_way < 0.0 and absf(rel) > PI * 0.5:
+			rel += TAU * _back_way
+		rel = clampf(rel, -BACK_YAW, BACK_YAW)
+	look_pitch = lerpf(look_pitch, clampf(eyes_pitch, deg_to_rad(-35.0), deg_to_rad(20.0)) - deg_to_rad(6.0) + deg_to_rad(gopro_up - GOPRO_UP), _back)
 	look_yaw = atan2(-fwd_h.x, -fwd_h.z) + rel
 	look_pitch = clampf(look_pitch, PITCH_MIN, PITCH_MAX + deg_to_rad(maxf(gopro_up - GOPRO_UP, 0.0)))
 	# flips: far over in the air the head pitches round with the bike (the world turns over
@@ -177,7 +222,7 @@ func update(delta: float, eye: Vector3, bike_basis: Basis, vel: Vector3, terrain
 		look_pitch -= turns
 	# roll: a little of the bike's lean, never more than ±10° off level
 	var lean := asin(clampf(-b.x.y, -1.0, 1.0))
-	var want_roll := clampf(lean * 0.3, -MAX_ROLL, MAX_ROLL)
+	var want_roll := clampf(lean * 0.3, -MAX_ROLL, MAX_ROLL) * (1.0 - 0.85 * stability) * (1.0 - 2.0 * _back)
 	if not _ready:
 		_yaw = look_yaw
 		_pitch = look_pitch
@@ -192,10 +237,10 @@ func update(delta: float, eye: Vector3, bike_basis: Basis, vel: Vector3, terrain
 	var ys := _spring(_yaw, _yaw_v, _yaw + wrapf(look_yaw - _yaw, -PI, PI), 13.0, delta)
 	_yaw = wrapf(ys.x, -PI, PI)
 	_yaw_v = ys.y
-	var ps := _spring(_pitch, _pitch_v, look_pitch, lerpf(11.0, 24.0, _flip), delta)
+	var ps := _spring(_pitch, _pitch_v, look_pitch, lerpf(11.0 - 3.0 * stability, 24.0, _flip), delta)
 	_pitch = ps.x
 	_pitch_v = ps.y
-	_roll = lerpf(_roll, want_roll, 1.0 - exp(-5.0 * delta))
+	_roll = lerpf(_roll, want_roll, 1.0 - exp(-7.0 * delta))
 	return Basis(Vector3.UP, _yaw) * Basis(Vector3.RIGHT, _pitch) * Basis(Vector3.BACK, _roll)
 
 

@@ -134,6 +134,7 @@ const HOUSE_HAZE := Color("#9fa47a")    # the photo's valley floor in the haze (
 var flashlight_mode := 0
 var darkness := 0.0
 var _cloud_offset := Vector2.ZERO
+var air_velocity := Vector3.ZERO
 var _wind_dir := Vector2(0.8, 0.6).normalized()
 var _gust := 0.0
 var _flash := 0.0
@@ -415,6 +416,7 @@ func _update(delta: float) -> void:
 	# --- wind: slow gusts; clouds drift with it
 	_gust = lerpf(_gust, randf_range(0.6, 1.4), 1.0 - exp(-0.5 * delta))
 	var w := wind * _gust
+	air_velocity = Vector3(_wind_dir.x, 0.0, _wind_dir.y) * w * 7.0
 	_cloud_offset += _wind_dir * (0.004 + w * 0.03) * delta
 
 	# --- lightning

@@ -185,6 +185,7 @@ func _add_body(faces: PackedVector3Array) -> void:
 	if faces.is_empty():
 		return
 	var body := StaticBody3D.new()
+	body.set_meta("audio_surface", "concrete")
 	body.collision_layer = 1
 	body.collision_mask = 0
 	var cs := CollisionShape3D.new()
@@ -200,6 +201,7 @@ func _add_body(faces: PackedVector3Array) -> void:
 ## One flat slab (the pavement everything sits on), out past the edge so the horizon isn't a cliff.
 func _ground() -> void:
 	var body := StaticBody3D.new()
+	body.set_meta("audio_surface", "concrete")
 	body.name = "CityFloor"
 	body.collision_layer = 1
 	body.collision_mask = 0
@@ -380,6 +382,7 @@ func _water() -> void:
 	metal.roughness = 0.4
 	_add_mesh(rail, metal, false)
 	var body := StaticBody3D.new()
+	body.set_meta("audio_surface", "concrete")
 	body.collision_layer = 1
 	body.collision_mask = 0
 	if not walls.is_empty():
@@ -738,6 +741,7 @@ func _trees() -> void:
 	var foliage := TrailRocks.Geo.new()
 	foliage.collide = false
 	var body := StaticBody3D.new()
+	body.set_meta("audio_surface", "concrete")
 	body.name = "Trees"
 	body.collision_layer = 1
 	body.collision_mask = 0
@@ -766,6 +770,7 @@ func _trees() -> void:
 ## Invisible walls round the square, so you can't ride off the city.
 func _edge_walls() -> void:
 	var body := StaticBody3D.new()
+	body.set_meta("audio_surface", "concrete")
 	body.collision_layer = 1
 	body.collision_mask = 0
 	for k in 4:
@@ -836,6 +841,7 @@ func _detail() -> void:
 	if d.is_empty():
 		return
 	var body := StaticBody3D.new()
+	body.set_meta("audio_surface", "concrete")
 	body.name = "StreetFurniture"
 	body.collision_layer = 1
 	body.collision_mask = 0

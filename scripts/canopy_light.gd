@@ -14,6 +14,7 @@ const POLL := 1.5
 var terrain: Terrain
 var weather: Weather
 var trail_ground: Node
+var air := preload("res://scripts/trail_air.gd").new()
 var _tex: ImageTexture
 var _time := 0.0
 var _poll := 0.0
@@ -35,6 +36,7 @@ static func create(t: Terrain, w: Weather, tg: Node) -> CanopyLight:
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(air)
 	_rebuild()
 
 
@@ -67,7 +69,6 @@ func _trees() -> Array:
 
 func _rebuild() -> void:
 	_sig = _signature()
-	var img := Image.create(RES, RES, false, Image.FORMAT_L8)
 	var shade := PackedFloat32Array()
 	shade.resize(RES * RES)
 	var texel := float(Terrain.N - 1) / RES
@@ -84,8 +85,10 @@ func _rebuild() -> void:
 					var k := j * RES + i
 					var w := 1.0 - d * d
 					shade[k] = 1.0 - (1.0 - shade[k]) * (1.0 - w * 0.6)    # overlapping crowns add up
-	for k in shade.size():
-		img.set_pixel(k % RES, k / RES, Color(shade[k], shade[k], shade[k]))
+	# Convert in native code instead of calling set_pixel 65,536 times.
+	var img := Image.create_from_data(RES, RES, false, Image.FORMAT_RF, shade.to_byte_array())
+	img.convert(Image.FORMAT_R8)
+	air.set_canopy(img)
 	if _tex == null:
 		_tex = ImageTexture.create_from_image(img)
 	else:
@@ -113,6 +116,7 @@ func _process(delta: float) -> void:
 		# sun flecks need direct sun: light energy is 0.85 in clear day, low at dusk, tiny at night
 		var sun_e := weather.sun.light_energy / 0.85 if weather.time > 6.0 and weather.time < 19.5 else 0.0
 		amt = smoothstep(0.25, 0.8, sun_e) * (1.0 - smoothstep(0.35, 0.8, float(s.get("w_clouds", 0.0))))
+	air.update_air(delta, terrain, weather, amt)
 	m.set_shader_parameter("canopy_amt", amt)
 	m.set_shader_parameter("canopy_time", _time)
 	m.set_shader_parameter("canopy_wind", 0.2 + wind * 1.6)

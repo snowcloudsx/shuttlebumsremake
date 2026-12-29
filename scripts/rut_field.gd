@@ -70,6 +70,10 @@ static var _live := false
 ## How far each tyre (rear, front) of the motocross bike is sunk into the soil it's digging right now, m
 static var sink := [0.0, 0.0]
 
+var trail_wear := 1.0
+var loose_soil := 1.0
+var berm_build := 0.0
+var brake_bumps := 0.0
 var bike: Bike
 var mesh: RutMesh                 # the ground's shape round the deep ones
 var far: RutFar                   # the ones further off
@@ -103,7 +107,8 @@ func _ready() -> void:
 	_t.resize(_n * _n)
 	_t.fill(-1000000)
 	sink = [0.0, 0.0]
-	_img = Image.create_from_data(_n, 2 * _n + 4, false, Image.FORMAT_L8, _picture())
+	_img = Image.create(_n, 2 * _n + 4, false, Image.FORMAT_L8)
+	_pack_layers()
 	_tex = ImageTexture.create_from_image(_img)
 	RenderingServer.global_shader_parameter_set("rut_tex", _tex)
 	_set_window(Vector2i(0, 0))
@@ -125,9 +130,16 @@ func _exit_tree() -> void:
 
 ## Both layers one above the other for the shader, each with its first and last row again round it (so
 ## it can be read smoothly across where the grid wraps).
-func _picture() -> PackedByteArray:
-	var last := _n * (_n - 1)
-	return _h.slice(last) + _h + _h.slice(0, _n) + _d.slice(last) + _d + _d.slice(0, _n)
+# Blit straight into the reusable upload image. Growing a byte array for
+# each of the six spans repeatedly copied the entire 1.1 MiB texture.
+func _pack_layers() -> void:
+	var src := Image.new()
+	for layer in 2:
+		src.set_data(_n, _n, false, Image.FORMAT_L8, _h if layer == 0 else _d)
+		var top := layer * (_n + 2)
+		_img.blit_rect(src, Rect2i(0, _n - 1, _n, 1), Vector2i(0, top))
+		_img.blit_rect(src, Rect2i(0, 0, _n, _n), Vector2i(0, top + 1))
+		_img.blit_rect(src, Rect2i(0, 0, _n, 1), Vector2i(0, top + _n + 1))
 
 
 func _set_window(o: Vector2i) -> void:
@@ -250,7 +262,7 @@ func _physics_process(delta: float) -> void:
 	if bike == null or not is_instance_valid(bike):
 		return
 	_follow(bike.global_position)
-	var riding := not bike.is_crashed and not bike.freeze and bike.visible
+	var riding := trail_wear > 0.0 and not bike.is_crashed and not bike.freeze and bike.visible
 	var snowy := WeatherGround.snow > 0.3
 	var samples: Variant = bike.get("_dust_contacts")
 	for w in 2:
@@ -284,7 +296,8 @@ func _physics_process(delta: float) -> void:
 		var side := bike.global_transform.basis.x
 		side = Vector3(side.x, 0.0, side.z).normalized()
 		var lean_side := signf(bike.lean)
-		_dig(last, p, soft, hard, side, lean_side)
+		var turn := berm_build * smoothstep(0.2, 0.75, absf(bike.lean)) * smoothstep(2.0, 7.0, bike.speed)
+		_dig(last, p, soft, hard, side, lean_side, turn, _braking(w))
 		_last[w] = p
 
 
@@ -299,24 +312,38 @@ func _process(delta: float) -> void:
 		# (a deep rut opens right behind the tyre: it can't come late)
 		_upload = 1.0 / 30.0 if bike and is_instance_valid(bike) and not bike.moto.is_empty() and _n > 512 else 1.0 / 15.0
 		_dirty = false
-		_img.set_data(_n, 2 * _n + 4, false, Image.FORMAT_L8, _picture())
+		_pack_layers()
 		_tex.update(_img)
+
+
+func _braking(wheel: int) -> float:
+	return brake_bumps * smoothstep(0.3, 0.95, bike.wheel_brake(wheel == 1)) * smoothstep(2.0, 8.0, bike.contact_speed[wheel])
+
+
+## Anchored to the dirt so repeated braking deepens the same troughs. Two
+## directions keep the spacing uneven and avoid flat lines on diagonal runs.
+static func _corrugation(x: float, z: float) -> float:
+	return 0.58 * sin(8.3 * x + 4.1 * z) + 0.42 * sin(7.7 * z - 3.9 * x)
 
 
 ## Dig the groove along one stretch of a tyre's path: every cell whose foot on the path falls in
 ## [a, b) gets the profile once (the stretches tile the path, so a cell is dug once a pass).
-func _dig(a: Vector3, b: Vector3, soft: float, hard: float, side: Vector3, lean_side: float) -> void:
+func _dig(a: Vector3, b: Vector3, soft: float, hard: float, side: Vector3, lean_side: float, turn := 0.0, braking := 0.0) -> void:
+	if trail_wear <= 0.0:
+		return
 	var d := Vector2(b.x - a.x, b.z - a.z)
 	var length := d.length()
 	if length < 1e-4:
 		return
 	var dir := d / length
 	var across := Vector2(-dir.y, dir.x)
-	var half := lerpf(0.05, 0.09, hard)                  # groove half-width, m
-	var reach := half * (1.0 + 1.0 * hard)               # out to the lips
-	var dig := (ROLL_DIG * (1.0 - hard) + SKID_DIG * hard) * soft
+	hard = maxf(hard, turn * 0.8)
+	var half := lerpf(0.05, 0.09, hard) + 0.025 * turn                  # groove half-width, m
+	var reach := half * (1.0 + hard + 0.55 * turn)               # out to the lips
+	var dig := (ROLL_DIG * (1.0 - hard) + SKID_DIG * hard) * soft * trail_wear * (1.0 + 0.45 * turn)
 	var cap := lerpf(ROLL_CAP, SKID_CAP, hard) * minf(soft, 1.4)
-	var lip := LIP * hard * soft
+	var lip := LIP * hard * soft * trail_wear * loose_soil
+	cap = minf(0.078, cap + 0.017 * turn)
 	var s2 := Vector2(side.x, side.z)
 	var lo := Vector2(minf(a.x, b.x), minf(a.z, b.z)) - Vector2(reach, reach)
 	var hi := Vector2(maxf(a.x, b.x), maxf(a.z, b.z)) + Vector2(reach, reach)
@@ -342,8 +369,12 @@ func _dig(a: Vector3, b: Vector3, soft: float, hard: float, side: Vector3, lean_
 			var h := (_h[i] - 128) * SCALE
 			if r < half:
 				var k := 1.0 - (r / half) * (r / half)       # rounded bottom
-				if h > -cap:
-					h = maxf(h - dig * k, -cap)
+				var ripple := 0.0
+				if braking > 0.0:
+					ripple = braking * _corrugation((cx + 0.5) * CELL, (cz + 0.5) * CELL)
+				var depth := clampf(cap + ripple * 0.018, 0.002, 0.079)
+				if h > -depth:
+					h = maxf(h - dig * k * (1.0 + ripple * 0.8), -depth)
 			elif lip > 0.0:
 				var u := (r - half) / (reach - half)          # 0 at the groove's edge .. 1 outside
 				var bump := sin(u * PI)
@@ -352,8 +383,10 @@ func _dig(a: Vector3, b: Vector3, soft: float, hard: float, side: Vector3, lean_
 				var outside := 1.0
 				if absf(lean_side) > 0.0:
 					outside = 1.4 if signf(off * across.dot(s2)) == -lean_side else 0.6
-				if h < LIP_CAP:
-					h = minf(h + lip * bump * outside, LIP_CAP)
+				var bank := turn if outside > 1.0 else 0.0
+				var top := LIP_CAP + 0.038 * bank
+				if h < top:
+					h = minf(h + lip * bump * outside * (1.0 + bank), top)
 			var nb := clampi(roundi(h / SCALE) + 128, 0, 255)
 			if nb != _h[i]:
 				if now - _t[i] > FRESH_TICKS:
@@ -392,7 +425,7 @@ func _moto_wheel(w: int, last: Vector3, p: Vector3, samples: Variant) -> void:
 	else:
 		power *= 0.6                      # the front pushes, it doesn't tear
 	var side := bike.global_transform.basis.x
-	var got := _plough(last, p, soft, power, Vector2(side.x, side.z).normalized(), clampf(bike.lean / 0.6, -1.0, 1.0), 1.0 if w == 0 else 0.6)
+	var got := _plough(last, p, soft, power, Vector2(side.x, side.z).normalized(), clampf(bike.lean / 0.6, -1.0, 1.0), 1.0 if w == 0 else 0.6, _braking(w))
 	sink[w] = lerpf(sink[w], minf(got, 0.05), 0.35)
 	_last[w] = p
 
@@ -405,7 +438,7 @@ static func _rough(x: float, z: float) -> float:
 ## Plough the stretch a..b: a floor a tyre wide with standing walls, as deep as it was here plus what this
 ## pass takes (less and less: it's harder further down), and the soil out of it piled up beside it,
 ## most of it on the outside of a turn. lean: -1 .. 1, right positive. Returns how much deeper it got, m.
-func _plough(a: Vector3, b: Vector3, soft: float, power: float, right: Vector2, lean: float, share := 1.0) -> float:
+func _plough(a: Vector3, b: Vector3, soft: float, power: float, right: Vector2, lean: float, share := 1.0, braking := 0.0) -> float:
 	var dir := Vector2(b.x - a.x, b.z - a.z)
 	var length := dir.length()
 	if length < 1e-4:
@@ -414,10 +447,16 @@ func _plough(a: Vector3, b: Vector3, soft: float, power: float, right: Vector2, 
 	var across := Vector2(-dir.y, dir.x)
 	var mid := (a + b) * 0.5
 	var was := maxf(0.0, -_read(mid, 1 << 60))
+	var turn := berm_build * absf(lean)
+	var ripple := braking * _corrugation(mid.x, mid.z) if braking > 0.0 else 0.0
 	var cap := lerpf(M_ROLL_CAP, M_CAP, power) * minf(soft, 1.15)
+	cap = clampf(cap + turn * 0.022 + ripple * 0.023, 0.01, 0.268)
 	# (uneven along the way, about a wheel's length to a lump: ground isn't the same everywhere)
 	var lump := 1.0 + 0.25 * sin(mid.x * 5.1 + mid.z * 2.3) + 0.2 * sin(mid.z * 6.7 - mid.x * 1.9) + 0.15 * sin(mid.x * 13.7 - mid.z * 11.3)
 	var dig := lerpf(M_ROLL_DIG, M_DIG, power) * soft * share * lump * maxf(0.0, 1.0 - pow(was / cap, 1.5))
+	dig *= trail_wear * (1.0 + turn * 0.35) * (1.0 + ripple * 0.7)
+	if trail_wear > 1.0 or turn > 0.0 or braking > 0.0:
+		dig = minf(dig, maxf(0.0, 128.0 * SCALE + 127.0 * DEEP_STEP - was))
 	var deep := was + dig
 	if dig < 0.0005:
 		return 0.0
@@ -425,7 +464,7 @@ func _plough(a: Vector3, b: Vector3, soft: float, power: float, right: Vector2, 
 	var out_sign := -signf(lean) * signf(across.dot(right)) if lean != 0.0 else 1.0
 	var tilt := absf(lean)
 	var floor_w := (M_FLOOR + 0.02 * power) * (1.0 + 0.3 * sin(mid.x * 3.7 - mid.z * 4.9))
-	var wall_out := M_WALL * (1.0 + 0.35 * tilt)
+	var wall_out := M_WALL * (1.0 + 0.35 * tilt + 0.22 * turn)
 	var wall_in := M_WALL * (1.0 - 0.35 * tilt)
 	var reach := floor_w + deep / wall_in + M_LIP_W
 	var cx0 := maxi(floori((minf(a.x, b.x) - reach) / CELL), _origin.x)
@@ -458,9 +497,9 @@ func _plough(a: Vector3, b: Vector3, soft: float, power: float, right: Vector2, 
 					took += h - want
 					_put(i, want, now)
 			else:
-				lips.append([i, sin((r - edge) / M_LIP_W * PI), (1.0 + 0.6 * tilt) if off > 0.0 else (1.0 - 0.6 * tilt), _rough(cx, cz)])
+				lips.append([i, sin((r - edge) / M_LIP_W * PI), (1.0 + 0.6 * tilt + 0.35 * turn) if off > 0.0 else (1.0 - 0.6 * tilt - 0.35 * turn), _rough(cx, cz)])
 	# the soil: what came out per metre, spread over both shoulders in lumps
-	var pile := took * CELL * CELL / length * M_LIP_KEEP / (2.0 * M_LIP_W * 0.64)
+	var pile := took * CELL * CELL / length * M_LIP_KEEP / (2.0 * M_LIP_W * 0.64) * loose_soil
 	for l: Array in lips:
 		var h := (_h[l[0]] - 128) * SCALE + (_d[l[0]] - 128) * DEEP_STEP
 		var top := M_LIP_CAP * float(l[2]) * (0.55 + 0.6 * float(l[3]))
@@ -546,16 +585,33 @@ func _store(at: Vector2i, k: Vector2i, layer: PackedByteArray, cx0: int, cz0: in
 			far.mark(k)
 
 
-## Fill the window's cells in [x0, x1) x [z0, z1) (world cells) from the chunks.
+## Only stored chunks can contain non-flat cells. Clear the outgoing strips in
+## their OLD world coordinates before reading either incoming strip, since a
+## diagonal move reuses their shared corner in both axes of the circular buffer.
+func _clear_stored(x0: int, z0: int, x1: int, z1: int) -> void:
+	if x1 <= x0 or z1 <= z0 or _world.is_empty():
+		return
+	for kz in range(floori(float(z0) / CHUNK), floori(float(z1 - 1) / CHUNK) + 1):
+		for kx in range(floori(float(x0) / CHUNK), floori(float(x1 - 1) / CHUNK) + 1):
+			var key := Vector2i(kx, kz)
+			if not _world.has(key) and not _world.has(key + DEEP_KEY):
+				continue
+			var left := maxi(x0, kx * CHUNK)
+			var right := mini(x1, (kx + 1) * CHUNK)
+			for z in range(maxi(z0, kz * CHUNK), mini(z1, (kz + 1) * CHUNK)):
+				var first := posmod(z, _n) * _n + posmod(left, _n)
+				# _n is a multiple of CHUNK, so this span never crosses a row.
+				for i in range(first, first + right - left):
+					_h[i] = 128
+					_d[i] = 128
+					_t[i] = -1000000
+			_dirty = true
+
+
 func _load_rect(x0: int, z0: int, x1: int, z1: int) -> void:
 	if x1 <= x0 or z1 <= z0:
 		return
-	for cz in range(z0, z1):
-		var row := posmod(cz, _n) * _n
-		for cx in range(x0, x1):
-			_h[row + posmod(cx, _n)] = 128
-			_d[row + posmod(cx, _n)] = 128
-			_t[row + posmod(cx, _n)] = -1000000
+	_clear_stored(x0, z0, x1, z1)
 	_load_chunks(x0, z0, x1, z1)
 
 
@@ -693,14 +749,20 @@ func _follow(at: Vector3) -> void:
 		_d.fill(128)
 		_t.fill(-1000000)
 		_load_chunks(want.x, want.y, want.x + _n, want.y + _n)
+		_dirty = true
 	else:
+		var x0 := mini(_origin.x, want.x)
+		var x1 := maxi(_origin.x, want.x)
+		var z0 := mini(_origin.y, want.y)
+		var z1 := maxi(_origin.y, want.y)
+		var ox := _n if d.x < 0 else 0
+		var oz := _n if d.y < 0 else 0
 		if d.x != 0:
-			var x0 := _origin.x + _n if d.x > 0 else want.x
-			var x1 := want.x + _n if d.x > 0 else _origin.x
-			_load_rect(x0, want.y, x1, want.y + _n)
+			_clear_stored(x0 + ox, _origin.y, x1 + ox, _origin.y + _n)
 		if d.y != 0:
-			var z0 := _origin.y + _n if d.y > 0 else want.y
-			var z1 := want.y + _n if d.y > 0 else _origin.y
-			_load_rect(want.x, z0, want.x + _n, z1)
+			_clear_stored(x1, z0 + oz, x0 + _n, z1 + oz)
+		if d.x != 0:
+			_load_chunks(x0 + _n - ox, want.y, x1 + _n - ox, want.y + _n)
+		if d.y != 0:
+			_load_chunks(x1, z0 + _n - oz, x0 + _n, z1 + _n - oz)
 	_set_window(want)
-	_dirty = true

@@ -8,7 +8,9 @@ extends RefCounted
 ## softer, finer sun shadows).
 ## Values live in Hud.settings (saved with the other settings); apply() pushes them to the scene.
 
-const PRESETS := ["Low", "Medium", "High", "Ultra"]
+const PRESETS := ["Low", "Medium", "High", "Ultra", "Laptop"]
+const LAPTOP := 4
+static var laptop := false
 const SCALE_MAX := 1.5                          # render scale above 100 %: supersampling
 # SMAA / FXAA smooth edges after the frame is drawn: far cheaper than MSAA on the Forward+
 # renderer (MSAA 4x cost ~0.6 ms there, SMAA ~0.2), a touch softer. The browser's renderer has
@@ -86,6 +88,7 @@ const PRESET_VALUES := [
 	# With the cheaper GI / shadow filter it still runs faster than the old Ultra (GTX 1080 Ti,
 	# 1080p: 11.1 ms vs 13.4 ms a frame)
 	{"gfx_scale": 1.25, "gfx_aa": 6, "gfx_view": 3, "gfx_lod": 3, "gfx_shadows": 3, "gfx_light": 1},
+	{"gfx_scale": 0.65, "gfx_aa": 5, "gfx_view": 0, "gfx_lod": 1, "gfx_shadows": 0, "gfx_light": 0},
 ]
 
 
@@ -178,7 +181,7 @@ static func dyn_tick(vp: Viewport, delta: float) -> void:
 	# aim for the FPS limit if one is set, else 60 (a 144 Hz screen doesn't drag the picture down)
 	var fps := float(_dyn_fps) if _dyn_fps > 0 else 60.0
 	var budget := 1000.0 / minf(fps, 60.0)
-	var low := minf(DYN_MIN, dyn_max)
+	var low := minf(0.6 if laptop else DYN_MIN, dyn_max)
 	var want := dyn_scale
 	if _dyn_gpu > budget * 0.92 and dyn_scale > low:
 		# pixels go with scale squared: step straight to about what would fit, at most 2 steps
@@ -195,12 +198,15 @@ static func dyn_tick(vp: Viewport, delta: float) -> void:
 		_dyn_wait = DYN_EVERY
 
 
+static func laptop_default() -> bool:
+	return integrated_gpu() and RenderingServer.get_video_adapter_name().contains("HD Graphics 620")
+
+
 static func defaults(web: bool) -> Dictionary:
-	# a first start on built-in (laptop) graphics gets Medium: High's shadows and detailed trees
-	# ran at ~16 fps on an Intel HD 620. A player's own choice is saved and wins over this.
-	var p := 0 if web else (1 if integrated_gpu() else 2)
+	var p := 0 if web else (LAPTOP if laptop_default() else (1 if integrated_gpu() else 2))
 	var d: Dictionary = PRESET_VALUES[p].duplicate()
 	d["gfx_preset"] = p
+	d["gfx_laptop"] = p == LAPTOP
 	d["gfx_style"] = 0 if web else 1
 	d["gfx_vsync"] = true
 	d["gfx_grass"] = true
@@ -213,6 +219,7 @@ static func defaults(web: bool) -> Dictionary:
 ## Copy a preset's values into settings (the individual options then show what it chose).
 static func use_preset(settings: Dictionary, index: int) -> void:
 	settings["gfx_preset"] = index
+	settings["gfx_laptop"] = index == LAPTOP
 	for k: String in PRESET_VALUES[index]:
 		settings[k] = PRESET_VALUES[index][k]
 
@@ -220,11 +227,13 @@ static func use_preset(settings: Dictionary, index: int) -> void:
 static func apply(root: Node, settings: Dictionary, cam: Camera3D, terrain: Node3D, extra_cull: Array[Node],
 		web: bool) -> void:
 	var vp := root.get_viewport()
+	var was_laptop := laptop
+	laptop = bool(settings.get("gfx_laptop", false)) and not web
 	var style := int(settings.get("gfx_style", 0))
 	var r := 1.0 if style >= 1 else 0.0
 	var rl := style == STYLE_REAL and not web and RenderingServer.get_current_rendering_method() == "forward_plus" \
 		and ResourceLoader.exists(REAL_DIR + "leafy_grass_diff.jpg")
-	if r != realism or rl != real_life:
+	if r != realism or rl != real_life or was_laptop != laptop:
 		realism = r
 		real_life = rl
 		_style_mats = _style_mats.filter(func(x: Material) -> bool: return is_instance_valid(x))
@@ -248,13 +257,18 @@ static func apply(root: Node, settings: Dictionary, cam: Camera3D, terrain: Node
 	if not web:
 		dyn_max = clampf(float(settings["gfx_scale"]), 0.5, SCALE_MAX)
 		dyn_on = bool(settings.get("gfx_dynres", true))
-		if not dyn_on or dyn_scale > dyn_max:
+		if was_laptop != laptop:
+			_dyn_gpu = 0.0
+			_dyn_wait = DYN_EVERY
+		if not dyn_on or dyn_scale > dyn_max or was_laptop != laptop:
 			dyn_scale = dyn_max
 		_set_scale(vp, dyn_scale)
 		RenderingServer.viewport_set_measure_render_time(vp.get_viewport_rid(), dyn_on)
 		_dyn_fps = FPS_VAL[clampi(int(settings["gfx_fps"]), 0, FPS_VAL.size() - 1)]
 	# LOD: terrain tiles and imported models switch detail by on-screen error
 	vp.mesh_lod_threshold = LOD_THRESHOLD[clampi(int(settings["gfx_lod"]), 0, 3)]
+	if laptop and forest_detail == 1:
+		vp.mesh_lod_threshold = 4.0
 	# view distance: far plane, fog to hide the cut-off, and distance culling
 	var view: float = VIEW_M[clampi(int(settings["gfx_view"]), 0, 3)]
 	view_now = view
@@ -382,6 +396,7 @@ static func _push_style(m: Material) -> void:
 			shm.set_shader_parameter("photo", 1.0 if real_life else 0.0)
 			# the Forest's sand and needle floor are photographed in Realistic too
 			var wood: bool = realism > 0.5 and RenderingServer.get_current_rendering_method() != "gl_compatibility" and has_photos() and shm.get_shader_parameter("ground_kind") == 2
+			shm.set_shader_parameter("light_floor", laptop)
 			shm.set_shader_parameter("forest_floor", 1.0 if wood else 0.0)
 			if wood:
 				for k: String in ["sand", "sand_n", "litter", "litter_n"]:

@@ -78,10 +78,10 @@ func _go(d: Vector3, run := false) -> void:
 func checks(m: Node) -> void:
 	_begin(m)
 	await _wait(0.5)
-	_say(w.is_on_floor() and absf(_local().y - HouseBuild.LAWN) < 0.03, "stands", str(_local()))
+	_say(w.is_on_floor() and absf(_local().y) < 0.03 and _local().distance_to(house.parked.origin) < 3.0, "starts inside by the bike", str(_local()))
 	# a lap: workshop, drive, yard, fire, steps, porch, front door, kitchen
 	# ... and up the stairs: hall, bedroom, closet, back down
-	var lap: Array[Vector3] = [Vector3(0, 0, 1.85), Vector3(2.4, 0, 1.85), Vector3(3.2, 0, 3.9), Vector3(4.4, 0, 5.5), Vector3(4.4, 0, 8.0),
+	var lap: Array[Vector3] = [Vector3(0, 0, 1.85), Vector3(2.4, 0, 1.85), Vector3(3.0, 0, 3.9), Vector3(4.4, 0, 5.5), Vector3(4.4, 0, 8.0),
 		Vector3(0.2, 0, 10.0), Vector3(-5.0, 0, 10.3), Vector3(0.2, 0, 9.5), Vector3(0.2, 0, 7.0), Vector3(-0.15, 0, 5.8), Vector3(-0.15, 0, 3.8),
 		Vector3(-1.3, 0, 0.0), Vector3(-1.8, 0, -3.5), Vector3(0.1, 0, -3.7), Vector3(0.2, 0, -4.6), Vector3(0.98, 0, -4.6),
 		Vector3(0.98, 0, -0.3), Vector3(0.0, 0, 0.75), Vector3(-1.5, 0, 0.75), Vector3(-2.6, 0, -1.2), Vector3(-2.6, 0, 1.9),
@@ -169,7 +169,7 @@ func checks(m: Node) -> void:
 	# the things you can use are offered from a step away
 	var miss := ""
 	for e: Array in [["Ride", house.parked.origin + Vector3(-1.4, 0, 0.2)], ["Pick a map", Vector3(0.3, 0, 3.15)], ["Work on the bike", Vector3(4.0, 0, -3.5)],
-			["Record player", Vector3(-2.2, 0, 3.75)], ["TV", Vector3(-5.6, 0, 1.2)], ["Lamps", Vector3(-1.7, 0, 3.6)],
+			["TV", Vector3(-5.6, 0, 1.2)],
 			["Change clothes", Vector3(-5.0, HouseBuild.F, 2.4)]]:
 		var at := Vector3.ZERO
 		for th: Dictionary in house.things:
@@ -290,6 +290,9 @@ func shots(m: Node) -> void:
 	var F := HouseBuild.F
 	# name, place, yaw towards, pitch, first person, [seat index], moving
 	var list := [
+		["start_3p", Vector3(2.95, 0, -0.85), Vector3(3.14, 0, 1.9), -0.12, false, -1, 0],
+		["start_1p", Vector3(2.95, 0, -0.85), Vector3(3.14, 0, 1.9), -0.12, true, -1, 0],
+		["shop_back_1p", Vector3(3.0, 0, 4.4), Vector3(4.6, 0, -3.0), -0.10, true, -1, 0],
 		["living_1p", Vector3(0.4, 0, 3.6), Vector3(-5, 0, 1), -0.10, true, -1, 0],
 		["living_3p", Vector3(-1.5, 0, 0.2), Vector3(-5, 0, 2.5), -0.12, false, -1, 0],
 		["fire_3p", Vector3(-2.0, 0, 1.4), Vector3(1.2, 0, 0.0), -0.12, false, -1, 0],
@@ -300,12 +303,13 @@ func shots(m: Node) -> void:
 		["bedroom_1p", Vector3(-5.6, F, -0.5), Vector3(-1.0, F, -3.0), -0.08, true, -1, 0],
 		["bed_lie_3p", Vector3.ZERO, Vector3.ZERO, -0.35, false, "Lie down", 0],
 		["desk_1p", Vector3.ZERO, Vector3.ZERO, -0.1, true, "Sit at the computer", 0],
-		["closet_3p", Vector3(-3.9, F, 3.9), Vector3(-5.6, F, 1.6), -0.1, false, -1, 0],
+		["closet_3p", Vector3(-4.7, F, 3.0), Vector3(-5.1, F, 1.1), -0.1, false, -1, 0],
 		["mirror_1p", Vector3(-5.0, F, 2.7), Vector3(-5.0, F, 0.0), -0.12, true, -1, 0],
 		["mirror_3p", Vector3(-4.9, F, 2.4), Vector3(-5.0, F, 0.0), -0.10, false, -1, 0],
 		["walk_3p", Vector3(-0.2, 0, 3.0), Vector3(-0.9, 0, -3.0), -0.05, false, -1, 1],
 		["workshop_3p", Vector3(2.2, 0, 3.8), Vector3(4.6, 0, 0.6), -0.12, false, -1, 0],
 		["outside_3p", Vector3(9.0, -0.3, 14.0), Vector3(-1.0, 0, 2.0), 0.12, false, -1, 0],
+		["porch_3p", Vector3(-6.6, -0.3, 9.6), Vector3(-4.0, 0, 6.0), -0.05, false, -1, 0],
 		["yard_3p", Vector3(-3.0, -0.3, 15.5), Vector3(-9.0, 0, 6.0), 0.15, false, -1, 0],
 		["fire_pit_3p", Vector3.ZERO, Vector3.ZERO, -0.1, false, "Sit by the fire", 0],
 	]

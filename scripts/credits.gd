@@ -6,11 +6,16 @@ const CC := "CC BY 4.0 (creativecommons.org/licenses/by/4.0)"
 
 const CREDITS := [
 	["Loam", "Snow Studios"],
-	["Music", "cobbomusic, made for Loam and used with permission"],
+	["Loam Theme", "cobbomusic, made for Loam and used with permission"],
+	["Last Lift and Blue Hour", "Original instrumentals generated with OpenAI Sound."],
 	["Downhill bike", "\"Santa Cruz V10 Downhill Mountain Bicycle\" by Arsen Ismailov, sketchfab.com/fdgasd7. " + CC
 		+ ". Changed: simplified, split into moving parts, resized textures, markings removed."],
-	["Electric MX", "\"Stark Varg Mx1\" by Hari Yojuta, sketchfab.com/hariroosi30. " + CC
+	["Varg", "\"Stark Varg Mx1\" by Hari Yojuta, sketchfab.com/hariroosi30. " + CC
 		+ ". Changed: rigged, thinned, linkage and proportions fitted."],
+	["MX 450 Orange", "\"KTM 450 SX-F 2026 (fan model)\" by Dorik, sketchfab.com/Dorik153. " + CC
+		+ ". Changed: rigged, thinned, stickers and lettering removed."],
+	["MX 450 Red", "\"(FREE) Honda CRF 450\" by Jacobdesigns, sketchfab.com/3d-models/free-honda-crf-450-c80f0e732e844580af412958c9d67315. " + CC
+		+ ". Changed: rigged, scaled, thinned, lettering removed."],
 	["Bunny", "\"Bunny Furry (Commission)\" by Colin.Greenall, sketchfab.com/Colin.Greenall. " + CC
 		+ ". Changed: longer shirt, clothes and body edited, smaller texture, fitted to the game's rider."],
 	["Full face helmet", "\"Motocross Helmet (Final)\" by Sharpsterman, sketchfab.com/Sharpsterman. " + CC
@@ -21,7 +26,7 @@ const CREDITS := [
 		+ ". Changed: cut, filtered and looped."],
 	["Other sounds", "_stubb, ChemiCatz and jodybruchon on freesound.org (CC0)"],
 	["Rider body", "Made with MakeHuman (CC0)"],
-	["Ground, rock, bark, leaves, cloth and skies", "Poly Haven, polyhaven.com (CC0)"],
+	["Ground, rock, bark, leaves, cloth, skies and furniture", "Poly Haven, polyhaven.com (CC0)"],
 	["Virgin Ridges", "Elevation data from the U.S. Geological Survey 3D Elevation Program (public domain)."],
 	["City maps", "© OpenStreetMap contributors, openstreetmap.org/copyright. Open Database License (ODbL)."],
 	["Fonts", "IBM Plex by IBM, Barlow by Jeremy Tribby. SIL Open Font License 1.1."],

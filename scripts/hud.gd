@@ -27,16 +27,34 @@ const HINTS_FOR := 10.0          # seconds the control hints stay up at the star
 
 var settings := {
 
+	"whip_animation": false,
 	"offaxis_rotations": false,
 	"cam_distance": 4.3, "cam_height": 1.6, "fov": 70.0, "fisheye": 0.3, "gopro_angle": 10.0, "head_look": 1,
-	"ride_motion": 0.8, "ride_volume": 0.8, "amb_volume": 0.7, "music_volume": 0.5,
+	"valley_mist": 0.65,
+	"wind_dust": 0.5,
+	"sun_shafts": 0.6,
+	"trail_look": 0.0,
+	"accel_motion": 0.0,
+	"speed_fov": 0.0,
+	"helmet_stability": 0.0,
+	"head_stability": 0.0,
+	"limb_soak": 0.0,
+	"mtb_motion": 1.0,
+	"mx_motion": 1.0,
+	"brake_shift": 0.0,
+	"trick_ease": 0.0,
+	"trail_wear": 1.0,
+	"loose_soil": 1.0,
+	"berm_build": 0.0,
+	"brake_bumps": 0.0,
+	"ride_motion": 0.8, "ride_volume": 0.8, "amb_volume": 0.7, "music_volume": 0.5, "music_riding": false,
 	"steer_sens": 1.0, "whip_strength": 1.0, "whip_speed": 0.5, "mx_whip_past": 0.0, "steady_tricks": true, "pop_strength": 1.0,
 	"invert_lean": false, "show_controls": true, "show_telemetry": false, "show_inputs": true, "show_start": true,
 	"qe_whips": true, "air_controls": true, "low_air_spin_control": true, "legacy_turning": false, "susp_preset": 1, "left_stick_lean": false, "steer_turndowns": false, "analog_whips": false, "build_whips": false, "invert_rear_stick": true, "music_app": false, "np_card": true, "lyrics_on_screen": false, "xp_popups": true, "share_stats": true, "ghost": true, "online": true, "show_riders": true,
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true, "dust": true, "dust_amount": 1.0, "cloth_lab": false,
 	"pocket_pause": false, "misc_unlocked": false, "test_dummy": false, "bunny": false, "bunny_found": false, "gravity": 1.0, "gravity_real": false, "school_menu": false, "school_offered": false,
 	"ride_tweaks": 0, "preload_tricks": false, "classic_air": false, "real_spins": true, "lean_pump": false, "body_throw": false, "air_assist": 1.0, "landing_assist": 1.0,
-	"weight_shift": false, "grip_assist": true, "combo_scoring": false, "side_weight": false, "flick_hop": false,
+	"manual_gears": true, "weight_shift": false, "grip_assist": true, "combo_scoring": false, "side_weight": false, "flick_hop": false,
 	"button_whips": false, "trick_1": 1, "trick_2": 3, "trick_3": 4, "trick_4": 6,
 }
 
@@ -77,6 +95,7 @@ var _input_ask: CanvasLayer    # first launch: "Keyboard or controller?" (gone o
 ## True while the player is using a controller (last input came from a pad): the key hints
 ## show pad buttons. Starts true when a pad is plugged in.
 var pad_active := Input.get_connected_joypads().size() > 0
+var tape: CanvasLayer            # rewinding (Rewind; its type here would tie the scripts in a ring): the dials show its `mark`
 var tracing := false             # a traced Workshop test ride: show "Keep line"
 
 ## Set by main; telemetry reads speed / lean / steer / air time / grounded from it.
@@ -145,6 +164,7 @@ func _ready() -> void:
 	for k: String in TWEAK_KEYS:
 		_tweak_defaults[k] = settings[k]
 	settings.merge(Graphics.defaults(OS.has_feature("web")))
+	settings["gfx_has_laptop"] = true
 	settings.merge(Weather.defaults())
 	settings.merge({"ed_fly_speed": 14.0, "ed_look_sens": 1.0, "ed_invert": false,
 		"ed_fov": 70.0, "ed_start_fly": false, "cam_mode": 0,
@@ -294,7 +314,15 @@ func _process(delta: float) -> void:
 	_gauges.top_speed = 52 if editing else roundi(_top_speed)
 	if editing:
 		_gauges.show_state(47.0, 0.4, 0.0, 0.3, 0.45, false, -0.8, 0.5)
+	elif tape != null and tape.get("mark") != null:
+		var there: RefCounted = tape.get("mark")
+		var f: Variant = there.get("frame")
+		_gauges.gear = there.get("gear")
+		_gauges.revs = there.get("revs")
+		_gauges.show_state(f.speed * 3.6, f.steer, f.body, f.susp.x, f.susp.y, f.crashed, f.steer_y, f.body_y)
 	elif is_instance_valid(bike):
+		_gauges.gear = bike.engine.gear + 1 if bike.engine else 0
+		_gauges.revs = bike.engine.revs() if bike.engine else 0.0
 		var travel := bike.suspension_travel()
 		var beta_air := bike.beta_whip and bike.since_ground > 0.08 and not bike.is_crashed
 		_gauges.front_label = "FRONT" if beta_air else "STEER"
@@ -421,6 +449,8 @@ func _crash_prompt() -> void:
 		c.queue_free()
 	(_crash_key.get_parent() as Control).visible = _crash_again
 	_crash_key.add_child(UiStyle.prompt(Keybinds.short("reset", pad_active), "Reset"))
+	if get_parent().has_method("can_rewind") and get_parent().can_rewind():
+		_crash_key.add_child(UiStyle.prompt(Keybinds.short("rewind", pad_active), "Hold to rewind"))
 
 
 func _hint_alpha() -> float:
@@ -1510,12 +1540,15 @@ func _update_screen(delta: float) -> void:
 	if media:
 		_update_media_screen(media)
 		return
-	_now_title.text = "Background music"
-	_now_artist.text = "Loam"
+	var scene := get_tree().current_scene
+	var index: int = scene.music_index
+	var track: Dictionary = scene.MUSIC_TRACKS[index]
+	_now_title.text = track.title
+	_now_artist.text = track.artist
 	_now_hint.text = "Turn the wheel for volume"
 	var mu := _music()
-	var held: bool = get_tree().current_scene.get("music_hold") == true
-	_now_state.text = "Paused" if held else "1 of 1"
+	var held: bool = scene.music_hold
+	_now_state.text = "Paused" if held else "%d of %d" % [index + 1, scene.MUSIC_TRACKS.size()]
 	if mu and mu.stream:
 		var length := maxf(mu.stream.get_length(), 0.01)
 		var pos := mu.get_playback_position()
@@ -1600,7 +1633,7 @@ func _music_play_pause() -> void:
 	_update_screen(0.0)
 
 
-## The wheel's previous / next: the music app's songs, or (the game's one track) back to its start.
+## The wheel and shortcuts share the active music source.
 func _music_skip(dir: int) -> void:
 	var media := _media()
 	if media:
@@ -1610,13 +1643,8 @@ func _music_skip(dir: int) -> void:
 			media.previous()
 		_update_screen(0.0)
 		return
-	_music_restart()
-
-
-func _music_restart() -> void:
-	var mu := _music()
-	if mu:
-		mu.seek(0.0)
+	if _music():
+		get_tree().current_scene.change_track(dir)
 	_update_screen(0.0)
 
 
@@ -1755,6 +1783,9 @@ func _build_settings() -> void:
 	_option(p, "Suspension", "susp_preset", Bike.SUSP_PRESETS.map(func(sp: Dictionary) -> String: return sp["name"]),
 		func(_i: int) -> void: pass,
 		"Trail is the default. Original is softer, Stiff has the least sag and Firm is the old default. Rollers helps both Downhill bikes and Freeride 29 follow small bumps and dips. Dirt Jumper and MX use Trail for this preset. The tweak menu's sliders still adjust each.")
+	_toggle(p, "Manual gears", "manual_gears",
+		"Motorbikes with gears: change up with {gear_up|X} and down with {gear_down|Z}, in the air too. No clutch, and no need to let off. Off: the rider changes gear.",
+		func() -> void: _build_hints())
 	var more := _more(p)
 	_toggle(more, "Classic steering", "legacy_turning", "The steadier handling from before December 11.")
 	_toggle(more, "Low air spin control", "low_air_spin_control",
@@ -1797,7 +1828,7 @@ func _build_settings() -> void:
 
 	p = _tab(pages, gi, "Camera", "What you see while riding")
 	_view_option = _option(p, "View", "cam_mode", ChaseCam.MODE_NAMES, func(_i: int) -> void: pass,
-		"Switch views while riding with {camera_cycle|V}.")
+		"Switch views while riding with {key:camera_cycle|V}, or on a controller a tap of {pad:rewind|D-pad left}.")
 	_slider(p, "Distance", "cam_distance", 2.5, 9.0, 0.1, false, func(v: float) -> String: return "%.1f m" % v)
 	_slider(p, "Height", "cam_height", 0.5, 4.0, 0.1, false, func(v: float) -> String: return "%.1f m" % v)
 	_slider(p, "Field of view", "fov", 50.0, 100.0, 1.0, false, _degrees)
@@ -1810,6 +1841,39 @@ func _build_settings() -> void:
 	_slider(more, "Angle", "gopro_angle", -15.0, 35.0, 1.0, false, _degrees,
 		"How far up the helmet camera is tilted. Lower shows more bars and trail, higher more of what's ahead.")
 
+
+	p = _tab(pages, gi, "Ride feel", "Camera, rider movement and trail wear")
+	_controls_gap(p, "CAMERA")
+	_slider(p, "Trail anticipation", "trail_look", 0.0, 1.0, 0.05, false, _percent,
+		"Ease the chase cameras up toward lips and down toward landings.")
+	_slider(p, "Acceleration motion", "accel_motion", 0.0, 1.0, 0.05, false, _percent,
+		"Let the chase camera fall back under acceleration and close in as you slow down.")
+	_slider(p, "Extra speed FOV", "speed_fov", 0.0, 1.0, 0.05, false, _percent,
+		"Widen the chase and onboard views by up to 8° at high speed.")
+	_slider(p, "Helmet stabilization", "helmet_stability", 0.0, 1.0, 0.05, false, _percent,
+		"Smooth out small pitch changes and roll in helmet and chin views.")
+	_controls_gap(p, "RIDER")
+	_slider(p, "Steady gaze", "head_stability", 0.0, 1.0, 0.05, false, _percent,
+		"Keep the rider’s gaze steady over uneven ground. Uses the Camera head movement setting.")
+	_slider(p, "MTB rider movement", "mtb_motion", 0.0, 1.0, 0.05, false, _percent,
+		"Lower the chest, weight the outside pedal in turns and pull the bike up in the air.")
+	_slider(p, "MX rider movement", "mx_motion", 0.0, 1.0, 0.05, false, _percent,
+		"Stand on the pegs over bumps and slide forward onto the seat in corners.")
+	_slider(p, "Absorb bumps", "limb_soak", 0.0, 1.0, 0.05, false, _percent,
+		"Bend arms and legs as the suspension loads. Changes the visible pose.")
+	_slider(p, "Braking stance", "brake_shift", 0.0, 1.0, 0.05, false, _percent,
+		"Move the hips back and lower the chest under braking.")
+	_slider(p, "Trick transitions", "trick_ease", 0.0, 1.0, 0.05, false, _percent,
+		"Ease the rider into and out of tricks while keeping the catch timing.")
+	_controls_gap(p, "TERRAIN")
+	_slider(p, "Trail wear", "trail_wear", 0.0, 2.0, 0.05, false, _percent,
+		"How fast your wheels cut new ruts. 100% is stock. Zero stops new marks from your bike. Existing tracks stay.")
+	_slider(p, "Loose soil", "loose_soil", 0.0, 2.0, 0.05, false, _percent,
+		"How much displaced dirt piles up beside a rut. 100% is stock. At zero you only cut the groove.")
+	_slider(p, "Berm buildup", "berm_build", 0.0, 1.0, 0.05, false, _percent,
+		"Push more loose soil to the outside of turns and deepen the ridden line on repeated passes.")
+	_slider(p, "Braking bumps", "brake_bumps", 0.0, 1.0, 0.05, false, _percent,
+		"Build uneven ridges in hard braking zones. You can feel them on later runs.")
 
 	gi = _group(list, "CONTROLS")
 	p = _tab(pages, gi, "Options", "How the inputs behave")
@@ -1849,6 +1913,10 @@ func _build_settings() -> void:
 	_build_graphics(p)
 	p = _tab(pages, gi, "Weather", "Sky, light, weather and the ground")
 	_build_weather(p)
+	p = _tab(pages, gi, "Atmosphere", "Local mist, dust and sunlight")
+	_slider(p, "Valley mist", "valley_mist", 0.0, 1.0, 0.05, false, _percent, "Low pockets of mist in hollows, strongest in the morning and after rain.")
+	_slider(p, "Windblown dust", "wind_dust", 0.0, 1.0, 0.05, false, _percent, "Dust drifting across dry ground. Tyre spray is separate.")
+	_slider(p, "Sunbeams", "sun_shafts", 0.0, 1.0, 0.05, false, _percent, "Shafts of direct sunlight at the edges of tree cover.")
 	p = _tab(pages, gi, "HUD", "What shows on screen while riding")
 	_hud_edit_row = _action(p, "HUD editor", "Open", _open_hud_editor, "Drag every piece of the riding HUD where you want it, resize it, hide it, and pick the accent colour.")
 	_toggle(p, "Control hints", "show_controls", "The key hints at the start of a run.")
@@ -1867,7 +1935,8 @@ func _build_settings() -> void:
 	p = _tab(pages, gi, "Sound", "Volume and music")
 	_slider(p, "Ride", "ride_volume", 0.0, 1.0, 0.05, false, _percent, "Tyres, freehub, suspension and wind.")
 	_slider(p, "Ambience", "amb_volume", 0.0, 1.0, 0.05, false, _percent, "Birds, trees and weather.")
-	_slider(p, "Music", "music_volume", 0.0, 1.0, 0.05, false, _percent, "Plays in the menus.")
+	_slider(p, "Music", "music_volume", 0.0, 1.0, 0.05, false, _percent, "Menu and radio volume. {key:music_prev|F7} previous, {key:music_play_pause|F8} play or pause, {key:music_next|F9} next.")
+	_toggle(p, "Music while riding", "music_riding", "Keep the soundtrack playing when you leave the menu to ride.")
 	if not StoreBuild.steam():
 		_spotify_row(p)
 	if MediaControl.supported():
@@ -1930,6 +1999,8 @@ func _build_settings() -> void:
 		AccountSync.poke())
 	_setting_row(p, "Bike", "Swap bikes on the spot, wherever you are: mid-run, in the air, in the story. It ends a race run.", _swap_option, _swap_option)
 	_build_gravity(p)
+	_toggle(p, "Whip animation", "whip_animation",
+		"Lead whips with your shoulders and let your hips follow. Looser on MTB, tighter on MX. Third-person only.")
 	_toggle(p, "Offaxis rotations", "offaxis_rotations",
 		"Combine left or right spin with a frontflip or backflip. Hold each direction to keep rotating, then release it to slow that axis.")
 	if not StoreBuild.steam():
@@ -2820,13 +2891,15 @@ func _build_graphics(parent: Control) -> void:
 		if i < Graphics.PRESETS.size():
 			Graphics.use_preset(settings, i)
 			_refresh_graphics())
+	if not web:
+		_toggle(parent, "Laptop optimizations", "gfx_laptop", "Reduce distant vegetation and use wind animation for clothing. The Laptop quality preset also selects contact shadows and a lower render scale.", _gfx_custom)
 	_option(parent, "View distance", "gfx_view", Graphics.VIEW, _gfx_custom)
 	parent = _more(parent as VBoxContainer)
 	if not web:
 		_gfx_scale = _slider(parent, "Render scale", "gfx_scale", 0.5, Graphics.SCALE_MAX, 0.05, true, _percent,
 			"How many pixels the ride is drawn with. Lower is faster and softer; over 100% is sharper and slower. Below 100% the Full renderer sharpens the picture again. Fast can't, so there it looks blurrier.")
 		_toggle(parent, "Dynamic resolution", "gfx_dynres",
-			"When the graphics card can't keep up, the picture is drawn a little smaller for a moment (never below 70 % or above your Render scale), so the frame rate stays smooth.")
+			"When the graphics card can't keep up, the picture is drawn a little smaller for a moment (down to 60% on Laptop or 70% otherwise, capped by Render scale), so the frame rate stays smooth.")
 	_option(parent, "Anti-aliasing", "gfx_aa", Graphics.AA, _gfx_custom,
 		"Smooths jagged edges. TAA is the smoothest but needs the Full renderer: without it you get FXAA.")
 	_option(parent, "Level of detail", "gfx_lod", Graphics.LOD, _gfx_custom)
@@ -3008,8 +3081,14 @@ func _sync_cycle() -> void:
 
 
 func _refresh_graphics() -> void:
+	if _toggles.has("gfx_laptop"):
+		var laptop: Button = _toggles.gfx_laptop
+		laptop.set_pressed_no_signal(settings.gfx_laptop)
+		_toggle_text(laptop)
+	# Other pages also register options, some with non-sequential IDs.
 	for k: String in _gfx_options:
-		(_gfx_options[k] as OptionButton).select(int(settings[k]))
+		if k.begins_with("gfx_"):
+			(_gfx_options[k] as OptionButton).select(int(settings[k]))
 	if _gfx_scale:
 		_gfx_scale.set_value_no_signal(float(settings["gfx_scale"]))
 		_gfx_scale.value_changed.emit(_gfx_scale.value)
@@ -3072,6 +3151,11 @@ func _build_hints() -> void:
 			list.append([whip, "Rear whip" if beta else "Whip"])
 	if qe != "":
 		list.append([qe, "Whip"])
+	if bike and not bike.moto.is_empty():
+		list.append([k.call("sit"), "Sit"])
+	var gears: bool = bike != null and bike.engine != null and bool(settings["manual_gears"])
+	if gears:
+		list.append([two.call("gear_up", "gear_down"), "Gears"])
 	for i in Tricks.BUTTONS:
 		var e := Keybinds.live("trick_%d" % (i + 1), pad)
 		var ti := int(settings["trick_%d" % (i + 1)])
@@ -3079,11 +3163,16 @@ func _build_hints() -> void:
 			list.append([Keybinds.short("trick_%d" % (i + 1), pad), Tricks.info(ti)["name"]])
 	if tracing:
 		list.append([k.call("keep_line"), "Keep line"])
-	list.append_array([[k.call("reset"), "Reset"], [k.call("camera_cycle"), "Camera"], [k.call("start_wheel"), "Starts"]])
+	# (a controller's rewind button is also the camera, tapped; Reset held down is also the start flags)
+	list.append([k.call("reset"), "Reset (hold: starts)"])
+	if pad and gears and Keybinds.one_input("gear_up", "camera_cycle", true):
+		list.append([k.call("rewind"), "Camera (hold: rewind)"])
+	else:
+		list.append_array([[k.call("camera_cycle"), "Camera"], [k.call("rewind"), "Hold: rewind"]])
 	if pad and _net_online():
 		list.append([Pad.glyphs("D-pad right"), "Chat (hold: riders)"])
 	list.append_array([[k.call("build_toggle"), "Workshop"], [k.call("menu"), "Menu"]])
-	if not pad and bool(settings.get("music_app", false)) and MediaControl.supported():
+	if not pad and (settings["music_riding"] or (bool(settings.get("music_app", false)) and MediaControl.supported())):
 		list.append(["%s %s %s" % [k.call("music_prev"), k.call("music_play_pause"), k.call("music_next")], "Music"])
 	for e: Array in list:
 		if e[0] == "—" or e[0] == "— —":
@@ -3146,4 +3235,16 @@ func _load() -> void:
 			and not cf.has_section_key("settings", "gfx_med2"):
 		settings["gfx_aa"] = Graphics.AA_SMAA
 	settings["gfx_med2"] = true
+	# Before Laptop was added, 4 meant Custom. Preserve custom values and migrate stock Low/Medium once on the HD 620.
+	if not cf.has_section_key("settings", "gfx_has_laptop"):
+		if int(settings.gfx_preset) == Graphics.LAPTOP and cf.has_section_key("settings", "gfx_preset"):
+			settings.gfx_preset = Graphics.PRESETS.size()
+		settings.gfx_laptop = int(settings.gfx_preset) == Graphics.LAPTOP
+		var previous := int(settings.gfx_preset)
+		if not OS.has_feature("web") and Graphics.laptop_default() and previous in [0, 1]:
+			var stock: Dictionary = Graphics.PRESET_VALUES[previous]
+			if stock.keys().all(func(k: String) -> bool: return is_equal_approx(float(settings[k]), float(stock[k]))):
+				Graphics.use_preset(settings, Graphics.LAPTOP)
+				if previous == 0 and int(settings.gfx_style) == 0:
+					settings.gfx_style = 1
 	settings["gfx_renderer"] = maxi(Graphics.renderer_choice(), 0)     # (the file is what counts)

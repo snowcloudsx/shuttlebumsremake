@@ -35,6 +35,9 @@ var air_extension := 0.0
 # and the upper body takes body_basis (relative to the bike) instead of counter_roll / yaw / lean
 var body_on := false
 var body_offset := Vector3.ZERO
+# Applied only during the visual IK solve, after physics places the body.
+var stance_shift := Vector3.ZERO
+var stance_basis := Basis.IDENTITY
 var body_basis := Basis()
 # look-only joint angles from the body pose (BodyPoses LOOK params, degrees; the defaults are the
 # rest look): knees / elbows swing round the hip-ankle / shoulder-hand line
@@ -231,13 +234,30 @@ const SHOULDER_TO_GRIP := 0.25
 ## How far back the saddle stops the hips (bike frame z). Body movement: 0.40, the saddle's real
 ## back end, so its forward stance can drop behind the saddle down to the tyre (Bike sets it).
 var saddle_tip := 0.45
+## m over which the saddle's floor slopes away behind its back end, 0 = a sharp edge. Bike opens it in the
+## air: there the hips drift over that edge both ways, and a sharp one snapped them up to 25 cm in one step.
+var saddle_slope := 0.0
+const SADDLE_DROP := 0.34
 ## m the arms stop short of straight (Body movement on the ground: the elbows stay soft when
 ## standing tall, like the clips, instead of locking out. Not the legs: their stretch is the soak.)
 var limb_soft := 0.0
+## How high the saddle is at `z` (bike frame).
+func saddle_top(z: float) -> float:
+	if rig.has("seat_line"):
+		var line: Array = rig["seat_line"]
+		for i in line.size() - 1:
+			if z <= line[i + 1].x:
+				return lerpf(line[i].y, line[i + 1].y, clampf(inverse_lerp(float(line[i].x), float(line[i + 1].x), z), 0.0, 1.0))
+	return (rig["saddle"] as Vector3).y
+
+
 func clear_bike(pel: Vector3, cb: Basis) -> Vector3:
 	var floor_y := -INF
-	if pel.z > -0.30 and pel.z < saddle_tip:
+	var edge := saddle_tip - minf(0.04, saddle_slope)
+	if pel.z > -0.30 and pel.z < edge + saddle_slope:
 		floor_y = (rig["saddle"] as Vector3).y + SEAT_CLEAR - (0.04 if pel.z < 0.05 else 0.0)   # saddle / top tube
+		if saddle_slope > 0.0:
+			floor_y -= SADDLE_DROP * smoothstep(edge, edge + saddle_slope, pel.z)
 	if rig.has("seat_line"):             # (a motorbike's seat runs on into the mudguard: nothing to drop behind)
 		var line: Array = rig["seat_line"]
 		floor_y = -INF
@@ -298,6 +318,8 @@ func update_pose() -> void:
 	var shoulders := Vector3(counter_roll, counter_yaw, body_lean)
 	var contact := Vector3(crank, steer, air_extension)
 	var body := Transform3D(body_basis, body_offset) if body_on else Transform3D()
+	body.origin += stance_shift
+	body.basis = stance_basis * body.basis
 	var look := Vector4(knee_out.x, knee_out.y, elbow_out.x, elbow_out.y)
 	const POSE_EPSILON_SQUARED := 0.00000012
 	if trick.is_empty() and not _was_trick and hips.distance_squared_to(_pose_hips) < POSE_EPSILON_SQUARED 			and shoulders.distance_squared_to(_pose_shoulders) < POSE_EPSILON_SQUARED 			and contact.distance_squared_to(_pose_contact) < POSE_EPSILON_SQUARED 			and body.is_equal_approx(_pose_body) and look.is_equal_approx(_pose_look) and is_equal_approx(head_turn, _pose_head):
@@ -310,8 +332,8 @@ func update_pose() -> void:
 	_pose_look = look
 	_pose_head = head_turn
 	_pose_pending = true
-	var cb := upper_basis()
-	var pel := rest_pelvis() + (body_offset if body_on else Vector3.ZERO)
+	var cb := stance_basis * upper_basis()
+	var pel := rest_pelvis() + body.origin
 	var tw := _trick_w()
 	if tw > 0.0:
 		cb = Basis(cb.orthonormalized().get_rotation_quaternion().slerp(

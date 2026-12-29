@@ -8,7 +8,17 @@ var distance := 4.3
 var height := 1.6
 var base_fov := 70.0
 var ride_motion := 0.8
+var trail_look := 0.0
+var accel_motion := 0.0
+var speed_fov := 0.0
+var helmet_stability := 0.0
+var _trail_lift := 0.0
+var _surge := 0.0
+var _last_speed := -1.0
+var _extra_fov := 0.0
 var _heading := Vector3.FORWARD
+var _swing_side := 0.0
+var _back_off := 0.0             # close chase: further out when the front wheel's on this side
 # looking at the rider from any side (the tweak menu): round it and up (rad), how far off, and how much
 # of the screen's left is covered (the rider stays in the middle of the rest)
 var orbit_on := false
@@ -84,6 +94,11 @@ func _this_side(t: Vector3, p: Vector3, delta: float) -> Vector3:
 
 
 func snap() -> void:
+	_head.reset()
+	_last_speed = -1.0
+	_trail_lift = 0.0
+	_surge = 0.0
+	_extra_fov = 0.0
 	_drone_ready = false
 	_free = Vector3.INF
 	_wall_k = 1.0
@@ -179,6 +194,40 @@ func _bike_fwd() -> Vector3:
 	return f.normalized() if f.length() > 0.1 else _heading
 
 
+## The way to look: along the travel. Backwards too, in a fakie and half way round a spin; rolling
+## back a metre off a tree it stays behind the bike.
+func _travel_dir(hv: Vector3) -> Vector3:
+	var v := hv.length()
+	var f := _bike_fwd()
+	if v < (0.8 if bike.fakie else 1.5):
+		return f
+	var d := hv / v
+	if d.dot(f) > -0.2:
+		return d
+	if _spectating():
+		return d if v > 3.5 else f
+	return d if bike.fakie or bike.since_ground > 0.1 and v > 3.0 else f
+
+
+## Turn the view's heading toward want. (nlerp, not slerp: slerp has no defined axis when the two
+## are opposite.) From far round it goes one way at a steady pace instead of waiting and snapping.
+func _swing_to(want: Vector3, rate: float, delta: float) -> void:
+	var a := _heading.signed_angle_to(want, Vector3.UP)
+	if absf(a) < 1.2:
+		var h := _heading.lerp(want, 1.0 - exp(-rate * delta))
+		if h.length() > 0.05:
+			_heading = h.normalized()
+		return
+	if absf(a) < 2.8 or _swing_side == 0.0:
+		_swing_side = signf(a)
+	_heading = _heading.rotated(Vector3.UP, _swing_side * sin(1.2) * rate * delta).normalized()
+
+
+## 1 with the bike pointing the way the view does, -1 backwards on it: its lean's side on screen.
+func _facing() -> float:
+	return clampf(_heading.dot(_bike_fwd()) * 3.0, -1.0, 1.0)
+
+
 ## Shows the view name for a moment after switching.
 func show_mode_name() -> void:
 	if _toast == null:
@@ -215,6 +264,26 @@ func set_mode(m: int) -> void:
 		snap()
 
 
+## Chase views share the rider's cached lip and landing prediction. Limit the
+## vertical framing change so the bike stays in view on steep transitions.
+func _ride_framing(delta: float, riding: bool) -> void:
+	var speed := bike.linear_velocity.length()
+	var lift := 0.0
+	var acceleration := 0.0
+	if riding and mode in [Mode.CHASE, Mode.CLOSE]:
+		if trail_look > 0.0 and not walls and _over_map(bike.global_position):
+			var ahead := bike.look_target() - bike.global_position
+			var slope := ahead.y / maxf(Vector2(ahead.x, ahead.z).length(), 3.0)
+			lift = clampf(slope * 1.6, -0.64, 0.52) * smoothstep(2.0, 10.0, speed)
+		if _last_speed >= 0.0 and delta > 0.0 and bike.since_ground < 0.08:
+			acceleration = clampf((speed - _last_speed) / delta, -10.0, 10.0)
+	_last_speed = speed if riding else -1.0
+	_surge = lerpf(_surge, acceleration * accel_motion * 0.035, 1.0 - exp(-4.5 * delta))
+	_trail_lift = lerpf(_trail_lift, lift * trail_look, 1.0 - exp(-5.0 * delta))
+	var widen := 8.0 * smoothstep(6.0, 27.0, speed) * speed_fov if riding else 0.0
+	_extra_fov = lerpf(_extra_fov, widen, 1.0 - exp(-3.5 * delta))
+
+
 func _process(delta: float) -> void:
 	if bike == null:
 		return
@@ -241,7 +310,8 @@ func _process(delta: float) -> void:
 		if onboard:
 			HeadCam.sync_fisheye(_fisheye)
 	if bike.rider and bike.rider.skin:
-		bike.rider.skin.set_pov(onboard)       # leaves the face out: the camera is inside the head
+		bike.rider.skin.set_pov(onboard, not bike.moto.is_empty())
+	_ride_framing(delta, not (spec or follow or orbiting or bike.freeze))
 	if not onboard:
 		_head.reset()
 	if orbiting:
@@ -266,21 +336,18 @@ func _process(delta: float) -> void:
 	var lv := _subject_velocity()
 	var hv := Vector3(lv.x, 0, lv.z)
 	var want_dir := _heading
-	if hv.length() > 1.5 and (follow or hv.normalized().dot(_bike_fwd()) > -0.2):
+	if hv.length() > 1.5 and follow:
 		want_dir = hv.normalized()
 	elif not follow or spec:
-		want_dir = _bike_fwd()
-	# nlerp, not slerp: slerp has no defined axis when the two headings are opposite
-	var h := _heading.lerp(want_dir, 1.0 - exp(-2.6 * delta))
-	if h.length() > 0.05:
-		_heading = h.normalized()
+		want_dir = _travel_dir(hv)
+	_swing_to(want_dir, 2.6, delta)
 	var riding := not bike.is_crashed and not bike.freeze and not spec
 	var speed_target := smoothstep(5.0, 23.0, hv.length()) if not bike.freeze else 0.0
 	var brake_target := bike.brake_level() * smoothstep(1.5, 14.0, bike.contact_speed.length()) if riding else 0.0
 	_speed_effect = lerpf(_speed_effect, speed_target, 1.0 - exp(-3.2 * delta))
 	_brake_effect = lerpf(_brake_effect, brake_target, 1.0 - exp(-8.0 * delta))
 	_roughness = lerpf(_roughness, bike.contact_roughness * _speed_effect, 1.0 - exp(-15.0 * delta))
-	var bank_target := clampf(bike.lean, -0.66, 0.66) * _speed_effect if riding else 0.0
+	var bank_target := clampf(bike.lean, -0.66, 0.66) * _facing() * _speed_effect if riding else 0.0
 	_bank = lerpf(_bank, bank_target, 1.0 - exp(-5.0 * delta))
 	_impact_time += delta
 	_motion_time = fposmod(_motion_time + delta, TAU)
@@ -288,7 +355,7 @@ func _process(delta: float) -> void:
 	var dip := sin(_impact_time * 20.0) * thump
 	var pullback := (0.6 * _speed_effect - 0.24 * _brake_effect) * ride_motion
 	var drop := (0.16 * _speed_effect + 0.16 * _brake_effect) * ride_motion
-	var want := t - _heading * (distance + pullback) + Vector3.UP * (height - drop)
+	var want := t - _heading * (distance + pullback + _surge) + Vector3.UP * (height - drop)
 	var p := global_position if not walls or _free == Vector3.INF or _free.distance_to(global_position) > 6.0 else _free
 	var kxz := 1.0 - exp(-9.0 * delta)
 	var ky := 1.0 - exp(-3.2 * delta)
@@ -302,9 +369,9 @@ func _process(delta: float) -> void:
 	global_position = _this_side(t, p, delta) if walls else p
 	if p.distance_to(t) > 0.1:
 		var look_ahead := _heading * (0.65 * _speed_effect - 0.21 * _brake_effect) * ride_motion
-		look_at(t + look_ahead + Vector3.UP * (0.35 - 0.12 * _brake_effect * ride_motion))
+		look_at(t + look_ahead + Vector3.UP * (0.35 + _trail_lift - 0.12 * _brake_effect * ride_motion))
 		rotate_object_local(Vector3.BACK, -_bank * 0.085 * ride_motion)
-	fov = base_fov + (9.0 * _speed_effect - 2.5 * _brake_effect - 2.3 * thump) * ride_motion
+	fov = base_fov + _extra_fov + (9.0 * _speed_effect - 2.5 * _brake_effect - 2.3 * thump) * ride_motion
 	h_offset = sin(_motion_time * 41.0) * _roughness * 0.022 * ride_motion
 	v_offset = (sin(_motion_time * 59.0) * _roughness * 0.035 - dip * 0.22) * ride_motion
 
@@ -329,6 +396,12 @@ func _orbit(delta: float) -> void:
 
 # ------------------------------------------------------------------ first-person views
 
+static func mx_mount(head: Vector3, grip: Vector3) -> Vector3:
+	var setback := clampf((head.y - grip.y) * 0.86, 0.40, 0.56)
+	head.z = maxf(head.z, grip.z + setback)
+	return head
+
+
 func _point_of_view(delta: float, helmet: bool) -> void:
 	# day2video1: the head is the camera. It looks down the trail / at the landing rather
 	# than along the bike, stays within ~10° of level and sees ~100° with a slight fisheye;
@@ -341,19 +414,31 @@ func _point_of_view(delta: float, helmet: bool) -> void:
 	else:
 		eye = xf * (bike.rider.seg["head"][0] as Vector3)
 	var target: Variant = bike.call("look_target") if bike.has_method("look_target") else null
+	_head.stability = helmet_stability
+	_head.back_side = bike.fakie_side if bike.look_back else 0.0
 	var look := _head.update(delta, eye, xf.basis, bike.linear_velocity, terrain, target)
+	# The MX stance can put the head ahead of the bars. Keep the lens
+	# behind them in bike space, retaining the head's rise and side shift.
+	if not bike.moto.is_empty():
+		var local_eye := xf.affine_inverse() * eye
+		var grip: Vector3 = bike.rider.transform * (bike.rider.rig["grip"] as Vector3)
+		eye = xf * mx_mount(local_eye, grip)
 	if helmet:
 		# eyes / top of the helmet: the video's view, bars along the bottom edge
 		eye += look * Vector3(0, 0.06, -0.05)
 		near = 0.05
 	else:
 		# chin bar: lower and further forward, tipped down onto the bars and the front wheel
-		eye += look * Vector3(0, -0.09, -0.16)
-		look = look * Basis(Vector3.RIGHT, deg_to_rad(-14.0))
+		# (looking back in a fakie the chest is there: up over the shoulder instead)
+		var b := _head.looking_back()
+		eye += look * Vector3(0, -0.09, -0.16).lerp(Vector3(0, 0.10, -0.05), b)
+		look = look * Basis(Vector3.RIGHT, deg_to_rad(-6.0 if not bike.moto.is_empty() else -14.0) * (1.0 - b))
 		near = 0.12
+	if not bike.moto.is_empty():
+		near = 0.22
 	_pov_basis = look
 	global_transform = Transform3D(look, eye)
-	fov = HeadCam.vfov(self)
+	fov = HeadCam.vfov(self) + _extra_fov
 	h_offset = 0.0
 	v_offset = 0.0
 
@@ -396,15 +481,13 @@ func _close(delta: float) -> void:
 	var xf := _subject_xf()
 	var sv := _subject_velocity()
 	var hv := Vector3(sv.x, 0, sv.z)
-	var want_dir := hv.normalized() if hv.length() > 1.5 and hv.normalized().dot(_bike_fwd()) > -0.2 else _bike_fwd()
-	var h := _heading.lerp(want_dir, 1.0 - exp(-6.0 * delta))
-	if h.length() > 0.05:
-		_heading = h.normalized()
+	_swing_to(_travel_dir(hv), 6.0, delta)
 	var side := _heading.cross(Vector3.UP).normalized()
-	var lean := clampf(_subject_lean(), -1.2, 1.2)
+	var lean := clampf(_subject_lean(), -1.2, 1.2) * _facing()
+	_back_off = lerpf(_back_off, smoothstep(0.3, 0.9, -_heading.dot(_bike_fwd())), 1.0 - exp(-6.0 * delta))
 	var hip := xf * Vector3(0, 0.95, 0.15)
 	# behind the hip, nudged to the outside of the turn and down as the bike lays over
-	var want := hip - _heading * 1.25 + Vector3.UP * (0.3 - absf(lean) * 0.25) + side * (signf(lean) * 0.35 * smoothstep(0.1, 0.6, absf(lean)))
+	var want := hip - _heading * (1.25 + _surge * 0.45 + _back_off * 0.9) + Vector3.UP * (0.3 - absf(lean) * 0.25) + side * (signf(lean) * 0.35 * smoothstep(0.1, 0.6, absf(lean)))
 	var p := global_position
 	if p.distance_to(want) > 6.0:
 		p = want                      # respawn / teleport: cut, don't swoop
@@ -412,10 +495,10 @@ func _close(delta: float) -> void:
 	if _over_map(xf.origin):
 		p.y = maxf(p.y, terrain.get_height(p.x, p.z) + 0.3)
 	global_position = p
-	look_at(hip + _heading * 4.0 + Vector3.UP * 0.1)
+	look_at(hip + _heading * 4.0 + Vector3.UP * (0.1 + _trail_lift))
 	_close_roll = lerpf(_close_roll, -lean * 0.55, 1.0 - exp(-6.0 * delta))
 	rotate_object_local(Vector3.BACK, _close_roll)
-	fov = base_fov + 8.0
+	fov = base_fov + 8.0 + _extra_fov
 	h_offset = 0.0
 	v_offset = 0.0
 
@@ -424,10 +507,7 @@ func _high(delta: float) -> void:
 	var t := _target()
 	var sv := _subject_velocity()
 	var hv := Vector3(sv.x, 0, sv.z)
-	var want_dir := hv.normalized() if hv.length() > 1.5 and (bike.is_crashed or hv.normalized().dot(_bike_fwd()) > -0.2) else _bike_fwd()
-	var h := _heading.lerp(want_dir, 1.0 - exp(-2.2 * delta))
-	if h.length() > 0.05:
-		_heading = h.normalized()
+	_swing_to(hv.normalized() if hv.length() > 1.5 and bike.is_crashed else _travel_dir(hv), 2.2, delta)
 	var want := t - _heading * 3.4 + Vector3.UP * 6.2
 	var p := global_position
 	p = p.lerp(want, 1.0 - exp(-5.0 * delta))

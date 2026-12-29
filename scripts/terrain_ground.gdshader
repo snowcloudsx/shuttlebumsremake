@@ -92,6 +92,7 @@ uniform int rut_rows[24];
 varying float cut;                 // 1 on those pieces: this vertex is really down in the rut
 // The Forest map in Realistic / Real life: pale sandy soil with pine needles over it (day2video3)
 uniform float forest_floor = 0.0;
+uniform bool light_floor = false;
 // the forest floor's colours (the story's map: dark wet loam, its line packed brown dirt)
 uniform vec3 ff_soil : source_color = vec3(0.205, 0.180, 0.138);
 uniform vec3 ff_tread : source_color = vec3(0.375, 0.332, 0.265);
@@ -167,9 +168,10 @@ vec3 forest_ground(vec3 tint, float dirt, float v, vec2 wp, float fade_mid, floa
 	float big = fbm(wp * 0.055 + vec2(5.0, 9.0));
 	float mid = fbm(wp * 0.33 + vec2(31.0, 4.0));
 	float small = rnoise(wp * 2.1 + vec2(3.0, 8.0), 1.1);
-	vec3 sand = ptex(ff_sand, wp, 2.6, big);
+	// Laptop keeps both photographs and the noisy blend, with one sample per surface.
+	vec3 sand = light_floor ? texture(ff_sand, wp / 2.6).rgb : ptex(ff_sand, wp, 2.6, big);
 	vec3 sand_avg = pavg(ff_sand);
-	vec3 lit = ptex(ff_litter, wp, 2.2, big);
+	vec3 lit = light_floor ? texture(ff_litter, wp / 2.2).rgb : ptex(ff_litter, wp, 2.2, big);
 	vec3 lit_avg = pavg(ff_litter);
 	// the floor: red-brown needle litter, thin enough in patches for the pale soil to show, and
 	// moss / low green where the map's own colour says so
@@ -196,6 +198,10 @@ vec3 forest_ground(vec3 tint, float dirt, float v, vec2 wp, float fade_mid, floa
 	// no line round it: sand thins out over a couple of metres through needles and weeds
 	float e = dirt + (mid - 0.5) * 0.35 + (small - 0.5) * 0.28 * fade_mid + (rnoise(wp * 7.0, 0.4) - 0.5) * 0.14 * fade_fine;
 	float w = smoothstep(0.24, 0.62, e) * smoothstep(0.02, 0.12, dirt);
+	if (light_floor) {
+		bump = vec2(0.0);
+		return mix(floor_c, tread, w);
+	}
 	vec2 bs = texture(ff_sand_n, wp / 2.6).xy * 2.0 - 1.0;
 	vec2 bl = texture(ff_litter_n, wp / 2.2).xy * 2.0 - 1.0;
 	bump = mix(mix(bl, bs, bare), bs * (1.0 - 0.55 * ride), w) * vec2(1.0, -1.0);
@@ -317,53 +323,8 @@ bool rut_cut_here(vec2 p) {
 	return ((rut_rows[c.y] >> c.x) & 1) == 1;
 }
 
-void fragment() {
-	vec3 grass = COLOR.rgb;
-	float dd = min(UV.x, 1.0);
-	float sd = clamp(UV.x - 1.0, 0.0, 1.0);
-	float v = UV.y;
-	// ruts the tyres dug (RutField): looked at from the side, a groove's floor is seen further
-	// on than the surface above it, and a lip nearer: shift the ground's pattern by the depth
-	// along the view (one step of parallax), so the soil moves with the dent
-	vec2 rut_p = world_xz;
-	float rut0 = 0.0;
-	float dug = 0.0;                   // 0 .. 1: torn open to the soil
-	float rut_off = length(world_xz - CAMERA_POSITION_WORLD.xz);
-	float rut_near = 1.0 - smoothstep(18.0, 26.0, rut_off);
-	// ... and past that only how torn up it is, from the coarse map: bare dark soil, no shape to it
-	float rut_far = 0.0;
-	vec2 far_x = dFdx(world_xz) / rut_far_window.z;
-	vec2 far_y = dFdy(world_xz) / rut_far_window.z;
-	if (rut_off > 18.0 && rut_off < 76.0) {
-		vec2 rel = abs(world_xz - rut_far_window.xy - 0.5 * rut_far_window.z);
-		rut_far = textureGrad(rut_far_tex, world_xz / rut_far_window.z, far_x, far_y).r * (1.0 - rut_near)
-			* (1.0 - smoothstep(56.0, 76.0, rut_off)) * (1.0 - smoothstep(-6.0, -2.0, max(rel.x, rel.y) - 0.5 * rut_far_window.z));
-		if (ground_kind != 0)
-			dd = max(dd, smoothstep(0.1, 0.5, rut_far));
-	}
-	if (rut_near > 0.0) {
-		rut0 = rut_h(world_xz);
-#if defined(RUT_CUT) || CURRENT_RENDERER == RENDERER_COMPATIBILITY
-		// (only the ground that has a deep rut in it is drawn with this: it costs every pixel. The web
-		// has one version for all of it: a second one would take seconds to compile there)
-		if (cut < 0.5 && rut0 < -0.002 && rut_cut_here(world_xz))
-			discard;
-#endif
-		// dug through the turf: it's soil down there, and what was thrown out beside it is soil too
-		dug = max(smoothstep(0.008, 0.02, -rut0), 0.8 * smoothstep(0.004, 0.02, rut0)) * rut_near;
-		if (ground_kind != 0)
-			dd = max(dd, dug);
-		vec3 to_cam = CAMERA_POSITION_WORLD - vec3(world_xz.x, world_y, world_xz.y);
-		vec2 par = to_cam.xz / max(to_cam.y, 0.35 * length(to_cam.xz) + 0.05);
-		rut_p = world_xz + par * max(rut0, -0.08) * rut_near * (1.0 - cut);
-	}
-	if (rut_far > 0.0 && ground_kind == 0)
-		dug = max(dug, smoothstep(0.1, 0.5, rut_far));
-	vec2 wp = rut_p;
-	// metres per pixel: fade detail smaller than a few pixels
-	float mpp = max(length(fwidth(wp)), 1e-4);
-	float fade_mid = 1.0 - smoothstep(0.08, 0.35, mpp);    // ~25 cm features
-	float fade_fine = 1.0 - smoothstep(0.02, 0.08, mpp);   // ~5-10 cm grain, pebbles
+vec3 trail_ground(vec3 grass, float dd, float sd, float v, vec2 wp, float fade_mid, float fade_fine,
+		float dug, vec2 cam_xz, out float gmix, out float tread_k) {
 	// grass: soft large-scale mottling
 	grass *= 0.9 + 0.2 * fbm(wp * 0.21);
 	if (realism > 0.0) {
@@ -378,8 +339,8 @@ void fragment() {
 	}
 	float flat_g = smoothstep(0.75, 0.95, world_n.y);
 	float mixer = fbm(wp * 0.06 + vec2(5.0, 9.0));
-	float gmix = smoothstep(0.5, 0.8, fbm(wp * 0.035 + vec2(3.0, 1.0))) * 0.7;   // mostly the green one
-	float tread_k = 0.0;                                  // 0 grass .. 1 ridden dirt (for the normals)
+	gmix = smoothstep(0.5, 0.8, fbm(wp * 0.035 + vec2(3.0, 1.0))) * 0.7;   // mostly the green one
+	tread_k = 0.0;                                  // 0 grass .. 1 ridden dirt (for the normals)
 	if (photo > 0.0 && ground_kind != 1) {
 		vec3 g;
 		vec3 ga;
@@ -422,7 +383,7 @@ void fragment() {
 			}
 			// under the grass blades round the camera (RealGrass): the shaded ground between
 			// them, darker and deeper green, fading out with the blades
-			float gd = length(wp - CAMERA_POSITION_WORLD.xz);
+			float gd = length(wp - cam_xz);
 			float under = (1.0 - smoothstep(grass_radius * 0.3, grass_radius, gd)) * grass_field;
 			grass = mix(grass, grass * vec3(0.55, 0.62, 0.5), under * photo);
 		}
@@ -540,9 +501,65 @@ void fragment() {
 		col = mix(col, soil, bare * (1.0 - tread_k));
 		tread_k = max(tread_k, bare);
 	}
+	return col;
+}
+
+void fragment() {
+	vec3 grass = COLOR.rgb;
+	float dd = min(UV.x, 1.0);
+	float sd = clamp(UV.x - 1.0, 0.0, 1.0);
+	float v = UV.y;
+	// ruts the tyres dug (RutField): looked at from the side, a groove's floor is seen further
+	// on than the surface above it, and a lip nearer: shift the ground's pattern by the depth
+	// along the view (one step of parallax), so the soil moves with the dent
+	vec2 rut_p = world_xz;
+	float rut0 = 0.0;
+	float dug = 0.0;                   // 0 .. 1: torn open to the soil
+	float rut_off = length(world_xz - CAMERA_POSITION_WORLD.xz);
+	float rut_near = 1.0 - smoothstep(18.0, 26.0, rut_off);
+	// ... and past that only how torn up it is, from the coarse map: bare dark soil, no shape to it
+	float rut_far = 0.0;
+	vec2 far_x = dFdx(world_xz) / rut_far_window.z;
+	vec2 far_y = dFdy(world_xz) / rut_far_window.z;
+	if (rut_off > 18.0 && rut_off < 76.0) {
+		vec2 rel = abs(world_xz - rut_far_window.xy - 0.5 * rut_far_window.z);
+		rut_far = textureGrad(rut_far_tex, world_xz / rut_far_window.z, far_x, far_y).r * (1.0 - rut_near)
+			* (1.0 - smoothstep(56.0, 76.0, rut_off)) * (1.0 - smoothstep(-6.0, -2.0, max(rel.x, rel.y) - 0.5 * rut_far_window.z));
+		if (ground_kind != 0)
+			dd = max(dd, smoothstep(0.1, 0.5, rut_far));
+	}
+	if (rut_near > 0.0) {
+		rut0 = rut_h(world_xz);
+#if defined(RUT_CUT) || CURRENT_RENDERER == RENDERER_COMPATIBILITY
+		// (only the ground that has a deep rut in it is drawn with this: it costs every pixel. The web
+		// has one version for all of it: a second one would take seconds to compile there)
+		if (cut < 0.5 && rut0 < -0.002 && rut_cut_here(world_xz))
+			discard;
+#endif
+		// dug through the turf: it's soil down there, and what was thrown out beside it is soil too
+		dug = max(smoothstep(0.008, 0.02, -rut0), 0.8 * smoothstep(0.004, 0.02, rut0)) * rut_near;
+		if (ground_kind != 0)
+			dd = max(dd, dug);
+		vec3 to_cam = CAMERA_POSITION_WORLD - vec3(world_xz.x, world_y, world_xz.y);
+		vec2 par = to_cam.xz / max(to_cam.y, 0.35 * length(to_cam.xz) + 0.05);
+		rut_p = world_xz + par * max(rut0, -0.08) * rut_near * (1.0 - cut);
+	}
+	if (rut_far > 0.0 && ground_kind == 0)
+		dug = max(dug, smoothstep(0.1, 0.5, rut_far));
+	vec2 wp = rut_p;
+	// metres per pixel: fade detail smaller than a few pixels
+	float mpp = max(length(fwidth(wp)), 1e-4);
+	float fade_mid = 1.0 - smoothstep(0.08, 0.35, mpp);    // ~25 cm features
+	float fade_fine = 1.0 - smoothstep(0.02, 0.08, mpp);   // ~5-10 cm grain, pebbles
+	// The photographed forest floor replaces the entire grass and tread pass.
+	vec3 col;
+	float gmix = 0.0;
+	float tread_k = 0.0;
 	vec2 ff_bump = vec2(0.0);
 	if (forest_floor > 0.0 && ground_kind == 2) {
 		col = forest_ground(COLOR.rgb, dd, v, wp, fade_mid, fade_fine, ff_bump);
+	} else {
+		col = trail_ground(grass, dd, sd, v, wp, fade_mid, fade_fine, dug, CAMERA_POSITION_WORLD.xz, gmix, tread_k);
 	}
 	if (ground_kind == 1) {
 		vec3 clay = clay_ground(COLOR.rgb, dd, ground_kind == 1 ? UV2 : vec2(0.0), wp, length(wp - CAMERA_POSITION_WORLD.xz), fade_mid, fade_fine);
@@ -711,7 +728,7 @@ void fragment() {
 	float water = 1.0 - smoothstep(0.03, 0.4, rough);
 	if (forest_floor > 0.0 && ground_kind == 2) {
 		vec2 b1 = texture(bump_tex, wp * 0.11).xy * 2.0 - 1.0;
-		vec2 slope = (ff_bump * 0.9 + b1 * 0.35 * (1.0 - 0.6 * dd)) * (1.0 - water) + ripple;
+		vec2 slope = (ff_bump * 0.9 + b1 * (light_floor ? 0.85 : 0.35) * (1.0 - 0.6 * dd)) * (1.0 - water) + ripple;
 		vec3 n = normalize(world_n + vec3(slope.x, 0.0, slope.y));
 		NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 	} else if (photo > 0.0) {

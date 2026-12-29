@@ -252,6 +252,9 @@ func generate(sd: int) -> void:
 			editor_data["spawns"] = VIRGIN_STARTS.duplicate(true)
 		if not editor_data.has("home"):
 			editor_data["home"] = VIRGIN_HOME.duplicate()
+	if is_stitches():
+		water_level = TenStitches.water()
+		TenStitches.fill(editor_data)
 	if editor_data.has(TEMPLATE):
 		# a flat / hillside project: that is its untouched ground (Restore brings it back), and the
 		# generated trail, its jumps and the scenery along them aren't there
@@ -509,6 +512,8 @@ func forest_color(y: float, v: float, v2: float, slope: float) -> Color:
 func far_height(x: float, z: float) -> float:
 	if is_virgin():
 		return virgin_far(x, z)
+	if is_stitches():
+		return TenStitches.far_height(self, x, z)
 	match style:
 		Style.BADLANDS:
 			return _badlands_shape((_badlands_raw(x, z) - _b_lo) / (_b_hi - _b_lo))
@@ -1138,12 +1143,13 @@ func sync_fine() -> void:
 	var worn: Dictionary = editor_data.get(WORN, {})
 	var smooth: Dictionary = editor_data.get(SMOOTH, {})
 	var smooth_changed := not is_same(smooth, _smooth_src) or smooth.size() != _smooth_n
-	var sig := 0 if recs.is_empty() else hash([recs, worn])
+	var baked := is_stitches()             # (the built-in trail's own 25 cm ground)
+	var sig := 0 if recs.is_empty() and not baked else hash([recs, worn, baked])
 	if sig == _fine_sig and not smooth_changed:
 		return
 	_fine_sig = sig
 	var keep := {}
-	var now := {}
+	var now := TenStitches.fine() if baked else {}
 	for r: Dictionary in recs:
 		var key := r.hash()
 		var d: Dictionary = _fine_recs[key] if _fine_recs.has(key) else TerrainJumps.fine_detail(r)
@@ -2564,6 +2570,8 @@ func map_title() -> String:
 		return "The Pit"
 	if is_flat_grass():
 		return "Flat Grass"
+	if is_stitches():
+		return TenStitches.TITLE
 	return "Virgin Ridges" if is_virgin() else STYLE_NAMES[style]
 
 
@@ -2673,6 +2681,10 @@ static func template_ground(kind: String) -> Array:
 		var real := virgin_heights()
 		if real.size() == N * N:
 			return [real, d]
+	if kind == STITCHES_TEMPLATE:
+		var steep := TenStitches.ground()
+		if not steep.is_empty():
+			return steep
 	if kind == TUTORIAL_TEMPLATE:
 		if _tutorial_ground.is_empty():
 			_tutorial_ground = TutorialCourse.ground()
@@ -2733,6 +2745,15 @@ const GRASS_TEMPLATE := "grass"
 
 func is_flat_grass() -> bool:
 	return str(editor_data.get(TEMPLATE, "")) == GRASS_TEMPLATE
+
+
+## Ten Stitches (menu > Maps): the built-in double-black trail, a project on the Forest world with its own
+## steeper mountainside (TenStitches).
+const STITCHES_TEMPLATE := "stitches"
+
+
+func is_stitches() -> bool:
+	return str(editor_data.get(TEMPLATE, "")) == STITCHES_TEMPLATE
 
 
 func is_virgin() -> bool:
@@ -2922,6 +2943,8 @@ func _fine_block_mesh(b: Vector2i) -> ArrayMesh:
 	var clay := style == Style.BADLANDS and not (editor_data.get("clay", []) as Array).is_empty()
 	var paint := PackedVector2Array()
 	var corner_col := {}
+	# Ten Stitches: a tread narrower than the 1 m grid can show has its own 25 cm dirt, until it's painted over
+	var own_dirt: PackedByteArray = TenStitches.data().get("fdirt", PackedByteArray()) if is_stitches() else PackedByteArray()
 	for c: int in cells:
 		var geo := _fine_cell(c)
 		var first := verts.size()
@@ -2938,12 +2961,19 @@ func _fine_block_mesh(b: Vector2i) -> ArrayMesh:
 			cc.append(corner_col[k][0])
 			cu.append(corner_col[k][1])
 			cp.append(corner_col[k][2])
+		var own := -1
+		if not own_dirt.is_empty() and dirt[c] == _original_dirt[c] and dirt[c + 1] == _original_dirt[c + 1] \
+				and dirt[c + N] == _original_dirt[c + N] and dirt[c + N + 1] == _original_dirt[c + N + 1]:
+			own = TenStitches.dirt_index(c)
 		for q in 5:
 			for p in 5:
 				var u := p * 0.25
 				var t := q * 0.25
 				cols.append((cc[0] as Color).lerp(cc[1], u).lerp((cc[2] as Color).lerp(cc[3], u), t))
-				uvs.append((cu[0] as Vector2).lerp(cu[1], u).lerp((cu[2] as Vector2).lerp(cu[3], u), t))
+				var uv := (cu[0] as Vector2).lerp(cu[1], u).lerp((cu[2] as Vector2).lerp(cu[3], u), t)
+				if own >= 0:
+					uv.x = own_dirt[own + q * 5 + p] / 127.5
+				uvs.append(uv)
 				if clay:
 					paint.append((cp[0] as Vector2).lerp(cp[1], u).lerp((cp[2] as Vector2).lerp(cp[3], u), t))
 		for k: int in FINE_TRIS:

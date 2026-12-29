@@ -208,6 +208,7 @@ func _rebuild(i: int) -> void:
 	body.collision_layer = 1
 	body.collision_mask = 0
 	body.set_meta("urban_i", i)
+	body.set_meta("audio_surface", "wood" if not k.g[S.WOOD].faces.is_empty() else "concrete")
 	var mi := MeshInstance3D.new()
 	mi.mesh = k.mesh(_mats)
 	body.add_child(mi)
@@ -452,6 +453,7 @@ func _building(k: Kit, w: float, d: float, h: float, col: int) -> void:
 func _floor() -> void:
 	var body := StaticBody3D.new()
 	body.name = "UrbanFloor"
+	body.set_meta("audio_surface", "concrete")
 	body.collision_layer = 1
 	body.collision_mask = 0
 	var cs := CollisionShape3D.new()

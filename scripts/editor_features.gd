@@ -585,7 +585,7 @@ func _start_flag(spawns: Array, i: int) -> void:
 ## two black diamonds) and, for a timed trail, a finish post at the bottom. Scenery: no collision.
 func _trail_sign(rec: Dictionary) -> void:
 	var line: PackedVector3Array = rec.get("line", PackedVector3Array())
-	if line.size() < 2:
+	if line.size() < 2 or bool(rec.get("built_in", false)):      # (Ten Stitches has its own gate and signs)
 		return
 	var w := float(rec.get("settings", {}).get("width", 4.0))
 	var a := line[0]

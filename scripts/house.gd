@@ -1,11 +1,11 @@
 class_name House
 extends Node3D
-## The house: where the game starts. A living room, kitchen, workshop with your bike in a work stand,
+## The house: where the game starts, in the workshop beside your bike, the door open. A living room, a kitchen,
 ## upstairs a bedroom and a walk-in closet, a porch and a yard with a fire pit, far off the map (like urban_spot.gd). You walk around in it
 ## (walker.gd), sit down on anything made for it, and use the things in it: the bike (go riding),
 ## the map board (house_map_picker.gd), the workbench (Garage), the computer (house_desktop.gd), the TV
-## (your clips, house_tv.gd), the fridge, tap, stove and fires (house_props.gd), the record player and
-## the lamps. Everyone in the house online shares one multiplayer room (KEY).
+## (your clips, house_tv.gd). Few things, each worth looking at (snow, 2026-12-28: it had got cluttered).
+## Everyone in the house online shares one multiplayer room (KEY).
 ##
 ## What it looks like is in house_build.gd (built in code with house_kit.gd); what you bump into is
 ## a separate set of plain boxes. Main owns what the things do: it listens to `used`.
@@ -25,10 +25,10 @@ const ORIGIN := Vector3(0, 0, -3000)
 const KEY := "sig-10a3000000000001"       # the multiplayer room (the relay takes any sig- key)
 const REACH := 1.5
 const SMALL := 32                          # collision layer for thin things the camera ignores
-const BIKE_AT := Vector3(4.4, 0, 1.6)
+const BIKE_AT := Vector3(4.15, 0, 1.5)
 const BIKE_LIFT := 0.24                    # in the work stand: the wheels hang clear of the floor
-const DRIVE := Vector3(5.35, HouseBuild.LAWN, 11.4)       # where the bike waits when you come home: outside, ready to go
-const RACK := 4                             # places in the workshop's rack: the bikes you're not on
+const DRIVE := Vector3(4.6, HouseBuild.LAWN, 11.4)        # where R puts you when that's the nearest start
+const RACK := 3                             # places in the workshop's rack: the bikes you're not on
 const MIRROR_LAYER := 1 << 18              # only the closet mirror sees this layer
 
 static var been_here := false              # this run (survives a map change)
@@ -42,7 +42,7 @@ var map_name := ""                         # the map the road leads to
 var cows: Array[Dictionary] = []           # {n, ap, run, dir, turn, [walk]}
 var parked := Transform3D()                # the bike's place: on the ground, facing -Z of it (house space)
 var in_stand := false                      # ... or up in the work stand
-var radio := false                         # the record player: Main fades the music in
+var radio := false                         # music on (the computer): Main fades it in
 var volume := 0.7                          # Main: the ride sounds' volume setting
 var seats: Array[Dictionary] = []          # {xf, h, recline, foot, reach, label, [use]}
 var things: Array[Dictionary] = []         # {at, label, use, near}
@@ -54,7 +54,6 @@ var glow: StandardMaterial3D
 var tv_mat: StandardMaterial3D
 var tv_light: OmniLight3D
 var tv_pics: Array[Texture2D] = []
-var record: Node3D
 var mats := {}                             # HouseBuild's materials
 var mirror := {}                           # HouseBuild: {at, size, n, room, stand}
 var bike: Bike
@@ -70,7 +69,6 @@ var _mirror_vp: SubViewport
 var _mirror_cam: Camera3D
 var _mirror_body: MeshInstance3D
 
-var _lamps_on := true
 var _tv_on := true
 var _tv_t := 0.0
 var _prompt: Button
@@ -96,7 +94,6 @@ var _hint_mode := -1
 var _time := 0.0
 var _cow_anims: Array[AnimationPlayer] = []
 var tv: HouseTV
-var props: HouseProps
 var _cow_walk: Array[Dictionary] = []
 
 
@@ -115,7 +112,6 @@ func build() -> void:
 	yard.name = "HomeYard"
 	add_child(yard)
 	yard.build(self, mats)
-	walker.flipped.connect(yard.tick_off.bind("flip"))
 	_fill_rack()
 	_bike_thing = {"at": Vector3.ZERO, "label": "Ride", "use": "home", "label2": "Go to %s", "use2": "ride", "near": 1.3, "reach": 2.8}
 	things.append(_bike_thing)
@@ -131,8 +127,6 @@ func build() -> void:
 		cs.position = e[0]
 		_bike_solid.add_child(cs)
 	add_child(_bike_solid)
-	props = HouseProps.new(self)
-	props.build()
 	tv = HouseTV.new()
 	tv.name = "TV"
 	tv.house = self
@@ -223,13 +217,6 @@ func _tv_near() -> bool:
 	return l.y < 2.0 and l.distance_to(Vector3(-6.45, 1.1, 1.8)) < HouseTV.NEAR
 
 
-func toggle_lamps() -> void:
-	_lamps_on = not _lamps_on
-	for l in lamps:
-		l.visible = _lamps_on
-	glow.albedo_color = Color.WHITE if _lamps_on else Color(0.35, 0.35, 0.35)
-
-
 func toggle_tv() -> void:
 	# showing your clips: the next one, and off after the last
 	if _tv_on and tv.has_clips():
@@ -306,21 +293,40 @@ static func _wav(data: PackedByteArray, rate: int, loop: bool) -> AudioStreamWAV
 
 func _on_step(hard: bool) -> void:
 	_step_player.stream = _steps[randi() % _steps.size()]
-	_step_player.pitch_scale = randf_range(0.9, 1.12) * (0.8 if walker.position.y < -0.15 else 1.0)
-	_step_player.volume_db = linear_to_db(maxf(volume, 0.0001)) + (-15.0 if hard else -21.0)
+	var tone := 0.92
+	var level := 0.0
+	for i in walker.get_slide_collision_count():
+		var hit := walker.get_slide_collision(i)
+		if hit.get_normal().y < 0.5 or not hit.get_collider() is Node:
+			continue
+		var floor_node := hit.get_collider() as Node
+		match floor_node.get_meta("audio_surface", floor_node.get_meta("surface", "")):
+			"grass":
+				tone = 0.75
+				level = -4.0
+			"wood": tone = 1.05
+			"concrete": tone = 1.22
+		break
+	_step_player.pitch_scale = randf_range(0.93, 1.07) * tone
+	_step_player.volume_db = linear_to_db(maxf(volume, 0.0001)) + level + (-15.0 if hard else -21.0)
 	_step_player.play()
 
 
 # ---------------------------------------------------------------- being there
 
-## You come out by your bike on the drive, the yard in front of you (Main parked it: park()).
+## Your bike as you come home: on its mat in the workshop, its nose to the open door (house space).
+static func home_spot() -> Transform3D:
+	return Transform3D(Basis(Vector3.UP, PI), BIKE_AT)
+
+
+## You start in the workshop by your bike, looking past it out of the door (Main parked it: park()).
 func enter() -> void:
 	active = true
 	riding = false
 	show()
 	_on_foot(true)
 	_fire_player.play()
-	var xf := HouseBuild.at(3.75, 9.5, 187, HouseBuild.LAWN)
+	var xf := HouseBuild.at(2.95, -0.85, 184)
 	walker.place(Transform3D(xf.basis, to_global(xf.origin)))
 	walker.cam.make_current()
 	_hint_t = 14.0
@@ -348,20 +354,62 @@ var _rack_t := 0.0
 
 ## A place in the rack, on the floor (house space): front wheel to the wall, at a slant.
 static func rack_xf(i: int) -> Transform3D:
-	return Transform3D(Basis(Vector3.UP, -PI * 0.5 + 0.42), Vector3(6.0, 0.0, 4.2 - i * 0.92))
+	return Transform3D(Basis(Vector3.UP, -PI * 0.5 + 0.42), Vector3(5.95, 0.0, 3.55 - i * 1.2))
+
+
+## IDs survive catalogue changes. Keep valid slots in place even if the
+## current bike changed elsewhere or a saved model is no longer available.
+func _rack_models(on: int) -> Array[int]:
+	var cfg := ConfigFile.new()
+	cfg.load(HomeYard.SAVE)
+	var slots: Array[int] = []
+	for slot in mini(RACK, BikeCatalog.count() - 1):
+		var id := str(cfg.get_value("rack", str(slot), ""))
+		var model := BikeCatalog.index_of(id)
+		slots.append(model if model != on and not slots.has(model) else -1)
+	for slot in slots.size():
+		if slots[slot] >= 0:
+			continue
+		for i in BikeCatalog.count():
+			var model := posmod(i - RACK, BikeCatalog.count())
+			if model != on and not slots.has(model):
+				slots[slot] = model
+				break
+	return slots
+
+
+func _save_rack() -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(HomeYard.SAVE)
+	for i in _rack.size():
+		cfg.set_value("rack", str(i), BikeCatalog.at(_rack[i]["model"])["id"])
+	if cfg.save(HomeYard.SAVE) != OK:
+		yard.say("Couldn’t save the bike rack")
+
+
+func _cycle_rack(slot: int) -> void:
+	var current := int(_rack[slot]["model"])
+	for step in range(1, BikeCatalog.count()):
+		var model := (current + step) % BikeCatalog.count()
+		if model == _rack_on or _rack.any(func(e: Dictionary) -> bool: return e["model"] == model):
+			continue
+		_rack_put(slot, model)
+		_paint_rack()
+		_save_rack()
+		return
 
 
 ## Copies of the bikes you're not on, in your paint. Walk up to one and ride it; yours takes its place.
 func _fill_rack() -> void:
 	if OS.has_feature("web"):
-		return                               # (five bikes at once is a lot for a browser)
+		return                               # (that many bikes at once is a lot for a browser)
 	var on := BikeCatalog.index_for_look(GarageLook.get_look())
 	_rack_on = on
-	for i in BikeCatalog.count():
-		if i == on or _rack.size() >= RACK:
-			continue
+	for i in _rack_models(on):
 		var at := rack_xf(_rack.size())
 		var thing := {"at": at * Vector3(0, 0.9, 0.35), "label": "", "use": "", "near": 1.4, "reach": 1.7}
+		thing["label2"] = "Change display bike"
+		thing["use2"] = _cycle_rack.bind(_rack.size())
 		things.append(thing)
 		var body := StaticBody3D.new()
 		body.collision_layer = 1
@@ -422,6 +470,7 @@ func sort_rack(now: int) -> void:
 		for i in _rack.size():
 			if int(_rack[i]["model"]) == now:
 				_rack_put(i, _rack_on)
+				_save_rack()
 				_rack_look = 0
 				break
 		_rack_on = now
@@ -444,6 +493,7 @@ func park(b: Bike, at: Transform3D) -> Transform3D:
 	if _stand == null:
 		stand_bike(b)                        # (the work stand's there, empty)
 	in_stand = false
+	_stand.hide()
 	parked = at
 	var up := b.wheel_r + float(b.rig["down"])
 	var lean := Basis(Vector3.BACK, deg_to_rad(7.0))       # over to the left, onto the stand
@@ -566,11 +616,8 @@ func wants_off(event: InputEvent) -> bool:
 func _physics_process(dt: float) -> void:
 	if not active or yard == null:
 		return
-	yard.ball_step(dt)
 	if riding:
 		yard.ride_step(dt)
-	else:
-		yard.walk_step(dt)
 
 
 func leave() -> void:
@@ -606,11 +653,8 @@ func _process(dt: float) -> void:
 	if not active:
 		if tv:
 			tv.pause()
-		if props:
-			props.leave()
 		return
 	_time += dt
-	props.update(dt)
 	for cow in cows:
 		if cow.has("walk"):
 			(cow["walk"] as Dictionary)["off"] = float(cow["run"]) > 0.0
@@ -633,6 +677,9 @@ func _process(dt: float) -> void:
 	if not active:
 		return                               # (out through the arch: the map's loading in)
 	_slow_t = _slow_t + dt if can_get_off() and not Input.is_action_pressed("throttle") else 0.0       # (not as you set off)
+	var up := to_local(walker.global_position).y > HouseBuild.F - 1.0
+	for e in _rack:                          # (the floor hides them from you upstairs, but not from the graphics card)
+		(e["n"] as Node3D).visible = not up
 	_rack_t -= dt
 	if _rack_t <= 0.0 and bike:
 		_rack_t = 0.5
@@ -658,8 +705,6 @@ func _process(dt: float) -> void:
 		var part := fmod(_tv_t, 7.0)
 		var v := clampf(minf(part, 7.0 - part) / 0.35, 0.0, 1.0)
 		tv_mat.albedo_color = Color(v, v, v)
-	if radio:
-		record.rotate_y(-3.49 * dt)
 	_trees_t -= dt
 	if _trees_t <= 0.0:
 		_trees_t = 0.5
@@ -721,7 +766,10 @@ func _taken(s: Dictionary) -> bool:
 ## F / Y: the other thing it's for (the bike: straight to the map).
 func interact_other() -> void:
 	if not riding and not walker.sitting() and target.has("use2"):
-		used.emit(str(target["use2"]))
+		if target["use2"] is Callable:
+			(target["use2"] as Callable).call()
+		else:
+			used.emit(str(target["use2"]))
 
 
 ## E / X: sit, get up, or use what's in front of you.
@@ -910,10 +958,6 @@ func _prompt_label() -> String:
 	match str(target["label"]):
 		"TV":
 			return "Turn the TV %s" % ("off" if _tv_on else "on")
-		"Lamps":
-			return "Turn the lights %s" % ("off" if _lamps_on else "on")
-		"Record player":
-			return "Stop the record" if radio else "Put a record on"
 	return str(target["label"])
 
 

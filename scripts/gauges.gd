@@ -59,11 +59,28 @@ const RIDE_SIZE := Vector2(330.0, 86.0)
 const RIDE_PX := 62            # the speed
 const DIAL_OUT := 98.0         # middle to each dial
 const BAR_OUT := 138.0         # middle to each travel bar
+const GEAR_H := 27.0           # the gear and the revs, over the speed (a motorbike with gears)
+const REV_BITS := 8            # each side of it
 
 var inputs := true:            # (RIDE) the dials and travel bars either side of the speed
 	set(value):
 		if inputs != value:
 			inputs = value
+			queue_redraw()
+var gear := 0:                 # (RIDE) 1: first; 0: no gears, nothing drawn
+	set(value):
+		if gear != value:
+			var tall := (gear > 0) != (value > 0)
+			gear = value
+			if tall:
+				custom_minimum_size.y = RIDE_SIZE.y + (GEAR_H if gear > 0 else 0.0)
+				offset_top = offset_bottom - custom_minimum_size.y
+			queue_redraw()
+var revs := 0.0:               # (RIDE) 0 ticking over .. 1 on the limiter
+	set(value):
+		value = snappedf(value, 0.5 / REV_BITS)
+		if revs != value:
+			revs = value
 			queue_redraw()
 var top_speed := 0:            # (RIDE) the fastest of this run, km/h
 	set(value):
@@ -140,6 +157,9 @@ func _draw() -> void:
 ## The speed in the middle, "km/h" and this run's fastest under it; the bars' ends either side.
 func _draw_ride() -> void:
 	var mid := size.x * 0.5
+	if gear > 0:
+		_draw_gear(mid)
+		draw_set_transform(Vector2(0.0, GEAR_H))
 	var t := str(maxi(_display_speed, 0))
 	var w := _font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, RIDE_PX).x
 	_text(_font, Vector2(mid - w * 0.5, 54.0), t, RIDE_PX, ACCENT_TEXT if _crashed else CREAM, 4)
@@ -151,6 +171,25 @@ func _draw_ride() -> void:
 			var side := -1.0 if i == 0 else 1.0
 			_draw_dial(i, mid + side * DIAL_OUT)
 			_draw_bar(i, mid + side * BAR_OUT)
+
+
+## The gear, and the revs closing in on it from both sides: when they meet, change up.
+func _draw_gear(mid: float) -> void:
+	var full := revs > 0.93
+	var t := str(gear)
+	var w := _font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 32).x
+	_text(_font, Vector2(mid - w * 0.5 - 1.0, 25.0), t, 32, ACCENT_TEXT if full else CREAM, 3)
+	for side: float in [-1.0, 1.0]:
+		for i in REV_BITS:
+			var x := mid + side * (17.0 + 8.0 * (REV_BITS - 1 - i))
+			var on := revs * REV_BITS >= i + 0.5
+			var h := 7.0 + 0.6 * i
+			var a := Vector2(x + side * 5.0, 17.0)
+			var bit := PackedVector2Array([a, Vector2(x, 17.0), Vector2(x + 2.0, 17.0 - h), a + Vector2(2.0, -h)])
+			var edge := bit.duplicate()
+			edge.append(edge[0])
+			draw_polyline(edge, INK, 3.0, true)
+			draw_colored_polygon(bit, (ACCENT_TEXT if full or i >= REV_BITS - 1 else CREAM) if on else Color(CREAM, 0.22))
 
 
 ## Input dial i (0 steer, 1 body): where the stick / keys are pushing.
