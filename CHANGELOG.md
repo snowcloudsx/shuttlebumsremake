@@ -1,6 +1,10 @@
 # Changelog
 
-## Not released yet
+## December 30 · Trail Builder and Trick Momentum (Windows, Linux and Mac)
+
+- **Rider movement.** Adjust how much your rider absorbs bumps and works the rollers. Eleven movement sliders have wider ranges with the same defaults.
+- **Cloth Lab.** Save and switch custom tops in Garage > Rider > Top. Save & Wear enables Cloth Lab shirts. Improved sleeve seams and reduced skin clipping near the neckline and shoulders.
+- **MX setup.** Customize your race number, graphics, tyres and suspension presets in the Garage. Petrol bikes also get a choice of exhaust sounds.
 
 - **Trick momentum** is on by default. Barspins and crankflips accelerate into the throw and slow for the catch. Superman, seat grab and nac nac moves shift the bike as you extend and pull back. Give yourself time to get your feet back on the pedals or pegs. To restore the previous feel, turn off Trick momentum under Settings > Riding > Air > More options.
 - **Build & Ride** starts a test from the new run-in with Ctrl+Enter or LT+A. Enter or A still builds and keeps you in the Workshop. The sidebar guides each placement, keeps build actions in view and groups fine adjustments under More Settings. Ctrl-click near a segment in Draw Trail to insert a point.
