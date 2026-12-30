@@ -5955,6 +5955,14 @@ static func _swap_rig(old: Node3D, fresh: Node3D, path: String) -> void:
 static var _templates := {}       # model -> its scene, prepared (not in the tree): copies share its meshes
 
 
+## These templates are orphan nodes, so SceneTree teardown cannot free
+## them. Destroy their geometry while the rendering server is still alive.
+static func release_visual_templates() -> void:
+	for template: Node3D in _templates.values():
+		template.free()
+	_templates.clear()
+
+
 ## A fresh copy of a bike's model with the rig nodes (PART_PATHS), unbatched: this bike and
 ## other riders' (RemoteRider) are built from it.
 static func visual_copy(i: int) -> Node3D:

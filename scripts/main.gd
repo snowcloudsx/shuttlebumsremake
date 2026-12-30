@@ -62,6 +62,10 @@ var canopy: CanopyLight
 var features: Node3D
 
 
+func _exit_tree() -> void:
+	Bike.release_visual_templates()
+
+
 func _ready() -> void:
 	var render_job := _arg_after("--render-replay")    # a desktop replay video render (RideReplay)
 	if render_job == "" and not StoreBuild.steam() and Updater.boot(get_tree()):
