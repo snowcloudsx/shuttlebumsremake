@@ -700,3 +700,5 @@ Most of this goes to the third Claude (default .claude). **User 2026-12-08: do t
 - 2026-12-29 (Astra) CLAIM airborne trick inputs, pose and recovery in tricks, bike and rider scripts.
 - 2026-12-29 (Astra) DONE locally, claim released. Trick momentum under Riding > Air > More options. Isolated headless trick_momentum_check and 16 ride scenarios passed. No deploy.
 - 2026-12-30 (Astra) CLAIM combined desktop release on vps-beta. Integrating verified Windows 202612301617 rider and clothing changes, release notes, exports and production downloads.
+- 2026-12-30 (Astra) CLAIM bike template cleanup at main scene shutdown in bike.gd and main.gd. Linux release crashed on exit in both the older build and the candidate.
+- 2026-12-30 (Astra) DONE, both claims released. Pushed vps-beta and deployed 202612301733 to Windows, Linux and Mac. All archives, updater and public downloads verified. Browser build unchanged. See HANDOFF.md for checks and disk space.

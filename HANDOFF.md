@@ -3,6 +3,12 @@
 Written for two Claudes who have not been on the project for a while. Older notes are further
 down (and in COLLAB.md); where they disagree with this section, this section wins.
 
+## Desktop release 202612301733 · December 30, 2026
+- Production Windows, Linux and Mac downloads went live by 17:37 UTC from vps-beta commit c5d0f08. The browser remains on 202612290115. Checksums of the browser HTML, JavaScript, WASM, PCK and shader list were unchanged.
+- 57b2b10 contains the Workshop, tricks and motorbike work. 8abc85f integrates rider movement and clothing from the Windows-only 202612301617 build. Its original source had not been pushed. The recovered versions of nine scripts matched the live package's tokens and indentation when re-exported separately. The garment shader also matched.
+- Older Linux builds and the first candidate crashed during renderer shutdown. c5d0f08 frees the cached bike scene templates in Main._exit_tree. The final Linux export passed six rendered scenarios and exited normally. There was a nonfatal shutdown warning for four audio objects using dummy audio. The Windows pack passed the same six scenarios under Godot on Linux. Windows and Mac native launches remain untested.
+- Verified production archives against the local exports, public download endpoints and updater manifest. VPS had about 1.1 GiB free after upload. Check available space before the next deploy. Keep the web shader recording step for the next browser update.
+
 ## Deploy 2026-12-29 19:59 UTC: build 202612291959 on production (Windows, Linux, Mac; NOT web)
 - From commit 7a6856a on vps-beta (pushed). Web stays on 202612290115 at the user's request: record the shader list again (tools/web_shaders.py) before the next web deploy.
 - Built from a separate worktree, because the next update (MX race kit, circuit map) was already being edited in the main folder. Do the same when others have open claims.
