@@ -67,6 +67,11 @@ var inputs := true:            # (RIDE) the dials and travel bars either side of
 		if inputs != value:
 			inputs = value
 			queue_redraw()
+var clutch_status := "":
+	set(value):
+		if clutch_status != value:
+			clutch_status = value
+			queue_redraw()
 var gear := 0:                 # (RIDE) 1: first; 0: no gears, nothing drawn
 	set(value):
 		if gear != value:
@@ -175,6 +180,14 @@ func _draw_ride() -> void:
 
 ## The gear, and the revs closing in on it from both sides: when they meet, change up.
 func _draw_gear(mid: float) -> void:
+	if clutch_status != "":
+		var label_width := _font.get_string_size(clutch_status, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+		_text(_font, Vector2(mid - label_width * 0.5, 18.0), clutch_status, 15, ACCENT_TEXT, 2)
+		if clutch_status != "CLUTCH":
+			return
+		for i in REV_BITS:
+			draw_rect(Rect2(mid - REV_BITS * 4.0 + i * 8.0, 22.0, 6.0, 3.0), ACCENT_TEXT if i < revs * REV_BITS else Color(CREAM,0.3))
+		return
 	var full := revs > 0.93
 	var t := str(gear)
 	var w := _font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 32).x

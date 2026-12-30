@@ -1202,6 +1202,46 @@ func _wrap(t: String) -> Label:
 
 # ------------------------------------------------------------------ bike tab
 
+const MxSetup := preload("res://scripts/mx_setup.gd")
+
+func _mx_options(kind: Dictionary) -> void:
+	_section("RACE KIT")
+	var row := HBoxContainer.new()
+	row.add_child(_text("Race number", 15, Color.WHITE))
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(spacer)
+	var number := SpinBox.new()
+	number.max_value = 999
+	number.custom_minimum_size = Vector2(140, 38)
+	number.value = int(_look["mx_number"])
+	number.value_changed.connect(func(v: float) -> void:
+		_look["mx_number"] = int(v)
+		_changed())
+	row.add_child(number)
+	_list.add_child(row)
+	_list.add_child(_wrap("1–999 on the front plate. Set to 0 to remove it."))
+	_choice("Graphics", "mx_graphic", MxSetup.LIVERIES, false)
+	_link("Match riding kit and goggles", func() -> void:
+		MxSetup.graphics(_look, true)
+		_changed())
+	_choice("Tyres", "mx_tyre", ["All-round", "Soft soil", "Hardpack"], false, false)
+	_list.add_child(_wrap("Soft soil bites in the wet. Hardpack rolls faster on dry ground."))
+	if (kind["moto"] as Dictionary).has("gears"):
+		_choice("Exhaust sound", "mx_exhaust", ["Stock", "Quiet trail", "Open race"], false, false)
+	var tune := OptionButton.new()
+	for label in MxSetup.SUSP:
+		tune.add_item("Suspension  ·  " + label)
+	tune.select(MxSetup.preset(_look))
+	tune.set_item_disabled(4, true)
+	tune.custom_minimum_size.y = 40
+	tune.item_selected.connect(func(i: int) -> void:
+		MxSetup.suspension(_look, i)
+		_changed())
+	_list.add_child(tune)
+	_list.add_child(_wrap("Presets replace the shared spring and damping settings. Fine tune in the tweak menu."))
+
+
 func _build_bike() -> void:
 	var kind := BikeCatalog.at(GarageLook.bike_for(_look))
 	var moto := not (kind.get("moto", {}) as Dictionary).is_empty()
@@ -1213,6 +1253,8 @@ func _build_bike() -> void:
 		_choice("Bike", "bike_model", ids.map(func(i: int) -> String: return BikeCatalog.names()[i]), false, false, ids)
 		# the picked bike's own line (BikeCatalog "desc"; the tab rebuilds when the bike changes)
 		_list.add_child(_wrap(str(kind.get("desc", ""))))
+	if moto:
+		_mx_options(kind)
 	_link("Suspension, brakes%s: Tweak menu" % (" and motor" if moto else ""), tweaks_requested.emit)
 	_kits("Stock paint", GarageLook.BIKE_KITS, "bike_kit", func(i: int) -> void: GarageLook.use_bike_kit(_look, i))
 	_fold("CUSTOM PAINT", true)
@@ -1475,6 +1517,8 @@ func _choice(label: String, key: String, items: Array, rider: bool, marks_kit :=
 	ob.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ob.item_selected.connect(func(i: int) -> void:
 		_look[key] = values[i] if not values.is_empty() else i
+		if key == "mx_graphic":
+			MxSetup.graphics(_look)
 		if key == "bike_model":
 			GarageLook.set_bike(_look, int(_look[key]))      # (the id too: it's what picks the bike)
 		if marks_kit:
@@ -1484,7 +1528,7 @@ func _choice(label: String, key: String, items: Array, rider: bool, marks_kit :=
 			_preview_hub(i)
 		if key in ["helmet", "armor", "top_style", "bottom_style", "bike_model"]:
 			_show_tab(_tab)
-		elif key in ["shoe_style"]:      # (far down the list: stay there)
+		elif key in ["shoe_style", "mx_graphic"]:      # (far down the list: stay there)
 			var at := _scroll.scroll_vertical
 			_show_tab(_tab)
 			for k in 3:

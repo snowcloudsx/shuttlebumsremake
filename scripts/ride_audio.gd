@@ -34,6 +34,7 @@ class Frame:
 	var crashed := false
 	var air := false              # neither wheel on the ground (the hub is muted in the air)
 	var motor := false            # a motor instead of pedals (MotorSynth): how fast it turns, rad/s, ...
+	var exhaust := 0
 	var engine := false           # ... a petrol one (EngineSynth)
 	var motor_rate := 0.0
 	var motor_load := 0.0         # ... and how hard it's driving (0..1) or braking the wheel (0..-1)
@@ -205,6 +206,7 @@ func _read_bike(frame: Frame) -> void:
 	frame.motor = not bike.moto.is_empty()
 	if frame.motor:
 		frame.engine = bike.engine != null
+		frame.exhaust = bike.mx_exhaust
 		frame.motor_rate = bike.motor_rate()
 		frame.motor_load = (bike.engine.load if bike.engine else bike.motor_load) if not bike.is_crashed else 0.0
 	frame.brake = bike.brake_level() if not bike.is_crashed else 0.0
@@ -386,13 +388,15 @@ func _mix_motor(frame: Frame, rate: float, cam: Camera3D) -> void:
 	if _motor == null:
 		_motor = EngineSynth.new() if frame.engine else MotorSynth.new()
 		add_child(_motor)
+	if _motor is EngineSynth:
+		(_motor as EngineSynth).tone = [1.0, 0.56, 1.32][frame.exhaust]
 	_motor.global_position = frame.crank
 	# as loud from a chase camera as on the bike, like the hub
 	var d := cam.global_position.distance_to(frame.crank) if cam else MOTOR_HEARD_AT
 	_motor.unit_size = 5.0 * maxf(d, MOTOR_HEARD_AT) / MOTOR_HEARD_AT
 	_motor.max_distance = maxf(32.0, d + 10.0)
 	_motor.panning_strength = lerpf(1.0, 0.25, _onboard)
-	_motor.set_state(frame.motor_rate * rate, frame.motor_load, volume * lerpf(1.0, 0.9, _onboard))
+	_motor.set_state(frame.motor_rate * rate, frame.motor_load, volume * (0.70 if frame.exhaust == 1 else 1.0) * lerpf(1.0, 0.9, _onboard))
 
 
 func play_events(frame: Frame, rate: float) -> void:

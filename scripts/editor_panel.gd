@@ -133,7 +133,7 @@ const NUMBERS := {
 	"tr_roller_gap": ["Roller spacing", 3.0, 16.0, 0.5, "%.1f m"],
 	"rock_size": ["Rock size", 0.3, 3.0, 0.1, "%.1f×"],
 	"rock_density": ["How many", 0.25, 3.0, 0.25, "%.2f×"],
-	"fit_speed": ["Ride-in speed", 0.0, 90.0, 1.0, "%.0f km/h"],
+	"fit_speed": ["Fit at lip speed", 0.0, 90.0, 1.0, "%.0f km/h"],
 }
 const PICKS := {
 	"surface": ["Surface", ["packed sand", "packed dirt", "loose dirt", "grass", "keep"]],
@@ -157,15 +157,50 @@ const CHECKS := {
 }
 const EDGES := [0.9, 0.55, 0.2]
 const EDGE_NAMES := ["soft", "medium", "hard"]
-const ROW_ORDER := ["pt_x", "pt_z", "pt_h", "tr_diff", "tr_width", "tr_berm", "tr_roller_h", "tr_roller_gap", "tr_surface", "tr_polish", "tr_timed",
+const ROW_ORDER := ["run_in", "pt_x", "pt_z", "pt_h", "tr_diff", "tr_width", "tr_berm", "tr_roller_h", "tr_roller_gap", "tr_surface", "tr_polish", "tr_timed",
 	"rock_kind", "gap_shape", "lip_drag", "plant", "line_jumps", "block_mode", "block_brush", "block_h", "block_smooth", "radius", "strength", "mode", "edge", "surface", "kicker", "width", "depth",
 	"smoothing", "max_grade", "berm", "roller_h", "roller_gap", "polish", "dress", "wall", "fence", "fr_h", "fr_depth", "fr_top", "fr_side", "drop_landing", "rise", "lip_angle", "roll", "line_gap", "side", "hip_angle", "hip_gap", "top", "cut", "lift", "bank",
 	"gap", "wood_style", "supports", "blend_ends", "prop_type", "scale", "rotation",
-	"point_lift", "point_bank", "run_len", "fit_speed", "run_in", "gate", "gate_width", "nat_rocks", "nat_roots", "rock_size", "rock_density",
+	"point_lift", "point_bank", "run_len", "fit_speed", "gate", "gate_width", "nat_rocks", "nat_roots", "rock_size", "rock_density",
 	"show_profile", "show_grade", "contours"]
 
 class Profile extends Control:
+	signal picked(at: Vector3)
+	signal readout(text: String)
 	var analysis: Dictionary = {}
+	var cursor := -1.0
+
+	func _ready() -> void:
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		mouse_exited.connect(func() -> void:
+			cursor = -1.0
+			readout.emit("")
+			queue_redraw())
+
+	func _gui_input(event: InputEvent) -> void:
+		var click: bool = event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed
+		if not click and not event is InputEventMouseMotion:
+			return
+		if analysis.is_empty() or size.x <= 0:
+			return
+		cursor = clampf(event.position.x / size.x, 0.0, 1.0)
+		var at := cursor * float(analysis.length)
+		var graph: PackedVector2Array = analysis.graph
+		var i := clampi(graph.bsearch(Vector2(at, -INF)), 1, graph.size() - 1)
+		var w := (at - graph[i-1].x) / maxf(0.001,graph[i].x - graph[i-1].x)
+		var line: PackedVector3Array = analysis.line
+		var world := line[i-1].lerp(line[i], w)
+		var speeds: PackedVector2Array = analysis.speeds
+		var label := "Beyond coast"
+		if at <= speeds[-1].x + 0.01:
+			var j := clampi(speeds.bsearch(Vector2(at, -INF)), 1, speeds.size() - 1)
+			var t := clampf((at - speeds[j-1].x) / maxf(0.001,speeds[j].x - speeds[j-1].x), 0, 1)
+			label = "~%.0f km/h" % lerpf(speeds[j-1].y, speeds[j].y, t)
+		readout.emit("%.1f m   ·   %+.0f%% grade   ·   %s   ·   Click to focus" % [at, float(analysis.grades[i]) * 100.0, label])
+		queue_redraw()
+		if click:
+			picked.emit(world)
+			accept_event()
 
 	func _draw() -> void:
 		var graph: PackedVector2Array = analysis.get("graph", PackedVector2Array())
@@ -189,6 +224,20 @@ class Profile extends Control:
 				Vector2(previous.x, bottom)]), Color(color, 0.22))
 			draw_line(previous, next, color, 2.0, true)
 			previous = next
+		# A separate speed curve stops at the point where coasting ends.
+		var peak := maxf(1.0, analysis.speed)
+		var speeds: PackedVector2Array = analysis.speeds
+		var curve := PackedVector2Array()
+		for sample in speeds:
+			var pos := Vector2(clampf(sample.x / run, 0, 1) * size.x, bottom - sample.y / peak * (size.y - 8.0))
+			if curve.is_empty() or pos.distance_squared_to(curve[-1]) > 0.5:
+				curve.append(pos)
+		if curve.size() >= 2:
+			draw_polyline(curve, Color("#8bc9ff"), 1.6, true)
+		if analysis.has("stop"):
+			draw_circle(Vector2(clampf(speeds[-1].x / run, 0, 1) * size.x, bottom), 4, Color("#ff624d"))
+		if cursor >= 0:
+			draw_line(Vector2(cursor * size.x,0), Vector2(cursor * size.x,size.y), Color.WHITE, 1.0)
 
 var editor
 var _item := 0
@@ -205,7 +254,15 @@ var _ground: Label
 var _help: Label
 var _test_head: Label
 var _draft_note: Label
+var _fit: Button
 var _commit: Button
+var _build_ride: Button
+var _primary: HFlowContainer
+var _more: Button
+var _expanded := {}
+var _settings_tool := -1
+var _settings_scroll: ScrollContainer
+const DETAIL_FIELDS := ["pt_x", "pt_z", "pt_h", "show_profile", "show_grade", "polish", "side", "roll", "top", "run_len", "supports", "blend_ends", "smoothing", "max_grade", "dress"]
 var _remove: Button
 var _next: Button
 var _clear: Button
@@ -218,6 +275,7 @@ var _history_shown := -1           # history size the list was last built for
 var _last: Button
 var _trace: Button
 var _trace_clear: Button
+var _trace_trail: Button
 var _spawn: Button
 var _flags_box: VBoxContainer         # Start flags tool: every flag with Ride / Delete
 var _flags_sig := ""
@@ -365,6 +423,7 @@ func _build_tool_panel() -> void:
 	add_child(_side)
 	var panel := _panel(_side)
 	var scroller := ScrollContainer.new()
+	_settings_scroll = scroller
 	scroller.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroller.follow_focus = true
 	panel.add_child(scroller)
@@ -388,6 +447,7 @@ func _build_tool_panel() -> void:
 	help_box.add_theme_constant_override("margin_bottom", 8)
 	help_box.add_child(_help)
 	col.add_child(help_box)
+	_more = _small(col, "MORE SETTINGS", _toggle_details)
 	for key: String in ROW_ORDER:
 		_add_row(col, key)
 	_ground = _label("", 11, DIM)
@@ -401,13 +461,7 @@ func _build_tool_panel() -> void:
 	_select_box = VBoxContainer.new()
 	_select_box.add_theme_constant_override("separation", 6)
 	col.add_child(_select_box)
-	_draft_note = _label("", 12, DIM)
-	var note_box := MarginContainer.new()
-	note_box.add_theme_constant_override("margin_top", 6)
-	note_box.add_child(_draft_note)
-	col.add_child(note_box)
 	var draft := _flow(col)
-	_commit = _small(draft, "BUILD", editor.commit_draft, true)
 	_remove = _small(draft, "REMOVE POINT", editor.remove_point)
 	_next = _small(draft, "NEXT POINT", editor.next_point)
 	_clear = _small(draft, "CLEAR DRAFT", editor.clear_draft)
@@ -420,6 +474,16 @@ func _build_tool_panel() -> void:
 	var acol := VBoxContainer.new()
 	acol.add_theme_constant_override("separation", 6)
 	actions.add_child(acol)
+	_draft_note = _label("", 13, ACCENT_TEXT)
+	_draft_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	acol.add_child(_draft_note)
+	_primary = _flow(acol)
+	_fit = _small(_primary, "FIT LANDING", editor.fit_landing, true)
+	_fit.tooltip_text = "Place an editable landing for a coast at the selected run-in speed."
+	_commit = _small(_primary, "BUILD", editor.commit_draft)
+	_commit.tooltip_text = "Build and stay in the Workshop (Enter)."
+	_build_ride = _small(_primary, "BUILD & RIDE", editor.build_and_ride, true)
+	_build_ride.tooltip_text = "Build and immediately ride from this run-in (Ctrl+Enter)."
 	_test_head = _label("TEST RIDE", 13, ACCENT_TEXT)
 	_test_head.add_theme_font_override("font", UiStyle.bold_font())
 	acol.add_child(_test_head)
@@ -428,6 +492,8 @@ func _build_tool_panel() -> void:
 	_last = _small(test_row, "LAST START", editor.test_last)
 	_spawn = _small(test_row, "START FLAGS…", editor.test_spawn)
 	_trace = _small(test_row, "TRACE: OFF", editor.toggle_trace)
+	_trace_trail = _small(test_row, "MAKE TRAIL", editor.trace_to_trail, true)
+	_trace_trail.tooltip_text = "Replace the trail draft with editable waypoints from the kept ride. Undo restores the previous draft. Terrain stays unchanged until Build."
 	_trace_clear = _small(test_row, "CLEAR LINE", editor.clear_trace)
 	var map_row := HBoxContainer.new()
 	map_row.add_theme_constant_override("separation", 6)
@@ -438,10 +504,16 @@ func _build_tool_panel() -> void:
 
 	# the settings card hugs its rows but scrolls instead of running into the buttons below
 	var fit := func() -> void:
-		var room := _side.size.y - actions.get_combined_minimum_size().y - 10.0 - 22.0
+		# A tall settings list can already have stretched the VBox past
+		# the viewport. Size from its anchors, never its current height.
+		var available := _side.get_viewport_rect().size.y + _side.offset_bottom - _side.offset_top
+		var room := available - actions.get_combined_minimum_size().y - 20.0 - 22.0
 		scroller.custom_minimum_size.y = maxf(minf(col.get_combined_minimum_size().y, room), 80.0)
 	col.minimum_size_changed.connect(fit)
+	actions.minimum_size_changed.connect(fit)
 	_side.resized.connect(fit)
+	_bar.resized.connect(fit, CONNECT_DEFERRED)
+	get_viewport().size_changed.connect(fit, CONNECT_DEFERRED)
 	# everything else starts under the toolbar (it grows if the tools wrap on a narrow window)
 	_bar.resized.connect(_layout)
 	get_viewport().size_changed.connect(_layout)
@@ -486,6 +558,11 @@ func _fit_bar() -> void:
 func _layout() -> void:
 	var below := _bar.position.y + _bar.size.y + 10.0
 	_side.offset_top = below
+	if _profile_panel:
+		var wide := get_viewport().get_visible_rect().size.x
+		var shift := minf(0.0, wide * 0.5 - SIDE_W - 30.0 - _profile_panel.custom_minimum_size.x * 0.5)
+		_profile_panel.offset_left = shift
+		_profile_panel.offset_right = shift
 	if _banner:
 		_banner.offset_top = below
 	if _hint:
@@ -684,8 +761,13 @@ func _build_profile() -> void:
 	_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(_summary)
 	_graph = Profile.new()
-	_graph.custom_minimum_size.y = 46
+	_graph.custom_minimum_size.y = 54
 	col.add_child(_graph)
+	var hint := "Blue = estimated coast speed    ·    Click graph to focus"
+	var info := _label(hint, 12, Color("#8bc9ff"))
+	col.add_child(info)
+	_graph.readout.connect(func(text: String) -> void: info.text = text if text != "" else hint)
+	_graph.picked.connect(editor.focus_profile)
 
 
 # ------------------------------------------------------------------ editor API
@@ -751,10 +833,18 @@ func select_item(index: int) -> void:
 	sync()
 
 
+func _toggle_details() -> void:
+	_expanded[editor.tool] = not _expanded.get(editor.tool, false)
+	sync()
+
+
 func sync() -> void:
 	if editor == null or _item_buttons.is_empty():
 		return
 	var tool: int = editor.tool
+	if tool != _settings_tool:
+		_settings_tool = tool
+		_settings_scroll.scroll_vertical = 0
 	if tool == T.FREERIDE:
 		_item = 22 + [0, 1, 2, 4, 3][editor.fr_shape()]          # Spine, Chute, Drop, Hip, Bench
 	elif tool == T.JUMP:
@@ -803,20 +893,27 @@ func sync() -> void:
 	if editor.points.is_empty():
 		shown.erase("point_lift")
 		shown.erase("point_bank")
+	var details: bool = _expanded.get(tool, false)
+	_more.visible = drafting
+	_more.text = "FEWER SETTINGS" if details else "MORE SETTINGS"
 	for key: String in _rows:
-		_rows[key].visible = key in shown
+		_rows[key].visible = key in shown and (not drafting or details or key not in DETAIL_FIELDS)
 		if key in shown:
 			_values[key].text = _value_text(key)
 	(_rows["strength"].get_child(0) as Label).text = "Speed" if tool in [T.RAISE, T.LOWER] else "Strength"
-	_commit.visible = drafting and not editor.points.is_empty()
-	_commit.disabled = not editor.can_build()
+	_fit.visible = tool == T.JUMP and editor.points.size() >= 2
+	_fit.disabled = _fit.visible and editor._flat(editor.points[0] - editor.points[1]).length() < 3.0
+	var issue: String = editor.draft_issue() if drafting else ""
+	_commit.visible = drafting and issue.is_empty()
+	_commit.disabled = not _commit.visible
+	_build_ride.visible = _commit.visible
 	_remove.visible = drafting and not editor.points.is_empty()
 	_next.visible = _remove.visible
 	_clear.visible = _remove.visible
-	_draft_note.visible = _remove.visible
-	var n: int = editor.points.size()
-	_draft_note.text = "%d point%s · editing point %s" % [n, "" if n == 1 else "s",
-		str(editor.selected_point + 1) if editor.selected_point >= 0 else "–"]
+	_draft_note.visible = drafting and editor.selected_jump < 0
+	_draft_note.text = issue
+	if drafting and _draft_note.text.is_empty():
+		_draft_note.text = "Ready to build   ·   Point %d of %d" % [editor.selected_point + 1, editor.points.size()] if editor.selected_point >= 0 else "Ready to build"
 	_help.text = editor.tool_help()
 	_wire_pad_focus.call_deferred()
 	_commit.text = "BUILD"
@@ -824,11 +921,13 @@ func sync() -> void:
 	if tool == T.BLOCKS:
 		var cols: int = editor.blocks.cols.size()
 		_commit.visible = cols > 0
+		_commit.disabled = cols == 0
 		_commit.text = "SMOOTH INTO GROUND"
 		_clear.visible = cols > 0
 		_clear.text = "CLEAR BLOCKS"
 		_draft_note.visible = cols > 0
 		_draft_note.text = "%d column%s of blocks" % [cols, "" if cols == 1 else "s"]
+	_primary.visible = _commit.visible or _fit.visible
 	_undo.disabled = not editor.can_undo()
 	_redo.disabled = not editor.can_redo()
 	if _history_panel and _history_panel.visible:
@@ -836,6 +935,7 @@ func sync() -> void:
 	_last.disabled = editor.last_start.is_empty()
 	_trace.text = "TRACE: %s" % ("ON" if editor.trace_on else "OFF")
 	_trace_clear.visible = editor.tracer.has_kept()
+	_trace_trail.visible = _trace_clear.visible
 	_camera.text = "CAMERA: " + editor.camera_name().to_upper()
 	_sync_flags(tool == T.SPAWN)
 	_sync_select(tool == T.SELECT)
@@ -1083,7 +1183,7 @@ func update_profile(analysis: Dictionary) -> void:
 	_profile_panel.visible = analysis.has("length") and editor.field_value("show_profile") \
 		and editor.is_drafting()
 	# flight labels only belong to the line on screen (not a line tool's leftovers)
-	_flights = analysis.get("flights", []) if editor.is_drafting() and editor.points.size() >= 2 else []
+	_flights = analysis.get("flights", []) if editor.is_drafting() else []
 	if not _profile_panel.visible:
 		return
 	var last_built: bool = editor.points.size() < 2
@@ -1092,6 +1192,8 @@ func update_profile(analysis: Dictionary) -> void:
 		_summary.text += " · %.2f s longest air at %.0f km/h" % [analysis.air, analysis.takeoff]
 	if not String(analysis.outcome).is_empty():
 		_summary.text += " · " + analysis.outcome
+	if analysis.has("comparison"):
+		_summary.text += "\n" + analysis.comparison
 	_graph.analysis = analysis
 	_graph.queue_redraw()
 
@@ -1186,8 +1288,10 @@ func _place_flight_labels() -> void:
 		top += Vector3.UP * 0.9
 		if cam.is_position_behind(top):
 			continue
-		var text := "%.1f s air" % float(flight["time"])
-		if flight.get("landed", false):
+		var text := "%.0f km/h  ·  %.1f s air" % [float(flight.launch_speed) * 3.6, float(flight.time)]
+		if flight.get("on_landing", false):
+			text += " · downslope"
+		elif flight.get("landed", false) and flight.has("to_flat") and not flight.has("warning"):
 			var to_flat: float = flight.get("to_flat", 0.0)
 			text += (" · %.1f m to flat" % to_flat) if to_flat > 0.05 else " · lands on flat"
 		var box := _flight_label(used)
@@ -1195,7 +1299,7 @@ func _place_flight_labels() -> void:
 		var main: Label = box.get_child(0).get_child(0)
 		var crash: Label = box.get_child(0).get_child(1)
 		main.text = text
-		crash.text = flight.get("crash", "")
+		crash.text = flight.get("crash", flight.get("warning", ""))
 		crash.visible = crash.text != ""
 		box.reset_size()
 		box.position = cam.unproject_position(top) - Vector2(box.size.x * 0.5, box.size.y)
@@ -1234,6 +1338,7 @@ func _update_prompts() -> void:
 	if editor == null or _prompts == null:
 		return
 	var raise: bool = editor.tool in [T.RAISE, T.LOWER]
+	var compact := get_viewport().get_visible_rect().size.x < 1440
 	var list: Array
 	if _controller:
 		list = [["RT", "Raise" if raise else "Use"], ["LT", "Lower" if raise else "Opposite"],
@@ -1241,11 +1346,13 @@ func _update_prompts() -> void:
 		if editor.tool == T.BLOCKS:
 			list.append(["A", "Smooth in"])
 		elif editor.is_drafting():
-			list.append_array([["A", "Build"], ["Y", "Remove point"]])
+			list.append_array([["A", "Build"], ["LT+A", "Build & ride"], ["Y", "Remove"]])
 		else:
 			list.append(["Y", "Start flags"])
 		list.append_array([["B", "Undo"], ["LT+B", "Redo"], ["X", "Test here"], ["LT+X", "Last start"],
 			["R3", "Camera"], ["Start", "Panel"], ["Back", "Ride"]])
+		if compact and editor.is_drafting():
+			list = [["RT", "Place"], ["Y", "Remove"], ["A", "Build"], ["LT+A", "Build & ride"], ["B", "Undo"], ["Start", "Panel"]]
 		for e: Array in list:
 			e[0] = Pad.glyphs(str(e[0]).replace("+", " + ")).replace(" + ", "+")
 	else:
@@ -1255,7 +1362,11 @@ func _update_prompts() -> void:
 			list = [["LMB", "Add"], ["Shift", "Remove"], ["Alt", "Fine"], ["Enter", "Smooth in"], ["1-0", "Tool"],
 				["Ctrl Z", "Undo"], ["Tab", "Camera"], ["F5", "Test"], ["B", "Ride"]]
 		elif editor.is_drafting():
-			list.insert(2, ["Enter", "Build"])
+			list[1] = ["Shift", "Remove"]
+			list[2] = ["Enter", "Build"]
+			list.insert(3, ["Ctrl Enter", "Build & ride"])
+			if compact:
+				list = list.slice(0, 6)
 		elif editor.tool < T.PATH:
 			list.insert(2, ["Alt", "Pick height" if editor.tool in [T.FLATTEN, T.TRAIL] else "Fine"])
 	var sig := str(list)

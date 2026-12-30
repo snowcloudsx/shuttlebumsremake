@@ -85,6 +85,7 @@ const DEFAULT := {
 	"p_rotor": "", "p_caliper": "", "p_cranks": "", "p_chainring": "", "p_chain": "", "p_cassette": "",
 	"p_mech": "", "p_pedals": "", "p_lowers": "", "p_crown": "", "p_stanchion": "", "p_spring": "",
 	"p_shock": "",
+	"mx_number": 0, "mx_graphic": 0, "mx_tyre": 0, "mx_exhaust": 0,
 	"bike_model": 0,            # BikeCatalog list position (older games read only this)
 	"bike": "v10",              # BikeCatalog id: which bike, whatever the list order (wins over bike_model)
 	# suspension tuning, % of stock (tweak menu > Suspension); not part of paint kits
@@ -208,7 +209,7 @@ const RIDER_KEYS := ["name", "top_style", "hoodie_model", "top_pattern", "top_a"
 	"poc_shell", "poc_visor", "poc_panel", "poc_logo", "poc_strap",
 	"bottom_b", "bottom_c", "bottom_style", "armor", "armor_a", "armor_b", "gloves", "shoe_style", "boot_fit", "shoes", "shoe_trim", "soles", "helmet", "helmet_a", "helmet_b", "lens", "goggle", "goggles_on",
 	"beanie_a", "beanie_b", "beanie_pattern", "beanie_cuff", "top_fit", "bottom_fit", "skin", "hair", "hair_style", "fh_shell_on", "fh_shell", "fh_accent_on", "fh_accent", "fh_clean", "fh_stickers", "fh_finish"]
-const BIKE_KEYS := ["frame_on", "frame", "accent_on", "accent", "decal_on", "decal", "fork_on", "fork", "finish", "hub", "bike_model", "bike",
+const BIKE_KEYS := ["mx_number", "mx_graphic", "mx_tyre", "mx_exhaust", "frame_on", "frame", "accent_on", "accent", "decal_on", "decal", "fork_on", "fork", "finish", "hub", "bike_model", "bike",
 	"p_grips", "p_bar", "p_stem", "p_levers", "p_cables", "p_saddle", "p_seatpost", "p_tread", "p_sidewall",
 	"p_rim", "p_spokes", "p_hub", "p_rotor", "p_caliper", "p_cranks", "p_chainring", "p_chain", "p_cassette",
 	"p_mech", "p_pedals", "p_lowers", "p_crown", "p_stanchion", "p_spring", "p_shock"]

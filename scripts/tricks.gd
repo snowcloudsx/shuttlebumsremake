@@ -95,10 +95,71 @@ static func shown_names() -> Array:
 	return shown().map(func(i: int) -> String: return String(LIST[i]["name"]))
 
 
-## How far round a spin is (0..TAU) at p (0..1): off quickly, settling into the catch.
-static func angle(p: float) -> float:
+## Integral of a constant torque throw, free rotation and braking catch.
+## The hands guide the bars longer than the feet push the cranks.
+static func turn_fraction(p: float, push: float, catch_time: float) -> float:
 	p = clampf(p, 0.0, 1.0)
+	var cruise := 1.0 / (1.0 - 0.5 * (push + catch_time))
+	if p < push:
+		return cruise * p * p / (2.0 * push)
+	if p > 1.0 - catch_time:
+		return 1.0 - cruise * (1.0 - p) * (1.0 - p) / (2.0 * catch_time)
+	return cruise * (p - push * 0.5)
+
+
+static func angle(p: float, index := 0, momentum := false) -> float:
+	p = clampf(p, 0.0, 1.0)
+	if momentum:
+		return TAU * (turn_fraction(p, 0.11, 0.16) if info(index).id == "crankflip" else turn_fraction(p, 0.23, 0.25))
 	return TAU * lerpf(p, smoothstep(0.0, 1.0, p), 0.7)
+
+
+## x is extension, y is velocity in full reaches per second. A full
+## stroke spends one fifth accelerating, three fifths cruising and one
+## fifth braking. Releasing mid-kick has to brake the outgoing leg first.
+const REACH_SPEED := 1.25
+const REACH_ACCEL := 6.25
+
+
+static func reach(x: float, v: float, out: bool, time: float, dt: float) -> Vector2:
+	var a := REACH_ACCEL / (time * time)
+	var remaining := (1.0 - x) if out else x
+	# Leave braking room after this tick, including the distance travelled
+	# during it. Otherwise a late release slams into full extension.
+	var along := v if out else -v
+	var half := 0.5 * a * dt
+	var safe := sqrt(maxf(0.0, half * half + a * (2.0 * remaining - along * dt))) - half
+	var limit := clampf(safe, 0.0, REACH_SPEED / time)
+	var next := move_toward(v, limit if out else -limit, a * dt)
+	var position := x + 0.5 * (v + next) * dt
+	if position <= 0.000001 or position >= 0.999999:
+		return Vector2(roundf(position), 0.0)
+	return Vector2(position, next)
+
+
+## Time to stop an outward kick, then pull back to the pedals. Short
+## reaches reverse before the rider gets up to full speed.
+static func recovery_time(x: float, v: float, time: float) -> float:
+	var a := REACH_ACCEL / (time * time)
+	var vmax := REACH_SPEED / time
+	var speed := maxf(v, 0.0)
+	var distance := minf(1.0, x + speed * speed / (2.0 * a))
+	if distance < vmax * vmax / a:
+		return speed / a + 2.0 * sqrt(distance / a)
+	return speed / a + distance / vmax + vmax / a
+
+
+## Approximate angular momentum carried by the moving limbs or rotating
+## parts in bike-local axes, in kg m²/s. These are effective inertias,
+## reduced for motion of the hips and torso in the opposite direction.
+static func momentum(id: String, side: float, reach_speed: float, turn_speed: float) -> Vector3:
+	match id:
+		"barspin": return Vector3(0, 0.32 * turn_speed * side, 0)
+		"crankflip": return Vector3(0.055 * turn_speed, 0, 0)
+		"superman": return Vector3(-3.4, 0, 0) * reach_speed
+		"seatgrab": return Vector3(-3.0, 0.7 * side, -0.6 * side) * reach_speed
+		"nacnac": return Vector3(-1.1, -1.9 * side, -1.4 * side) * reach_speed
+	return Vector3.ZERO
 
 
 ## The rider and bike at one moment of a trick, in the rider's frame (bike space).
@@ -106,7 +167,7 @@ static func angle(p: float) -> float:
 ## dir: -1 left / +1 right; rig: Bike.MODELS entry; look: Movesets.trick_look(id).
 ## Returns {w, pel, alpha, yaw, roll: the body (blended in by w), hand_off / foot_off (x left,
 ## y right: 0 on the grip / pedal .. 1 at hand_at / foot_at), bars, frame, cranks: extra turns (rad)}.
-static func pose(i: int, p: float, e: float, dir: float, rig: Dictionary, look: Dictionary) -> Dictionary:
+static func pose(i: int, p: float, e: float, dir: float, rig: Dictionary, look: Dictionary, physical := false) -> Dictionary:
 	var grip: Vector3 = rig["grip"]
 	var bb: Vector3 = rig["bb"]
 	var saddle: Vector3 = rig["saddle"]
@@ -123,7 +184,7 @@ static func pose(i: int, p: float, e: float, dir: float, rig: Dictionary, look: 
 			# the other pulls into the lap. Then the throwing hand flicks up beside the head and drops
 			# to the hip to meet its grip coming back past; the other tucks low over the belly, comes
 			# up and reaches over the top for its own. Both ride the last bit round to straight.
-			out.bars = angle(p) * dir
+			out.bars = angle(p, i, physical) * dir
 			out.w = smoothstep(0.0, 0.2, p) * (1.0 - smoothstep(0.80, 1.0, p))
 			var pel := Vector3(0, saddle.y + 0.36, saddle.z - 0.06)
 			out.pel = pel
@@ -162,7 +223,7 @@ static func pose(i: int, p: float, e: float, dir: float, rig: Dictionary, look: 
 				out.foot_at[s] = Vector3(side * 0.13 + dir * out_x, bb.y + 0.34 + 0.10 * kick, 0.30 + 0.14 * kick)
 		"crankflip":
 			var off := smoothstep(0.0, 0.14, p) * (1.0 - smoothstep(0.82, 1.0, p))
-			out.cranks = angle(p)                      # backwards
+			out.cranks = angle(p, i, physical)                      # backwards
 			out.w = 0.8 * smoothstep(0.0, 0.2, p) * (1.0 - smoothstep(0.75, 1.0, p))
 			out.pel = Vector3(0, saddle.y + 0.38, 0.36)
 			out.alpha = deg_to_rad(36.0) + tilt

@@ -34,7 +34,8 @@ static func profile(item: Dictionary) -> Array:
 	var raw: PackedFloat32Array
 	var u0: float
 	var u1: float
-	var smooth_r := 0.1
+	# A table shares a join with the landing. Match its rounding on both faces.
+	var smooth_r := 0.9 if item.get("tabletop", false) else 0.1
 	if item["role"] == "kicker":
 		# circular transition from flat to the lip angle, rising exactly `height`
 		var r := h / maxf(1.0 - cos(ang), 0.01)

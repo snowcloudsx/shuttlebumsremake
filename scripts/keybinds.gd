@@ -33,6 +33,7 @@ const ROWS := [
 	["whip_left", "Rear whip left", "whip_left", "whip_stick_left", "Swings the back end out. On a controller: only with Settings > Controls > Button whips on."],
 	["whip_right", "Rear whip right", "whip_right", "whip_stick_right", "Swings the back end out. On a controller: only with Settings > Controls > Button whips on."],
 	["sit", "Sit down", "sit", "sit", "Motorbikes, hold on the ground: sat down in a turn it leans further and holds its line. Stand up for rough ground and jumps. On a controller the same button is a trick in the air."],
+	["clutch", "Clutch / restart", "clutch", "clutch", "Manual clutch on petrol bikes. Hold to disconnect drive or restart a stalled engine."],
 	["gear_up", "Gear up", "gear_up", "gear_up", "Motorbikes with gears, Manual gears on. Works in the air too. On a controller the camera moves to a tap of the rewind button on those bikes."],
 	["gear_down", "Gear down", "gear_down", "gear_down", "Motorbikes with gears, Manual gears on. Works in the air too. It won't go into a gear that's too low for your speed."],
 	["rewind", "Rewind", "rewind", "rewind", "Hold to go back in time, let go to ride from there. Works after a crash too. On a controller, a tap changes the camera."],
@@ -89,7 +90,7 @@ static func capture_defaults() -> void:
 	_load()
 	# a newer control whose default the player already gave to something else starts unbound
 	for pad in [false, true]:
-		for action: String in ["brake_front", "trick_1", "trick_2", "trick_3", "trick_4", "sit", "gear_up", "gear_down", "rewind"]:
+		for action: String in ["brake_front", "trick_1", "trick_2", "trick_3", "trick_4", "sit", "gear_up", "gear_down", "rewind", "clutch"]:
 			var fresh := _k(action, pad)
 			var d: InputEvent = _defaults.get(fresh)
 			if d == null or _custom.has(fresh):

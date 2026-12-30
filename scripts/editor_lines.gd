@@ -20,9 +20,94 @@ static func spline(points: PackedVector3Array, spacing := 1.0) -> PackedVector3A
 	return result
 
 
+## A trail is measured in metres. Bound the handle on both sides of a
+## waypoint by the shorter chord, then sample at uniform distances. A short
+## switchback after a long straight should not inherit a 20 m handle.
+static func trail_curve(points: PackedVector3Array, spacing := 1.0) -> PackedVector3Array:
+	if points.size() < 2:
+		return points.duplicate()
+	var tangents := PackedVector3Array()
+	for i in points.size():
+		var before := points[i] - points[maxi(0, i - 1)]
+		var after := points[mini(i + 1, points.size() - 1)] - points[i]
+		before.y = 0.0
+		after.y = 0.0
+		if i == 0 or i == points.size() - 1:
+			tangents.append(before + after)
+		else:
+			tangents.append((before.normalized() + after.normalized()) * 0.5 * minf(before.length(), after.length()))
+	var out := PackedVector3Array([points[0]])
+	for i in range(1, points.size()):
+		var a := points[i - 1]
+		var d := points[i]
+		var b := a + tangents[i - 1] / 3.0
+		var c := d - tangents[i] / 3.0
+		var run := Vector2(d.x - a.x, d.z - a.z).length()
+		if run < 0.001:
+			continue
+		var count := maxi(4, ceili(run * 2.0))
+		var arc := PackedVector3Array([a])
+		var lengths := PackedFloat32Array([0.0])
+		for j in range(1, count + 1):
+			var pt := a.bezier_interpolate(b, c, d, float(j) / count)
+			var diff := pt - arc[-1]
+			lengths.append(lengths[-1] + Vector2(diff.x, diff.z).length())
+			arc.append(pt)
+		var steps := maxi(1, roundi(lengths[-1] / spacing))
+		var k := 1
+		for j in range(1, steps):
+			var at := lengths[-1] * j / steps
+			while k < count and lengths[k] < at:
+				k += 1
+			out.append(arc[k - 1].lerp(arc[k], (at - lengths[k - 1]) / maxf(0.00001, lengths[k] - lengths[k - 1])))
+		out.append(d)
+	return out
+
+
+## Thin a ride ribbon in plan view. Keep turns, ignore stationary samples
+## and airborne height, and split long straights to give useful edit handles.
+static func trace_points(trace: PackedVector3Array, tolerance := 0.45) -> PackedVector3Array:
+	var path := PackedVector2Array()
+	for v in trace:
+		var pt := Vector2(v.x, v.z)
+		if absf(pt.x) > Terrain.HALF - 1 or absf(pt.y) > Terrain.HALF - 1:
+			break
+		if path.is_empty() or pt.distance_to(path[-1]) >= 0.35:
+			path.append(pt)
+	var out := PackedVector3Array()
+	if path.size() < 2:
+		return out
+	var pieces := [Vector2i(0, path.size() - 1)]
+	while not pieces.is_empty():
+		var span: Vector2i = pieces.pop_back()
+		var a := path[span.x]
+		var b := path[span.y]
+		var worst := tolerance * tolerance
+		var split := -1
+		for i in range(span.x + 1, span.y):
+			var q := Geometry2D.get_closest_point_to_segment(path[i], a, b)
+			var err := path[i].distance_squared_to(q)
+			if err > worst:
+				split = i
+				worst = err
+		if split < 0 and span.y > span.x + 1 and a.distance_to(b) > 22.0:
+			split = (span.x + span.y) / 2
+		if split >= 0:
+			pieces.append(Vector2i(split, span.y))
+			pieces.append(Vector2i(span.x, split))
+		else:
+			var pt := Vector3(a.x, 0, a.y)
+			if out.is_empty() or pt.distance_to(out[-1]) >= 1.25:
+				out.append(pt)
+	var last := Vector3(path[-1].x, 0, path[-1].y)
+	if last.distance_to(out[-1]) >= 1.0:
+		out.append(last)
+	return out
+
+
 static func trail(terrain: Terrain, points: PackedVector3Array, depth: float, smooth_radius: int,
 		max_grade: float) -> PackedVector3Array:
-	var line := spline(points)
+	var line := trail_curve(points)
 	for i in line.size():
 		var p := line[i]
 		p.x = clampf(p.x, -Terrain.HALF + 1.0, Terrain.HALF - 1.0)
@@ -50,6 +135,11 @@ static func trail(terrain: Terrain, points: PackedVector3Array, depth: float, sm
 				var run := Vector2(line[i].x - line[i + 1].x, line[i].z - line[i + 1].z).length()
 				hs[i] = clampf(hs[i], hs[i + 1] - run * max_grade, hs[i + 1] + run * max_grade)
 		hs = _box(hs, 1, 2)          # round the corners where the limit engages
+		# Uneven waypoint spacing can violate the limit after rounding.
+		for i in range(1, line.size()):
+			var delta := line[i] - line[i - 1]
+			var cap := Vector2(delta.x, delta.z).length() * max_grade
+			hs[i] = clampf(hs[i], hs[i - 1] - cap, hs[i - 1] + cap)
 	for i in line.size():
 		line[i].y = hs[i]
 	return line

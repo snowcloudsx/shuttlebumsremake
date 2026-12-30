@@ -42,11 +42,12 @@ var settings := {
 	"mtb_motion": 1.0,
 	"mx_motion": 1.0,
 	"brake_shift": 0.0,
-	"trick_ease": 0.0,
+	"trick_ease": 0.0, "trick_physics": true,
 	"trail_wear": 1.0,
 	"loose_soil": 1.0,
 	"berm_build": 0.0,
 	"brake_bumps": 0.0,
+	"drive_bumps": 0.0,
 	"ride_motion": 0.8, "ride_volume": 0.8, "amb_volume": 0.7, "music_volume": 0.5, "music_riding": false,
 	"steer_sens": 1.0, "whip_strength": 1.0, "whip_speed": 0.5, "mx_whip_past": 0.0, "steady_tricks": true, "pop_strength": 1.0,
 	"invert_lean": false, "show_controls": true, "show_telemetry": false, "show_inputs": true, "show_start": true,
@@ -54,7 +55,7 @@ var settings := {
 	"web_quality": 0, "vibration": true, "auto_update": true, "dust_roost": true, "dust": true, "dust_amount": 1.0, "cloth_lab": false,
 	"pocket_pause": false, "misc_unlocked": false, "test_dummy": false, "bunny": false, "bunny_found": false, "gravity": 1.0, "gravity_real": false, "school_menu": false, "school_offered": false,
 	"ride_tweaks": 0, "preload_tricks": false, "classic_air": false, "real_spins": true, "lean_pump": false, "body_throw": false, "air_assist": 1.0, "landing_assist": 1.0,
-	"manual_gears": true, "weight_shift": false, "grip_assist": true, "combo_scoring": false, "side_weight": false, "flick_hop": false,
+	"manual_clutch": false, "mx_air_control": false, "manual_gears": true, "weight_shift": false, "grip_assist": true, "combo_scoring": false, "side_weight": false, "flick_hop": false,
 	"button_whips": false, "trick_1": 1, "trick_2": 3, "trick_3": 4, "trick_4": 6,
 }
 
@@ -113,6 +114,7 @@ var _crash_again := false      # (the reset key is worth showing)
 var _crash_tween: Tween
 var _telemetry: Label
 var _telemetry_box: PanelContainer
+var _starter_hint := ""
 var _gauges: Gauges            # speed, input dials and suspension: the cockpit, bottom middle
 var _drop: VBoxContainer       # the map and where you're dropping in, top left, fades with the hints
 var _drop_from: Label
@@ -312,6 +314,8 @@ func _process(delta: float) -> void:
 	_gauges.visible = editing or not on_foot
 	_gauges.inputs = bool(settings["show_inputs"])
 	_gauges.top_speed = 52 if editing else roundi(_top_speed)
+	if editing or (tape != null and tape.get("mark") != null):
+		_gauges.clutch_status = ""
 	if editing:
 		_gauges.show_state(47.0, 0.4, 0.0, 0.3, 0.45, false, -0.8, 0.5)
 	elif tape != null and tape.get("mark") != null:
@@ -321,6 +325,13 @@ func _process(delta: float) -> void:
 		_gauges.revs = there.get("revs")
 		_gauges.show_state(f.speed * 3.6, f.steer, f.body, f.susp.x, f.susp.y, f.crashed, f.steer_y, f.body_y)
 	elif is_instance_valid(bike):
+		var clutch_text := ""
+		if bike.engine and bike.manual_clutch:
+			if bike.engine.stalled:
+				clutch_text = "STARTING" if bike.engine.restart > 0.0 else _starter_hint
+			elif bike.engine.pulled:
+				clutch_text = "CLUTCH"
+		_gauges.clutch_status = clutch_text
 		_gauges.gear = bike.engine.gear + 1 if bike.engine else 0
 		_gauges.revs = bike.engine.revs() if bike.engine else 0.0
 		var travel := bike.suspension_travel()
@@ -1783,8 +1794,13 @@ func _build_settings() -> void:
 	_option(p, "Suspension", "susp_preset", Bike.SUSP_PRESETS.map(func(sp: Dictionary) -> String: return sp["name"]),
 		func(_i: int) -> void: pass,
 		"Trail is the default. Original is softer, Stiff has the least sag and Firm is the old default. Rollers helps both Downhill bikes and Freeride 29 follow small bumps and dips. Dirt Jumper and MX use Trail for this preset. The tweak menu's sliders still adjust each.")
+	_toggle(p, "Manual clutch", "manual_clutch",
+		"Petrol bikes only. Hold {clutch|F} to rev, release to launch. Pull it in before stopping. Hold to restart after a stall. On a pad the default replaces D-pad right chat while riding a petrol bike.",
+		func() -> void: _build_hints())
+	_toggle(p, "MX brake taps and scrubs", "mx_air_control",
+		"Motorbikes only. Tap the rear brake in the air to dip the nose. Hold tuck and lean into a whip over a jump to stay lower. More lean gives a deeper scrub.")
 	_toggle(p, "Manual gears", "manual_gears",
-		"Motorbikes with gears: change up with {gear_up|X} and down with {gear_down|Z}, in the air too. No clutch, and no need to let off. Off: the rider changes gear.",
+		"Motorbikes with gears: change up with {gear_up|X} and down with {gear_down|Z}, in the air too. Shifts work without pulling the clutch. Off: the rider changes gear.",
 		func() -> void: _build_hints())
 	var more := _more(p)
 	_toggle(more, "Classic steering", "legacy_turning", "The steadier handling from before December 11.")
@@ -1812,6 +1828,8 @@ func _build_settings() -> void:
 		"The air from December 13: the old gravity, more hang time, softer landings, and flips and 360s that go only as far as you hold them. On a controller the bumpers whip the back end again. Lip preload leaves whips, flips and 360s alone, and Body throws is off.")
 	_toggle(more, "Realistic spins", "real_spins",
 		"Like real life: the spin you leave the lip with is the spin you have. Start a 360 at takeoff and it keeps its direction; push the other way to open up and slow it, not to turn it round. Without a 360, steering just nudges the bike a little. Off: swap direction or start a 360 any time in the air.")
+	_toggle(more, "Trick momentum", "trick_physics",
+		"Throw and catch the bars and cranks. Kicking your legs out moves the bike and slows rotation. Release early enough to bring your feet back. Off restores the original trick timing and handling.")
 	_toggle(more, "Lip preload", "preload_tricks",
 		"Hold a whip going up the lip, or {pop|Space} with a 360, a flip or a trick button, to be thrown into it. Started in the air, whips are smaller and the rest are slower. Pops also load up on lips and pump rollers.")
 	_toggle(more, "Body throws", "body_throw",
@@ -1874,6 +1892,8 @@ func _build_settings() -> void:
 		"Push more loose soil to the outside of turns and deepen the ridden line on repeated passes.")
 	_slider(p, "Braking bumps", "brake_bumps", 0.0, 1.0, 0.05, false, _percent,
 		"Build uneven ridges in hard braking zones. You can feel them on later runs.")
+	_slider(p, "Acceleration bumps", "drive_bumps", 0.0, 1.0, 0.05, false, _percent,
+		"Cut longer ripples as the rear tyre drives out of corners.")
 
 	gi = _group(list, "CONTROLS")
 	p = _tab(pages, gi, "Options", "How the inputs behave")
@@ -3120,6 +3140,7 @@ func _net_online() -> bool:
 
 
 func _build_hints() -> void:
+	_starter_hint = Keybinds.fill("HOLD {clutch} TO START")
 	for c in _hint_row.get_children():
 		_hint_row.remove_child(c)
 		c.queue_free()
@@ -3154,6 +3175,8 @@ func _build_hints() -> void:
 	if bike and not bike.moto.is_empty():
 		list.append([k.call("sit"), "Sit"])
 	var gears: bool = bike != null and bike.engine != null and bool(settings["manual_gears"])
+	if bike and bike.engine and bool(settings["manual_clutch"]):
+		list.append([k.call("clutch"), "Clutch / restart"])
 	if gears:
 		list.append([two.call("gear_up", "gear_down"), "Gears"])
 	for i in Tricks.BUTTONS:

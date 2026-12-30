@@ -146,6 +146,9 @@ func _process(delta: float) -> void:
 func _input(event: InputEvent) -> void:
 	if event is InputEventJoypadButton and (event as InputEventJoypadButton).button_index == JOY_BUTTON_DPAD_RIGHT \
 			and not typing and _riding():
+		if net.bike and net.bike.manual_clutch and net.bike.engine and event.is_action("clutch"):
+			_dpad_t = -1.0
+			return
 		var now := Time.get_ticks_msec() / 1000.0
 		if event.pressed:
 			_dpad_t = now

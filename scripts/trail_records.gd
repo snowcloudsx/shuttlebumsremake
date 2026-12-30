@@ -189,7 +189,7 @@ static func relay(t: Terrain, id: String, mark_smooth := true) -> bool:
 		return false
 	var s: Dictionary = rec.settings
 	var reach := float(s.get("width", 4.0)) * 0.5 + 6.0
-	var near := _jumps_near(t, [rec.get("line", PackedVector3Array()), Lines.spline(pts, 2.0)], reach)
+	var near := _jumps_near(t, [rec.get("line", PackedVector3Array()), Lines.trail_curve(pts, 2.0)], reach)
 	var jumps: Array = t.editor_data.get("jumps", [])
 	for i: int in near:
 		TerrainJumps.apply(t, jumps[i], -1.0, -1.0)
@@ -328,6 +328,10 @@ static func _rollers(line: PackedVector3Array, amps: PackedFloat32Array, gap: fl
 		p.y += amp * 0.5 * (1.0 - cos(TAU * s / gap)) * ease
 		out.append(p)
 		s += 0.5
+	if out[-1].distance_to(line[-1]) > 0.05:
+		out.append(line[-1])
+	else:
+		out[-1] = line[-1]
 	return out
 
 

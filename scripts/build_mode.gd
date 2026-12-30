@@ -6,6 +6,7 @@ signal exited
 signal test_requested(spawn: Transform3D, speed: float)
 signal start_wheel_requested           # "Start flags…": main shows the start wheel
 
+const MAX_TRAIL_POINTS := 256
 const Lines := preload("res://scripts/editor_lines.gd")
 const Prediction := preload("res://scripts/editor_prediction.gd")
 const WorkshopPanel := preload("res://scripts/editor_panel.gd")
@@ -372,7 +373,11 @@ func _input(event: InputEvent) -> void:
 						get_viewport().set_input_as_handled()
 				return
 			match event.button_index:
-				JOY_BUTTON_A: commit_draft()
+				JOY_BUTTON_A:
+					if shift and is_drafting():
+						build_and_ride()
+					else:
+						commit_draft()
 				JOY_BUTTON_B:
 					if shift:
 						redo_edit()
@@ -448,7 +453,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			pass  # tool hotkeys use the video's numbering (editor_panel.gd ITEM_KEYS)
 		else:
 			match code:
-				KEY_ENTER, KEY_KP_ENTER: commit_draft()
+				KEY_ENTER, KEY_KP_ENTER:
+					if (event.ctrl_pressed or event.meta_pressed) and is_drafting():
+						build_and_ride()
+					else:
+						commit_draft()
 				KEY_BACKSPACE: remove_point()
 				KEY_F5: test_cursor()
 				KEY_F6: test_last()
@@ -605,13 +614,13 @@ func _fr_help() -> String:
 
 func tool_help() -> String:
 	match tool:
-		Terrain.Tool.PATH: return "Place waypoints with LMB or RT. Drag to adjust a point, then build the route."
+		Terrain.Tool.PATH: return "Click or press RT to extend. Drag points to shape turns. Ctrl-click near a segment to insert a point."
 		Terrain.Tool.LINE: return "Click along the way you want to ride, bends too, then Build. It packs a sand trail, spaces the jumps out on the straights and puts a berm in every bend. " + _line_note()
 		Terrain.Tool.PLANTS: return "Brush plants onto the ground on any map. Pick None to clear a patch. Shift or LT puts the map's own plants back."
 		Terrain.Tool.LIP: return "Click where you ride in from, then where the lip goes. Set height and lip angle; the transition is sized for you."
 		Terrain.Tool.JUMP:
 			var shape: String = ["gap jump", "tabletop (the gap filled in)", "step-up (landing higher)", "step-down (landing lower)", "road gap (a gravel road through the gap)"][clampi(int(_field["gap_shape"]), 0, 4)]
-			return "Click the run-in, the lip, then the landing knuckle: a %s. Check the predicted flight (orange). Jump helper: set Ride-in speed and the landing moves to where that speed lands." % shape
+			return "For a %s, place the approach and lip. Use Fit landing or place point 3 yourself. Run-in speed is at the start. Green lands on the slope. Red flags a miss." % shape
 		Terrain.Tool.BERM:
 			if bool(_field["bowl"]):
 				return "Click along the bottom of the bank: start, middle, end. It rises on the outside of the curve (right side if straight)."
@@ -1296,14 +1305,40 @@ func remove_point() -> void:
 func can_build() -> bool:
 	if tool == Terrain.Tool.BLOCKS:
 		return not blocks.is_empty()
-	var needed := 3 if tool in [Terrain.Tool.JUMP, Terrain.Tool.BERM] else 2
-	if not is_drafting() or points.size() < needed:
-		return false
-	for i in range(1, points.size()):
-		var two := tool in [Terrain.Tool.JUMP, Terrain.Tool.LIP, Terrain.Tool.BERM] or (tool == Terrain.Tool.FREERIDE and _fr_two_click())
-		if _flat(points[i]).distance_to(_flat(points[i - 1])) < (3.0 if two else 1.0):
-			return false
-	return true
+	return is_drafting() and draft_issue().is_empty()
+
+
+## Keep the action hint and the actual build rules in sync.
+func draft_issue() -> String:
+	var n := points.size()
+	var fixed := tool in [Terrain.Tool.JUMP, Terrain.Tool.LIP, Terrain.Tool.BERM] or (tool == Terrain.Tool.FREERIDE and _fr_two_click())
+	var spacing := 3.0 if fixed else 1.0
+	for i in range(1, n):
+		if _flat(points[i]).distance_to(_flat(points[i - 1])) < spacing:
+			return "Move points %d and %d at least %d m apart." % [i, i + 1, spacing]
+	if tool == Terrain.Tool.JUMP and n < 3:
+		return ["1/3   Place the approach.", "2/3   Place the lip at least 3 m ahead.", "3/3   Place a landing or use Fit Landing."][n]
+	if tool == Terrain.Tool.BERM and n < 3:
+		return ["1/3   Place the turn entry.", "2/3   Place the middle of the turn.", "3/3   Place the exit."][n]
+	if tool == Terrain.Tool.LIP and n < 2:
+		if _lip_brush():
+			return "Drag from the approach to the lip."
+		return "Place the approach." if n == 0 else "Place the lip at least 3 m ahead."
+	if n < 2:
+		return "Place the first point." if n == 0 else "Place the next point at least %d m away." % spacing
+	return ""
+
+
+func build_and_ride() -> void:
+	if not is_drafting():
+		return
+	if not can_build():
+		_message = draft_issue()
+		return
+	commit_draft()
+	# A successful build consumes its draft and records the new run-in.
+	if points.is_empty():
+		test_last()
 
 
 func _make_sketch() -> PackedVector3Array:
@@ -1356,6 +1391,10 @@ func _rollers(line: PackedVector3Array) -> PackedVector3Array:
 		p.y += amp * 0.5 * (1.0 - cos(TAU * s / gap)) * ease
 		out.append(p)
 		s += 0.5
+	if out[-1].distance_to(line[-1]) > 0.05:
+		out.append(line[-1])
+	else:
+		out[-1] = line[-1]
 	return out
 
 
@@ -1395,16 +1434,12 @@ func _raw_dirt_items() -> Array:
 	if _draft_tool == Terrain.Tool.JUMP and points.size() >= 3:
 		var land_dir := (_flat(points[2]) - _flat(points[1])).normalized()
 		var knuckle := points[2]
-		if float(_field["fit_speed"]) > 0.0:
-			knuckle = _fit_knuckle(items[0], land_dir, float(_field["fit_speed"]) / 3.6)
 		var shape := int(_field["gap_shape"])
 		var rise := float(_field["rise"])
 		var land := {"kind": "dirt", "role": "landing", "point": TerrainJumps.snap_point(knuckle, true), "forward": land_dir,
 			"height": rise * 0.85, "angle": minf(angle + 4.0, 50.0), "width": float(_field["width"]) + 0.8, "deck": 1.5}
 		match shape:
 			1:   # tabletop: the top filled in from the lip to the knuckle, the landing meeting it
-				var lip: Vector3 = items[0].point
-				items[0]["deck"] = maxf(float(_field["top"]), _flat(knuckle - lip).length())
 				land["height"] = rise
 				land["deck"] = 0.5
 			2:   # step-up: the landing higher than the lip
@@ -1414,31 +1449,79 @@ func _raw_dirt_items() -> Array:
 			3:   # step-down: the landing well below the lip, steeper
 				land["height"] = maxf(rise * 0.3, 0.3)
 				land["angle"] = minf(angle + 8.0, 55.0)
+		if float(_field["fit_speed"]) > 0.0:
+			# Fitting is in the takeoff direction. The landing's actual
+			# height differs for a table, a gap, a step-up and a step-down.
+			var fit := _fit_knuckle(items[0], forward, float(_field["fit_speed"]) / 3.6, land.height)
+			if fit.is_finite():
+				land.point = TerrainJumps.snap_point(fit, true)
+				land.forward = forward
+			else:
+				land["fit_failed"] = true
+		if shape == 1:
+			# The two stamps add. Line up the falling and rising faces
+			# so their combined height stays level across the table.
+			var span := _flat(land.point - items[0].point).length()
+			var back := tan(deg_to_rad(clampf(float(_field["side"]), TerrainJumps.BACK_SLOPE, 50.0)))
+			items[0]["tabletop"] = true
+			items[0].deck = maxf(0.35, span - land.deck - rise / back)
 		items.append(land)
 	return items
 
 
+## One-shot placement using the previewed speed at the lip. Unlike a
+## locked speed, the resulting third point is free to drag and undo.
+func fit_landing() -> void:
+	if tool != Terrain.Tool.JUMP or points.size() < 2:
+		return
+	var kicker: Dictionary = _dirt_items()[0]
+	kicker.deck = float(_field["top"])
+	var approach := _draft_start()
+	var line := _trim_run_in(_dirt_line([kicker]), approach)
+	var report := Prediction.predict(terrain, line, _field["run_in"], approach, _field["width"], true, true, [kicker])
+	var shape := int(_field["gap_shape"])
+	var height := float(_field["rise"]) * float([0.85, 1.0, 1.7, 0.3, 0.85][shape])
+	if shape == 3:
+		height = maxf(height, 0.3)
+	for f: Dictionary in report.flights:
+		var from: Vector3 = f.arc[0]
+		if _flat(from - kicker.point).length() > 2.5:
+			continue
+		var distance := Prediction.fit_distance(terrain, from, kicker.forward, f.angle, f.launch_speed, height)
+		if distance < 3.25:
+			break
+		var target := TerrainJumps.snap_point(from + kicker.forward * (distance * 0.94), true)
+		if _flat(target - points[1]).length() < 3.0:
+			break
+		target.y = terrain.get_height(target.x, target.z)
+		_begin_edit()
+		_edit_label = "Fit landing"
+		_field["fit_speed"] = 0.0
+		points.resize(3)
+		points[2] = target
+		selected_point = 2
+		_finish_edit()
+		return
+	_message = "No clear flight. Increase Run-in speed, lower the lip or move the approach back."
+
+
+func _trim_run_in(line: PackedVector3Array, start: Dictionary) -> PackedVector3Array:
+	var heading: Vector3 = start.heading
+	var skip := 0
+	while skip < line.size() - 2 and (line[skip] - start.point).dot(heading) < 0:
+		skip += 1
+	return line.slice(skip)
+
+
 ## Jump helper: where a lip ridden at `v` m/s lands (the knuckle a little short of the flight's
 ## end on flat ground: the landing's slope catches the rest).
-func _fit_knuckle(kicker: Dictionary, dir: Vector3, v: float) -> Vector3:
+func _fit_knuckle(kicker: Dictionary, dir: Vector3, v: float, height: float) -> Vector3:
 	var lip: Vector3 = kicker.point
-	var th := deg_to_rad(float(kicker.angle))
-	var y0 := terrain.get_height(lip.x, lip.z) + float(kicker.height)
-	var land_h := float(_field["rise"]) * 0.85
-	var vx := v * cos(th)
-	var vy := v * sin(th)
-	var y := y0
-	var x := 0.0
-	var dt := 0.01
-	for i in 600:
-		var g := Bike.stock_gravity(vy)
-		y += (vy - g * dt * 0.5) * dt
-		vy -= g * dt
-		x += vx * dt
-		var p := lip + dir * x
-		if vy < 0.0 and y <= terrain.get_height(p.x, p.z) + land_h:
-			break
-	var at := lip + dir * maxf(x * 0.92, 2.0)
+	lip.y = terrain.get_height(lip.x, lip.z) + float(kicker.height)
+	var distance := Prediction.fit_distance(terrain, lip, dir, deg_to_rad(float(kicker.angle)), v, height)
+	if distance < 3.25:
+		return Vector3.INF
+	var at := lip + dir * maxf(3.0, distance * 0.94)
 	at.y = terrain.get_height(at.x, at.z)
 	return at
 
@@ -1462,8 +1545,9 @@ func _build_road(kicker: Dictionary, landing: Dictionary) -> void:
 
 ## Ride line over the draft's dirt shapes: run-in on the ground, the kicker profile, the gap on
 ## the ground and the landing, then a short run-out.
-func _dirt_line() -> PackedVector3Array:
-	var items := _dirt_items()
+func _dirt_line(items := []) -> PackedVector3Array:
+	if items.is_empty():
+		items = _dirt_items()
 	if items.is_empty():
 		return points.duplicate()
 	var line := PackedVector3Array()
@@ -1476,6 +1560,14 @@ func _dirt_line() -> PackedVector3Array:
 	var tail_dir := forward
 	if items.size() > 1:
 		var landing := TerrainJumps.line(terrain, items[1])
+		# Sample overlapping profiles once, in riding order.
+		var join: Vector3 = (items[0].point + items[1].point) * 0.5
+		while line.size() > 2 and (line[-1] - join).dot(forward) > 0.0:
+			line.resize(line.size() - 1)
+		var skip := 0
+		while skip < landing.size() - 1 and (landing[skip] - join).dot(items[1].forward) <= 0.0:
+			skip += 1
+		landing = landing.slice(skip)
 		var a := line[-1]
 		var b := landing[0]
 		var steps := maxi(1, ceili(_flat(b).distance_to(_flat(a))))
@@ -1492,7 +1584,7 @@ func _dirt_line() -> PackedVector3Array:
 
 
 func _berm_line() -> PackedVector3Array:
-	var line := Lines.spline(points, 0.5)
+	var line := Lines.trail_curve(points, 0.5)
 	for i in line.size():
 		var p := line[i]
 		line[i] = Vector3(p.x, terrain.get_height(p.x, p.z), p.z)
@@ -1516,6 +1608,7 @@ func _update_ghost() -> void:
 		_ground_ghost()
 		return
 	_ghost_key = ""
+	_ground_analysis = {}
 	for c in _ghost.get_children():
 		c.queue_free()
 	var shape_ghost := _draft_tool == Terrain.Tool.FREERIDE and not _is_hip()
@@ -1561,22 +1654,34 @@ func _update_ghost() -> void:
 
 
 var _ghost_key := ""
+var _ground_analysis := {}
 
 ## Draw trail / Berm / Bank wall: rehearse the real build on the ground (Terrain.dry_run) and show
 ## the result see-through: new / raised ground warm, ground dug below today's surface blue.
 ## While a point is being dragged the polish pass is left out (it is the slow part).
 func _ground_ghost() -> void:
 	var polish := not _moving_point
-	var key := "%d|%s|%s|%s|%s" % [tool, str(points), str(_field), polish, terrain.editor_data.get("jumps", []).size()]
+	var key := "%d|%s|%s|%s|%s|%d" % [tool, str(points), str(_field), polish, terrain.editor_data.get("jumps", []).size(), terrain.edit_serial]
 	if key == _ghost_key:
 		return
 	_ghost_key = key
+	_ground_analysis = {}
 	for c in _ghost.get_children():
 		c.queue_free()
 	if not can_build():
 		return
 	var line := _make_sketch()
-	var patch := terrain.dry_run(func() -> void: _build_line_ground(line, polish))
+	# Sample the actual cut, fill, banking and jump-line stamps before
+	# dry_run restores the ground. No second build and no persistent dirt.
+	var entry := _draft_start()
+	var saved_recs := _line_recs
+	_line_recs = []
+	var build := func() -> void: _build_line_ground(line, polish)
+	var patch := terrain.dry_run(build, func() -> void:
+		for i in line.size():
+			line[i].y = terrain.get_height(line[i].x, line[i].z)
+		_ground_analysis = Prediction.predict(terrain, line, _field["run_in"], entry, _field["width"], false, false))
+	_line_recs = saved_recs
 	var meshes := terrain.patch_mesh(patch)
 	var fill_mat := StandardMaterial3D.new()
 	fill_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -1675,7 +1780,7 @@ func _commit_draft() -> void:
 		return
 	if not can_build():
 		if is_drafting():
-			_message = "Add more points with room between them."
+			_message = draft_issue()
 		return
 	_finish_edit()
 	_begin_edit()
@@ -1777,6 +1882,8 @@ func _commit_draft() -> void:
 				_dress_line()
 	last_start = _draft_start()
 	terrain.editor_data["last_start"] = last_start
+	if dirt:
+		line = _trim_run_in(line, last_start)
 	terrain.editor_data["last_line"] = line
 	terrain.editor_data["last_line_is_deck"] = tool == Terrain.Tool.WOOD or kicker   # dirt jumps are ground now
 	terrain.editor_data["last_line_width"] = _field["width"]
@@ -2029,6 +2136,33 @@ func _build_deck_approach(anchor: Vector3, outward: Vector3) -> void:
 	terrain.build_corridor(path, _field["width"], 1.0, 0.0)
 
 
+## Insert at the cursor between the nearest pair of trail anchors.
+## The normal press/release transaction makes the change a single undo.
+func _insert_trail_point(hit: Vector3) -> void:
+	if points.size() >= MAX_TRAIL_POINTS:
+		_message = "Draft is full. Drag a point or build this trail."
+		return
+	var best := INF
+	var index := -1
+	for i in range(1, points.size()):
+		var near := Geometry3D.get_closest_point_to_segment(_flat(hit), _flat(points[i-1]), _flat(points[i]))
+		var d := near.distance_squared_to(_flat(hit))
+		if d < best:
+			index = i
+			best = d
+	if index < 1:
+		return
+	for j in [index-1, index]:
+		if _flat(hit - points[j]).length() < 1.0:
+			_message = "Insert at least 1 m from the points on either side."
+			return
+	points.insert(index, hit)
+	selected_point = index
+	_edit_label = "Insert trail point"
+	_dirty_preview = true
+	_ui.sync()
+
+
 func _set_point(hit: Vector3) -> void:
 	var nearest := _nearest_point(hit, points)
 	if nearest >= 0 and _flat(points[nearest]).distance_to(_flat(hit)) < 1.8:
@@ -2038,7 +2172,15 @@ func _set_point(hit: Vector3) -> void:
 		_grab_point = points[nearest]
 		_ui.sync()
 		return
-	var maximum := 3 if tool in [Terrain.Tool.JUMP, Terrain.Tool.BERM] else (2 if tool == Terrain.Tool.LIP or (tool == Terrain.Tool.FREERIDE and _fr_two_click()) else (16 if tool == Terrain.Tool.WOOD else 40))
+	var maximum := 40
+	if tool == Terrain.Tool.PATH:
+		maximum = MAX_TRAIL_POINTS
+	elif tool in [Terrain.Tool.JUMP, Terrain.Tool.BERM]:
+		maximum = 3
+	elif tool == Terrain.Tool.LIP or (tool == Terrain.Tool.FREERIDE and _fr_two_click()):
+		maximum = 2
+	elif tool == Terrain.Tool.WOOD:
+		maximum = 16
 	if points.size() >= maximum:
 		_message = "Draft is full. Drag a point or build this feature."
 		return
@@ -2541,6 +2683,8 @@ func _gap_speed_text() -> String:
 	var items := _dirt_items()
 	if items.size() < 2:
 		return "Click the landing knuckle."
+	if items[1].get("fit_failed", false):
+		return "No room to fit at that speed. Using your placed landing. Raise lip speed or reduce the rise."
 	var lip: Vector3 = items[0]["point"]
 	var knuckle: Vector3 = items[1]["point"]
 	var lip_y := terrain.get_height(lip.x, lip.z) + float(items[0]["height"])
@@ -2677,6 +2821,38 @@ func toggle_trace() -> void:
 	_message = "Trace rides on: test ride, then press K (D-pad left) on the attempt you like to keep its line." \
 		if trace_on else "Trace rides off."
 	_ui.sync()
+
+
+## Convert a test ride into points only. Building and changing dirt is
+## still a separate action, and undo restores any previous draft.
+func trace_to_trail() -> void:
+	var route := Lines.trace_points(tracer.kept)
+	if route.size() < 2:
+		_message = "Keep a longer ride inside the map first."
+		return
+	if route.size() > MAX_TRAIL_POINTS:
+		_message = "Trace a shorter section (over %d waypoints)." % MAX_TRAIL_POINTS
+		return
+	for i in route.size():
+		route[i].y = terrain.get_height(route[i].x, route[i].z)
+	select_tool(Terrain.Tool.PATH)
+	_begin_edit()
+	_edit_label = "Trail from test ride"
+	points = route
+	selected_point = 0
+	_finish_edit()
+	_field["show_profile"] = true
+	focus_profile(route[0])
+	_dirty_preview = true
+	_message = "%d editable points from your ride. Check gaps before building. Undo restores the previous draft." % route.size()
+	_ui.sync()
+
+
+func focus_profile(at: Vector3) -> void:
+	if fly:
+		set_camera_mode(Cam.ORBIT)
+	focus = at
+	dist = clampf(dist, 10.0, 32.0)
 
 
 func clear_trace() -> void:
@@ -2816,6 +2992,8 @@ func _process(delta: float) -> void:
 					_grab_route = points.duplicate()
 				elif reverse:
 					remove_point()
+				elif tool == Terrain.Tool.PATH and points.size() >= 2 and Input.is_action_pressed("build_move_all"):
+					_insert_trail_point(hit)
 				else:
 					_set_point(hit)
 			elif tool == Terrain.Tool.BLOCKS:
@@ -3264,11 +3442,21 @@ func _update_preview() -> void:
 				var p := sketch[i]
 				p.y = terrain.get_height(p.x, p.z)
 				sketch[i] = p
-	_analysis = Prediction.predict(terrain, sketch, _field["run_in"], start, width, draft, deck)
+	_update_ghost()
+	if draft and not _ghost_key.is_empty() and not _ground_analysis.is_empty():
+		_analysis = _ground_analysis
+		sketch = _analysis.line
+	else:
+		var dirt := []
+		if draft and (_draft_tool == Terrain.Tool.JUMP or _is_hip() or (_draft_tool == Terrain.Tool.LIP and int(_field["kicker"]) == 0)):
+			dirt = _dirt_items()
+			# The drawn run-in may begin behind F6's start. Don't coast
+			# backwards to that point, then turn around for the jump.
+			sketch = _trim_run_in(sketch, start)
+		_analysis = Prediction.predict(terrain, sketch, _field["run_in"], start, width, draft, deck, dirt)
 	if draft and _draft_tool == Terrain.Tool.JUMP:
 		_message = _gap_speed_text()
 	_ui.update_profile(_analysis)
-	_update_ghost()
 	_route_im.clear_surfaces()
 	var handles := _jump_tool() and not _jumps().is_empty()
 	if sketch.size() < 2 and points.is_empty() and _rewind.size() < 2 and not handles:
@@ -3280,13 +3468,17 @@ func _update_preview() -> void:
 		_segment(sketch[i - 1], sketch[i], color, 0.18)
 	for flight: Dictionary in _analysis.get("flights", []):
 		var arc: PackedVector3Array = flight["arc"]
-		var color := Color("#f08a3c")
+		var color := Color("#ff624d") if flight.has("crash") or flight.has("warning") else (Color("#55dbc2") if flight.has("on_landing") else Color("#f08a3c"))
 		for i in range(1, arc.size()):
 			_segment(arc[i - 1], arc[i], color, 0.42)
 		if flight["landed"]:
 			var touchdown: Vector3 = flight["point"]
 			_segment(touchdown - Vector3.RIGHT * 0.45, touchdown + Vector3.RIGHT * 0.45, color, 0.42)
 			_segment(touchdown - Vector3.FORWARD * 0.45, touchdown + Vector3.FORWARD * 0.45, color, 0.42)
+	if _analysis.has("stop"):
+		var stop: Vector3 = _analysis.stop
+		_segment(stop, stop + Vector3.UP * 1.8, Color("#ff624d"), 0.15)
+		_segment(stop - Vector3.RIGHT * 0.5, stop + Vector3.RIGHT * 0.5, Color("#ff624d"), 1.6)
 	for i in range(1, _rewind.size()):
 		var p := _rewind[i]
 		var above_ground := p.y - terrain.get_height(p.x, p.z)

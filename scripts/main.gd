@@ -958,6 +958,7 @@ func _setup_input() -> void:
 	# in on the press, so on those bikes the D-pad's up and down are only theirs; the camera is a tap of
 	# the rewind button and the start flags are Reset held down (on every bike)
 	_add_action("sit", [_key(KEY_C), _joy_btn(JOY_BUTTON_RIGHT_SHOULDER)])
+	_add_action("clutch", [_key(KEY_F), _joy_btn(JOY_BUTTON_DPAD_RIGHT)])
 	_add_action("gear_up", [_key(KEY_X), _joy_btn(JOY_BUTTON_DPAD_UP)])
 	_add_action("gear_down", [_key(KEY_Z), _joy_btn(JOY_BUTTON_DPAD_DOWN)])
 	_add_action("rewind", [_key(KEY_BACKSPACE), _joy_btn(JOY_BUTTON_DPAD_LEFT)])
@@ -1323,11 +1324,13 @@ func _apply_settings() -> void:
 	bike.mx_motion = clampf(float(s.get("mx_motion", 1.0)), 0.0, 1.0)
 	bike.limb_soak = clampf(float(s.get("limb_soak", 0.0)), 0.0, 1.0)
 	bike.brake_shift = clampf(float(s.get("brake_shift", 0.0)), 0.0, 1.0)
+	bike.trick_physics = bool(s.get("trick_physics", true))
 	bike.trick_ease = clampf(float(s.get("trick_ease", 0.0)), 0.0, 1.0)
 	ruts.trail_wear = clampf(float(s.get("trail_wear", 1.0)), 0.0, 2.0)
 	ruts.loose_soil = clampf(float(s.get("loose_soil", 1.0)), 0.0, 2.0)
 	ruts.berm_build = clampf(float(s.get("berm_build", 0.0)), 0.0, 1.0)
 	ruts.brake_bumps = clampf(float(s.get("brake_bumps", 0.0)), 0.0, 1.0)
+	ruts.drive_bumps = clampf(float(s.get("drive_bumps", 0.0)), 0.0, 1.0)
 	HeadCam.fisheye = float(s.get("fisheye", HeadCam.FISHEYE))
 	HeadCam.gopro_up = float(s.get("gopro_angle", HeadCam.GOPRO_UP))
 	HeadCam.look_mode = int(s.get("head_look", 1))
@@ -1519,6 +1522,9 @@ func _physics_process(delta: float) -> void:
 			bike.stick_spin = 0
 		bike.in_trick = _trick_button()
 		bike.manual_gears = bool(hud.settings.get("manual_gears", true)) and not touch.visible
+		bike.manual_clutch = bool(hud.settings.get("manual_clutch",false)) and not touch.visible and bike.engine != null
+		bike.mx_air_control = bool(hud.settings.get("mx_air_control",false))
+		bike.in_clutch = bike.manual_clutch and Input.is_action_pressed("clutch")
 		bike.in_sit = Input.is_action_pressed("sit")
 		bike.sit_button = _sit_button if Pad.using_pad and not bike.moto.is_empty() else 0
 		var flick := _flick_hop(delta) if split and bool(hud.settings.get("flick_hop", false)) else false
@@ -1539,6 +1545,7 @@ func _physics_process(delta: float) -> void:
 			bike.in_pop = false
 			bike.in_tuck = false
 			bike.in_sit = false
+			bike.in_clutch = bike.manual_clutch
 			bike.in_trick = 0
 	if bike.global_position.y < (-460.0 if _use_pad else (House.ORIGIN.y - 8.0 if at_home() else -120.0)):
 		if at_home():
@@ -2045,7 +2052,7 @@ func _keep_trace() -> void:
 	h.y = 0.0
 	var start: Transform3D = _editor_start.spawn
 	_enter_build_at(pts[0], h.normalized() if h.length() > 0.5 else -start.basis.z)
-	build._message = "Kept this line: %s · test again to compare, Clear line to remove it." % build.tracer.kept_info
+	build._message = "Kept this line: %s · Make Trail turns this ride into editable points." % build.tracer.kept_info
 
 
 func _on_build_exited() -> void:

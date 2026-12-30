@@ -15,7 +15,7 @@ extends RefCounted
 ##
 ## By hand (`manual`, the Gears setting) the player changes gear, on the ground or in the air: change().
 ## Automatic, the rider does it by themselves, never in the air. Either way it's a short cut of the
-## ignition going up, no clutch, as they do; the clutch is always worked for you, so it can't stall.
+## ignition going up, no clutch, as they do; the optional clutch overrides the launch assist.
 
 const RPM := 60.0 / TAU
 const CUT := 0.075              # s without drive, changing up
@@ -39,6 +39,14 @@ var _since := 9.0
 var _new := true                # just set down, maybe already rolling: any gear will do
 var manual := false             # the player changes gear (not in tests, or for other riders)
 var rolling := 0.0              # rad/s the wheel turns, or would once it's back on the ground
+var hand_clutch := false
+var pulled := false
+var coupling := 1.0
+var stalled := false
+var restart := 0.0
+var kick := 0.0             # stored crank speed released into first/second gear
+var _bog_time := 0.0
+var _armed := false
 var limiting := 0.0             # s it's been held on the limiter
 
 
@@ -61,6 +69,48 @@ func rest() -> void:
 	_new = true
 	rolling = 0.0
 	limiting = 0.0
+	pulled = false
+	coupling = 1.0
+	stalled = false
+	restart = 0.0
+	kick = 0.0
+	_bog_time = 0.0
+	_armed = false
+
+
+## The lever opens quickly and feeds torque back through the friction zone.
+## At spawn the rider holds the bite point until the first launch.
+func clutch_step(dt: float, enabled: bool, lever: bool, gas: float) -> void:
+	hand_clutch = enabled
+	if not enabled:
+		if stalled:
+			rpm = float(spec["idle"])
+		stalled = false
+		restart = 0.0
+		_armed = false
+		_bog_time = 0.0
+		kick = 0.0
+		coupling = 1.0
+		pulled = false
+		return
+	if stalled:
+		restart = restart + dt if lever else 0.0
+		if restart >= 0.55:
+			stalled = false
+			rpm = float(spec["idle"])
+			restart = 0.0
+			_armed = false
+			_bog_time = 0.0
+	if lever:
+		kick = 0.0
+	elif pulled and not stalled:
+		var excess := maxf(rpm - locked, 0.0)
+		kick = smoothstep(1800.0, 7000.0, excess) * gas * (1.0 - coupling)
+		_armed = true
+	else:
+		kick = move_toward(kick, 0.0, dt / 0.33)
+	pulled = lever
+	coupling = move_toward(coupling, 0.0 if lever else 1.0, dt / (0.035 if lever else 0.115))
 
 
 ## Nm at the crank, flat out at that rpm.
@@ -95,7 +145,7 @@ func turn(dt: float, wheel: float, ground: float, gas: float, shift := true) -> 
 		_wheel = wheel
 		while gear < gears.size() - 1 and ground * ratio() * RPM > float(spec["shift"][1]) * 0.8:
 			gear += 1
-	if shift and not manual and _since > REST:
+	if shift and not manual and not pulled and not stalled and _since > REST:
 		var at := ground * ratio() * RPM
 		var s: Array = spec["shift"]
 		var up := lerpf(s[0], s[1], smoothstep(0.10, 0.85, _gas))
@@ -105,6 +155,30 @@ func turn(dt: float, wheel: float, ground: float, gas: float, shift := true) -> 
 		elif gear > 0 and at < down and at * float(gears[gear - 1]) / ratio() < up * 0.9:
 			_change(-1, CUT_DOWN)
 	locked = _wheel * ratio() * RPM
+	if stalled:
+		rpm = 0.0
+		load = 0.0
+		limiting = 0.0
+		return
+	if hand_clutch:
+		var idle := float(spec["idle"])
+		if locked > idle or gas > 0.15:
+			_armed = true
+		var bog := _armed and coupling >= 0.99 and locked < idle * 0.58 and cut <= 0.0
+		_bog_time = _bog_time + dt if bog else 0.0
+		if _bog_time >= 0.22:
+			stalled = true
+			rpm = 0.0
+			load = 0.0
+			limiting = 0.0
+			kick = 0.0
+			return
+		if pulled or coupling < 1.0 or bog:
+			var free := lerpf(idle, limiter, sqrt(clampf(gas, 0.0, 1.0)))
+			var target := lerpf(free, minf(locked, limiter), coupling)
+			rpm = move_toward(rpm, target, dt * (32500.0 if target > rpm else 16000.0 + 23000.0 * coupling))
+			limiting = limiting + dt if rpm > limiter - 130.0 else 0.0
+			return
 	var bite := 1.0 if gear == 0 else 0.8
 	if manual and gear > 1:                # (pulling away in too high a gear, the clutch can't keep it up on the boil)
 		bite = BOG[mini(gear, BOG.size() - 1)]
@@ -139,7 +213,7 @@ func _change(by: int, time: float) -> void:
 
 ## N it can push at the tyre with now, flat out, on a bike and rider of `mass` kg.
 func force(mass: float) -> float:
-	if cut > 0.0:
+	if stalled or cut > 0.0:
 		return 0.0
 	var limiter := float(spec["limiter"])
 	var pull := torque_at(spec["curve"], rpm)
@@ -147,7 +221,7 @@ func force(mass: float) -> float:
 		pull *= clampf(rpm / float(spec["curve"][0][0]), 0.25, 1.0)
 	var f := pull * (1.0 - smoothstep(limiter - 160.0, limiter, locked)) * ratio() / wheel_r
 	# (its own weight to spin up too, once the clutch is out)
-	return f / (1.0 + heavier() / mass * clampf(locked / maxf(rpm, 1.0), 0.0, 1.0))
+	return f * coupling / (1.0 + heavier() / mass * clampf(locked / maxf(rpm, 1.0), 0.0, 1.0))
 
 
 ## kg the turning crank adds to what the engine has to push, in this gear.
@@ -163,7 +237,7 @@ func drag() -> float:
 
 ## N it brakes the rear wheel with, off the gas (the clutch is in below a fast tick-over).
 func brake(mass: float) -> float:
-	if cut > 0.0:
+	if stalled or cut > 0.0:
 		return 0.0
 	var idle := float(spec["idle"])
-	return drag() * ratio() / wheel_r / (1.0 + heavier() / mass) * smoothstep(idle, idle * 1.5, locked)
+	return coupling * drag() * ratio() / wheel_r / (1.0 + heavier() / mass) * smoothstep(idle, idle * 1.5, locked)

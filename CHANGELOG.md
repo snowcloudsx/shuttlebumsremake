@@ -1,5 +1,21 @@
 # Changelog
 
+## Not released yet
+
+- **Trick momentum** is on by default. Barspins and crankflips accelerate into the throw and slow for the catch. Superman, seat grab and nac nac moves shift the bike as you extend and pull back. Give yourself time to get your feet back on the pedals or pegs. To restore the previous feel, turn off Trick momentum under Settings > Riding > Air > More options.
+- **Build & Ride** starts a test from the new run-in with Ctrl+Enter or LT+A. Enter or A still builds and keeps you in the Workshop. The sidebar guides each placement, keeps build actions in view and groups fine adjustments under More Settings. Ctrl-click near a segment in Draw Trail to insert a point.
+- **Ride a line to draw a trail.** Turn on Trace in the Workshop, test ride, press K or D-pad left to keep the line, then choose Make Trail. Adjust the points and press Build when ready. Undo restores the previous draft.
+- **Jump planning.** Place the approach and lip, set Run-in speed and press Fit Landing. The profile compares a coast at that speed with runs 5 km/h slower and faster. Drag the landing to fine-tune it.
+- **Trail previews.** Click the elevation graph to move the camera. The blue speed curve estimates where you can coast and where you’ll stall. Tighter turns stay closer to your points, and new tabletops have a smoother join.
+- **Manual clutch** for both petrol 450s in Settings > Riding. Hold F (D-pad right) to rev, then release in first or second to lift the front. Lean forward to keep it down. Pull the clutch in before stopping or the engine can stall. Hold the same button for just over half a second to restart. You can rebind it in Controls. On these bikes the default pad binding takes over from chat and the rider list when enabled.
+- **MX brake taps and scrubs** in Settings > Riding. On any motorbike, tap the rear brake in the air to drop the nose. Tuck and whip together as you leave the lip to stay lower. Both new settings start off.
+
+- **Motorbikes: the gas works while you roll backwards.** With enough of it the rear wheel breaks loose, spins forwards and throws dirt, the
+  bike stops, and then the tyre bites and drives you off. A little gas does it without a skid. (It did nothing at all before.)
+- **Lean forwards up a steep hill for more grip.** With your weight over the bars the front stays down, the back tyre bites and more of the
+  drive gets to the ground: on the steepest hills the motorbikes climb about one and a half times as fast. It works on every bike (a little on the
+  pedal bikes). Before, leaning forwards on a climb lifted the back wheel. Still holding it over the top doesn't tip you into a flip, and jumps are as they were.
+
 ## December 29: Ten Stitches, three motorbikes, rewind (Windows, Linux and Mac; the browser gets it later)
 
 - **Rewind while you ride.** Hold Backspace (controller: D-pad left) and the ride runs backwards; let go and you're riding from

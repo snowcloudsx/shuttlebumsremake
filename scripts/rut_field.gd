@@ -74,6 +74,7 @@ var trail_wear := 1.0
 var loose_soil := 1.0
 var berm_build := 0.0
 var brake_bumps := 0.0
+var drive_bumps := 0.0
 var bike: Bike
 var mesh: RutMesh                 # the ground's shape round the deep ones
 var far: RutFar                   # the ones further off
@@ -151,6 +152,9 @@ func _set_window(o: Vector2i) -> void:
 
 ## Wipe every rut (a new map, a reset of the world).
 func clear() -> void:
+	sink = [0.0, 0.0]
+	_h_old.fill(128)
+	_d_old.fill(128)
 	_h.fill(128)
 	_d.fill(128)
 	if mesh:
@@ -417,15 +421,17 @@ func _moto_wheel(w: int, last: Vector3, p: Vector3, samples: Variant) -> void:
 	var soft := lerpf(0.7, 1.0, smoothstep(0.2, 0.7, dirt)) * (1.0 + 0.5 * WeatherGround.wet)
 	var slide := clampf(maxf(bike.contact_skid[w], smoothstep(0.2, 0.6, scrub)), 0.0, 1.0)
 	var power := slide
+	var drive := 0.0
 	if w == 0:
 		# the slower it goes on the gas, the longer the tyre tears at the same spot
 		var v: float = absf(bike.contact_speed[0])
 		var gas := smoothstep(0.15, 0.9, Bike.TireDust.motor_dig(bike)) * lerpf(1.0, 0.55, smoothstep(5.0, 20.0, v))
 		power = maxf(power, gas)
+		drive = drive_bumps * gas * smoothstep(1.5,6.0,v)
 	else:
 		power *= 0.6                      # the front pushes, it doesn't tear
 	var side := bike.global_transform.basis.x
-	var got := _plough(last, p, soft, power, Vector2(side.x, side.z).normalized(), clampf(bike.lean / 0.6, -1.0, 1.0), 1.0 if w == 0 else 0.6, _braking(w))
+	var got := _plough(last, p, soft, power, Vector2(side.x, side.z).normalized(), clampf(bike.lean / 0.6, -1.0, 1.0), 1.0 if w == 0 else 0.6, _braking(w), drive)
 	sink[w] = lerpf(sink[w], minf(got, 0.05), 0.35)
 	_last[w] = p
 
@@ -438,7 +444,7 @@ static func _rough(x: float, z: float) -> float:
 ## Plough the stretch a..b: a floor a tyre wide with standing walls, as deep as it was here plus what this
 ## pass takes (less and less: it's harder further down), and the soil out of it piled up beside it,
 ## most of it on the outside of a turn. lean: -1 .. 1, right positive. Returns how much deeper it got, m.
-func _plough(a: Vector3, b: Vector3, soft: float, power: float, right: Vector2, lean: float, share := 1.0, braking := 0.0) -> float:
+func _plough(a: Vector3, b: Vector3, soft: float, power: float, right: Vector2, lean: float, share := 1.0, braking := 0.0, drive := 0.0) -> float:
 	var dir := Vector2(b.x - a.x, b.z - a.z)
 	var length := dir.length()
 	if length < 1e-4:
@@ -449,13 +455,18 @@ func _plough(a: Vector3, b: Vector3, soft: float, power: float, right: Vector2, 
 	var was := maxf(0.0, -_read(mid, 1 << 60))
 	var turn := berm_build * absf(lean)
 	var ripple := braking * _corrugation(mid.x, mid.z) if braking > 0.0 else 0.0
+	if drive > 0.0:
+		# Longer than braking bumps, fixed to the ground so repeated exits
+		# deepen one line. Wet soil takes a deeper imprint at the same load.
+		var churn := _corrugation(mid.x*0.51+2.0,mid.z*0.51-4.0)
+		ripple = clampf(ripple + drive * churn * (1.0+0.4*WeatherGround.wet),-1.0,1.0)
 	var cap := lerpf(M_ROLL_CAP, M_CAP, power) * minf(soft, 1.15)
 	cap = clampf(cap + turn * 0.022 + ripple * 0.023, 0.01, 0.268)
 	# (uneven along the way, about a wheel's length to a lump: ground isn't the same everywhere)
 	var lump := 1.0 + 0.25 * sin(mid.x * 5.1 + mid.z * 2.3) + 0.2 * sin(mid.z * 6.7 - mid.x * 1.9) + 0.15 * sin(mid.x * 13.7 - mid.z * 11.3)
 	var dig := lerpf(M_ROLL_DIG, M_DIG, power) * soft * share * lump * maxf(0.0, 1.0 - pow(was / cap, 1.5))
 	dig *= trail_wear * (1.0 + turn * 0.35) * (1.0 + ripple * 0.7)
-	if trail_wear > 1.0 or turn > 0.0 or braking > 0.0:
+	if trail_wear > 1.0 or turn > 0.0 or braking > 0.0 or drive > 0.0:
 		dig = minf(dig, maxf(0.0, 128.0 * SCALE + 127.0 * DEEP_STEP - was))
 	var deep := was + dig
 	if dig < 0.0005:

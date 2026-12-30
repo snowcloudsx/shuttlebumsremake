@@ -1061,7 +1061,7 @@ func get_height(x: float, z: float) -> float:
 	var j := int(fz)
 	var tx := fx - i
 	var tz := fz - j
-	if not _fine_ring.is_empty() and (_fine.has(j * N + i) or _smooth_c.has(j * N + i)):
+	if (_dry or not _fine_ring.is_empty()) and (_fine.has(j * N + i) or _smooth_c.has(j * N + i)):
 		var c := j * N + i
 		var p := mini(int(tx * 4.0), 3)
 		var q := mini(int(tz * 4.0), 3)
@@ -1736,13 +1736,38 @@ var edit_serial := 0
 ## would make ({index: Vector4(old h, old dirt, new h, new dirt)}) and leaves the ground, undo,
 ## saving, co-editing and the meshes exactly as they were. Editor previews use it so a preview is
 ## always the real result, not a stand-in shape.
-func dry_run(build: Callable) -> Dictionary:
+func dry_run(build: Callable, inspect_surface := Callable()) -> Dictionary:
 	var keep_patch := _patch
 	var keep_editing := _editing
 	_patch = {}
 	_editing = true
 	_dry = true
 	build.call()
+	if inspect_surface.is_valid():
+		# Let the preview read the same 25 cm smoothed tread as a committed
+		# build without registering collision, streaming blocks or save edits.
+		var vertices := []
+		var cells := []
+		if OS.get_environment("LOAM_NO_SMOOTH") != "1":
+			for v: int in _patch:
+				var change: Vector4 = _patch[v]
+				if change.w <= SMOOTH_PAINT or absf(change.x - change.z) <= 0.0005 or _smooth_v.has(v):
+					continue
+				if v % N == 0 or v % N == N - 1 or v / N == 0 or v / N == N - 1:
+					continue
+				if _fine.has(v) or _fine.has(v-1) or _fine.has(v-N) or _fine.has(v-N-1):
+					continue
+				_smooth_v[v] = true
+				vertices.append(v)
+				for c: int in [v, v-1, v-N, v-N-1]:
+					if not _smooth_c.has(c):
+						_smooth_c[c] = true
+						cells.append(c)
+		inspect_surface.call()
+		for v: int in vertices:
+			_smooth_v.erase(v)
+		for c: int in cells:
+			_smooth_c.erase(c)
 	_dry = false
 	var out := _patch
 	for index: int in out:

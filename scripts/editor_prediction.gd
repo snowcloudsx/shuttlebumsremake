@@ -25,10 +25,35 @@ var _draft: bool
 var _deck: bool
 var _route_end: float
 var _first_authored_segment := 1
+var _frames := []
+var _knuckle := Vector3.INF
+var _landing_dir := Vector3.ZERO
+var _landing_run := 0.0
+var _lip := Vector3.INF
+
+
+## Use the same gravity and drag as the preview, including on the descent.
+static func fit_distance(terrain: Terrain, lip: Vector3, dir: Vector3, angle: float, speed: float, height: float) -> float:
+	var v := Vector2(cos(angle), sin(angle)) * speed
+	var p := Vector2(0, lip.y)
+	for i in 480:
+		var prev := p
+		v += (Vector2.UP * Bike.stock_gravity(v.y) - v * v.length() * DRAG) * STEP
+		p += v * STEP
+		var world := lip + dir * p.x
+		if absf(world.x) >= Terrain.HALF - 1 or absf(world.z) >= Terrain.HALF - 1:
+			return -1.0
+		var surface := terrain.get_height(world.x, world.z) + height
+		if v.y < 0.0 and p.y <= surface:
+			if prev.y < surface:
+				return -1.0
+			return lerpf(prev.x, p.x, clampf((prev.y - surface) / maxf(prev.y - p.y, 0.00001), 0.0, 1.0))
+	return -1.0
+
 
 
 static func predict(terrain: Terrain, line: PackedVector3Array, run_in: float,
-		start: Dictionary, width: float, draft: bool, deck: bool) -> Dictionary:
+		start: Dictionary, width: float, draft: bool, deck: bool, dirt := []) -> Dictionary:
 	if line.size() < 2:
 		return {}
 	var model := new()
@@ -37,8 +62,41 @@ static func predict(terrain: Terrain, line: PackedVector3Array, run_in: float,
 	model._shoulder = maxf(1.8, model._core * 0.55)
 	model._draft = draft
 	model._deck = deck
+	for item: Dictionary in dirt:
+		var frame := TerrainJumps._frame(TerrainJumps.level_angle(terrain, item))
+		model._frames.append(frame)
+		if item.role == "kicker":
+			model._lip = item.point
+		else:
+			model._knuckle = item.point
+			model._landing_dir = item.forward
+			model._landing_run = float(item.height) / maxf(0.01, tan(deg_to_rad(float(item.angle))))
+	if not dirt.is_empty():
+		for i in line.size():
+			line[i].y = model._ground(line[i])
 	model._prepare(line, start)
-	return model._coast(line, run_in / 3.6)
+	var report := model._coast(line, run_in / 3.6)
+	if model._knuckle.is_finite():
+		var labels := PackedStringArray()
+		for delta in [-5, 0, 5]:
+			var speed := run_in + float(delta)
+			if speed < 0 or speed > 90:
+				continue
+			var sample := report if delta == 0 else model._coast(line, speed / 3.6)
+			labels.append("%.0f %s" % [speed, _landing_label(sample)])
+		report["comparison"] = "Run-in km/h   " + "   ·   ".join(labels)
+	return report
+
+
+static func _landing_label(report: Dictionary) -> String:
+	for flight: Dictionary in report.flights:
+		if flight.has("crash"):
+			return "crash"
+		if flight.has("on_landing"):
+			return "on slope"
+		if flight.has("miss"):
+			return flight.miss
+	return "stall" if report.has("stop") else "no jump"
 
 
 func _prepare(line: PackedVector3Array, start: Dictionary) -> void:
@@ -71,11 +129,14 @@ func _prepare(line: PackedVector3Array, start: Dictionary) -> void:
 
 func _coast(display_line: PackedVector3Array, speed: float) -> Dictionary:
 	var result := _make_profile(display_line)
+	var offset := _stations[_first_authored_segment - 1]
+	var samples := PackedVector2Array()
 	var peak := speed
 	var station := 0.0
 	var outcome := ""
 	var flights: Array[Dictionary] = []
 	while station < _route_end - 0.001:
+		samples.append(Vector2(station - offset, speed * 3.6))
 		var next := minf(station + GROUND_STEP, _route_end)
 		var current := _surface_point(station)
 		var ahead := _surface_point(next)
@@ -91,6 +152,8 @@ func _coast(display_line: PackedVector3Array, speed: float) -> Dictionary:
 		if speed > 2.0 and station > Bike.WHEELBASE and _releases(station, current, direction, speed):
 			var flight := _flight(current, direction * speed)
 			if float(flight["time"]) >= MIN_AIR:
+				flight["station"] = station - offset
+				flight["angle"] = asin(clampf(direction.y, -1.0, 1.0))
 				flights.append(flight)
 				peak = maxf(peak, flight["peak"])
 				if not flight["landed"]:
@@ -99,6 +162,20 @@ func _coast(display_line: PackedVector3Array, speed: float) -> Dictionary:
 					break
 				var landing: Vector3 = flight["point"]
 				var route := _project(_xz(landing), station + 0.05)
+				if _knuckle.is_finite() and _xz(current - _lip).length() < 2.5:
+					var along := (landing - _knuckle).dot(_landing_dir)
+					var side := absf(_xz(landing - _knuckle).cross(_xz(_landing_dir)))
+					if side > _core + 0.4:
+						flight["miss"] = "wide"
+						flight["warning"] = "Wide of landing"
+					elif along < -0.25:
+						flight["miss"] = "short"
+						flight["warning"] = "%.1f m short of knuckle" % -along
+					elif along > _landing_run + 0.5:
+						flight["miss"] = "long"
+						flight["warning"] = "%.1f m past downslope" % (along - _landing_run)
+					else:
+						flight["on_landing"] = true
 				if _past_end(landing, station):
 					break
 				if route == Vector4.INF or route.z > _core + 0.65:
@@ -106,9 +183,12 @@ func _coast(display_line: PackedVector3Array, speed: float) -> Dictionary:
 					outcome = "Touchdown off route"
 					break
 				station = maxf(station + GROUND_STEP, route.x)
+				flight["end_station"] = station - offset
 				flight["to_flat"] = _distance_to_flat(station)
 				if float(flight["impact"]) > CRASH_IMPACT * Bike.fall_speed():
 					flight["crash"] = "crash: hit the ground"
+					outcome = "Hard landing at %.0f m" % maxf(0, station - offset)
+					break
 				var tangent := _surface_point(minf(station + 0.7, _route_end)) - _surface_point(maxf(station - 0.7, 0.0))
 				var velocity: Vector3 = flight["velocity"]
 				speed = maxf(0.0, velocity.dot(tangent.normalized()))
@@ -117,11 +197,17 @@ func _coast(display_line: PackedVector3Array, speed: float) -> Dictionary:
 		var loss := Bike.CRR * G * run + DRAG * speed * speed * current.distance_to(ahead)
 		var next_speed := speed * speed - 2.0 * (G * (ahead.y - current.y) + loss)
 		if next_speed <= 0.0001:
-			outcome = "Coast stops before the end"
+			station += run * clampf(speed * speed / maxf(0.0001, speed * speed - next_speed), 0, 1)
+			speed = 0.0
+			outcome = "Coast stops at %.0f m" % maxf(0, station - offset)
+			result["stop"] = _surface_point(station)
 			break
 		speed = sqrt(next_speed)
 		peak = maxf(peak, speed)
 		station = next
+	samples.append(Vector2(station - offset, speed * 3.6))
+	result["speeds"] = samples
+	result["line"] = display_line
 	var longest := {}
 	for flight in flights:
 		if longest.is_empty() or flight.time > longest.time:
@@ -228,6 +314,10 @@ func _surface_point(distance: float) -> Vector3:
 
 func _ground(at: Vector3) -> float:
 	var ground := _terrain.get_height(at.x, at.z)
+	if not _frames.is_empty():
+		for frame: Array in _frames:
+			ground += TerrainJumps._add_at(frame, at.x, at.z).x
+		return ground
 	if not _draft and not _deck:
 		return ground
 	var closest := _project(_xz(at), -1.0, _first_authored_segment)
