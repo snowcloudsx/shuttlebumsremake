@@ -195,7 +195,7 @@ func _ready() -> void:
 	footer.add_child(_button("Save & wear", _apply, true))
 	_rebuild_controls()
 	_build()
-	_refresh_shelf()
+	_refresh_shelf(Pattern.active_design(top))
 
 func _label(t: String, px: int, color: Color) -> Label:
 	var l := Label.new()
@@ -292,7 +292,7 @@ func _change_top(i: int) -> void:
 	selected_seam = -1
 	_rebuild_controls()
 	_build()
-	_refresh_shelf()
+	_refresh_shelf(Pattern.active_design(top))
 
 func _rebuild_controls() -> void:
 	for child in controls.get_children():
@@ -388,8 +388,8 @@ func _build() -> void:
 	_inspect_seam()
 	_tick(1.0 / 60.0)
 	status.text = "%d particles · %d / %d seams sewn" % [sim.p.size(), pattern.seams.size() - cfg.open_seams.size(), pattern.seams.size()]
-	if not RiderSkin.cloth_lab: status.text += " · To wear it on the bike, turn on Settings > Visuals > Graphics > More options > Cloth Lab shirts."
-	if int(GarageLook.get_look().armor) in [1, 3]: status.text += " · Remove chest armour to wear simulated fabric."
+	if not RiderSkin.cloth_lab: status.text += " · Save & wear enables Cloth Lab shirts."
+	if int(GarageLook.get_look().armor) in [1, 3]: status.text += " · Save & wear removes chest armour."
 
 func _select_panel(i: int) -> void:
 	selected_panel = i
@@ -528,7 +528,9 @@ func _file_selected(kind: String, path: String) -> void:
 			title_field.text = path.get_file().get_basename().left(60)
 			designs.select(0)
 			_preview_png(true)
-			status.text = "Save design to keep a copy, or Save & wear."
+			status.text = "Save design adds it to Garage > Rider > Top. Save & wear equips it now."
+			if int(GarageLook.get_look().armor) in [1, 3]:
+				status.text += " Wearing it removes chest armour."
 
 func _preview_png(show_image: bool) -> void:
 	png_view.texture = null
@@ -542,7 +544,7 @@ func _preview_png(show_image: bool) -> void:
 	png_toggle.set_pressed_no_signal(png_view.visible)
 
 func _folder() -> String:
-	return "user://cloth_wardrobe/%d/" % top
+	return Pattern.wardrobe(top)
 
 func _refresh_shelf(active := "") -> void:
 	pending_upload = false
@@ -550,15 +552,16 @@ func _refresh_shelf(active := "") -> void:
 	designs.clear()
 	designs.add_item("Saved designs")
 	designs.set_item_disabled(0, true)
-	if DirAccess.dir_exists_absolute(_folder()):
-		for file in DirAccess.get_files_at(_folder()):
-			if file.ends_with(".json") and FileAccess.file_exists(_folder() + file.get_basename() + ".png"):
-				designs.add_item(file.get_basename())
-				if file.get_basename() == active:
-					designs.select(designs.item_count - 1)
+	for label in Pattern.designs(top):
+		designs.add_item(label)
+		if label == active:
+			designs.select(designs.item_count - 1)
 	_preview_png(active != "")
 
 func _save_design() -> bool:
+	if not cfg.open_seams.is_empty():
+		status.text = "Sew every open edge before saving."
+		return false
 	if not skin_img:
 		status.text = "Import a PNG first."
 		return false
@@ -610,13 +613,12 @@ func _apply() -> void:
 		status.text = "Sew every open edge before wearing the garment."
 		return
 	if pending_upload and not _save_design(): return
-	if skin_img:
-		if skin_img.save_png(Pattern.skin_path(top)) != OK:
-			status.text = "Could not save your skin."
-			return
-	elif FileAccess.file_exists(Pattern.skin_path(top)):
-		DirAccess.remove_absolute(Pattern.skin_path(top))
-	if not Pattern.save_settings(top, cfg):
+	var design: Variant = null
+	if not skin_img:
+		design = ""
+	elif designs.selected > 0:
+		design = designs.get_item_text(designs.selected)
+	if not Pattern.save_settings(top, cfg, design):
 		status.text = "Could not save the pattern."
 		return
 	close(true)

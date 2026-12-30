@@ -225,7 +225,7 @@ func _place_camera() -> void:
 func _process(delta: float) -> void:
 	_tick_hub_preview(delta)
 	# The showroom can rebuild the live rider while gameplay is paused.
-	if int(_look.top_style) == 3 and int(_look.hoodie_model) != GarageLook.HOODIE_STANDARD:
+	if RiderSkin.cloth_lab and int(_look.top_style) != GarageLook.NO_SHIRT:
 		var preview := _rider()
 		if preview and (not preview.can_process() or not preview.is_processing()):
 			preview._cloth(delta)
@@ -456,6 +456,7 @@ func _build_rider() -> void:
 	if int(_look.top_style) == 3 and RiderSkin.cloth_lab:      # (its hoodie only shows with Cloth Lab shirts on)
 		_choice("Model", "hoodie_model", ["Standard", "Cloth Lab"], true, true, [GarageLook.HOODIE_STANDARD, GarageLook.HOODIE_LAB])
 	if int(_look.top_style) != GarageLook.NO_SHIRT:
+		_design_row(int(_look.top_style))
 		_fit_row("top_fit")
 		_choice("Pattern", "top_pattern", GarageLook.TOP_PATTERNS, true)
 		_colors("Main colour", "top_a", GarageLook.SWATCHES, true)
@@ -929,6 +930,59 @@ func _build_design() -> void:
 		_list.add_child(b)
 
 
+const Wardrobe = preload("res://scripts/sewn_pattern.gd")
+
+func _wear_lab(top: int) -> void:
+	_look.top_style = top
+	_look.kit = -1
+	if top == 3:
+		_look.hoodie_model = GarageLook.HOODIE_LAB
+
+	_look.armor = int(_look.armor) & 2
+	if get_parent() is Hud:
+		get_parent().set_toggle("cloth_lab", true)
+	RiderSkin.cloth_lab = true
+
+func _design_row(top: int) -> void:
+	var names := Wardrobe.designs(top)
+	if names.is_empty():
+		return
+	var row := HBoxContainer.new()
+	var caption := _text("Saved design", 15, Color.WHITE)
+	caption.custom_minimum_size.x = 150
+	row.add_child(caption)
+	var pick := OptionButton.new()
+	pick.fit_to_longest_item = false
+	pick.clip_text = true
+	pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pick.add_item("Garage colours")
+	for label in names:
+		pick.add_item(label)
+	var active := names.find(Wardrobe.active_design(top)) + 1
+	if not RiderSkin.cloth_lab or int(_look.armor) in [1, 3] or (top == 3 and int(_look.hoodie_model) != GarageLook.HOODIE_LAB):
+		active = 0
+	pick.select(active)
+	var error := _wrap("Could not load this design. Check its PNG and pattern.")
+	error.hide()
+	pick.item_selected.connect(func(index: int):
+		if not Wardrobe.equip(top, "" if index == 0 else names[index - 1]):
+			pick.select(active)
+			error.show()
+			return
+		if index > 0:
+			_wear_lab(top)
+		elif top == 3:
+			_look.hoodie_model = GarageLook.HOODIE_STANDARD
+		_changed()
+		GarageLook.save()
+		_show_tab(_tab))
+	row.add_child(pick)
+	_list.add_child(row)
+	_list.add_child(error)
+	if int(_look.armor) in [1, 3]:
+		_list.add_child(_wrap("Wearing a saved design removes the chest protector."))
+
+
 func _open_cloth_studio() -> void:
 	if is_instance_valid(_cloth_studio):
 		return
@@ -939,12 +993,10 @@ func _open_cloth_studio() -> void:
 	lab.finished.connect(func(applied: bool, top: int):
 		_cloth_studio = null
 		if applied:
-			_look.top_style = top
-			if top == 3:
-				_look.hoodie_model = GarageLook.HOODIE_LAB
+			_wear_lab(top)
 			_changed()
 			GarageLook.save()
-			_show_tab(_tab))
+		_show_tab(_tab))
 	add_child(lab)
 
 func _name_row() -> void:
@@ -1526,7 +1578,7 @@ func _choice(label: String, key: String, items: Array, rider: bool, marks_kit :=
 		_changed()
 		if key == "hub":
 			_preview_hub(i)
-		if key in ["helmet", "armor", "top_style", "bottom_style", "bike_model"]:
+		if key in ["helmet", "armor", "top_style", "hoodie_model", "bottom_style", "bike_model"]:
 			_show_tab(_tab)
 		elif key in ["shoe_style", "mx_graphic"]:      # (far down the list: stay there)
 			var at := _scroll.scroll_vertical

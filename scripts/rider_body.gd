@@ -42,6 +42,9 @@ var look_spin := Vector3.ZERO
 var _bike_spin := Vector3.ZERO   # low-passed bike angular velocity (what the body damps against)
 var _primed := false
 var trail_motion := false
+var bump_response := 1.0
+
+
 var hip_lead := 0.0
 var turn_lead := 0.0
 var air_turn_share := 0.0
@@ -99,7 +102,10 @@ func step(dt: float, frame: Transform3D, rest_local: Vector3, point_vel: Vector3
 		# skyhook: up/down is damped against the bike's *smoothed* speed, so quick bumps (a rough
 		# lane, roots) go into the arms and legs instead of through the damper into the body
 		_sky_vel = _sky_vel.lerp(point_vel, 1.0 - exp(-dt / 0.12))
-		vr.y = (fb.transposed() * (vel - _sky_vel)).y
+		var response := 1.0 if airborne else bump_response
+		vr.y = lerpf(vr.y, (fb.transposed() * (vel - _sky_vel)).y, minf(response, 1.0))
+
+		w.y *= 1.0 + 0.75 * maxf(1.0 - response, 0.0) - 0.4 * maxf(response - 1.0, 0.0) * (1.0 - smoothstep(0.06, 0.16, absf(e.y)))
 	else:
 		_sky_vel = point_vel
 	if trail_motion and not airborne:
@@ -109,7 +115,7 @@ func step(dt: float, frame: Transform3D, rest_local: Vector3, point_vel: Vector3
 		w.x *= 1.0 + 0.55 * absf(across * hip_lead)
 		# Let the bike move vertically under the rider over small chatter.
 		# Keep normal support for big hits.
-		var soften := 1.0 - smoothstep(0.04, 0.14, absf(e.y))
+		var soften := bump_response * (1.0 - smoothstep(0.04, 0.14, absf(e.y)))
 		w.y *= 1.0 - 0.12 * soften
 		vr.y *= 1.0 - 0.10 * soften
 	var a := Vector3(w.x * w.x * e.x - 2.0 * ZETA * w.x * vr.x,

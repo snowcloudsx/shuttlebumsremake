@@ -4590,6 +4590,7 @@ func _physics_process(delta: float) -> void:
 			and since_ground < 0.08 and trick == 0 and not spinning and not in_wheelie() and not in_pop and not in_tuck
 	_rider_body.hip_lead = in_steer * smoothstep(2.0, 6.0, fwd_speed) * (1.0 - slide) * (1.0 - brake_level())
 	_rider_body.loose = Movesets.style_value("loose")
+	_rider_body.bump_response = Movesets.body_value("soak") if moto.is_empty() and not grinding and _on_wall == 0.0 else 1.0
 	var prel := _pose_rel(body_pose, signf(lean) if absf(lean) > 0.02 else signf(_pose_stick.x))
 	prel += _bb_sway
 	var soft := 0.04 if since_ground < 0.1 and trick == 0 and not spinning else 0.0
@@ -4814,7 +4815,6 @@ func _body_beta_offset(delta: float, frame: Transform3D, whip: float) -> Vector3
 		var lv := (_bb_hs - seat) * Movesets.body_value("soak") * (1.0 - 0.85 * sit)      # (sat down, the hips go where the saddle goes)
 		var most := Movesets.body_value("soak_reach")
 		_bb_lv = most * tanh(lv / most)
-		want.y += _bb_lv
 	else:
 		_bb_vs = 0.0                 # (not the falling speed: after landing the path would keep sinking)
 		_bb_hs = seat
@@ -4851,25 +4851,26 @@ func _body_beta_offset(delta: float, frame: Transform3D, whip: float) -> Vector3
 	# ---- the hips follow `want` through a critically damped spring (a plain lerp starts every move
 	# at full speed: that reads as a twitch), quicker for the stand-up off a lip
 	var w := TAU * (3.2 if _bb_lip > 0.0 else 2.2)
-	var wy := maxf(w, TAU * Movesets.body_value("soak_speed"))      # (up / down quicker: at 2.2 Hz the hips arrived a roller late)
+	var wy := TAU * 3.5
 	var acc := (want - _bb_off) * w * w - _bb_off_v * 2.0 * w
 	acc.y = (want.y - _bb_off.y) * wy * wy - _bb_off_v.y * 2.0 * wy
 	# the soak's share of the hips, through the same spring (passive: see _drive_step)
-	_bb_lv_v += ((_bb_lv - _bb_lv_f) * wy * wy - _bb_lv_v * 2.0 * wy) * delta
+	var soak_w := TAU * Movesets.body_value("soak_speed")
+	_bb_lv_v += ((_bb_lv - _bb_lv_f) * soak_w * soak_w - _bb_lv_v * 2.0 * soak_w) * delta
 	_bb_lv_f += _bb_lv_v * delta
 	_bb_off_v += acc * delta
 	_bb_off += _bb_off_v * delta
 	# ---- the chest goes with the legs: folding down tips it forward over the bars, stretching
 	# out lifts it, hips back lowers it toward the bars (a body that only slides up and down reads as a piston),
 	# plus a slow drift of its own
-	var lowered := _bb_off.y + BB_SLACK               # relative to the beta stance
+	var lowered := _bb_off.y + _bb_lv_f + BB_SLACK
 	_bb_sway = Vector3(lowered * 0.4 - (_bb_off.z) * 0.6,
 		sin(t * 0.9 + 1.9) * 0.025 + sin(t * 1.7) * 0.01,
 		sin(t * 1.3 + 0.3) * 0.012) 
 	_bb_sway.y *= live * _bb_calm
 	_bb_sway.z *= live * _bb_calm
 	_bb_sway.x = clampf(_bb_sway.x, -0.28, 0.2) * _bb_calm + (sin(t * 1.0 + 0.7) * 0.02 + sin(t * 2.3) * 0.008) * live * _bb_calm
-	return _bb_off
+	return _bb_off + Vector3.UP * _bb_lv_f
 
 ## Ground height under a point (ray down from above y; NAN if nothing there).
 func _bb_ground(at: Vector3, y: float) -> float:

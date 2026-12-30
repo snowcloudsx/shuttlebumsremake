@@ -56,18 +56,18 @@ const BODY := {
 	"foot_l": [-0.07, 0.07, 0.0, "foot forward", "Left: further back on the pedal. Right: further forward."],
 	"foot_r": [-0.07, 0.07, 0.0, "foot forward", "Left: further back on the pedal. Right: further forward."],
 	# how much of each move you make (1 = as the game does it)
-	"turn_hips": [0.0, 2.5, 1.0, "Hips out in turns", "How far your hips hang to the outside of a hard turn."],
-	"turn_tip": [0.0, 2.0, 1.0, "Bike tipped under", "How far the bike lies over under you in a turn, past your own lean."],
-	"turn_look": [0.0, 1.5, 1.0, "Look into turns", "How far round a turn you look before the bike gets there."],
-	"berm_low": [0.0, 2.0, 1.0, "Crouch in berms", "How low a berm pushes you, and how tall you stand coming out."],
-	"steep_back": [0.0, 2.0, 1.0, "Back on steeps", "How far your hips go back on a steep descent."],
-	"rollers": [0.0, 2.5, 1.0, "Work the rollers", "How much you push down the back of a roller and rise up its face."],
-	"landing": [0.0, 2.0, 1.0, "Crouch on landings", "How deep you fold when you land."],
-	# soaking up bumps (Bike._body_beta_offset)
-	"soak": [0.0, 1.0, 1.0, "Soak up bumps", "How much of a bump your arms and legs take, so your head stays level."],
-	"soak_reach": [0.10, 0.45, 0.30, "Soak reach", "How far your hips move over the bike to soak a bump up."],
-	"soak_speed": [2.0, 5.0, 3.5, "Soak speed", "How quickly your arms and legs follow the ground. Fast can lift the front over rollers."],
-	"ahead": [0.0, 2.5, 1.0, "Read the trail", "How far your weight shifts ahead of a bump that's coming."],
+	"turn_hips": [0.0, 3.5, 1.0, "Hips out in turns", "How far your hips hang to the outside of a hard turn."],
+	"turn_tip": [0.0, 2.5, 1.0, "Bike tipped under", "How far the bike lies over under you in a turn, past your own lean."],
+	"turn_look": [0.0, 2.5, 1.0, "Look into turns", "How far round a turn you look before the bike gets there."],
+	"berm_low": [0.0, 2.5, 1.0, "Crouch in berms", "How low a berm pushes you, and how tall you stand coming out."],
+	"steep_back": [0.0, 2.5, 1.0, "Back on steeps", "How far your hips go back on a steep descent."],
+	"rollers": [0.0, 4.0, 1.0, "Work the rollers", "How much you push down the back of a roller and rise up its face."],
+	"landing": [0.0, 2.5, 1.0, "Crouch on landings", "How deep you fold when you land."],
+
+	"soak": [0.0, 1.6, 1.0, "Soak up bumps", "How much of a bump your arms and legs take, so your head stays level."],
+	"soak_reach": [0.02, 0.5, 0.3, "Soak reach", "How far your hips move over the bike to soak a bump up."],
+	"soak_speed": [1.0, 7.0, 3.5, "Soak speed", "How quickly your arms and legs follow the ground. Fast can lift the front over rollers."],
+	"ahead": [0.0, 3.5, 1.0, "Read the trail", "How far your weight shifts ahead of a bump that's coming."],
 }
 
 ## The styles the game comes with: [name, what it is, style, tricks, poses (differences from stock)].

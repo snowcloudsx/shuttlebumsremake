@@ -198,8 +198,8 @@ static func has_body_model() -> bool:
 ## One surface of the baked body, skinned with the same weight functions as the built shapes
 ## (computed once, cached: they don't depend on the Garage look).
 ## hem: legs under shorts: drawn in from there up, so they stay inside the cloth when the knee bends.
-static func _add_body(am: ArrayMesh, surf: int, key: String, off := Callable(), hem := INF) -> void:
-	var slot := surf + (10 if beta_body else 0)
+static func _add_body(am: ArrayMesh, surf: int, key: String, off := Callable(), hem := INF, covered_back := false) -> void:
+	var slot := surf + (10 if beta_body else 0) + (20 if covered_back else 0)
 	var arr: Array = _body_cache.get(slot, [])
 	if arr.is_empty():
 		var src := load(BODY_PATH) as ArrayMesh
@@ -213,6 +213,10 @@ static func _add_body(am: ArrayMesh, surf: int, key: String, off := Callable(), 
 			var r := col[i].r
 			if beta_body and key == "skin":
 				pos[i] = _contour(p, r)
+			if covered_back and r < 0.12 and p.z > 0.0:
+
+				var tuck := smoothstep(0.022, 0.06, absf(p.x)) * (1.0 - smoothstep(1.47, 1.505, p.y))
+				pos[i].z *= 1.0 - 0.25 * tuck
 			var w: Array
 			if r < 0.12:
 				w = _w_torso(p)
@@ -2417,7 +2421,7 @@ static func build_mesh() -> ArrayMesh:
 	var hc := Vector3(0, NECK_Y + 0.185, -0.005)
 	if has_body_model():
 		# Keep skin under the sewn tops; the legacy hoodie still has its original coverage.
-		_add_body(am, 0, "skin", (func(p: Vector3) -> bool: return absf(p.x) > 0.12 and p.y > WR_Y + 0.08 and p.y < SH_Y + 0.1) if top == 3 or (beta_body and top == 1) else Callable())
+		_add_body(am, 0, "skin", (func(p: Vector3) -> bool: return absf(p.x) > 0.12 and p.y > WR_Y + 0.08 and p.y < SH_Y + 0.1) if top == 3 or (beta_body and top == 1) else Callable(), INF, top != GarageLook.NO_SHIRT)
 		if bottom in SHORTS:
 			_add_body(am, 1, "skin", Callable(), 0.61 if bottom == 6 else KNEE_Y - 0.065)      # bare shins with shorts
 		_add_body(am, 2, "eye")

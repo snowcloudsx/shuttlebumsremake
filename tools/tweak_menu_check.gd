@@ -125,7 +125,28 @@ func run(from: Transform3D) -> PackedVector3Array:
 	Input.action_release("throttle")
 	return out
 
+func bump_rms(amount: float) -> float:
+	var body := RiderBody.new()
+	body.beta = true
+	body.trail_motion = true
+	body.bump_response = amount
+	var sum := 0.0
+	var dt := 1.0 / 120.0
+	for i in 360:
+		var phase := TAU * 3.0 * i * dt
+		var frame := Transform3D(Basis.IDENTITY, Vector3.UP * 0.04 * sin(phase))
+		body.step(dt, frame, Vector3.ZERO, Vector3.UP * 0.04 * TAU * 3.0 * cos(phase), Vector3.ZERO, Vector3.FORWARD, false)
+		if i >= 120:
+			sum += body.pos.y * body.pos.y
+	return sqrt(sum / 240.0)
+
+
 func _initialize() -> void:
+	var stiff := bump_rms(0.0)
+	var stock := bump_rms(1.0)
+	var soft := bump_rms(Movesets.BODY["soak"][1])
+	print("Bump RMS in mm ", Vector3(stiff, stock, soft) * 1000.0)
+	ok("Rider spring isolates repeated bumps at high soak", stiff > stock and stock > soft and soft < stiff * 0.6)
 	Account.ensure_loaded()
 	Account.server = "http://127.0.0.1:9"        # (nothing goes out)
 	Account.token = ""
@@ -306,6 +327,8 @@ func _initialize() -> void:
 			b._bb_look = Vector2(0.10, 0.05)
 			b._bb_off = Vector3(0, -Bike.BB_SLACK, -Bike.BB_FWD)
 			b._bb_off_v = Vector3.ZERO
+			b._bb_lv_f = 0.0
+			b._bb_lv_v = 0.0
 			b._bb_seat_ok = true
 			b._bb_hs = (frame * b.rider.rest_pelvis()).y + 0.3
 			b._bb_vs = 0.0
@@ -315,6 +338,26 @@ func _initialize() -> void:
 			hips.append(b._body_beta_offset(0.02, frame, 0.0))
 		ok("%s changes how your body takes a bump" % Movesets.BODY[e[0]][3], hips[0].is_equal_approx(hips[1]) and hips[0].distance_to(hips[2]) > 0.001, str(hips))
 		Movesets.set_body(e[0], Movesets.BODY[e[0]][2])
+	var travel: Array[float] = []
+	var poses: Array[float] = []
+	Movesets.set_body("soak_reach", 0.4)
+	for hz in [2.0, 2.2, 4.5]:
+		Movesets.set_body("soak_speed", hz)
+		var frame := b.global_transform * b.rider.transform
+		b._bb_off = Vector3(0, -Bike.BB_SLACK, -Bike.BB_FWD)
+		b._bb_off_v = Vector3.ZERO
+		b._bb_lv_f = 0.0
+		b._bb_lv_v = 0.0
+		b._bb_t = 0.0
+		b._bb_look = Vector2(0, 0.05)
+		b._bb_hs = (frame * b.rider.rest_pelvis()).y - 0.1
+		b._bb_vs = 0.0
+		var hip := b._body_beta_offset(0.02, frame, 0.0)
+		travel.append(-b._bb_lv_f)
+		poses.append(hip.y - b._bb_lv_f)
+	ok("Soak speed responds from 2 Hz without changing stance", travel[0] < travel[1] and travel[1] < travel[2] and is_equal_approx(poses[0], poses[2]), str(travel))
+	for key in ["soak_speed", "soak_reach"]:
+		Movesets.set_body(key, Movesets.BODY[key][2])
 	var c := [0.0, 0.0]
 	for i in 2:
 		Movesets.set_body("landing", [1.0, 2.0][i])

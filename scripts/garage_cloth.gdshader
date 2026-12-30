@@ -363,14 +363,15 @@ void vertex() {
 	// (user: "the pockets go through" the shirt in crouches and whips) the trousers' seat and the
 	// tops of the legs are always under the shirt: tuck them in, and let the shirt's lower half
 	// hang a little looser, so the bent pose doesn't push the seat out through it
-	if (body_compression > 0.0) {
+	bool welded = UV2.y >= 10.0 && COLOR.b > 0.5;
+	if (!welded && body_compression > 0.0) {
 		float fold = gather(p, mod(UV2.y, 10.0));
 		VERTEX += NORMAL * fold * (UV2.y >= 10.0 ? 1.0 : -1.0);
 	}
 	end_up = COLOR.r;
 	sewn_uv = COLOR.rg;
 	vec4 patch_uv = panel_coords(p, mod(UV2.y, 10.0));
-	if (patch_uv.w > 0.0) {
+	if (!welded && patch_uv.w > 0.0) {
 		float moving = panel_live ? sample_wave(patch_uv) : 0.0;
 		float detail = panel_height(patch_uv, 1.0) * 0.0045;
 		float pinned = anchored && UV2.y < 10.0 ? COLOR.a : 0.0;

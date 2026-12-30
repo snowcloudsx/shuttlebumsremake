@@ -93,8 +93,11 @@ func _init(template: Pattern, mat: Material = null) -> void:
 		counts[map[i]] += 1.0
 		uv.append(Vector2(pattern.uv_rest[i].x, pattern.uv_rest[i].y))
 		uv2.append(Vector2(pattern.uv_rest[i].z, 10.0 if pattern.part[i] < 2 else 11.0))
-	for q in pattern.atlas():
-		atlas_colors.append(Color(q.x, q.y, 0, 1))
+	var atlas := pattern.atlas()
+	for i in atlas.size():
+		var q := atlas[i]
+
+		atlas_colors.append(Color(q.x, q.y, 1.0 if counts[map[i]] > 1 else 0.0, 1))
 	render_positions.resize(n)
 	render_normals.resize(n)
 	for i in pattern.links_a.size():

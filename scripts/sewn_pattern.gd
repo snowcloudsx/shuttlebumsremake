@@ -83,13 +83,43 @@ static func has_saved(top: int) -> bool:
 func long_sleeves() -> bool:
 	return settings.top in [1, 3]
 
-static func save_settings(top: int, data: Dictionary) -> bool:
+static func wardrobe(top: int) -> String:
+	return "user://cloth_wardrobe/%d/" % top
+
+static func designs(top: int) -> PackedStringArray:
+	var names := PackedStringArray()
+	var dir := wardrobe(top)
+	if DirAccess.dir_exists_absolute(dir):
+		for file in DirAccess.get_files_at(dir):
+			if file.ends_with(".json") and FileAccess.file_exists(dir + file.get_basename() + ".png"):
+				names.append(file.get_basename())
+	return names
+
+static func active_design(top: int) -> String:
+	_load_saved()
+	var label := str(_saved.get("design_%d" % top, ""))
+	return label if label == label.validate_filename() else ""
+
+static func equip(top: int, label: String) -> bool:
+	if label.is_empty():
+		return save_settings(top, saved(top), "")
+	if not designs(top).has(label):
+		return false
+	var path := wardrobe(top) + label
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path + ".json"))
+	if validate(data, top).is_empty() or not valid_skin(Image.load_from_file(path + ".png"), top):
+		return false
+	return save_settings(top, data, label)
+
+static func save_settings(top: int, data: Dictionary, design: Variant = null) -> bool:
 	var cfg := validate(data, top)
 	if cfg.is_empty() or not data.get("open_seams", []).is_empty():
 		return false
 	saved(top)
 	var next := _saved.duplicate(true)
 	next[str(top)] = cfg
+	if design != null:
+		next["design_%d" % top] = design
 	var f := FileAccess.open(SAVE_PATH + ".tmp", FileAccess.WRITE)
 	if not f:
 		return false
@@ -410,9 +440,15 @@ static func skin_path(top: int) -> String:
 	return "user://sewn_skin_%d.png" % top
 
 static func load_skin(top: int) -> Image:
-	if not FileAccess.file_exists(skin_path(top)):
+	var label := active_design(top)
+	var path := skin_path(top)
+	if _saved.has("design_%d" % top):
+		if label.is_empty():
+			return null
+		path = wardrobe(top) + label + ".png"
+	if not FileAccess.file_exists(path):
 		return null
-	var img := Image.load_from_file(skin_path(top))
+	var img := Image.load_from_file(path)
 	if valid_skin(img, top):
 		return img
 	return null
